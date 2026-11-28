@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.6
+
+- **Les deux derniers messages qui demandaient encore une commande ont
+  disparu.** Une dérive de somme de contrôle des fichiers de config disait
+  « lance `uv tool upgrade freeflix-cli -U` » ; elle indique maintenant que
+  FreeFlix répare ça tout seul au prochain lancement. Et le diagnostic
+  (`--doctor`) ne conseille plus une commande shell pour se mettre à jour : il
+  rappelle que FreeFlix s'auto-met à jour au lancement quand une nouvelle
+  version existe. Il ne reste **aucune commande à taper** nulle part.
+- **938 tests**, ruff propre.
+
 ## 2.7.5
 
 - **La mise à jour est 100 % clé en main : plus aucune commande à taper.**

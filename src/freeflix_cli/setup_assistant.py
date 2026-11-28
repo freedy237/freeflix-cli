@@ -680,7 +680,7 @@ def _verify_archive(arc_path: Path, info: dict, label: str) -> bool:
                 # actually fixes it instead of scaring them.
                 print_warning(
                     f"{label}: {t('checksum mismatch — this config changed upstream after the FreeFlix release.')}\n"
-                    f"    {t('Upgrade FreeFlix (uv tool upgrade freeflix-cli -U), then retry.')}\n"
+                    f"    {t('FreeFlix repairs this automatically on the next launch — no action needed.')}\n"
                     f"    {t('expected')} {expected}\n"
                     f"    {t('got')}      {got}"
                 )

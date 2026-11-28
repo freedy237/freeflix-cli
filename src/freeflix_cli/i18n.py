@@ -783,6 +783,8 @@ _FR = {
     'checksum MISMATCH — refusing to install a possibly tampered binary.': 'somme de contrôle INCORRECTE — installation refusée (binaire peut-être altéré).',
     'checksum mismatch — this config changed upstream after the FreeFlix release.':
         'somme de contrôle différente — cette config a changé en amont après la sortie de FreeFlix.',
+    'FreeFlix repairs this automatically on the next launch — no action needed.':
+        'FreeFlix corrige ça automatiquement au prochain lancement — rien à faire de ton côté.',
     'Upgrade FreeFlix (uv tool upgrade freeflix-cli -U), then retry.':
         'Mets FreeFlix à jour (uv tool upgrade freeflix-cli -U), puis réessaie.',
     'dGPU': 'dGPU',

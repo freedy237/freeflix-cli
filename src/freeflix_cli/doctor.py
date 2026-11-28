@@ -1836,8 +1836,8 @@ def _classify_exception(exc: BaseException) -> tuple:
                 + " with this report")
     if "cloudflare" in low or "cf-ray" in low or "403" in low:
         return ("MORT-FOURNISSEUR (Cloudflare)",
-                "provider-side: retry later, or upgrade FreeFlix "
-                "(`uv tool upgrade freeflix-cli`)")
+                "provider-side: retry later; FreeFlix updates itself "
+                "on the next launch when a newer release exists")
     if any(marker in low for marker in provider_markers):
         return ("MORT-FOURNISSEUR (unreachable)",
                 "provider-side/network: retry later; if every source fails, "
