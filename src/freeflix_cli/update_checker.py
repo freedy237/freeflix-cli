@@ -131,6 +131,130 @@ def _running_version(package_name: str) -> str:
     return _installed_version(package_name) or "?"
 
 
+_UV_EXE_LOCKED = (
+    "failed to copy file",
+    "os error 32",
+    "another process",
+    "being used by another process",
+    "permission denied",
+    "access is denied",
+)
+_UV_PARTIAL_HINT = ("partial upgrade", "temporary", "uninstall", "force")
+
+
+def _run_update_command(cmd: list, package_name: str = "freeflix-cli"):
+    """Run an installer/upgrader command that may have to replace OUR .exe.
+
+    Returns the exit code, or None when the platform cannot replace the file
+    an already-running native program is executing.
+
+    Windows (and any POSIX really): ``<prefix>/Scripts/freeflix.exe`` (uv) or
+    ``<venv>/bin/freeflix`` (pipx) is the process the user just launched from.
+    Windows refuses to overwrite a running executable (``os error 32 — the
+    process cannot access the file because it is being used by another
+    process``), so the shim must not be running while ``uv tool upgrade``
+    replaces the environment. We therefore re-exec the command from a THROWAWAY
+    detached process (system interpreter when available, else our own) and let
+    this one exit; the launcher then restarts FreeFlix on the new version.
+    """
+    relaunch_mode = _relaunch_mode()
+    if not relaunch_mode:
+        return subprocess.run(cmd, check=False).returncode
+    helper = _spawn_detached(cmd, relaunch_mode, package_name)
+    if helper is None:
+        return subprocess.run(cmd, check=False).returncode
+    print_info(t("FreeFlix is closing so the update can replace it — "
+                 "it will restart automatically."))
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    raise SystemExit(0)
+
+
+def _relaunch_mode() -> str:
+    """Which throwaway launcher can run the upgrade for us ('' = none).
+
+    ``python``: the system interpreter runs uv, then restarts FreeFlix.
+    ``self``  : no Python outside our venv — a temporary copy of THIS venv's
+                python (its DLLs are not locked on Windows) plus a message.
+    """
+    if getattr(sys, "frozen", False):
+        return ""
+    if os.name != "nt":
+        # POSIX can replace a running executable, but the new shim must not
+        # inherit the terminal (we exit immediately): still detach.
+        return "python"
+    system = _system_python()
+    return "python" if system else "self"
+
+
+def _system_python():
+    """A Python that does NOT live in the uv/pipx venv being replaced."""
+    try:
+        venv = os.path.normcase(os.path.abspath(sys.prefix))
+    except Exception:
+        venv = ""
+    for name in ("python3", "python"):
+        found = shutil.which(name)
+        if not found:
+            continue
+        try:
+            real = os.path.normcase(os.path.abspath(found))
+        except Exception:
+            real = found
+        if venv and real.startswith(venv):
+            continue
+        return found
+    return None
+
+
+def _spawn_detached(cmd: list, mode: str, package_name: str = "freeflix-cli"):
+    """Launch the upgrade outside our process. Returns the Popen or None.
+
+    ``mode == "python"`` runs the command with a Python that is NOT inside the
+    environment being replaced (it writes the exit code to a status file).
+    ``mode == "self"`` copies our own interpreter to a temporary path first:
+    Windows keeps a running image locked, but a COPY is free to run, and it can
+    then rewrite the very environment it came from.
+    """
+    import tempfile
+
+    try:
+        stamp = os.path.join(tempfile.gettempdir(), "freeflix-update.status")
+        try:
+            os.unlink(stamp)
+        except OSError:
+            pass
+        script = os.path.join(tempfile.gettempdir(), "freeflix_upgrade.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(
+                "import subprocess, sys\n"
+                f"rc = subprocess.run({cmd!r}).returncode\n"
+                "open(sys.argv[1], 'w', encoding='utf-8').write(str(rc))\n"
+            )
+        if mode == "python":
+            runner = _system_python()
+        else:
+            runner = os.path.join(tempfile.gettempdir(), "freeflix_upgrader.exe")
+            shutil.copyfile(sys.executable, runner)
+        if not runner:
+            return None
+        detach = {"stdin": subprocess.DEVNULL,
+                  "stdout": subprocess.DEVNULL,
+                  "stderr": subprocess.DEVNULL}
+        if os.name == "nt":
+            # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+            detach["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
+        else:
+            detach["start_new_session"] = True
+        return subprocess.Popen([runner, script, stamp], close_fds=True,
+                                **detach)
+    except Exception:
+        return None
+
+
 def run_update(package_name: str = "freeflix-cli") -> bool:
     """Upgrade in place with the same installer that manages this copy."""
     # Only PIP would overwrite the sources of a checkout; uv/pipx installs are
@@ -165,13 +289,14 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
     fresh = bool(update_plan(package_name))
     print_info(t("New dependencies, if any, are installed automatically."))
     try:
-        rc = subprocess.run(cmd, check=False).returncode
+        rc = _run_update_command(cmd, package_name)
     except Exception as e:  # noqa: BLE001
         print_error(f"{t('Update failed:')} {e}")
         return False
-    if rc != 0:
+    if rc not in (0, None):
+        text = " ".join(cmd)
         print_error(t("Update failed. You can retry manually:"))
-        print_info("  " + " ".join(cmd))
+        print_info("  " + text)
         return False
     print_success(f"{t('Update installed:')} {package_name}")
     if fresh and _new_tools_missing():

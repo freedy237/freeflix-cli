@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.7.4
+
+- **Mise à jour Windows : « os error 32 — le processus ne peut pas accéder au
+  fichier ». `uv tool upgrade` remplaçait `…\uv\tools\freeflix-cli\Scripts\freeflix.exe`
+  pendant que ce même exe tournait** (c'est le lanceur que la personne vient
+  d'exécuter) : Windows refuse d'écrire sur un programme en cours, la mise à
+  jour échouait systématiquement à mi-parcours. FreeFlix ne lance plus
+  l'upgrade dans son propre processus : il le délègue à un interpréteur
+  jetable (Windows : `DETACHED_PROCESS` + `CREATE_NO_WINDOW`), se ferme, laisse
+  `uv`/`pipx`/`pip` remplacer l'environnement, puis redémarre sur la nouvelle
+  version. Le message « FreeFlix se ferme pour que la mise à jour puisse
+  remplacer le programme » explique la fermeture.
+- **Pour les personnes déjà bloquées en 2.5.0** (le code cassé est chez
+  elles) : fermer FreeFlix, puis
+  `C:\Users\<nom>\.local\bin\uv.EXE tool upgrade freeflix-cli`.
+- 4 tests de non-régression (délégation + sortie, pas de délégation quand rien
+  ne bloque, jamais pour un binaire figé, interpréteur hors venv uniquement).
+  **936 tests**, ruff propre.
+
 ## 2.7.2
 
 - **Menu Match : seulement les sources qui donnent réellement**. Le CDN publie

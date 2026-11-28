@@ -945,6 +945,9 @@ _FR = {
     'Updating FreeFlix…': 'Mise à jour de FreeFlix…',
     'Update installed:': 'Mise à jour installée :',
     'Update failed:': 'Échec de la mise à jour :',
+    'FreeFlix is closing so the update can replace it — it will restart automatically.':
+        'FreeFlix se ferme pour que la mise à jour puisse remplacer le '
+        'programme — il redémarre automatiquement.',
     'Update failed. You can retry manually:':
         'La mise à jour a échoué. Tu peux réessayer manuellement :',
     'Could not find how FreeFlix was installed.':
