@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.10
+
+- **La délégation de mise à jour ne se déclenche plus que si FreeFlix a été
+  lancé PAR son lanceur installé** (`freeflix`/`freeflix.exe`). C'est la seule
+  situation où un fichier en cours d'exécution doit être remplacé (le
+  `os error 32` de Windows). Sous pytest, un import programmatique ou un
+  appel en bibliothèque, l'upgrade reste en processus — comme avant. Corrige
+  les deux derniers tests rouges de la CI Windows.
+- **944 tests**, ruff propre.
+
 ## 2.7.9
 
 - **CI Windows réparée** : la délégation de mise à jour (2.7.4) s'activait

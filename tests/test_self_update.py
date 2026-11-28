@@ -27,6 +27,8 @@ def test_upgrade_is_delegated_when_the_shim_is_running(monkeypatch):
 
     monkeypatch.setattr(uc, "_relaunch_mode", lambda: "python")
     monkeypatch.setattr(uc, "installer_kind", lambda: "uv")
+    monkeypatch.setattr(uc, "_dev_checkout", lambda: False)
+    monkeypatch.setattr(uc, "_running_from_launcher_shim", lambda: True)
     monkeypatch.setattr(uc, "_system_python", lambda: "/usr/bin/python3")
     monkeypatch.setattr(uc.subprocess, "Popen", FakePopen)
     ran = []

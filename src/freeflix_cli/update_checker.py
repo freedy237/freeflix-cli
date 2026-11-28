@@ -142,6 +142,21 @@ _UV_EXE_LOCKED = (
 _UV_PARTIAL_HINT = ("partial upgrade", "temporary", "uninstall", "force")
 
 
+def _running_from_launcher_shim() -> bool:
+    """True when this process was started BY the installed ``freeflix`` shim.
+
+    Only then does the upgrade have to overwrite a file that is currently
+    executing (Windows os error 32). Under pytest, ``sys.argv[0]`` is the test
+    runner, so the updater keeps its plain in-process behaviour — which is also
+    what a library/embedding caller expects.
+    """
+    try:
+        entry = os.path.basename(sys.argv[0] or "").lower()
+    except Exception:
+        return False
+    return entry.startswith("freeflix")
+
+
 def _run_update_command(cmd: list, package_name: str = "freeflix-cli"):
     """Run an installer/upgrader command that may have to replace OUR .exe.
 
@@ -163,7 +178,9 @@ def _run_update_command(cmd: list, package_name: str = "freeflix-cli"):
     # it keeps the plain in-process call (tests and normal users alike).
     relaunch_mode = ""
     try:
-        if installer_kind() in ("uv", "pipx"):
+        if (installer_kind() in ("uv", "pipx")
+                and not _dev_checkout()
+                and _running_from_launcher_shim()):
             relaunch_mode = _relaunch_mode()
     except Exception:
         relaunch_mode = ""
