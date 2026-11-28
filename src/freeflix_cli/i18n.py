@@ -340,6 +340,16 @@ _FR = {
     "All Cloudflare tokens cleared.": "Tous les tokens Cloudflare effacés.",
     "Cloudflare token saved for": "Token Cloudflare enregistré pour",
     "Auto-solver (FlareSolverr)": "Solveur auto (FlareSolverr)",
+    "Set a network proxy (blocked ISP)":
+        "Définir un proxy réseau (FAI bloqué)",
+    "Route FreeFlix's requests through a proxy. Empty = system default.":
+        "Faire passer les requêtes de FreeFlix par un proxy. Vide = réglage "
+        "système.",
+    "Useful when a source blocks your network (Match: 'you have been blocked').":
+        "Utile quand une source bloque ton réseau (Match : « you have been "
+        "blocked »).",
+    "Proxy URL [http://host:port]": "URL du proxy [http://hôte:port]",
+    "Network proxy updated.": "Proxy réseau mis à jour.",
     "Set FlareSolverr URL (auto-solve)": "Définir l'URL FlareSolverr (résolution auto)",
     "FlareSolverr auto-solves Cloudflare. Leave empty to disable.": "FlareSolverr résout Cloudflare automatiquement. Laisse vide pour désactiver.",
     "FlareSolverr URL [http://localhost:8191]": "URL FlareSolverr [http://localhost:8191]",

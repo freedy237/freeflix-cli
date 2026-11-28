@@ -826,6 +826,7 @@ def _set_cloudflare_token():
 
     hosts = [
         ("__flaresolverr__", f"{t('Set FlareSolverr URL (auto-solve)')}"),
+        ("__proxy__", f"{t('Set a network proxy (blocked ISP)')}"),
         ("coflix.cymru", "Coflix"),
         ("anime-sama.to", "Anime-Sama"),
         ("__other__", t("Other host…")),
@@ -841,6 +842,17 @@ def _set_cloudflare_token():
         url = get_user_input(t("FlareSolverr URL [http://127.0.0.1:8191]"))
         tracker.set_flaresolverr_url((url or "").strip())
         print_success(t("FlareSolverr URL updated."))
+        pause()
+        return
+    if key == "__proxy__":
+        print_info(t("Route FreeFlix's requests through a proxy. Empty = "
+                     "system default."))
+        print_info(t("Useful when a source blocks your network (Match: "
+                     "'you have been blocked')."))
+        cur = tracker.get_network_proxy() or ""
+        url = get_user_input(t("Proxy URL [http://host:port]"), default=cur or None)
+        tracker.set_network_proxy((url or "").strip())
+        print_success(t("Network proxy updated."))
         pause()
         return
     if key == "__clear__":

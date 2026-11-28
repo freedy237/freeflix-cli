@@ -331,6 +331,20 @@ class ProgressTracker:
         # IPv6 ::1, but rootless podman maps the port on IPv4 only.
         return self.data.get("flaresolverr_url", "http://127.0.0.1:8191")
 
+    def get_network_proxy(self) -> str:
+        """Optional HTTP(S) proxy for outbound scraping requests.
+
+        ycnapi (Match) refuses the stream endpoint for some networks while
+        keeping the catalogue open ("Sorry, you have been blocked" — Cloudflare
+        WAF). A proxy is then the ONLY way to reach it: this setting routes the
+        scraper requests through it. Empty = system/environment default.
+        """
+        return str(self.data.get("network_proxy", "") or "")
+
+    def set_network_proxy(self, url: str):
+        self.data["network_proxy"] = (url or "").strip()
+        self._save_data()
+
     def set_flaresolverr_url(self, url: str):
         self.data["flaresolverr_url"] = url
         self._save_data()

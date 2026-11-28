@@ -791,3 +791,52 @@ def test_handle_match_never_crashes_when_streams_are_blocked(monkeypatch):
     monkeypatch.setattr(mh.ym, "fetch_streams", boom)
     mh.handle_match()  # must not raise
     assert calls["n"] >= 2, "the match list must come back after the error"
+
+
+def test_match_requests_honour_a_network_proxy(monkeypatch):
+    """A blocked ISP can route Match through a proxy (setting or environment).
+
+    ycnapi keeps /api/events open but answers the stream endpoint with a
+    Cloudflare WAF block ("Sorry, you have been blocked") for some networks.
+    Nothing in the request shape changes that, so the proxy is the only
+    client-side remedy — every API call must honour it.
+    """
+    from freeflix_cli.scraping import yacine_match as ym_mod
+
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        headers = {"t": "1795896188"}
+        text = "GAMcOx5KbAN9PGImHiEbB1hY"
+
+    def fake_get(url, **kw):
+        captured["url"] = url
+        captured["proxies"] = kw.get("proxies")
+        return FakeResp()
+
+    monkeypatch.setattr(ym_mod.requests, "get", fake_get)
+    monkeypatch.setattr(ym_mod, "decrypt_payload", lambda payload, stamp: {"data": []})
+
+    monkeypatch.setattr(ym_mod, "_proxies", lambda: {"http": "http://p:1",
+                                                     "https": "http://p:1"})
+    ym_mod._request_json("def33.ycnapi.com", "/api/events")
+    assert captured["proxies"] == {"http": "http://p:1", "https": "http://p:1"}
+
+
+def test_match_requests_without_proxy_pass_none(monkeypatch):
+    from freeflix_cli.scraping import yacine_match as ym_mod
+
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        headers = {}
+        text = "x"
+
+    monkeypatch.setattr(ym_mod.requests, "get",
+                        lambda url, **kw: captured.update(kw) or FakeResp())
+    monkeypatch.setattr(ym_mod, "decrypt_payload", lambda p, s: {"data": []})
+    monkeypatch.setattr(ym_mod, "_proxies", lambda: None)
+    ym_mod._request_json("def33.ycnapi.com", "/api/events")
+    assert "proxies" not in captured

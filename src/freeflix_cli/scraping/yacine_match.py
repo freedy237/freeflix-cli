@@ -100,12 +100,39 @@ def decrypt_payload(payload: str, timestamp: str) -> dict:
     return json.loads(plain.decode("utf-8"))
 
 
+def _proxies() -> dict | None:
+    """Proxy for the API calls: explicit setting first, then the environment.
+
+    The provider's WAF blocks the stream endpoint on some networks while the
+    catalogue stays reachable; routing through a proxy the provider does not
+    block is the only client-side remedy, so every request honours it.
+    """
+    try:
+        from ..tracker import tracker
+        explicit = (tracker.get_network_proxy() or "").strip()
+    except Exception:
+        explicit = ""
+    if explicit:
+        return {"http": explicit, "https": explicit}
+    try:
+        import urllib.request as _ur
+        env = _ur.getproxies()
+    except Exception:
+        env = {}
+    if env.get("https") or env.get("http"):
+        return {"http": env.get("http"), "https": env.get("https")}
+    return None
+
+
 def _request_json(host: str, path: str, timeout: int = 10) -> dict:
+    kwargs = {"impersonate": "chrome", "timeout": timeout}
+    proxies = _proxies()
+    if proxies:
+        kwargs["proxies"] = proxies
     r = requests.get(
         f"https://{host}{path}",
         headers={"User-Agent": _UA, "Accept": "application/json"},
-        impersonate="chrome",
-        timeout=timeout,
+        **kwargs,
     )
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}")
