@@ -26,6 +26,7 @@ def test_upgrade_is_delegated_when_the_shim_is_running(monkeypatch):
             spawned.append((argv, kw))
 
     monkeypatch.setattr(uc, "_relaunch_mode", lambda: "python")
+    monkeypatch.setattr(uc, "installer_kind", lambda: "uv")
     monkeypatch.setattr(uc, "_system_python", lambda: "/usr/bin/python3")
     monkeypatch.setattr(uc.subprocess, "Popen", FakePopen)
     ran = []
@@ -49,12 +50,25 @@ def test_upgrade_is_delegated_when_the_shim_is_running(monkeypatch):
 def test_no_detach_when_nothing_locks_the_shim(monkeypatch):
     """Frozen binaries / undetectable launchers keep the direct call."""
     monkeypatch.setattr(uc, "_relaunch_mode", lambda: "")
+    monkeypatch.setattr(uc, "installer_kind", lambda: "uv")
     called = []
     monkeypatch.setattr(uc.subprocess, "run",
                         lambda cmd, **k: called.append(cmd) or
                         subprocess.CompletedProcess(cmd, 0))
     assert uc._run_update_command(["uv", "tool", "upgrade", "x"]) == 0
     assert called == [["uv", "tool", "upgrade", "x"]]
+
+
+def test_pip_installs_never_detach(monkeypatch):
+    """Only uv/pipx own a launcher shim; pip replaces library files only."""
+    monkeypatch.setattr(uc, "_relaunch_mode", lambda: "python")
+    monkeypatch.setattr(uc, "installer_kind", lambda: "pip")
+    called = []
+    monkeypatch.setattr(uc.subprocess, "run",
+                        lambda cmd, **k: called.append(cmd) or
+                        subprocess.CompletedProcess(cmd, 0))
+    assert uc._run_update_command(["python", "-m", "pip", "install"]) == 0
+    assert called, "pip must upgrade in-process"
 
 
 def test_relaunch_mode_is_never_used_for_a_frozen_exe(monkeypatch):

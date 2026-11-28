@@ -157,7 +157,16 @@ def _run_update_command(cmd: list, package_name: str = "freeflix-cli"):
     detached process (system interpreter when available, else our own) and let
     this one exit; the launcher then restarts FreeFlix on the new version.
     """
-    relaunch_mode = _relaunch_mode()
+    # Detaching is only needed (and only safe) when an installer has to
+    # replace a launcher INSIDE the environment we are running from: uv and
+    # pipx own such a shim. A pip/dev install replaces library files only, so
+    # it keeps the plain in-process call (tests and normal users alike).
+    relaunch_mode = ""
+    try:
+        if installer_kind() in ("uv", "pipx"):
+            relaunch_mode = _relaunch_mode()
+    except Exception:
+        relaunch_mode = ""
     if not relaunch_mode:
         return subprocess.run(cmd, check=False).returncode
     helper = _spawn_detached(cmd, relaunch_mode, package_name)

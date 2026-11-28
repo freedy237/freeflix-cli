@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.9
+
+- **CI Windows réparée** : la délégation de mise à jour (2.7.4) s'activait
+  aussi pour une installation `pip`/source, ce que deux tests historiques
+  interdisent à juste titre — `pip` ne remplace pas de lanceur, il n'y a donc
+  rien à délier. La délégation ne s'applique plus qu'aux installations
+  `uv`/`pipx` (celles qui possèdent un `freeflix.exe`/`freeflix` à remplacer).
+- **944 tests**, ruff propre.
+
 ## 2.7.8
 
 - **Match redonne : HTTPS bloqué → repli automatique en HTTP**. Preuve sur le
