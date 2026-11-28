@@ -447,7 +447,15 @@ def handle_match() -> None:
             with spinner(t("Loading streams…")):
                 streams = ym.fetch_streams(event.id)
         except Exception as e:
-            print_error(f"{t('Streams unavailable:')} {e}")
+            # The provider now blocks the per-event stream call (403/436) while
+            # still publishing the catalogue. A raw HTTP code told the user
+            # nothing and dropped them back on a list that cannot play either.
+            print_warning(t("The channel's server refuses to give the stream "
+                            "for this match right now."))
+            print_info(t("FreeFlix will try again automatically — pick another "
+                         "match, or come back in a few minutes."))
+            print_info(f"[dim]{e}[/dim]")
+            pause()
             continue
 
         if not streams:

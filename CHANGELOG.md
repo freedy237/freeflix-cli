@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.7.7
+
+- **Match : message honnête quand le fournisseur bloque les flux**. Le
+  catalogue charge (18 matchs), mais l'appel qui donne les liens de diffusion
+  répond désormais **403 / 436** depuis nos IP : le message était
+  `Flux indisponibles : YacineTV stream API unavailable: HTTP 436`, un code
+  d'erreur incompréhensible pour l'utilisateur. Il dit maintenant que la
+  chaîne refuse de fournir le flux pour ce match, que FreeFlix réessaiera
+  automatiquement, et propose de choisir un autre match — sans code HTTP brut.
+- **Le host qui a servi le catalogue est réutilisé pour les flux**. Le service
+  fait tourner ses domaines (`def33` → `def777`…) ; on interrogeait d'abord un
+  host stocké/obsolète avant celui qui venait de répondre, ce qui ajoutait des
+  échecs trompeurs et un aller-retour réseau inutile.
+- **938 tests**, ruff propre.
+
 ## 2.7.6
 
 - **Les deux derniers messages qui demandaient encore une commande ont

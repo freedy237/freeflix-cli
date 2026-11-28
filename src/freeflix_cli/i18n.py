@@ -1031,6 +1031,12 @@ _FR = {
     'No football matches right now.':
         'Aucun match de football pour le moment.',
     'Loading streams…': 'Chargement des flux…',
+    "The channel's server refuses to give the stream for this match right now.":
+        'Le serveur de la chaîne refuse de fournir le flux de ce match pour '
+        'le moment.',
+    'FreeFlix will try again automatically — pick another match, or come back in a few minutes.':
+        'FreeFlix réessaiera automatiquement — choisis un autre match ou '
+        'reviens dans quelques minutes.',
     'Streams unavailable:': 'Flux indisponibles :',
     'No stream available for this match.':
         'Aucun flux disponible pour ce match.',

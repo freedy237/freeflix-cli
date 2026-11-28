@@ -733,3 +733,22 @@ def test_quality_menu_never_hides_every_source(monkeypatch):
                {"name": "Multi", "url": "u2", "headers": {}}]
     monkeypatch.setattr(mh, "_probe_stream", lambda s, timeout=18.0: None)
     assert mh._filter_playable(streams) == streams
+
+
+def test_streams_use_the_host_that_served_the_catalogue(monkeypatch, tmp_path):
+    """A host that answered /api/events is tried FIRST for streams.
+
+    The provider rotates hosts; querying a dead/403 host first produced a
+    misleading "stream API unavailable" even though the catalogue had just
+    loaded from a working one.
+    """
+    import freeflix_cli.scraping.yacine_match as ym_mod
+
+    monkeypatch.setattr(ym_mod, "_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(ym_mod, "_cached_host", lambda: "def001.ycnapi.com")
+    monkeypatch.setattr(ym_mod, "_remote_config_host",
+                        lambda: "def777.ycnapi.com")
+    monkeypatch.setattr(ym_mod, "_WORKING_HOST", "def33.ycnapi.com")
+    hosts = ym_mod._hosts_to_try()
+    assert hosts[0] == "def33.ycnapi.com"
+    assert len(hosts) == len(set(hosts))

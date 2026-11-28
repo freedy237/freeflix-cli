@@ -139,6 +139,7 @@ _RC_BODY = {
     "app_version": "15.0",
 }
 _RC_CACHE = "remote_config.json"
+_WORKING_HOST: str | None = None   # last host that served /api/events
 _RC_TTL = 6 * 3600
 _RC_RETRY_AFTER = 300          # do not hammer Remote Config when it is down
 _RC_FAILED_AT = 0.0            # epoch of the last failed lookup (in-process)
@@ -188,9 +189,21 @@ def _remote_config_host() -> str | None:
     return host
 
 
+def _known_working_host() -> str | None:
+    """Host that actually answered ``/api/events`` in this session.
+
+    The catalogue call and the per-event stream call are the SAME service; a
+    host that just served 18 fixtures is the best candidate for the streams
+    (and trying dead/rotated hosts first wasted a request each, which then
+    surfaced as a misleading "stream API unavailable").
+    """
+    return _WORKING_HOST
+
+
 def _hosts_to_try() -> list[str]:
     order = []
-    for host in (_cached_host(), _remote_config_host(), *_API_HOSTS):
+    for host in (_known_working_host(), _cached_host(), _remote_config_host(),
+                 *_API_HOSTS):
         if host and host not in order:
             order.append(host)
     return order
@@ -329,6 +342,8 @@ def fetch_events(timeout: int = 10) -> tuple[list[MatchEvent], bool]:
             (_cache_dir() / _HOST_CACHE).write_text(host, encoding="utf-8")
         except OSError:
             pass
+        global _WORKING_HOST
+        _WORKING_HOST = host
         _save_events(events)
         return events, False
 
