@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.7.8
+
+- **Match redonne : HTTPS bloqué → repli automatique en HTTP**. Preuve sur le
+  fil : le fournisseur laisse `/api/events` accessible mais renvoie
+  `403 « Sorry, you have been blocked »` (Cloudflare) sur
+  `/api/event/<id>` **en HTTPS** pour certains réseaux — alors que la **même
+  URL en HTTP simple** renvoie le JSON chiffré correct. Les appels essaient
+  donc HTTPS puis HTTP, mémorisent le schéma qui répond par hôte, et gardent
+  le proxy optionnel. Vérifié : catalogue 18 matchs, 7 en direct, flux
+  récupérés, et **Multi/HD/SD/Low décodent tous** (4 s de H.264/AAC chacun).
+- **Plus d'erreur brute `HTTP 436`** : quand le fournisseur refuse vraiment,
+  le message explique que la chaîne ne fournit pas le flux et que FreeFlix
+  réessaiera, sans code HTTP ni trace d'exception.
+- **Crash corrigé** : la branche d'erreur appelait un `pause` non lié
+  (`UnboundLocalError`) et fermait l'application juste après le message.
+- **Proxy réseau optionnel** (Réglages → Cloudflare) pour les réseaux dont le
+  FAI est bloqué : les requêtes Match le respectent, sinon
+  `HTTP(S)_PROXY` de l'environnement.
+- **943 tests**, ruff propre.
+
 ## 2.7.7
 
 - **Match : message honnête quand le fournisseur bloque les flux**. Le
