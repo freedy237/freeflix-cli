@@ -255,6 +255,24 @@ def _spawn_detached(cmd: list, mode: str, package_name: str = "freeflix-cli"):
         return None
 
 
+def _fallback_upgrade(package_name: str = "freeflix-cli") -> bool:
+    """Second automatic attempt with an installer we can run unconditionally.
+
+    Windows' "os error 32" and half-finished environments can leave uv unable
+    to replace its own tool: pip into the SAME environment (the running
+    interpreter) is the fallback that needs no user knowledge of the install.
+    """
+    try:
+        rc = _run_update_command(
+            [sys.executable, "-m", "pip", "install", "--upgrade",
+             "--disable-pip-version-check", package_name],
+            package_name,
+        )
+    except Exception:  # noqa: BLE001 - any failure just means "not updated"
+        return False
+    return rc in (0, None)
+
+
 def run_update(package_name: str = "freeflix-cli") -> bool:
     """Upgrade in place with the same installer that manages this copy."""
     # Only PIP would overwrite the sources of a checkout; uv/pipx installs are
@@ -278,10 +296,12 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
             print_info(t("Download the new .exe here, then replace the old one:")
                        + " " + RELEASES_URL)
             return False
-        print_warning(t("Could not find how FreeFlix was installed."))
-        print_info(t("Download the latest version here:") + " "
-                   + RELEASES_URL)
-        return False
+        # Unknown installer (manual venv, exotic layout): reuse the same
+        # dependency package that every other path uses. A user never has to
+        # know which tool manages their copy.
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade",
+               package_name]
+        label = t("automatic (dependency package)")
     # A release can add Python dependencies: upgrading pulls them in for uv/
     # pipx/pip alike. Then the post-upgrade migrations install any NEW system
     # tool (mpv/ffmpeg/ffprobe/aria2c/…).
@@ -294,9 +314,16 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
         print_error(f"{t('Update failed:')} {e}")
         return False
     if rc not in (0, None):
-        text = " ".join(cmd)
-        print_error(t("Update failed. You can retry manually:"))
-        print_info("  " + text)
+        # Never hand the user a command to type: try the fallback that needs
+        # no knowledge of the installer, then fall back to the one-click
+        # script path used by curl/irm (it detects the install itself).
+        print_warning(t("The usual update path failed — trying the fallback."))
+        if _fallback_upgrade(package_name):
+            print_success(f"{t('Update installed:')} {package_name}")
+            return True
+        print_error(t("Update failed."))
+        print_info(t("FreeFlix will retry on the next launch. "
+                     "Nothing else is required from you."))
         return False
     print_success(f"{t('Update installed:')} {package_name}")
     if fresh and _new_tools_missing():

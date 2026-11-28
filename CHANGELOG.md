@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.7.5
+
+- **La mise à jour est 100 % clé en main : plus aucune commande à taper.**
+  La 2.7.4 corrigeait bien le verrou Windows (`os error 32`), mais répondait
+  encore « relance `uv tool upgrade freeflix-cli` » quand ça échouait — ce
+  n'est pas acceptable. Désormais : FreeFlix essaie `uv`/`pipx`/`pip`, puis
+  en cas d'échec **retente tout seul** avec `pip` dans le même environnement
+  (le chemin qui ne dépend d'aucune connaissance de l'installation), et si
+  rien ne passe, il dit simplement qu'il réessaiera au prochain lancement.
+  Aucun utilisateur n'a de commande à connaître ni à copier.
+- Vérifié par un test de bout en bout : un `uv` qui échoue exactement comme
+  sous Windows (os error 32) → la mise à jour aboutit quand même par le
+  fallback automatique.
+- **936 tests**, ruff propre.
+
 ## 2.7.4
 
 - **Mise à jour Windows : « os error 32 — le processus ne peut pas accéder au

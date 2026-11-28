@@ -948,6 +948,13 @@ _FR = {
     'FreeFlix is closing so the update can replace it — it will restart automatically.':
         'FreeFlix se ferme pour que la mise à jour puisse remplacer le '
         'programme — il redémarre automatiquement.',
+    'Update failed.': 'Échec de la mise à jour.',
+    'The usual update path failed — trying the fallback.':
+        'La mise à jour habituelle a échoué — tentative de secours en cours.',
+    'FreeFlix will retry on the next launch. Nothing else is required from you.':
+        'FreeFlix réessaiera au prochain lancement. Rien d’autre n’est à faire '
+        'de ton côté.',
+    'automatic (dependency package)': 'automatique (paquet de dépendances)',
     'Update failed. You can retry manually:':
         'La mise à jour a échoué. Tu peux réessayer manuellement :',
     'Could not find how FreeFlix was installed.':

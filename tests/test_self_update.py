@@ -68,3 +68,44 @@ def test_system_python_is_outside_the_current_venv(monkeypatch):
                         else None)
     # The only interpreter on PATH is ours -> must not be returned.
     assert uc._system_python() is None
+
+
+def test_failed_upgrade_falls_back_automatically(monkeypatch):
+    """A failed uv/pipx upgrade must never make the user type a command.
+
+    Windows left environments half-upgraded ("os error 32"), and the old code
+    answered with a copy-paste command. The fallback is an automatic pip
+    upgrade in the SAME environment, then a non-blocking retry notice.
+    """
+    from freeflix_cli import update_checker as uc
+
+    tried = []
+
+    def fake_run(cmd, package_name="freeflix-cli"):
+        tried.append(cmd)
+        return 2 if cmd[0] == "uv" else 0
+
+    monkeypatch.setattr(uc, "_run_update_command", fake_run)
+    monkeypatch.setattr(uc, "_upgrade_command",
+                        lambda pkg: (["uv", "tool", "upgrade", pkg], "uv"))
+    monkeypatch.setattr(uc, "_dev_checkout", lambda: False)
+    monkeypatch.setattr(uc, "update_plan", lambda pkg: ("1.0", "2.0"))
+    assert uc.run_update("freeflix-cli") is True
+    assert len(tried) == 2
+    assert tried[1][1:] == ["-m", "pip", "install", "--upgrade",
+                            "--disable-pip-version-check", "freeflix-cli"]
+
+
+def test_unknown_installer_upgrades_instead_of_asking_for_a_command(monkeypatch):
+    """No installer detected → still automatic (pip), never an instruction."""
+    from freeflix_cli import update_checker as uc
+
+    tried = []
+    monkeypatch.setattr(uc, "_upgrade_command", lambda pkg: ([], "download"))
+    monkeypatch.setattr(uc, "installer_kind", lambda: "pip")
+    monkeypatch.setattr(uc, "_dev_checkout", lambda: False)
+    monkeypatch.setattr(uc, "update_plan", lambda pkg: ("1.0", "2.0"))
+    monkeypatch.setattr(uc, "_run_update_command",
+                        lambda cmd, pkg="x": tried.append(cmd) or 0)
+    assert uc.run_update("freeflix-cli") is True
+    assert "install" in tried[0] and tried[0][0] == uc.sys.executable
