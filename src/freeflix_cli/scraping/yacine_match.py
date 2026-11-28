@@ -125,19 +125,36 @@ def _proxies() -> dict | None:
 
 
 def _request_json(host: str, path: str, timeout: int = 10) -> dict:
+    """GET + decrypt an API payload, trying HTTPS then plain HTTP.
+
+    HTTPS is preferred, but the provider's Cloudflare rule blocks the HTTPS
+    stream endpoint for whole networks while answering the SAME path over
+    plain HTTP with the correct (still encrypted) JSON. Their own clients mix
+    both schemes, so falling back to HTTP when HTTPS is refused is what makes
+    Match play again on a blocked network — no proxy or command needed. The
+    scheme that worked is remembered per host, so the next call is a single
+    request.
+    """
     kwargs = {"impersonate": "chrome", "timeout": timeout}
     proxies = _proxies()
     if proxies:
         kwargs["proxies"] = proxies
-    r = requests.get(
-        f"https://{host}{path}",
-        headers={"User-Agent": _UA, "Accept": "application/json"},
-        **kwargs,
-    )
-    if r.status_code != 200:
-        raise RuntimeError(f"HTTP {r.status_code}")
-    stamp = r.headers.get("t") or str(int(time.time()))[:10]
-    return decrypt_payload(r.text, stamp)
+    headers = {"User-Agent": _UA, "Accept": "application/json"}
+    schemes = ["http"] if _SCHEME.get(host) == "http" else ["https", "http"]
+    last: str = ""
+    for scheme in schemes:
+        try:
+            r = requests.get(f"{scheme}://{host}{path}", headers=headers, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - try the other scheme
+            last = f"{type(exc).__name__}: {exc}"
+            continue
+        if r.status_code != 200:
+            last = f"HTTP {r.status_code}"
+            continue
+        _SCHEME[host] = scheme
+        stamp = r.headers.get("t") or str(int(time.time()))[:10]
+        return decrypt_payload(r.text, stamp)
+    raise RuntimeError(last or "no scheme answered")
 
 
 def _cached_host() -> str | None:
@@ -167,6 +184,7 @@ _RC_BODY = {
 }
 _RC_CACHE = "remote_config.json"
 _WORKING_HOST: str | None = None   # last host that served /api/events
+_SCHEME: dict[str, str] = {}       # host -> "https" | "http" that answered
 _RC_TTL = 6 * 3600
 _RC_RETRY_AFTER = 300          # do not hammer Remote Config when it is down
 _RC_FAILED_AT = 0.0            # epoch of the last failed lookup (in-process)

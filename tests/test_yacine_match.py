@@ -840,3 +840,43 @@ def test_match_requests_without_proxy_pass_none(monkeypatch):
     monkeypatch.setattr(ym_mod, "_proxies", lambda: None)
     ym_mod._request_json("def33.ycnapi.com", "/api/events")
     assert "proxies" not in captured
+
+
+def test_request_falls_back_to_http_when_https_is_waf_blocked(monkeypatch):
+    """HTTPS 403 on the stream path must retry the SAME path over plain HTTP.
+
+    The provider's Cloudflare rule blocks the HTTPS stream endpoint for whole
+    networks ("Sorry, you have been blocked") while serving the identical
+    encrypted JSON over HTTP. Before this fallback, Match raised
+    'stream API unavailable: HTTP 403' and no fixture could play.
+    """
+    from freeflix_cli.scraping import yacine_match as ym_mod
+
+    seen = []
+
+    class Resp:
+        def __init__(self, code, text):
+            self.status_code = code
+            self.text = text
+            self.headers = {"t": "1795896188"}
+
+    def fake_get(url, **kw):
+        seen.append(url)
+        if url.startswith("https://"):
+            return Resp(403, "<html>blocked</html>")
+        return Resp(200, "ENCRYPTED")
+
+    monkeypatch.setattr(ym_mod.requests, "get", fake_get)
+    monkeypatch.setattr(ym_mod, "decrypt_payload",
+                        lambda payload, stamp: {"data": [{"name": "Multi"}]})
+    monkeypatch.setattr(ym_mod, "_proxies", lambda: None)
+    monkeypatch.setattr(ym_mod, "_SCHEME", {})
+
+    data = ym_mod._request_json("def33.ycnapi.com", "/api/event/1")
+    assert data["data"][0]["name"] == "Multi"
+    assert seen == ["https://def33.ycnapi.com/api/event/1",
+                    "http://def33.ycnapi.com/api/event/1"]
+    # The working scheme is remembered: the next call is a single request.
+    seen.clear()
+    ym_mod._request_json("def33.ycnapi.com", "/api/event/2")
+    assert seen == ["http://def33.ycnapi.com/api/event/2"]
