@@ -455,7 +455,14 @@ def handle_match() -> None:
             print_info(t("FreeFlix will try again automatically — pick another "
                          "match, or come back in a few minutes."))
             print_info(f"[dim]{e}[/dim]")
-            pause()
+            # `pause` is imported inside the other branches of this function;
+            # referencing it here unbound crashed the whole app (UnboundLocal
+            # Error) right after telling the user FreeFlix would retry.
+            from ..cli_utils import pause as _pause
+            try:
+                _pause()
+            except Exception:
+                pass
             continue
 
         if not streams:

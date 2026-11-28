@@ -752,3 +752,42 @@ def test_streams_use_the_host_that_served_the_catalogue(monkeypatch, tmp_path):
     hosts = ym_mod._hosts_to_try()
     assert hosts[0] == "def33.ycnapi.com"
     assert len(hosts) == len(set(hosts))
+
+
+def test_handle_match_never_crashes_when_streams_are_blocked(monkeypatch):
+    """HTTP 436/403 on /api/event must return to the list, not kill the app.
+
+    Regression: the new error branch called a locally-imported ``pause`` that
+    was not bound on that path, so an UnboundLocalError closed FreeFlix right
+    after telling the user it would retry.
+    """
+    import types as _types
+
+    from freeflix_cli.handlers import match as mh
+
+    ev = _types.SimpleNamespace(
+        id="1", championship="L", channel="beIN 1", start=0,
+        end=2 ** 31 - 1, home="A", away="B", start_dt=None,
+        status=lambda now: "live")
+    calls = {"n": 0}
+
+    def fake_select(options, prompt, **kw):
+        calls["n"] += 1
+        return 0 if calls["n"] == 1 else len(options) - 1
+
+    monkeypatch.setattr(mh, "select_from_list", fake_select)
+    monkeypatch.setattr(mh.ym, "fetch_events", lambda: ([ev], False))
+    monkeypatch.setattr(mh.ym, "localize_events", lambda evs, lang: evs)
+    monkeypatch.setattr(mh, "_sort_events", lambda e, n: e)
+    monkeypatch.setattr(mh, "_dedupe", lambda e, n: e)
+    monkeypatch.setattr(mh, "_column_widths", lambda o, n: {})
+    monkeypatch.setattr(mh, "_build_rows", lambda g, n, w: ["row"])
+    monkeypatch.setattr(mh, "_group_label", lambda s, n: s)
+    monkeypatch.setattr(mh, "_current_player", lambda: "mpv")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("YacineTV stream API unavailable: HTTP 436")
+
+    monkeypatch.setattr(mh.ym, "fetch_streams", boom)
+    mh.handle_match()  # must not raise
+    assert calls["n"] >= 2, "the match list must come back after the error"
