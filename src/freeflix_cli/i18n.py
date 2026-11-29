@@ -970,6 +970,8 @@ _FR = {
     "standalone .exe": "exécutable autonome",
     "managed by": "géré par",
     "Could not check for updates:": "Impossible de vérifier les mises à jour :",
+    "Checking for the latest version…":
+        "Vérification de la dernière version…",
     "Update now": "Mettre à jour maintenant",
     "Update": "Mettre à jour",
 

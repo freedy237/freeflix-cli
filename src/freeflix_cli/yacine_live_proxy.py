@@ -50,6 +50,7 @@ class _LiveProxy:
         conn.putrequest("GET", path, skip_host=False, skip_accept_encoding=True)
         skip = {"host", "connection", "content-length", "transfer-encoding",
                 "accept-encoding"}
+        sent = set()
         for k, v in headers.items():
             if str(k).lower() in skip or v is None:
                 continue
@@ -57,7 +58,18 @@ class _LiveProxy:
             # encoding (http.client passes bytes through unchanged).
             conn.putheader(str(k).encode("latin-1", "replace"),
                            str(v).encode("utf-8"))
-        conn.putheader("Connection", "close")
+            sent.add(str(k).lower())
+        # CDNs routinely require the browser-shaped headers the API's own
+        # client sends ("...", then sd/low/hd). Without them the upstream
+        # answers 403 and mpv-android shows nothing, while our desktop path
+        # (ffmpeg, which adds its own set) worked. Only fill the GAPS: an
+        # explicit header from the API always wins.
+        for name, value in (("Accept", "*/*"),
+                            ("Accept-Language", "en-US,en;q=0.9"),
+                            ("Accept-Encoding", "identity"),
+                            ("Connection", "close")):
+            if name.lower() not in sent:
+                conn.putheader(name, value)
         conn.endheaders()
         resp = conn.getresponse()
         if resp.status in (301, 302, 303, 307, 308):
@@ -72,6 +84,50 @@ class _LiveProxy:
             conn.close()
             raise RuntimeError(f"upstream HTTP {code}")
         return conn, resp
+
+    def _live_segment_urls(self) -> list:
+        """Current segment URLs from the upstream playlist, newest last."""
+        try:
+            conn, resp = self._request(self.master_url or self.playlist_url,
+                                       self.headers)
+            try:
+                text = resp.read().decode("utf-8", "replace")
+            finally:
+                conn.close()
+        except Exception:
+            return []
+        refs = [ln.strip() for ln in text.splitlines()
+                if ln.strip() and not ln.startswith("#")]
+        if "#EXT-X-STREAM-INF" in text:
+            # A master came back (CDN flipped layout): follow the first media.
+            if not refs:
+                return []
+            media_url = urllib.parse.urljoin(
+                self.master_url or self.playlist_url, refs[0])
+            try:
+                conn, resp = self._request(media_url, self.headers)
+                try:
+                    text = resp.read().decode("utf-8", "replace")
+                finally:
+                    conn.close()
+            except Exception:
+                return []
+            refs = [ln.strip() for ln in text.splitlines()
+                    if ln.strip() and not ln.startswith("#")]
+        base = self.master_url or self.playlist_url
+        return [urllib.parse.urljoin(base, r) for r in refs][-4:]
+
+    def _recover_segment(self, stale_url: str):
+        """(conn, resp) for a fresh segment when the mapped one is gone."""
+        candidates = self._live_segment_urls()
+        for candidate in reversed(candidates):  # newest first
+            if candidate == stale_url:
+                continue
+            try:
+                return self._request(candidate, self.headers)
+            except Exception:
+                continue
+        return None, None
 
     def _refresh_playlist_items(self) -> None:
         """Re-fetch the upstream playlist and re-map the MOST RECENT segments.
@@ -224,16 +280,19 @@ class _LiveProxy:
                         self.end_headers()
                         self.wfile.write(data)
                         return
+                    conn = resp = None
                     try:
                         conn, resp = outer._request(url, outer.headers)
                     except Exception:
-                        # Stale segment id: rebuild from the fresh playlist.
-                        outer._refresh_playlist_items()
-                        newest = [u for u, k in reversed(list(outer.items.values()))
-                                  if k == "segment"]
-                        if not newest or newest[0] == url:
+                        # Stale segment: the live playlist has moved on since we
+                        # mapped it, so the id in the player's request no longer
+                        # exists upstream (404). Re-fetch the playlist and play
+                        # the NEWEST segment instead — that is what a live feed
+                        # should show anyway, and it keeps mpv-android from
+                        # showing an error for a stream that is perfectly alive.
+                        conn, resp = outer._recover_segment(url)
+                        if resp is None:
                             raise
-                        conn, resp = outer._request(newest[0], outer.headers)
                     try:
                         self.send_response(200)
                         # Upstream labels segments as application/pdf; VLC's

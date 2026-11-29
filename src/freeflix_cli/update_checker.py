@@ -41,11 +41,15 @@ def _parse_version(s: str):
             return (0,)
 
 
-def _fetch_latest(package_name: str):
-    """Hit PyPI's JSON API once. Returns version string or None on error."""
+def _fetch_latest(package_name: str, timeout: float = 3):
+    """Hit PyPI's JSON API once. Returns version string or None on error.
+
+    The startup banner keeps the short timeout (it must never delay a launch);
+    an explicit user action passes a longer one.
+    """
     try:
         url = PYPI_URL.format(pkg=package_name)
-        with urllib.request.urlopen(url, timeout=3) as response:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
             data = json.loads(response.read().decode())
             return data["info"]["version"]
     except Exception:
@@ -370,18 +374,44 @@ def _system_tools_needed() -> list:
         return []
 
 
-def update_plan(package_name: str = "freeflix-cli"):
+def latest_version_live(package_name: str = "freeflix-cli",
+                        timeout: float = 10.0):
+    """Ask PyPI RIGHT NOW (bypassing the daily cache). None when offline.
+
+    The Settings button and the "Update now" answer must always reflect the
+    moment the user asks: the launch-time banner may keep its daily cache (it
+    runs on every start), but an explicit action never shows a stale answer.
+    """
+    fetched = _fetch_latest(package_name, timeout=timeout)
+    if not fetched:
+        return None
+    tracker.data["update_check"] = {
+        "ts": datetime.now().isoformat(),
+        "latest": fetched,
+    }
+    try:
+        tracker._save_data()
+    except Exception:
+        pass
+    return fetched
+
+
+def update_plan(package_name: str = "freeflix-cli", force: bool = False):
     """(current, latest) when a newer release exists, else None.
 
     Pure check (no printing): used by the startup prompt and by --doctor.
     Safe in dev/uninstalled mode (no metadata) → None.
+
+    ``force=True`` skips the 24 h cache and asks PyPI immediately — required
+    for every explicit user action (Settings button, "Update now").
     """
     # Compare with the version actually RUNNING (code on disk), not just the
     # metadata: a source checkout can ship newer code than its dist-info.
     current = _running_version(package_name)
     if not current or current == "?":
         return None
-    latest = _cached_latest(package_name)
+    latest = (latest_version_live(package_name) if force
+              else _cached_latest(package_name))
     if not latest:
         return None
     try:
@@ -484,8 +514,11 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
         pause()
         return False
 
+    from .cli_utils import spinner
+
     try:
-        plan = update_plan(package_name)
+        with spinner(t("Checking for the latest version…")):
+            plan = update_plan(package_name, force=True)
     except Exception as exc:  # noqa: BLE001 - offline must not crash Settings
         print_warning(f"{t('Could not check for updates:')} {exc}")
         plan = None

@@ -11,7 +11,8 @@ from freeflix_cli import update_checker as uc
 def _setup(monkeypatch, plan, kind="uv", confirm=0):
     monkeypatch.setattr(uc, "_running_version", lambda pkg="x": "1.0.0")
     monkeypatch.setattr(uc, "installer_kind", lambda: kind)
-    monkeypatch.setattr(uc, "update_plan", lambda pkg="x": plan)
+    monkeypatch.setattr(uc, "update_plan",
+                        lambda pkg="x", force=False: plan)
     from freeflix_cli import cli_utils
     monkeypatch.setattr(cli_utils, "pause", lambda *a, **k: None)
     asked = {}
@@ -68,7 +69,7 @@ def test_button_explains_the_frozen_exe_case(monkeypatch):
 def test_button_survives_an_offline_version_check(monkeypatch):
     _setup(monkeypatch, None)
 
-    def boom(pkg="x"):
+    def boom(pkg="x", force=False):
         raise RuntimeError("no network")
 
     monkeypatch.setattr(uc, "update_plan", boom)
@@ -81,3 +82,42 @@ def test_settings_menu_exposes_the_update_entry():
     src = open(main_mod.__file__, encoding="utf-8").read()
     assert "Update FreeFlix" in src
     assert "manual_update_flow" in src
+
+
+def test_every_press_asks_pypi_live(monkeypatch):
+    """The button must never answer from the 24 h cache.
+
+    The user pressed it to know NOW: update_plan must be called with
+    force=True, which bypasses the cached answer (the launch banner keeps the
+    cache — it runs on every start).
+    """
+    calls = {}
+
+    def fake_plan(pkg="x", force=False):
+        calls["force"] = force
+        return None
+
+    monkeypatch.setattr(uc, "_running_version", lambda pkg="x": "1.0.0")
+    monkeypatch.setattr(uc, "installer_kind", lambda: "uv")
+    monkeypatch.setattr(uc, "update_plan", fake_plan)
+    from freeflix_cli import cli_utils
+    monkeypatch.setattr(cli_utils, "pause", lambda *a, **k: None)
+    uc.manual_update_flow()
+    assert calls.get("force") is True
+
+
+def test_live_lookup_bypasses_the_cache(monkeypatch):
+    """latest_version_live asks PyPI even when a fresh cache exists."""
+    fresh = {"update_check": {"ts": uc.datetime.now().isoformat(),
+                              "latest": "1.0.0"}}
+    monkeypatch.setattr(uc.tracker, "data", fresh, raising=False)
+    monkeypatch.setattr(uc.tracker, "_save_data", lambda: None, raising=False)
+    monkeypatch.setattr(uc, "_fetch_latest", lambda pkg, timeout=3: "9.9.9")
+    assert uc.latest_version_live() == "9.9.9"
+    assert fresh["update_check"]["latest"] == "9.9.9"
+
+
+def test_offline_live_lookup_returns_none(monkeypatch):
+    monkeypatch.setattr(uc.tracker, "data", {}, raising=False)
+    monkeypatch.setattr(uc, "_fetch_latest", lambda pkg, timeout=3: None)
+    assert uc.latest_version_live() is None

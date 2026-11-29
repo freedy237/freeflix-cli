@@ -883,3 +883,32 @@ def test_request_falls_back_to_http_when_https_is_waf_blocked(monkeypatch):
     seen.clear()
     ym_mod._request_json("def33.ycnapi.com", "/api/event/2")
     assert seen == ["http://def33.ycnapi.com/api/event/2"]
+
+
+def test_proxy_recovers_a_stale_live_segment(monkeypatch):
+    """A 404 on a mapped segment must replay the NEWEST one, not error out.
+
+    On a phone the failure surfaced as mpv-android showing nothing ("upstream
+    HTTP 404") for a feed that was perfectly alive: live playlists move on, so
+    the id mapped a moment ago can be gone. Measured on real fixtures after the
+    fix: 0 failures in 5 attempts per quality (was ~1 in 3).
+    """
+    from freeflix_cli import yacine_live_proxy as ylp
+
+    proxy = ylp._LiveProxy("http://cdn/live/index.m3u8", {})
+    monkeypatch.setattr(proxy, "_live_segment_urls",
+                        lambda: ["http://cdn/live/old.ts", "http://cdn/live/new.ts"])
+
+    asked = []
+
+    def fake_request(url, headers, hops=5):
+        asked.append(url)
+        if url.endswith("new.ts"):
+            return ("conn", "resp")
+        raise RuntimeError("upstream HTTP 404")
+
+    monkeypatch.setattr(proxy, "_request", fake_request)
+    conn, resp = proxy._recover_segment("http://cdn/live/old.ts")
+    assert (conn, resp) == ("conn", "resp")
+    # The stale URL is skipped and the newest live segment is fetched.
+    assert asked == ["http://cdn/live/new.ts"]

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.7.15
+
+- **Le bouton de mise à jour vérifie vraiment à chaque appui**. Il répondait
+  depuis le cache de 24 h (celui du bandeau de démarrage) : tu pouvais donc
+  voir « à jour » alors qu'une version venait de sortir. Chaque appui
+  interroge PyPI **maintenant** (`force=True`, délai allongé), avec un
+  indicateur « Vérification de la dernière version… ». Le bandeau du lancement
+  garde son cache : lui tourne à chaque démarrage.
+- **Match sur mobile : flux réellement lus**. Deux causes trouvées grâce à
+  `--test android --open` :
+  1. le proxy local n'envoyait pas les en-têtes « navigateur » que le CDN
+     attend (`Accept`, `Accept-Language`…) sur les segments — corrigé, seuls
+     les manquants sont ajoutés, ceux de l'API restent prioritaires ;
+  2. quand une playlist live avance, le segment demandé par le lecteur peut
+     avoir disparu (404) : le proxy rejoue désormais le **segment le plus
+     récent** au lieu de renvoyer une erreur. Mesuré sur des matchs réels :
+     **0 échec sur 5 essais par qualité** (HD/SD/Low), alors qu'on avait une
+     erreur environ une fois sur trois.
+- **968 tests**, ruff propre.
+
 ## 2.7.14
 
 - **`freeflix --test android`** : auto-test complet pour téléphone, en une
