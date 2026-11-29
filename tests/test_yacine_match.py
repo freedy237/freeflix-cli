@@ -649,6 +649,9 @@ def test_hosts_to_try_puts_remote_host_first_and_dedupes(monkeypatch, tmp_path):
     _isolate_cache(monkeypatch, tmp_path)
     monkeypatch.setattr(ym, "_cached_host", lambda: "def111.ycnapi.com")
     monkeypatch.setattr(ym, "_remote_config_host", lambda: "def222.ycnapi.com")
+    # Process-wide state: a previous test may have recorded the host that
+    # served the catalogue. Reset it or this assertion depends on test order.
+    monkeypatch.setattr(ym, "_WORKING_HOST", None)
     hosts = ym._hosts_to_try()
     assert hosts[0] == "def111.ycnapi.com"   # cached winner stays first
     assert "def222.ycnapi.com" in hosts

@@ -54,6 +54,8 @@ _DOCTOR_HELP = (
     "  freeflix --doctor --json          machine-readable report on stdout",
     "  freeflix --doctor --upload        also upload the report as a secret Gist",
     "  freeflix --doctor --no-network    skip network probes (fast, offline)",
+    "  freeflix --test android           on-device Android self-test",
+    "  freeflix --test android --open    same, and really launch the player",
 )
 
 
@@ -88,6 +90,11 @@ def main():
     if args & {"--doctor", "-D"}:
         from .doctor import cli_doctor
         return cli_doctor()
+    if "--test" in args and "android" in {a.lower() for a in sys.argv[1:]}:
+        # On-device self-test: verifies exactly the Android paths that cannot
+        # be checked from a desk (quality hand-off, Match, launcher, icons).
+        from .android_test import run_android_test
+        return run_android_test(open_player="--open" in args)
     if args & {"--help", "-h"}:
         print_help()
         return 0

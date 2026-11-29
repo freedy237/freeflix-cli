@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.7.14
+
+- **`freeflix --test android`** : auto-test complet pour téléphone, en une
+  commande, sortie prête à coller. Couvre tout ce qui ne peut pas être vérifié
+  depuis un bureau :
+  environnement (Termux vs proot), `am`, **essai d'intent à blanc**
+  (permissions), lecteurs installés (mpv-android / VLC), bind du proxy local,
+  **taille du terminal + encodage** (posters/menus), **ffmpeg/ffprobe**
+  (décodeur), **espace disque + écriture**, **DNS** des hôtes réellement
+  utilisés, configuration (lecteur, icônes, posters), **passage de la qualité
+  choisie** (master/variante servi en local : la variante doit être une
+  playlist média, sinon le lecteur reprendrait le master), **catalogue + flux
+  Match** avec le schéma effectivement utilisé (HTTPS/HTTP), routage de
+  lecture, verrou d'éveil. `--open` lance en plus réellement le lecteur.
+- Chaque test est isolé (un échec n'arrête pas le rapport) ; code de sortie 1
+  seulement s'il y a un FAIL.
+- **Un test de la file Match était dépendant de l'ordre d'exécution**
+  (état global `_WORKING_HOST`), ce qui pouvait faire échouer la CI au hasard :
+  corrigé et rendu déterministe.
+- **964 tests**, ruff propre.
+
+## 2.7.14
+
+- **`freeflix --test android`** : auto-test complet pour téléphone. Vérifie
+  l'environnement (Termux vs proot), le lanceur `am`, les lecteurs installés
+  (mpv-android / VLC), le bind du proxy local, le style d'icônes, **le
+  passage de la qualité choisie** (un master/variante servi en local prouve
+  que la variante est bien une playlist média), le catalogue + les flux Match
+  (avec le schéma réellement utilisé), le routage de lecture et le verrou
+  d'éveil. Chaque test est isolé, la sortie est prête à coller, et
+  `--open` lance réellement le lecteur pour voir s'il reçoit le flux.
+- **958 → 962 tests**, ruff propre.
+
 ## 2.7.13
 
 - **Bouton « Mettre à jour FreeFlix » dans Réglages → À propos**. Il affiche la
