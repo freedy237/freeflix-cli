@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.18
+
+- **CI réparée (vraiment)** : pytest ramassait `src/freeflix_cli/android_test.py`
+  parce que son nom finit par `_test.py` → collision de module avec les tests
+  réels (« import file mismatch ») et collecte interrompue. Le module est
+  renommé `android_selftest.py` ; la commande reste `freeflix --test android`.
+- **972 tests**, ruff propre.
+
 ## 2.7.17
 
 - **CI réparée** : `android_test.py` embarquait un bloc `if __name__ ==

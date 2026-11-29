@@ -8,7 +8,7 @@ raise, and finish with a summary.
 import io
 from contextlib import redirect_stdout
 
-from freeflix_cli import android_test as at
+from freeflix_cli import android_selftest as at
 
 
 def _run(monkeypatch, android):

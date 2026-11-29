@@ -93,7 +93,7 @@ def main():
     if "--test" in args and "android" in {a.lower() for a in sys.argv[1:]}:
         # On-device self-test: verifies exactly the Android paths that cannot
         # be checked from a desk (quality hand-off, Match, launcher, icons).
-        from .android_test import run_android_test
+        from .android_selftest import run_android_test
         return run_android_test(open_player="--open" in args)
     if args & {"--help", "-h"}:
         print_help()
