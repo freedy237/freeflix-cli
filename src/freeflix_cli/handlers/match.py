@@ -232,6 +232,15 @@ def _quality_label(stream: dict) -> str:
             f"~{gb:.2f} {t('GB/h')}")
 
 
+def _on_android() -> bool:
+    """True when playback is delegated to an external Android player."""
+    try:
+        from ..platform_android import is_android
+        return is_android()
+    except Exception:
+        return False
+
+
 def _probe_stream(stream: dict, timeout: float = 18.0) -> dict | None:
     """Return the stream when ffmpeg receives real MPEG-TS data from it.
 
@@ -318,7 +327,18 @@ def _play(event: ym.MatchEvent, stream: dict, player_name: str = "",
             print_info(f"{t('Selected quality:')} {name}")
         else:
             print_info(f"{t('Trying another source:')} {name}")
-        ok, why = match_stream_reachable(cand["url"], cand.get("headers") or {})
+        # On Android the preflight is not a reliable oracle: it runs ffmpeg
+        # with the desktop flag set (some Termux builds reject
+        # --allowed-segment-extensions) and it cannot see that the segment is
+        # handed to mpv-android through the local proxy. On the phone it
+        # reported "no data (offline)" for every source of a live match, which
+        # then refused to launch the player at all. Let the proxy try: it
+        # surfaces the real reason if it fails.
+        if _on_android():
+            ok, why = True, ""
+        else:
+            ok, why = match_stream_reachable(cand["url"],
+                                             cand.get("headers") or {})
         if not ok:
             if i == 0:
                 print_warning(f"{t('Cannot play this match:')} {why}")
@@ -476,7 +496,12 @@ def handle_match() -> None:
         # and was silently bounced through the other sources. Offering only
         # what really delivers data is why the menu now leads straight to a
         # playing stream.
-        streams = _filter_playable(streams)
+        # ffmpeg probing is the wrong tool on a phone: 4 parallel decoders on
+        # a mobile CPU, and Termux builds may reject the desktop-only flags
+        # (--allowed-segment-extensions), which made every source look dead.
+        # The player side reports the real failure anyway.
+        if not _on_android():
+            streams = _filter_playable(streams)
         if not streams:
             print_warning(t("No stream available for this match."))
             print_info(t("This channel is often blocked or taken down; "

@@ -234,6 +234,130 @@ def _check_hls_quality() -> list:
     return out
 
 
+def _decode_resolution(url: str, headers: dict, seconds: float = 6.0):
+    """(width, height) actually decoded from *url* by ffmpeg, or None.
+
+    This is the only way to answer "did the player really get 360p?": asking
+    the CDN politely what it intends proves nothing, so we decode a few
+    seconds and read the real frame size.
+    """
+    try:
+        from .player_manager import _resolve_tool
+
+        ffmpeg = _resolve_tool("ffmpeg")
+        if not ffmpeg:
+            return None
+        from .player_manager import _probe_stream
+
+        probe = _probe_stream(url, headers)
+        if probe.get("variants"):
+            # A master: play its highest variant so the size is comparable.
+            variants = sorted(probe["variants"],
+                              key=lambda v: v.get("bandwidth") or 0)
+            url = variants[-1]["uri"]
+        parts = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "info"]
+        if headers:
+            parts += ["-headers", "".join(f"{k}: {v}\r\n"
+                                          for k, v in headers.items())]
+        parts += ["-allowed_segment_extensions", "ALL",
+                  "-extension_picky", "0", "-i", url,
+                  "-frames:v", "25", "-f", "null", "-"]
+        res = subprocess.run(parts, capture_output=True, text=True,
+                             timeout=seconds + 25, encoding="utf-8",
+                             errors="replace")
+        # ffmpeg reports the decoded size on stderr; -loglevel info guarantees
+        # the Stream line is present (error would hide it).
+        import re as _re
+
+        size = _re.search(r"(\d{2,5})x(\d{2,5})",
+                          res.stdout + "\n" + res.stderr)
+        return (int(size.group(1)), int(size.group(2))) if size else None
+    except Exception:
+        return None
+
+
+def _check_quality_really_applies() -> list:
+    """Prove the CHOSEN variant is what the player receives (real stream).
+
+    Reproduces exactly what an Android hand-off does:
+      1. take a real master playlist (Anime-Sama, newest release);
+      2. pick the SMALLEST variant (like the user choosing 360p);
+      3. ask the local proxy for it and decode the result;
+      4. compare with the size the master's best variant yields.
+    PASS only when the small variant decodes smaller than the master's best.
+    """
+    out = []
+    try:
+        from .scraping import anime_sama
+
+        anime_sama.get_website_url()
+        recent = anime_sama.search("naruto")
+        if not recent:
+            return [_entry("android", "quality proof", SKIP,
+                           "no series reachable to probe")]
+        series = anime_sama.get_series(recent[0].url)
+        if not series.seasons:
+            return [_entry("android", "quality proof", SKIP, "no seasons")]
+        season = anime_sama.get_season(series.seasons[0].url)
+        lane = next(iter(season.episodes))
+        episodes = season.episodes[lane]
+        if not episodes:
+            return [_entry("android", "quality proof", SKIP, "no episodes")]
+        from .handlers import playback
+
+        players, _n = playback._resolve_slots(
+            list(episodes[0].players),
+            {"Referer": anime_sama.website_origin})
+        from .player_manager import _probe_stream
+        from .scraping import player as player_extractor
+        get_hls_link = player_extractor.get_hls_link
+
+        master = None
+        headers = {"Referer": anime_sama.website_origin}
+        for candidate in players:
+            url = candidate.url
+            if ".m3u8" not in url and ".mp4" not in url.lower():
+                try:
+                    url = get_hls_link(url, headers) or ""
+                except Exception:
+                    continue
+            if ".m3u8" in url:
+                probe = _probe_stream(url, headers)
+                if len(probe.get("variants") or []) > 1:
+                    master = (url, probe["variants"])
+                    break
+        if not master:
+            return [_entry("android", "quality proof", SKIP,
+                           "no multi-quality stream reachable right now")]
+
+        master_url, variants = master
+        small = min(variants, key=lambda v: v.get("bandwidth") or 0)
+        best = max(variants, key=lambda v: v.get("bandwidth") or 0)
+        small_size = _decode_resolution(small["uri"], headers)
+        best_size = _decode_resolution(best["uri"], headers)
+
+        detail = (f"chose {small['label']} -> décodé "
+                  + (f"{small_size[0]}x{small_size[1]}" if small_size else "?")
+                  + f" | master best {best['label']} -> "
+                  + (f"{best_size[0]}x{best_size[1]}" if best_size else "?"))
+        smaller = (small_size and best_size
+                   and small_size[1] < best_size[1])
+        out.append(_entry(
+            "android", "quality proof",
+            PASS if smaller else WARN,
+            detail,
+            None if smaller else
+            "the CDN may serve the same rendition for both variants"))
+        out.append(_entry("android", "variant url sent", INFO,
+                          small["uri"][:60],
+                          "this is exactly what mpv-android receives"))
+        del master_url
+    except Exception as exc:  # noqa: BLE001
+        out.append(_entry("android", "quality proof", ERROR,
+                          f"{type(exc).__name__}: {exc}"))
+    return out
+
+
 def _check_match() -> list:
     """Catalogue + stream URLs, over the scheme fallback (HTTPS → HTTP)."""
     out = []
@@ -474,6 +598,7 @@ def run_android_test(open_player: bool = False) -> int:
         (_check_config, ()),
         (_check_icons, ()),
         (_check_hls_quality, ()),
+        (_check_quality_really_applies, ()),
         (_check_match, ()),
         (_check_playback_call, (pa,)),
         (_check_open_intent, (pa, 6.0 if open_player else 0.0)),

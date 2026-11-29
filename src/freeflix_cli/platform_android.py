@@ -166,12 +166,15 @@ def launch_player(url: str, title: str | None = None) -> tuple[bool, str, str]:
     am = _am_binary()
     termux_open = shutil.which("termux-open")
 
+    # mpv-android documents these extras (intent.html): a title shown in its
+    # UI, and "decode_mode" only when we must disable hw decoding.
+    extra = ["--es", "title", title] if title else []
     methods: list[tuple[str, list, bool]] = []  # (label, cmd, needs_starting)
     if am:
         for pkg, label in ANDROID_PLAYER_PACKAGES:
             methods.append((label, [
                 am, "start", "-a", "android.intent.action.VIEW",
-                "-t", "video/any", "-d", url, "-p", pkg,
+                "-t", "video/any", "-d", url, "-p", pkg, *extra,
             ], True))
     if termux_open:
         methods.append(("termux-open", [termux_open, "--content-type", "video/*", url], False))

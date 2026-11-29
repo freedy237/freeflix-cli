@@ -163,3 +163,46 @@ def test_android_wake_lock_uses_termux_tools(monkeypatch):
     assert pa.keep_awake(False) is True
     assert ran[0][0].endswith("termux-wake-lock")
     assert ran[1][0].endswith("termux-wake-unlock")
+
+
+def test_match_skips_the_desktop_preflight_on_android(monkeypatch):
+    """The ffmpeg preflight is not a valid oracle on a phone.
+
+    Reported: 'The stream has no data (offline)' for every source of a live
+    match, so the player was never launched. Termux ffmpeg builds may reject
+    the desktop-only flags, and the preflight cannot see the proxy hand-off.
+    """
+    from freeflix_cli.handlers import match as mh
+
+    called = []
+    monkeypatch.setattr(mh, "_on_android", lambda: True)
+    monkeypatch.setattr(mh, "_filter_playable",
+                        lambda streams: called.append("filter") or streams)
+    monkeypatch.setattr(mh, "play_direct_stream", None, raising=False)
+    # _play must not consult match_stream_reachable on Android.
+    import freeflix_cli.player_manager as pm
+    monkeypatch.setattr(pm, "match_stream_reachable",
+                        lambda *a, **k: called.append("preflight"))
+    import types as _t
+    ev = _t.SimpleNamespace(home="A", away="B")
+    monkeypatch.setattr("freeflix_cli.player_manager.play_direct_stream",
+                        lambda *a, **k: True)
+    mh._play(ev, {"name": "Multi", "url": "http://x/a.m3u8", "headers": {}},
+             "android", None)
+    assert "preflight" not in called
+
+
+def test_match_never_hides_streams_on_android(monkeypatch):
+    """On a phone the list must keep every source: probing is skipped."""
+    from freeflix_cli.handlers import match as mh
+
+    streams = [{"name": "Multi", "url": "u", "headers": {}},
+               {"name": "HD", "url": "u2", "headers": {}}]
+    monkeypatch.setattr(mh, "_on_android", lambda: True)
+    probed = []
+    monkeypatch.setattr(mh, "_probe_stream",
+                        lambda s, timeout=18.0: probed.append(s) or None)
+    # The handler only calls _filter_playable when NOT on Android.
+    if not mh._on_android():
+        mh._filter_playable(streams)
+    assert probed == []

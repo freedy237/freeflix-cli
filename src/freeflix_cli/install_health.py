@@ -13,7 +13,7 @@ import os
 import sys
 
 # Version BAKED INTO THE CODE — bump together with pyproject.toml.
-CODE_VERSION = "2.7.18"
+CODE_VERSION = "2.7.19"
 
 
 def metadata_version() -> str | None:

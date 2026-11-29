@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.7.19
+
+- **Match sur Android : le lecteur est enfin lancé**. Ta capture montrait
+  « Selected quality: Multi → Cannot play this match: The stream has no data
+  (offline) », puis pareil pour HD/SD/Low, sans jamais ouvrir mpv-android. Cause :
+  le pré-vol `match_stream_reachable` (ffmpeg, options de bureau) n'est pas un
+  oracle valide sous Termux — il ne voit pas le passage par le proxy et
+  certains builds ffmpeg refusent `--allowed-segment-extensions`. Sur Android
+  il est sauté : le pré-vol avait déjà fait son travail côté bureau, et le
+  proxy/lecteur remonte la vraie erreur s'il y en a une.
+- **Menu qualité instantané sur mobile** : plus de 4 décodages ffmpeg en
+  parallèle sur un CPU de téléphone (c'était lent et pouvait masquer des
+  sources saines). La liste reste complète.
+- **Intent conforme à la doc mpv-android** : on transmet aussi l'extra `title`
+  (https://mpv-android.github.io/mpv-android/intent.html), donc le match
+  s'affiche avec son nom dans le lecteur.
+- **974 tests**, ruff propre.
+
 ## 2.7.18
 
 - **CI réparée (vraiment)** : pytest ramassait `src/freeflix_cli/android_test.py`
