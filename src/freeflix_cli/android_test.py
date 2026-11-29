@@ -535,8 +535,4 @@ def write_report(path: str | None = None) -> str:
     return text
 
 
-if __name__ == "__main__":  # pragma: no cover - manual run
-    raise SystemExit(run_android_test("--open" in sys.argv))
-
-
 __all__ = ["run_android_test", "write_report"]

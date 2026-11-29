@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.17
+
+- **CI réparée** : `android_test.py` embarquait un bloc `if __name__ ==
+  "__main__"` ; pytest (qui importe désormais `src/` pour la couverture) y
+  voyait deux modules de test portant le nom `__main__` et interrompait toute
+  la collecte (« import file mismatch »). Bloc retiré — la commande passe par
+  `freeflix --test android`, qui reste la seule entrée.
+- **972 tests**, ruff propre.
+
 ## 2.7.16
 
 - **Proxy live : deux fuites trouvées en écrivant les tests**. La récupération
