@@ -78,9 +78,43 @@ def _android_env() -> dict:
     return env
 
 
+_AVAILABLE_CACHE: dict = {"ts": 0.0, "value": False}
+_AVAILABLE_TTL = 60.0  # a player installed mid-session is picked up quickly
+
+
 def available() -> bool:
-    """True if a launch method exists at all (am or termux-open)."""
-    return is_android() and (_am_binary() is not None or shutil.which("termux-open") is not None)
+    """True if a launch method exists at all (am or termux-open).
+
+    Cached for a minute: this is asked before every playback/quality hand-off
+    on a phone, and each probe spawns a process. The short TTL still notices a
+    player the user installs while FreeFlix stays open.
+    """
+    import time as _time
+
+    now = _time.monotonic()
+    if now - float(_AVAILABLE_CACHE.get("ts") or 0.0) < _AVAILABLE_TTL:
+        return bool(_AVAILABLE_CACHE.get("value"))
+    value = bool(is_android() and (_am_binary() is not None
+                                   or shutil.which("termux-open") is not None))
+    _AVAILABLE_CACHE["ts"] = now
+    _AVAILABLE_CACHE["value"] = value
+    return value
+
+
+def keep_awake(on: bool = True) -> bool:
+    """Hold/release a Termux wake lock while an external player is running.
+
+    Phones suspend the CPU when the screen turns off, and mpv-android then
+    stalls. `termux-wake-lock` is part of Termux:API and a no-op elsewhere.
+    """
+    tool = shutil.which("termux-wake-lock" if on else "termux-wake-unlock")
+    if not tool:
+        return False
+    try:
+        subprocess.run([tool], capture_output=True, timeout=8, env=_android_env())
+        return True
+    except Exception:
+        return False
 
 
 def _looks_like_error(output: str) -> bool:

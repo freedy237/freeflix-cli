@@ -288,6 +288,9 @@ _FR = {
     "no": "non",
     "auto in": "auto dans",
     "Next episode": "Épisode suivant",
+    "Under proot, Android's 'am' can't launch apps. Run FreeFlix directly in Termux.":
+        "Sous proot, l’« am » d’Android ne peut pas lancer d’application. "
+        "Lance FreeFlix directement dans Termux.",
     "No Android player found — install mpv-android (F-Droid).":
         "Aucun lecteur Android trouvé — installe mpv-android (F-Droid).",
     "Could not launch the Android player.": "Impossible de lancer le lecteur Android.",

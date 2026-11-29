@@ -1817,6 +1817,10 @@ def detect_nerd_font() -> bool:
     """
     os_name = detect_os()
     if os_name in ("linux", "macos"):
+        if _is_android():
+            # A proot distro can see Nerd Fonts that the Android terminal will
+            # never render: the glyphs appear as boxes. Never auto-enable.
+            return False
         try:
             out = subprocess.run(
                 ["fc-list"], capture_output=True, text=True, timeout=10,
@@ -1902,12 +1906,31 @@ def _set_windows_terminal_font(face: str) -> bool:
     return done
 
 
+# Android terminals ship a system font with no Nerd Font glyphs, so the
+# private-use code points render as boxes ("gribouillis"). Emoji are the
+# correct default there; a user who loaded a custom font can still switch in
+# Settings → Icon Style, and that explicit choice is respected afterwards.
+
+
 def maybe_default_nerd_icons() -> None:
     """
     One-time, on first launch only : if a Nerd Font is already installed,
     default the icon style to 'nerd' (crisp glyphs). Skipped once the user (or
     this) has set ``icon_style`` — so a manual choice is always respected.
+
+    Android is pinned to emoji: Termux/proot draw Nerd Font code points as
+    tofu boxes, and installing a Nerd Font on a phone is exceptional.
     """
+    if _is_android():
+        try:
+            from .platform_android import is_android
+            if is_android():
+                if "icon_style" not in tracker.data:
+                    tracker.data["icon_style"] = "emoji"
+                    tracker._save_data()
+                return
+        except Exception:
+            return
     if "icon_style" in tracker.data:
         return
     try:

@@ -320,6 +320,7 @@ _SECTIONS = (
     ("terminal", "TERMINAL & IMAGES"),
     ("logs", "LOGS"),
     ("state", "STATE & CACHE"),
+    ("android", "ANDROID"),
     ("windows", "WINDOWS"),
 )
 
@@ -336,6 +337,7 @@ _PREFIX = {
     "terminal": "TRM",
     "logs": "LOG",
     "state": "STA",
+    "android": "AND",
     "windows": "WIN",
 }
 
@@ -2407,6 +2409,89 @@ def collect_state() -> list:
     return out
 
 
+# ── ANDROID-SPECIFIC ─────────────────────────────────────────────────
+def _android_pkg_installed(package: str) -> bool:
+    """True when the Android package is installed (pm list packages)."""
+    ams = ("pm", "/system/bin/pm", "/system/xbin/pm")
+    for binary in ams:
+        try:
+            out = subprocess.run([binary, "list", "packages", package],
+                                 capture_output=True, text=True, timeout=8)
+        except Exception:
+            continue
+        if package in (out.stdout or ""):
+            return True
+    return False
+
+
+def collect_android() -> list:
+    """Everything that makes/breaks playback on a phone (Termux/proot)."""
+    try:
+        from . import platform_android as pa
+    except Exception as exc:  # noqa: BLE001
+        return [_entry("android", "module", SKIP, f"{type(exc).__name__}: {exc}")]
+    if not pa.is_android():
+        return [_entry("android", "platform", SKIP,
+                       "not running Android - section skipped")]
+
+    out: list = []
+    termux = pa.is_termux()
+    out.append(_entry("android", "environment", PASS,
+                      "Termux" if termux else "proot/other Android userland"))
+    if pa.is_proot():
+        out.append(_entry(
+            "android", "launcher", WARN,
+            "proot cannot run Android's 'am'",
+            "run FreeFlix directly in Termux, or use Termux:X11 + mpv"))
+    am = pa._am_binary()
+    out.append(_entry("android", "am (activity manager)",
+                      PASS if am else WARN, am or "not found",
+                      None if am else "install Termux:API or run the "
+                                       "Termux app directly"))
+    out.append(_entry("android", "termux-open",
+                      PASS if shutil.which("termux-open") else INFO,
+                      shutil.which("termux-open") or "not installed"))
+
+    found = []
+    for package, label in pa.ANDROID_PLAYER_PACKAGES:
+        try:
+            if _android_pkg_installed(package):
+                found.append(label)
+                out.append(_entry("android", f"player {label}", PASS, package))
+            else:
+                out.append(_entry("android", f"player {label}", INFO,
+                                  "not installed",
+                                  f"install {label} (F-Droid) for playback"))
+        except Exception as exc:  # noqa: BLE001
+            out.append(_entry("android", f"player {label}", WARN,
+                              f"{type(exc).__name__}: {exc}"))
+    if found:
+        out.append(_entry("android", "playback target", PASS,
+                          ", ".join(found) + " (intent + local proxy)"))
+    else:
+        out.append(_entry(
+            "android", "playback target", FAIL,
+            "no Android video player found",
+            "install mpv-android from F-Droid; FreeFlix hands it the local "
+            "proxy URL (headers + chosen quality)"))
+
+    # The proxy is what carries headers to the external player: make sure a
+    # local listener is possible at all.
+    try:
+        import socket
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        out.append(_entry("android", "loopback bind", PASS,
+                          f"127.0.0.1:{port}"))
+    except Exception as exc:  # noqa: BLE001
+        out.append(_entry("android", "loopback bind", FAIL,
+                          f"{type(exc).__name__}: {exc}",
+                          "the external player could not reach the proxy"))
+    return out
+
+
 # ── WINDOWS-SPECIFIC ─────────────────────────────────────────────────
 def _win_console_vt() -> tuple:
     """(supported, vt_enabled) for the current Windows console."""
@@ -2876,6 +2961,7 @@ def collect_report(network: bool = True, sources: bool = False,
         ("terminal", collect_terminal),
         ("logs", collect_logs),
         ("state", collect_state),
+        ("android", collect_android),
         ("windows", collect_windows),
     )
     entries: list = []

@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.7.11
+
+- **Android : la qualité choisie est enfin respectée**. Sur un mobile, FreeFlix
+  passait à mpv-android la playlist **maître** : le lecteur choisissait alors
+  sa propre rendition (320p demandé → 1080p joué). Il reçoit maintenant la
+  playlist **média de la variante choisie** (une seule qualité), et le message
+  affiche la qualité retenue (`Lecture dans mpv-android · 320p`).
+- **Android : Match joue**. Le chemin Match forçait le binaire mpv de bureau et
+  échouait (« mpv not installed ») sur un téléphone qui a pourtant mpv-android.
+  Il passe désormais par le proxy local (qui injecte les en-têtes que
+  l'application externe ne peut pas recevoir) puis lance mpv-android/VLC via un
+  intent, et libère le proxy à la sortie.
+- **Android : plus de « gribouillis » d'icônes Nerd Font**. Le style d'icônes
+  est forcé sur **emoji** par défaut (Termux dessine les points de code Nerd en
+  carrés), et une police Nerd Font vue depuis proot ne déclenche plus
+  l'activation automatique. Un choix explicite dans Réglages reste respecté.
+- **Android : confort** — verrou d'éveil Termux (`termux-wake-lock`) pendant la
+  lecture externe pour que le téléphone ne suspende pas mpv-android ; cache de
+  60 s sur la détection de lecteur (au lieu d'un `pm list packages` à chaque
+  lecture) ; sondes Match bornées à 4 s sur mobile.
+- **`--doctor` : nouvelle section ANDROID** (Termux vs proot, `am`,
+  `termux-open`, lecteurs installés, bind de la boucle locale) — pour qu'un
+  utilisateur mobile puisse envoyer un rapport complet.
+- **952 tests**, ruff propre.
+
 ## 2.7.10
 
 - **La délégation de mise à jour ne se déclenche plus que si FreeFlix a été

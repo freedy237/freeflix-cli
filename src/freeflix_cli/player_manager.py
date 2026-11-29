@@ -3482,6 +3482,15 @@ def match_stream_reachable(stream_url: str, headers: dict,
         return False, f"{t('Channel server refused the stream.')} ({msg[:60]})"
 
 
+def _is_android_playback() -> bool:
+    """True when playback must go to an external Android player."""
+    try:
+        from . import platform_android
+        return platform_android.is_android()
+    except Exception:
+        return False
+
+
 def play_direct_stream(stream_url: str, headers: dict, title: str,
                        player_name: str = None) -> bool:
     """Play a live stream that needs UTF-8 HTTP headers (YacineTV).
@@ -3500,9 +3509,55 @@ def play_direct_stream(stream_url: str, headers: dict, title: str,
     # Match streams need exact HTTP headers and a rewritten HLS proxy; the
     # browser player cannot consume that local manifest. Fall back to mpv (or
     # VLC) instead of showing a dead-end "impossible".
-    if name not in ("mpv", "mpv.net", "mpvnet", "vlc"):
+    on_android = _is_android_playback()
+    if not on_android and name not in ("mpv", "mpv.net", "mpvnet", "vlc"):
         print_info(t("Match streams use mpv or VLC; launching mpv."))
         name = "mpv"
+
+    # Android has no display for a subprocess player: hand the header-injecting
+    # local proxy to mpv-android/VLC via an intent. Without this, Match forced
+    # "mpv" and failed with "mpv is not installed" on a phone that perfectly
+    # well has mpv-android installed.
+    if name == "android" or on_android:
+        from . import platform_android
+
+        if not platform_android.available():
+            print_error(t("No Android player found — install mpv-android "
+                          "(F-Droid)."))
+            return False
+        try:
+            proxy, local_url = start_live_proxy(stream_url, headers)
+        except Exception as e:  # noqa: BLE001 - surface a clean player error
+            print_error(f"{t('Error running player:')} {e}")
+            return False
+        try:
+            ok, label, diag = platform_android.launch_player(local_url,
+                                                             title=title)
+        finally:
+            # Keep the proxy alive while the external app reads it: stopping it
+            # here would kill the stream mid-play. The intent hands over now,
+            # so wait for the user like the episode path does.
+            pass
+        if not ok:
+            proxy.stop()
+            print_error(t("Could not launch the Android player."))
+            if platform_android.is_proot():
+                print_warning(t("Under proot, Android's 'am' can't launch apps. "
+                                "Run FreeFlix directly in Termux."))
+            if diag:
+                console.print(f"[dim]{diag[:400]}[/dim]")
+            console.print(f"[dim]{platform_android.diagnose()}[/dim]")
+            return False
+        platform_android.keep_awake(True)
+        print_success(f"{t('Playing in')} {label} …")
+        try:
+            from .cli_utils import pause
+            pause()
+        except (KeyboardInterrupt, EOFError):
+            pass
+        platform_android.keep_awake(False)
+        proxy.stop()
+        return True
 
     if name in ("mpv", "mpv.net", "mpvnet"):
         exe = _resolve_or_install("mpv")
@@ -3790,6 +3845,11 @@ def play_video(
     # Also doubles as a Cloudflare-block probe. Skipped for batch.
     selected_hls_bitrate = None
     selected_quality = None  # height for yt-dlp download (e.g. 1080)
+    # External players (Android) cannot be told "use variant N": they pick
+    # their own rendition from a master playlist, which is why choosing 320p
+    # still played 1080p. Handing them the CHOSEN variant's media playlist
+    # instead makes the selection authoritative.
+    selected_variant_uri = None
     if not force_player and not is_dash:
         try:
             probe_headers = _proxy_request_headers(
@@ -3814,6 +3874,7 @@ def play_video(
                 if chosen and chosen.get("bandwidth"):
                     selected_hls_bitrate = chosen["bandwidth"]
                     selected_quality = chosen.get("height")
+                    selected_variant_uri = chosen.get("uri")
                     print_info(f"{t('Quality:')} [cyan]{chosen['label']}[/cyan]")
         except Exception:
             pass
@@ -3988,7 +4049,11 @@ def play_video(
                         k, v = part.split(":", 1)
                         proxy_headers[k.strip()] = v.strip()
 
-            encoded_url = urllib.parse.quote(stream_url)
+            android_stream = stream_url
+            if selected_variant_uri:
+                # One quality only: the external player has no mpv flags.
+                android_stream = selected_variant_uri
+            encoded_url = urllib.parse.quote(android_stream)
             encoded_headers = urllib.parse.quote(json.dumps(proxy_headers))
 
             proxy.ensure_started()
@@ -3996,7 +4061,7 @@ def play_video(
                 print_error(t("Proxy server not initialized."))
                 return False
 
-            endpoint = _proxy_endpoint(stream_url, player_config, is_mp4)
+            endpoint = _proxy_endpoint(android_stream, player_config, is_mp4)
             local_stream_url = (f"{proxy.PROXY_URL}/{endpoint}?url={encoded_url}"
                                f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")
 
@@ -4017,7 +4082,10 @@ def play_video(
                 console.print(f"[dim]{platform_android.diagnose()}[/dim]")
                 return False
 
-            print_success(f"{t('Playing in')} {label} …")
+            quality_note = (f" · {selected_quality}p" if selected_quality
+                            else "")
+            platform_android.keep_awake(True)
+            print_success(f"{t('Playing in')} {label}{quality_note} …")
             # We can't observe an external app's lifecycle, so wait for the user
             # to come back and confirm the episode is done (drives auto-next).
             try:
@@ -4025,6 +4093,7 @@ def play_video(
                 pause()
             except (KeyboardInterrupt, EOFError):
                 pass
+            platform_android.keep_awake(False)
             _LAST_PLAYBACK["finished"] = True  # assume watched → allow auto-next
             return True
 
@@ -4057,7 +4126,7 @@ def play_video(
                 print_error(t("Proxy server not initialized."))
                 return False
 
-            endpoint = _proxy_endpoint(stream_url, player_config, is_mp4)
+            endpoint = _proxy_endpoint(android_stream, player_config, is_mp4)
 
             local_stream_url = (f"{proxy.PROXY_URL}/{endpoint}?url={encoded_url}"
                                f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")
@@ -4163,7 +4232,7 @@ def play_video(
                 print_error(t("Proxy server not initialized."))
                 return False
 
-            endpoint = _proxy_endpoint(stream_url, player_config, is_mp4)
+            endpoint = _proxy_endpoint(android_stream, player_config, is_mp4)
 
             local_stream_url = (f"{proxy.PROXY_URL}/{endpoint}?url={encoded_url}"
                                f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")

@@ -1052,7 +1052,7 @@ def test_collect_report_offline_has_all_sections(monkeypatch):
     sections = {entry["section"] for entry in entries}
     assert {"install", "system", "config", "binaries", "players", "mpv",
             "proxy", "network", "terminal", "logs", "state",
-            "windows"} <= sections
+            "android", "windows"} <= sections
 
 
 def test_collect_report_survives_every_collector_crashing(monkeypatch):
@@ -1062,8 +1062,8 @@ def test_collect_report_survives_every_collector_crashing(monkeypatch):
     for name in ("collect_install", "collect_system", "collect_config",
                  "collect_binaries", "collect_players", "collect_mpv",
                  "collect_proxy", "collect_network", "collect_terminal",
-                 "collect_logs", "collect_state", "collect_windows",
-                 "collect_sources"):
+                 "collect_logs", "collect_state", "collect_android",
+                 "collect_windows", "collect_sources"):
         monkeypatch.setattr(doctor, name, boom)
     entries = doctor.collect_report(network=True, sources=True)
     assert entries
