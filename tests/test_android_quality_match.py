@@ -5,7 +5,6 @@
    and must send the browser-shaped headers the CDN expects.
 """
 
-import time
 
 from freeflix_cli import yacine_live_proxy as ylp
 
