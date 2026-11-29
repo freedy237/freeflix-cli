@@ -99,11 +99,11 @@ def test_is_proot_detection(monkeypatch):
 
 
 def test_available_needs_launcher(monkeypatch):
-    pa._AVAILABLE_CACHE["ts"] = 0.0   # bypass the 60 s availability cache
+    pa.reset_cache()   # bypass the 60 s availability cache
     monkeypatch.setattr(pa, "is_android", lambda: True)
     monkeypatch.setattr(pa, "_am_binary", lambda: None)
     monkeypatch.setattr(pa.shutil, "which", lambda b: None)
     assert pa.available() is False
     monkeypatch.setattr(pa, "_am_binary", lambda: "/fake/am")
-    pa._AVAILABLE_CACHE["ts"] = 0.0
+    pa.reset_cache()
     assert pa.available() is True

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.12
+
+- **Publié après un faux départ** : la 2.7.11 n'est pas sortie parce qu'un test
+  de la détection de lecteur Android dépendait de l'horloge (le cache de 60 s
+  était considéré comme valide au démarrage d'un runner CI). Le cache expose
+  maintenant `reset_cache()` et les tests l'utilisent — plus de dépendance au
+  temps machine.
+- **952 tests**, ruff propre.
+
 ## 2.7.11
 
 - **Android : la qualité choisie est enfin respectée**. Sur un mobile, FreeFlix

@@ -78,8 +78,14 @@ def _android_env() -> dict:
     return env
 
 
-_AVAILABLE_CACHE: dict = {"ts": 0.0, "value": False}
+_AVAILABLE_CACHE: dict = {"ts": None, "value": False}
 _AVAILABLE_TTL = 60.0  # a player installed mid-session is picked up quickly
+
+
+def reset_cache() -> None:
+    """Forget the cached answers (after installing a player, or in tests)."""
+    _AVAILABLE_CACHE["ts"] = None
+    _AVAILABLE_CACHE["value"] = False
 
 
 def available() -> bool:
@@ -92,7 +98,8 @@ def available() -> bool:
     import time as _time
 
     now = _time.monotonic()
-    if now - float(_AVAILABLE_CACHE.get("ts") or 0.0) < _AVAILABLE_TTL:
+    cached_at = _AVAILABLE_CACHE.get("ts")
+    if cached_at is not None and now - float(cached_at) < _AVAILABLE_TTL:
         return bool(_AVAILABLE_CACHE.get("value"))
     value = bool(is_android() and (_am_binary() is not None
                                    or shutil.which("termux-open") is not None))

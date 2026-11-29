@@ -123,7 +123,7 @@ def test_doctor_has_an_android_section(monkeypatch):
 
 def test_android_availability_is_cached_with_a_short_ttl(monkeypatch):
     """Repeated hand-offs must not re-probe; a new install is seen within 1 min."""
-    pa._AVAILABLE_CACHE["ts"] = 0.0
+    pa.reset_cache()
     state = {"am": None, "now": 1000.0}
     monkeypatch.setattr(pa, "is_android", lambda: True)
     monkeypatch.setattr(pa.shutil, "which", lambda name: None)
@@ -150,7 +150,7 @@ def test_android_availability_is_cached_with_a_short_ttl(monkeypatch):
     state["am"] = "/system/bin/am"
     state["now"] += 61
     assert pa.available() is True, "a newly installed player must be seen"
-    pa._AVAILABLE_CACHE["ts"] = 0.0
+    pa.reset_cache()
 
 
 def test_android_wake_lock_uses_termux_tools(monkeypatch):
