@@ -16,6 +16,20 @@ import threading
 import urllib.parse
 
 
+def _close_quietly(conn) -> None:
+    """Close an upstream connection, ignoring anything a fake/closed one does.
+
+    Two recovery paths returned "nothing found" because a bare ``conn.close()``
+    in a ``finally`` raised (closed socket, test double), and the surrounding
+    ``except Exception: return []`` swallowed it as "no segments".
+    """
+    try:
+        if conn is not None and hasattr(conn, "close"):
+            conn.close()
+    except Exception:
+        pass
+
+
 class _LiveProxy:
     def __init__(self, playlist_url: str, headers: dict):
         self.playlist_url = playlist_url
@@ -93,28 +107,28 @@ class _LiveProxy:
             try:
                 text = resp.read().decode("utf-8", "replace")
             finally:
-                conn.close()
+                _close_quietly(conn)
         except Exception:
             return []
         refs = [ln.strip() for ln in text.splitlines()
                 if ln.strip() and not ln.startswith("#")]
+        base = self.master_url or self.playlist_url
         if "#EXT-X-STREAM-INF" in text:
             # A master came back (CDN flipped layout): follow the first media.
             if not refs:
                 return []
-            media_url = urllib.parse.urljoin(
-                self.master_url or self.playlist_url, refs[0])
+            media_url = urllib.parse.urljoin(base, refs[0])
+            base = media_url  # segments are relative to the MEDIA playlist
             try:
                 conn, resp = self._request(media_url, self.headers)
                 try:
                     text = resp.read().decode("utf-8", "replace")
                 finally:
-                    conn.close()
+                    _close_quietly(conn)
             except Exception:
                 return []
             refs = [ln.strip() for ln in text.splitlines()
                     if ln.strip() and not ln.startswith("#")]
-        base = self.master_url or self.playlist_url
         return [urllib.parse.urljoin(base, r) for r in refs][-4:]
 
     def _recover_segment(self, stale_url: str):

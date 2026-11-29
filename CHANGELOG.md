@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.7.16
+
+- **Proxy live : deux fuites trouvées en écrivant les tests**. La récupération
+  de segment (2.7.15) pouvait renvoyer « aucun segment » alors que la playlist
+  était valide : un `conn.close()` en `finally` levait sur une connexion déjà
+  fermée, et l'exception était avalée par le `except` qui concluait « rien
+  trouvé ». La fermeture est désormais sans effet de bord, et les segments sont
+  résolus par rapport à la playlist **média** (et non au master) quand le CDN
+  change de disposition. Résultat : un segment expiré est toujours remplacé par
+  le plus récent.
+- **972 tests** (4 nouveaux ciblent ces deux points), ruff propre.
+
 ## 2.7.15
 
 - **Le bouton de mise à jour vérifie vraiment à chaque appui**. Il répondait
