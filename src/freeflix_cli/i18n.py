@@ -964,6 +964,15 @@ _FR = {
         'FreeFlix se ferme pour que la mise à jour puisse remplacer le '
         'programme — il redémarre automatiquement.',
     'Update failed.': 'Échec de la mise à jour.',
+    "Update FreeFlix": "Mettre à jour FreeFlix",
+    "uv tool": "outil uv",
+    "Python package": "paquet Python",
+    "standalone .exe": "exécutable autonome",
+    "managed by": "géré par",
+    "Could not check for updates:": "Impossible de vérifier les mises à jour :",
+    "Update now": "Mettre à jour maintenant",
+    "Update": "Mettre à jour",
+
     'The usual update path failed — trying the fallback.':
         'La mise à jour habituelle a échoué — tentative de secours en cours.',
     'FreeFlix will retry on the next launch. Nothing else is required from you.':

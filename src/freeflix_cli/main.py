@@ -1277,6 +1277,11 @@ def _settings_menu(version: str):
             count, mb = httpcache.stats()
             return f"{count} · {mb:.1f} MB" if count else t("empty")
 
+        def _a_update():
+            from . import update_checker
+            if update_checker.manual_update_flow():
+                update_checker.reload_process()
+
         # ── (category, label, action) — grouped in the menu ──
         PLY, DL, APP, ACC, AB = (t("Playback"), t("Downloads"),
                                  t("Appearance"), t("Accounts"), t("About"))
@@ -1301,6 +1306,7 @@ def _settings_menu(version: str):
             (ACC, f"{t('OpenSubtitles API Key')} ({t('Set') if os_key else t('Not Set')})", _a_ossub),
             (ACC, f"{t('Cloudflare token')}", _set_cloudflare_token),
             (ACC, f"{t('Daily New-Episode Notifications')} ({'ON' if notif_on else 'OFF'})", _a_notif),
+            (AB, f"{t('Update FreeFlix')} (v{version})", _a_update),
             (AB, f"{t('About')}", lambda: (_show_about(version), pause())),
         ]
 

@@ -238,7 +238,7 @@ wheels = [
 
 [[package]]
 name = "freeflix-cli"
-version = "2.7.12"
+version = "2.7.13"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.7.13
+
+- **Bouton « Mettre à jour FreeFlix » dans Réglages → À propos**. Il affiche la
+  version installée, la **dernière version disponible** et **comment cette copie
+  est gérée** (`uv tool`, `pipx`, paquet Python, ou exécutable autonome), puis
+  fait la mise à jour avec ce même gestionnaire et propose de redémarrer.
+  Aucune commande à taper, et il fonctionne même quand le message de mise à
+  jour du lancement a été refusé. Pour un `.exe` autonome (qui ne peut pas se
+  remplacer lui-même), il l'explique et ouvre la page de téléchargement.
+- Hors ligne ou PyPI indisponible : le bouton affiche l'erreur au lieu de
+  planter les Réglages.
+- **958 tests**, ruff propre.
+
 ## 2.7.12
 
 - **Publié après un faux départ** : la 2.7.11 n'est pas sortie parce qu'un test

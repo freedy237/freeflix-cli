@@ -453,6 +453,66 @@ def _upgrade_command(package_name: str):
     )
 
 
+def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
+    """Settings → "Update FreeFlix": detect version + installer, then update.
+
+    One button, no command: it shows what is installed, what is available and
+    how this copy is managed, then performs the upgrade with that same manager
+    (uv / pipx / pip) — or explains the one case it cannot do itself (the
+    standalone .exe must be replaced by a downloaded file).
+    Returns True when the app should restart afterwards.
+    """
+    from .cli_utils import pause, select_from_list
+
+    current = _running_version(package_name)
+    kind = installer_kind()
+    kind_label = {
+        "uv": t("uv tool"), "pipx": "pipx", "pip": t("Python package"),
+        "exe": t("standalone .exe"),
+    }.get(kind, kind)
+
+    print_info(f"{t('Installed')}: [bold]{current}[/bold]  ·  "
+               f"{t('managed by')} {kind_label}")
+
+    if kind == "exe":
+        # A one-file exe cannot replace itself while running (Windows locks
+        # the image), and silently downloading a new binary is not something
+        # to do behind the user's back: point at the release page instead.
+        print_warning(t("This standalone FreeFlix.exe cannot update itself."))
+        print_info(t("Download the new .exe here, then replace the old one:")
+                   + " " + RELEASES_URL)
+        pause()
+        return False
+
+    try:
+        plan = update_plan(package_name)
+    except Exception as exc:  # noqa: BLE001 - offline must not crash Settings
+        print_warning(f"{t('Could not check for updates:')} {exc}")
+        plan = None
+
+    if not plan:
+        print_success(f"{t('FreeFlix is up to date:')} {current}")
+        pause()
+        return False
+
+    latest = plan[1]
+    print_info(f"{t('Latest')}: [bold green]{latest}[/bold green]")
+    if select_from_list([t("Update now"), t("← Back")],
+                        f"{t('Update')} {current} → {latest} ?",
+                        clear_on_back=False, inline=True) != 0:
+        return False
+
+    if not run_update(package_name):
+        pause()
+        return False
+    print_info(t("Press Enter to restart FreeFlix with the new version."))
+    try:
+        pause()
+    except Exception:
+        pass
+    return True
+
+
 def ask_update(package_name: str = "freeflix-cli") -> bool:
     """Announce a new version and ask Y/n (also O/N in French).
 
