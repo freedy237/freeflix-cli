@@ -3662,6 +3662,80 @@ def play_direct_stream(stream_url: str, headers: dict, title: str,
     return False
 
 
+def _play_android_external(stream_url, headers, player_config, domain, is_mp4,
+                           title, proxy, selected_quality=None,
+                           selected_variant_uri=None) -> bool:
+    """Hand playback to an external Android player (mpv-android / VLC).
+
+    Extracted from ``play_video`` on purpose: the hand-off needs its own
+    variables (proxy headers, chosen variant, encoded URL). They used to be
+    locals of ``play_video`` guarded by ``if player_name == "android"``, so a
+    careless edit could leak one into the desktop branches — which is exactly
+    what broke PC playback with "cannot open mpv" (an ``android_stream``
+    reference reached the desktop proxy paths). Nothing here can affect the
+    desktop flow now.
+    """
+    from . import platform_android
+
+    proxy_headers = dict(headers or {})
+    referer = proxy_headers.get("Referer")
+    if referer:
+        proxy_headers["Referer"] = referer
+    if (player_config or {}).get("alt-used") is True:
+        proxy_headers["Alt-Used"] = domain
+    sec_headers = (player_config or {}).get("sec_headers")
+    if isinstance(sec_headers, str):
+        for part in sec_headers.split(";"):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                proxy_headers[k.strip()] = v.strip()
+
+    target = selected_variant_uri or stream_url
+    encoded_url = urllib.parse.quote(target)
+    encoded_headers = urllib.parse.quote(json.dumps(proxy_headers))
+
+    proxy.ensure_started()
+    if not proxy.PROXY_URL:
+        print_error(t("Proxy server not initialized."))
+        return False
+
+    endpoint = _proxy_endpoint(target, player_config or {}, is_mp4)
+    local_stream_url = (f"{proxy.PROXY_URL}/{endpoint}?url={encoded_url}"
+                        f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")
+
+    if not platform_android.available():
+        print_error(t("No Android player found — install mpv-android (F-Droid)."))
+        return False
+
+    ok, label, diag = platform_android.launch_player(local_stream_url,
+                                                     title=title)
+    if not ok:
+        print_error(t("Could not launch the Android player."))
+        if platform_android.is_proot():
+            print_warning(t("Under proot, Android's 'am' can't launch apps. "
+                            "Run FreeFlix directly in Termux "
+                            "(pip install curl_cffi --pre), "
+                            "or use Termux:X11 + mpv."))
+        if diag:
+            console.print(f"[dim]{diag[:400]}[/dim]")
+        console.print(f"[dim]{platform_android.diagnose()}[/dim]")
+        return False
+
+    quality_note = f" · {selected_quality}p" if selected_quality else ""
+    platform_android.keep_awake(True)
+    print_success(f"{t('Playing in')} {label}{quality_note} …")
+    # The external app's lifecycle is not observable: wait for the user (this
+    # also keeps the proxy — and its headers — alive while the player reads).
+    try:
+        from .cli_utils import pause
+        pause()
+    except (KeyboardInterrupt, EOFError):
+        pass
+    platform_android.keep_awake(False)
+    _LAST_PLAYBACK["finished"] = True  # assume watched → allow auto-next
+    return True
+
+
 def play_video(
     url: str,
     headers: dict,
@@ -4032,70 +4106,9 @@ def play_video(
                 return False
 
         if player_name == "android":
-            # Android : no display for a subprocess player — hand the proxy
-            # stream URL to an external Android player (mpv-android / VLC) via
-            # an intent. The proxy still injects headers + rewrites the m3u8.
-            from . import platform_android
-
-            proxy_headers = headers.copy()
-            if referer:
-                proxy_headers["Referer"] = referer
-            if player_config.get("alt-used") is True:
-                proxy_headers["Alt-Used"] = domain
-            sec_headers = player_config.get("sec_headers")
-            if isinstance(sec_headers, str):
-                for part in sec_headers.split(";"):
-                    if ":" in part:
-                        k, v = part.split(":", 1)
-                        proxy_headers[k.strip()] = v.strip()
-
-            android_stream = stream_url
-            if selected_variant_uri:
-                # One quality only: the external player has no mpv flags.
-                android_stream = selected_variant_uri
-            encoded_url = urllib.parse.quote(android_stream)
-            encoded_headers = urllib.parse.quote(json.dumps(proxy_headers))
-
-            proxy.ensure_started()
-            if not proxy.PROXY_URL:
-                print_error(t("Proxy server not initialized."))
-                return False
-
-            endpoint = _proxy_endpoint(android_stream, player_config, is_mp4)
-            local_stream_url = (f"{proxy.PROXY_URL}/{endpoint}?url={encoded_url}"
-                               f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")
-
-            if not platform_android.available():
-                print_error(t("No Android player found — install mpv-android (F-Droid)."))
-                return False
-
-            ok, label, diag = platform_android.launch_player(local_stream_url, title=title)
-            if not ok:
-                print_error(t("Could not launch the Android player."))
-                if platform_android.is_proot():
-                    # am can't run under proot — this is the usual cause.
-                    print_warning(t("Under proot, Android's 'am' can't launch apps. "
-                                    "Run FreeFlix directly in Termux (pip install curl_cffi --pre), "
-                                    "or use Termux:X11 + mpv."))
-                if diag:
-                    console.print(f"[dim]{diag[:400]}[/dim]")
-                console.print(f"[dim]{platform_android.diagnose()}[/dim]")
-                return False
-
-            quality_note = (f" · {selected_quality}p" if selected_quality
-                            else "")
-            platform_android.keep_awake(True)
-            print_success(f"{t('Playing in')} {label}{quality_note} …")
-            # We can't observe an external app's lifecycle, so wait for the user
-            # to come back and confirm the episode is done (drives auto-next).
-            try:
-                from .cli_utils import pause
-                pause()
-            except (KeyboardInterrupt, EOFError):
-                pass
-            platform_android.keep_awake(False)
-            _LAST_PLAYBACK["finished"] = True  # assume watched → allow auto-next
-            return True
+            return _play_android_external(
+                stream_url, headers, player_config, domain, is_mp4, title,
+                proxy, selected_quality, selected_variant_uri)
 
         if player_name == "browser":
             print_info(t("Launching [bold cyan]Browser[/bold cyan] Player..."))
@@ -4126,7 +4139,7 @@ def play_video(
                 print_error(t("Proxy server not initialized."))
                 return False
 
-            endpoint = _proxy_endpoint(android_stream, player_config, is_mp4)
+            endpoint = _proxy_endpoint(stream_url, player_config, is_mp4)
 
             local_stream_url = (f"{proxy.PROXY_URL}/{endpoint}?url={encoded_url}"
                                f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")
@@ -4232,7 +4245,7 @@ def play_video(
                 print_error(t("Proxy server not initialized."))
                 return False
 
-            endpoint = _proxy_endpoint(android_stream, player_config, is_mp4)
+            endpoint = _proxy_endpoint(stream_url, player_config, is_mp4)
 
             local_stream_url = (f"{proxy.PROXY_URL}/{endpoint}?url={encoded_url}"
                                f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")

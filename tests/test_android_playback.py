@@ -76,11 +76,12 @@ def test_android_uses_the_chosen_variant_playlist(monkeypatch):
     monkeypatch.setattr(pa, "launch_player",
                         lambda url, title="": launched.update(url=url) or
                         (True, "mpv-android", ""))
-    src = (pm.__file__,)
-    text = open(src[0], encoding="utf-8").read()
-    # The android branch must prefer the selected variant's media playlist.
-    assert "android_stream = selected_variant_uri" in text
-    assert "_proxy_endpoint(android_stream" in text
+    text = open(pm.__file__, encoding="utf-8").read()
+    # The hand-off is its own function now: nothing it defines can leak into
+    # the desktop branches, and it prefers the selected variant's playlist.
+    assert "def _play_android_external(" in text
+    assert "target = selected_variant_uri or stream_url" in text
+    assert "_proxy_endpoint(target, player_config or {}, is_mp4)" in text
 
 
 def test_android_defaults_icons_to_emoji(monkeypatch):
@@ -206,3 +207,30 @@ def test_match_never_hides_streams_on_android(monkeypatch):
     if not mh._on_android():
         mh._filter_playable(streams)
     assert probed == []
+
+
+def test_desktop_proxy_path_never_uses_an_android_variable():
+    """Regression: the 2.7.11 edit leaked an Android-only local variable into
+    the desktop proxy paths.
+
+    `android_stream` is defined INSIDE the Android branch; rewriting the two
+    desktop `_proxy_endpoint(...)` calls to use it made every proxy-based PC
+    playback die with NameError before mpv could open — the report "I can no
+    longer open mpv with the quality I selected".
+    """
+    src = open(pm.__file__, encoding="utf-8").read()
+    # No Android-only local may exist in play_video at all: the hand-off lives
+    # in _play_android_external, so the desktop branches cannot collide.
+    assert "android_stream" not in src.split("def _play_android_external")[0]
+    desktop = src.split("def _play_android_external")[1]
+    assert "_proxy_endpoint(stream_url" in desktop  # desktop sites intact
+    video = src.split("def play_video(")[1]
+    assert "android_stream" not in video
+
+
+def test_quality_choice_still_reaches_desktop_mpv(monkeypatch):
+    """A chosen variant must restrict mpv through --hls-bitrate (desktop)."""
+    src = open(pm.__file__, encoding="utf-8").read()
+    assert "--hls-bitrate={selected_hls_bitrate}" in src
+    # ...and the variant URI is only substituted inside the Android hand-off.
+    assert "target = selected_variant_uri or stream_url" in src

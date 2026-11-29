@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.7.21
+
+- **Plus aucune collision entre la lecture Android et la lecture PC.** En
+  ajoutant la qualité pour mpv-android (2.7.11), une variable interne au
+  chemin Android (`android_stream`) avait été substituée aussi dans les **deux
+  appels proxy du bureau** : sur PC, ouvrir un lecteur passait par une
+  `NameError` avant même de lancer mpv (« je n'arrive plus à ouvrir mpv avec
+  la sélection de qualité »). Le passage à l'application Android est maintenant
+  **une fonction séparée** (`_play_android_external`), avec ses propres
+  variables : rien de ce qu'elle définit ne peut plus atteindre les branches
+  bureau.
+- Le PC garde son comportement d'origine : `--hls-bitrate=<choix>` pour mpv, et
+  la variante choisie n'est substituée **que** pour le lecteur Android.
+- Tests de non-collision : plus aucune variable Android dans `play_video`, les
+  deux appels proxy du bureau utilisent bien `stream_url`, et le choix de
+  qualité reste appliqué côté PC.
+- **976 tests**, ruff propre.
+
 ## 2.7.20
 
 - **La qualité choisie est maintenant PROUVÉE, pas supposée**. `--test android`
