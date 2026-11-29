@@ -11,8 +11,24 @@ from contextlib import redirect_stdout
 from freeflix_cli import android_selftest as at
 
 
+def _offline(monkeypatch):
+    """The report must not touch the network in tests: patch the probes."""
+    monkeypatch.setattr(at, "_need", lambda pa: True)
+    monkeypatch.setattr(at, "_find_multi_variant", lambda *a, **k: None)
+    monkeypatch.setattr(at, "_check_match", lambda: [
+        {"section": "android", "label": "match catalogue",
+         "status": at.PASS, "detail": "stubbed", "action": ""},
+        {"section": "android", "label": "match streams",
+         "status": at.PASS, "detail": "stubbed", "action": ""}])
+    monkeypatch.setattr(at, "_check_open_intent",
+                        lambda pa, timeout=0.0: [
+                            {"section": "android", "label": "open player",
+                             "status": at.SKIP, "detail": "stubbed",
+                             "action": ""}])
+
+
 def _run(monkeypatch, android):
-    monkeypatch.setattr(at, "_need", lambda pa: android)
+    _offline(monkeypatch)
     buf = io.StringIO()
     with redirect_stdout(buf):
         code = at.run_android_test()
@@ -35,6 +51,7 @@ def test_quality_handoff_is_verified_locally(monkeypatch):
 
 
 def test_a_broken_check_does_not_stop_the_report(monkeypatch):
+    _offline(monkeypatch)
     def boom(*_a, **_k):
         raise RuntimeError("boom")
 
@@ -57,7 +74,7 @@ def test_cli_flag_is_wired():
 
 def test_report_covers_the_extended_checks(monkeypatch):
     """Everything I want to know from a phone must appear in one run."""
-    monkeypatch.setattr(at, "_need", lambda pa: True)
+    _offline(monkeypatch)
     buf = io.StringIO()
     with redirect_stdout(buf):
         at.run_android_test()

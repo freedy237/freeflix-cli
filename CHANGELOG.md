@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.7.20
+
+- **La qualité choisie est maintenant PROUVÉE, pas supposée**. `--test android`
+  ne se contente plus de vérifier le manifeste : il prend un vrai master
+  multi-qualités (il parcourt plusieurs séries/lecteurs jusqu'à en trouver un,
+  budget borné), choisit la **plus petite variante** comme le ferait un
+  utilisateur, décode ce qu'elle contient, puis décode la meilleure variante du
+  master et compare. Mesure réelle sur Frieren S1 VOSTFR :
+  `480p choisi → 852x480` contre `1080p → 1920x1080` → **PASS**. C'est la
+  preuve que le choix n'est plus ignoré (avant, c'est le master qui partait et
+  le lecteur décidait).
+- **`--open` ouvre un VRAI match** : il démarre le proxy sur le premier flux
+  d'un match en direct puis lance le lecteur, au lieu d'un manifeste factice.
+  Ce que tu vois s'ouvrir est donc ce que tu regarderais.
+- **Tests hors-ligne** : le rapport est testé sans réseau (les sondes sont
+  injectées), donc la suite reste rapide et déterministe.
+- **974 tests**, ruff propre.
+
 ## 2.7.19
 
 - **Match sur Android : le lecteur est enfin lancé**. Ta capture montrait

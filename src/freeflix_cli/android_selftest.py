@@ -276,82 +276,107 @@ def _decode_resolution(url: str, headers: dict, seconds: float = 6.0):
         return None
 
 
+def _find_multi_variant(hard_queries=("frieren", "one piece", "naruto"),
+                        budget: float = 90.0):
+    """Search a few real series until a master with 2+ variants is found.
+
+    A single query is not enough: at a given moment most players expose one
+    rendition (the probe then had nothing to compare and skipped). This walks
+    series → season → languages → players until it finds a genuine
+    multi-quality master, within a bounded budget.
+    """
+    from .handlers import playback
+    from .player_manager import _probe_stream
+    from .scraping import anime_sama, player as player_extractor
+
+    deadline = time.monotonic() + budget
+    anime_sama.get_website_url()
+    headers = {"Referer": anime_sama.website_origin}
+    for query in hard_queries:
+        if time.monotonic() > deadline:
+            break
+        try:
+            hits = anime_sama.search(query)[:2]
+        except Exception:
+            continue
+        for hit in hits:
+            if time.monotonic() > deadline:
+                break
+            try:
+                series = anime_sama.get_series(hit.url)
+            except Exception:
+                continue
+            for access in (series.seasons or [])[:1]:
+                if time.monotonic() > deadline:
+                    break
+                try:
+                    season = anime_sama.get_season(access.url)
+                except Exception:
+                    continue
+                for lane in list(season.episodes)[:2]:
+                    episodes = season.episodes.get(lane) or []
+                    if not episodes:
+                        continue
+                    try:
+                        players, _n = playback._resolve_slots(
+                            list(episodes[0].players), headers)
+                    except Exception:
+                        continue
+                    for cand in players:
+                        if time.monotonic() > deadline:
+                            break
+                        url = cand.url
+                        if ".m3u8" not in url:
+                            try:
+                                url = player_extractor.get_hls_link(
+                                    url, headers) or ""
+                            except Exception:
+                                continue
+                        if ".m3u8" not in url:
+                            continue
+                        probe = _probe_stream(url, headers)
+                        variants = probe.get("variants") or []
+                        if len(variants) > 1:
+                            return (f"{series.title} · {access.title} · {lane}",
+                                    headers, variants)
+    return None
+
+
 def _check_quality_really_applies() -> list:
     """Prove the CHOSEN variant is what the player receives (real stream).
 
-    Reproduces exactly what an Android hand-off does:
-      1. take a real master playlist (Anime-Sama, newest release);
-      2. pick the SMALLEST variant (like the user choosing 360p);
-      3. ask the local proxy for it and decode the result;
-      4. compare with the size the master's best variant yields.
-    PASS only when the small variant decodes smaller than the master's best.
+    Reproduces an Android hand-off: take a real multi-quality master, pick the
+    SMALLEST variant (like choosing 360p), decode it, then decode the master's
+    BEST variant. PASS only when the small one really decodes smaller — that
+    is the only evidence that the choice is honoured rather than ignored.
     """
     out = []
     try:
-        from .scraping import anime_sama
-
-        anime_sama.get_website_url()
-        recent = anime_sama.search("naruto")
-        if not recent:
-            return [_entry("android", "quality proof", SKIP,
-                           "no series reachable to probe")]
-        series = anime_sama.get_series(recent[0].url)
-        if not series.seasons:
-            return [_entry("android", "quality proof", SKIP, "no seasons")]
-        season = anime_sama.get_season(series.seasons[0].url)
-        lane = next(iter(season.episodes))
-        episodes = season.episodes[lane]
-        if not episodes:
-            return [_entry("android", "quality proof", SKIP, "no episodes")]
-        from .handlers import playback
-
-        players, _n = playback._resolve_slots(
-            list(episodes[0].players),
-            {"Referer": anime_sama.website_origin})
-        from .player_manager import _probe_stream
-        from .scraping import player as player_extractor
-        get_hls_link = player_extractor.get_hls_link
-
-        master = None
-        headers = {"Referer": anime_sama.website_origin}
-        for candidate in players:
-            url = candidate.url
-            if ".m3u8" not in url and ".mp4" not in url.lower():
-                try:
-                    url = get_hls_link(url, headers) or ""
-                except Exception:
-                    continue
-            if ".m3u8" in url:
-                probe = _probe_stream(url, headers)
-                if len(probe.get("variants") or []) > 1:
-                    master = (url, probe["variants"])
-                    break
-        if not master:
+        found = _find_multi_variant()
+        if not found:
             return [_entry("android", "quality proof", SKIP,
                            "no multi-quality stream reachable right now")]
-
-        master_url, variants = master
+        where, headers, variants = found
         small = min(variants, key=lambda v: v.get("bandwidth") or 0)
         best = max(variants, key=lambda v: v.get("bandwidth") or 0)
+        if small["label"] == best["label"]:
+            return [_entry("android", "quality proof", SKIP,
+                           f"{where}: only one rendition right now")]
         small_size = _decode_resolution(small["uri"], headers)
         best_size = _decode_resolution(best["uri"], headers)
-
-        detail = (f"chose {small['label']} -> décodé "
+        detail = (f"{where} | choisi {small['label']} -> "
                   + (f"{small_size[0]}x{small_size[1]}" if small_size else "?")
-                  + f" | master best {best['label']} -> "
+                  + f" | meilleur {best['label']} -> "
                   + (f"{best_size[0]}x{best_size[1]}" if best_size else "?"))
-        smaller = (small_size and best_size
-                   and small_size[1] < best_size[1])
+        honoured = bool(small_size and best_size
+                        and small_size[1] < best_size[1])
         out.append(_entry(
-            "android", "quality proof",
-            PASS if smaller else WARN,
-            detail,
-            None if smaller else
+            "android", "quality proof", PASS if honoured else WARN, detail,
+            None if honoured else
             "the CDN may serve the same rendition for both variants"))
         out.append(_entry("android", "variant url sent", INFO,
-                          small["uri"][:60],
-                          "this is exactly what mpv-android receives"))
-        del master_url
+                          small["uri"][:64],
+                          "exactly what mpv-android receives for that choice"))
     except Exception as exc:  # noqa: BLE001
         out.append(_entry("android", "quality proof", ERROR,
                           f"{type(exc).__name__}: {exc}"))
@@ -414,28 +439,44 @@ def _check_playback_call(pa) -> list:
 
 
 def _check_open_intent(pa, timeout: float = 0.0) -> list:
-    """Optional: really hand a tiny stream to the player (--open).
+    """Optional (--open): hand a REAL live match to the player.
 
-    Skipped by default because it opens an app on the phone. With --open it
-    launches a proxy URL of a 1-segment local playlist, so the user can see
-    whether mpv-android receives the stream at all.
+    The old version launched a placeholder playlist that serves nothing, so a
+    PASS only proved the intent worked. This one starts the header-injecting
+    proxy on an actual fixture stream, so what opens is what a user watches.
     """
     if timeout <= 0:
         return [_entry("android", "open player", SKIP,
                        "not requested (re-run with --open to test the launch)")]
     try:
+        from .scraping import yacine_match as ym
         from .yacine_live_proxy import start_live_proxy
 
-        proxy, url = start_live_proxy("http://127.0.0.1:9/none.m3u8", {})
+        events, _cached = ym.fetch_events()
+        now = int(__import__("time").time())
+        live = [e for e in events if e.start <= now <= e.end]
+        if not (live or events):
+            return [_entry("android", "open player", SKIP,
+                           "no fixture available to open")]
+        event = (live or events)[0]
+        streams = ym.fetch_streams(event.id)
+        if not streams:
+            return [_entry("android", "open player", SKIP,
+                           "no stream URL for that fixture")]
+        chosen = streams[0]
+        proxy, url = start_live_proxy(chosen["url"], chosen.get("headers") or {})
         try:
-            ok, label, diag = pa.launch_player(url, title="FreeFlix test")
+            ok, label, diag = pa.launch_player(
+                url, title=f"{event.home} vs {event.away}")
         finally:
-            time.sleep(timeout)
+            time.sleep(timeout)   # let the player pull a few segments
             proxy.stop()
+        detail = (f"{label} | {chosen.get('name')} | "
+                  f"{event.home} vs {event.away}")
         return [_entry("android", "open player", PASS if ok else FAIL,
-                       f"{label}" + (f" | {diag[:60]}" if diag else ""),
-                       None if ok else "install mpv-android and allow it to "
-                                       "open video links")]
+                       detail,
+                       None if ok else "the player did not accept the intent; "
+                                       "check mpv-android and cleartext HTTP")]
     except Exception as exc:  # noqa: BLE001
         return [_entry("android", "open player", ERROR,
                        f"{type(exc).__name__}: {exc}")]
