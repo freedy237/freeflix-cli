@@ -54,6 +54,31 @@ def _poster_paint_due(quiet, painted, target, ready):
     return bool(ready and quiet >= _PAINT_SETTLE and painted != target)
 
 
+def preview_dims(width: int, height: int):
+    """(h, left_w, right_w, p_cols, p_rows) that ALWAYS fit the terminal.
+
+    The two columns (list + preview) are derived from the available width so
+    their sum + padding never exceeds the screen: hard minimums used to sum
+    wider than narrow terminals, pushing the preview off screen.
+
+    The preview carries a SIXEL poster, and sixel sharpness is the NUMBER OF
+    CELLS it covers (chafa rasterises cells × cell-pixels) — so the right
+    column gets the larger share and the poster the full height minus the
+    title strip. The list keeps ~40%: titles truncate, they need no more.
+    Pure function, unit-tested: the poster used to be smaller (and blurrier)
+    than the full-screen poster shown after selection.
+    """
+    w = max(1, int(width))
+    h = max(8, int(height) - 1)
+    pad = 3  # grid inter-column padding + a small safety margin
+    avail = max(12, w - pad)
+    left_w = max(12, min(44, int(avail * 0.40)))
+    right_w = max(8, avail - left_w)
+    p_cols = max(6, right_w - 2)   # inside the panel borders
+    p_rows = max(6, h - 6)         # was h-8: two more rows of pixels
+    return h, left_w, right_w, p_cols, p_rows
+
+
 def select_with_preview(labels, prompt, previews, default_index=0):
     """
     Interactive list with a LIVE preview pane on the right (poster + info).
@@ -168,21 +193,8 @@ def select_with_preview(labels, prompt, previews, default_index=0):
         return Align.center(Text(icon("poster"), style=color("dim")))
 
     def _dims():
-        """Layout dimensions that ALWAYS fit the current terminal.
-
-        The two columns (list + preview) are derived from the available width
-        so their sum + padding never exceeds the screen. Hard minimums used to
-        sum wider than narrow terminals, which pushed the preview panel off
-        screen and made the poster overflow its frame mid-resize."""
-        w = console.size.width
-        h = max(8, console.size.height - 1)
-        pad = 3  # grid inter-column padding + a small safety margin
-        avail = max(12, w - pad)
-        left_w = max(12, min(46, int(avail * 0.45)))
-        right_w = max(8, avail - left_w)
-        p_cols = max(6, right_w - 2)   # inside the panel borders
-        p_rows = max(6, h - 8)
-        return h, left_w, right_w, p_cols, p_rows
+        """Layout dimensions for the CURRENT terminal (see preview_dims)."""
+        return preview_dims(console.size.width, console.size.height)
 
     # Remember the poster size we last warmed ALL covers at, so a terminal
     # resize re-renders every result's poster in the background (not just the

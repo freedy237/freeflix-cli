@@ -195,3 +195,18 @@ def test_poster_paint_waits_for_download():
 def test_paint_settle_is_fraction_of_a_key_repeat():
     """Settle must be short (poster follows quickly) but >= typical repeat."""
     assert 0.05 <= pp._PAINT_SETTLE <= 0.25
+
+
+def test_preview_poster_gets_more_cells_than_the_list(monkeypatch):
+    """The preview is a SIXEL poster: its sharpness is its cell count.
+
+    Before this, the list column took 45% and the poster lost two rows, so the
+    preview rasterised visibly smaller (and blurrier) than the full-screen
+    poster shown after selection. The right column now gets the larger share.
+    """
+    from freeflix_cli.preview_picker import preview_dims
+
+    h, left_w, right_w, p_cols, p_rows = preview_dims(120, 40)
+    assert right_w > left_w, "the poster column must be the wider one"
+    assert p_cols >= 30
+    assert p_rows == h - 6
