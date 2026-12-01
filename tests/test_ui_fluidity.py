@@ -261,3 +261,31 @@ def test_sixel_payload_is_cached_so_repaint_is_instant(monkeypatch, tmp_path):
     assert first == second and first
     assert len(calls) == 1, "the second paint must come from the cache"
     ti._SIXEL_CACHE.clear()
+
+
+def test_forced_sixel_does_not_need_the_da1_probe(monkeypatch):
+    """Reported: 'I still have to pick sixel by hand'.
+
+    poster_mode="sixel" is an explicit choice; requiring DA1 confirmation on
+    top of it left the preview in blurry blocks whenever that probe failed.
+    """
+    import freeflix_cli.preview_picker as pp
+
+    src = open(pp.__file__, encoding="utf-8").read()
+    assert '_pmode == "sixel"' in src
+    # "auto" keeps the confirmation.
+    assert 'detect_image_protocol() == "sixel"' in src
+
+
+def test_probe_outside_a_tty_never_poisons_the_cache(monkeypatch):
+    from freeflix_cli import terminal_image as ti
+
+    class _NoTTY:
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(ti.sys, "stdin", _NoTTY(), raising=False)
+    monkeypatch.setattr(ti.sys, "stdout", _NoTTY(), raising=False)
+    ti._SIXEL_OK = None
+    assert ti._terminal_supports_sixel() is False
+    assert ti._SIXEL_OK is None, "a non-tty probe must not be cached"

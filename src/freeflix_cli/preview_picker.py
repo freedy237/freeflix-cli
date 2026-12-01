@@ -604,11 +604,15 @@ def select_with_preview(labels, prompt, previews, default_index=0):
     try:
         from .tracker import tracker as _tracker
         _pmode = (_tracker.get_poster_mode() or "auto").lower()
+        # An explicit "sixel" choice is authoritative: requiring the DA1
+        # confirmation on top made the preview stay blurry (blocks) whenever
+        # that probe failed, and the user had to re-select sixel every time.
         overlay[0] = (
             use_raw
             and terminal_image.chafa_available()
-            and _pmode in ("auto", "sixel")
-            and terminal_image.detect_image_protocol() == "sixel"
+            and (_pmode == "sixel"
+                 or (_pmode == "auto"
+                     and terminal_image.detect_image_protocol() == "sixel"))
         )
     except Exception:
         overlay[0] = False

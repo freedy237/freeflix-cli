@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.7.24
+
+- **Le choix « sixel » est respecté (plus besoin de le re-sélectionner)**.
+  L'aperçu exigeait *en plus* la confirmation DA1 du terminal : quand cette
+  sonde échouait, le réglage forcé `sixel` était ignoré et l'aperçu restait en
+  blocs flous — d'où « je suis encore sur la version floue, il faut que je
+  tape sur sixel ». Désormais : `sixel` explicite ⇒ sixel utilisé sans sonde ;
+  seul `auto` attend la confirmation du terminal.
+- **Une sonde ratée ne condamne plus la session** : la détection sixel lancée
+  hors terminal (doctor, `--test`, sortie redirigée) renvoyait « non » et ce
+  « non » était mis en cache pour tout le processus, désactivant l'aperçu dans
+  la TUI ouverte ensuite. Ce cas n'est plus mémorisé.
+- **986 tests**, ruff propre.
+
 ## 2.7.23
 
 - **L'aperçu net arrive aussi pour ceux qui mettent à jour.** Le nouveau

@@ -354,6 +354,17 @@ def _terminal_supports_sixel() -> bool:
     global _SIXEL_OK
     if _SIXEL_OK is not None:
         return _SIXEL_OK
+    # POSIX only: the DA1 query needs a real terminal on stdin/stdout. Run
+    # from doctor/--test/piped output it cannot answer, and caching that False
+    # would disable sixel for a process that later opens a real TUI — so it is
+    # returned (not cached) here. Windows below uses console handles instead.
+    if os.name != "nt":
+        try:
+            import sys as _sys
+            if not (_sys.stdin.isatty() and _sys.stdout.isatty()):
+                return False
+        except Exception:
+            return False
     _SIXEL_OK = False
     try:
         import sys
