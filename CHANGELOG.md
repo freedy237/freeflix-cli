@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.7.23
+
+- **L'aperçu net arrive aussi pour ceux qui mettent à jour.** Le nouveau
+  découpage (aperçu plus large) est du code, donc tout le monde l'a. Mais un
+  réglage `poster_mode = "blocks"` enregistré par une ancienne version (sonde
+  sixel ratée, ou choix d'époque) gardait l'ancien rendu pour toujours : une
+  migration **unique** le repasse en `auto` — **seulement si le terminal répond
+  réellement sixel** — avec un message explicite. Un `off` volontaire (aucune
+  affiche) n'est jamais touché, et si tu rechoisis `blocks` ensuite, la
+  migration ne revient plus dessus.
+- La migration n'est pas marquée comme faite quand la sonde échoue (terminal
+  lancé sans le support sixel, session SSH…) : elle retentera au prochain
+  lancement dans un terminal compatible.
+- **984 tests**, ruff propre.
+
 ## 2.7.22
 
 - **L'aperçu sixel devient la référence, pour tout le monde** : la colonne

@@ -2727,12 +2727,59 @@ def _migrate_install_nerd_font():
         pass
 
 
+def _migrate_sixel_posters() -> None:
+    """Give returning users the sharper sixel preview, once.
+
+    Before 2.7.22 the preview was visibly blurrier than the detail poster, and
+    older builds parked ``poster_mode`` on "blocks" whenever the sixel probe
+    failed (or the user picked blocks back then). The layout fix reaches
+    everyone through code, but a stored "blocks" would keep the sharp preview
+    away forever.
+
+    So: ONE time, and ONLY when this terminal really answers sixel, switch
+    "blocks" back to "auto" and say so. An explicit "off" (no posters at all)
+    is a deliberate choice and is never touched, and the user can switch back
+    to blocks in Settings.
+    """
+    try:
+        from . import terminal_image
+        from .tracker import tracker as _trk
+    except Exception:
+        return
+    if _trk.data.get("sixel_auto_migrated"):
+        return
+    # Decide FIRST, then remember: the flag must not be set when the probe says
+    # "not sixel" on this launch (a terminal started without the flag, an SSH
+    # session…) or the user would never get the chance again.
+    if (_trk.get_poster_mode() or "auto").lower() != "blocks":
+        _trk.data["sixel_auto_migrated"] = True
+        try:
+            _trk._save_data()
+        except Exception:
+            pass
+        return
+    try:
+        if terminal_image.detect_image_protocol() != "sixel":
+            return
+    except Exception:
+        return
+    _trk.set_poster_mode("auto")
+    _trk.data["sixel_auto_migrated"] = True
+    try:
+        _trk._save_data()
+    except Exception:
+        pass
+    print_info(t("Posters are now sharper (sixel) — switched back to automatic. "
+                 "Settings → Show Posters to change it."))
+
+
 def _migrations():
     return [
         ("1.5.7", "Anime posters need chafa", install_chafa),
         ("1.7.4", "Fix Anime4K shader toggle on Windows", _fix_anime4k_input_conf),
         ("2.2.1", "Disable Anime4K by default (user opt-in)", _fix_anime4k_input_conf),
         ("1.7.8", "Install Nerd Font for crisp icons", _migrate_install_nerd_font),
+        ("2.7.22", "Sharper sixel preview", _migrate_sixel_posters),
     ]
 
 
