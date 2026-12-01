@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections import OrderedDict
 
 from .tracker import tracker
 
@@ -1041,6 +1042,134 @@ def get_download_path(url: str):
     return p if (p and os.path.exists(p)) else None
 
 
+def _cell_pixels() -> tuple:
+    """(cell_w, cell_h) in pixels, from the tty when it reports it, else 8x16."""
+    try:
+        import fcntl
+        import struct
+        import termios
+        data = fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8)
+        _rows, _cols, xpx, ypx = struct.unpack("HHHH", data)
+        if xpx and ypx and _cols and _rows:
+            return max(1, xpx // _cols), max(1, ypx // _rows)
+    except Exception:
+        pass
+    return 8, 16
+
+
+def _image_aspect(path: str):
+    """(width, height) of an image file, or None when unknown.
+
+    Used to fit the poster into its region WITHOUT stretching: chafa's
+    ``--size`` is a box, so a portrait cover in a wide box was emitted at the
+    box's left edge (the "image shifted left instead of centred" report) and a
+    tall one could even overflow the rows.
+    """
+    for tool in ("magick", "identify"):
+        exe = shutil.which(tool)
+        if not exe:
+            continue
+        try:
+            out = subprocess.run([exe, "identify", "-format", "%w %h", path],
+                                 capture_output=True, text=True, timeout=6,
+                                 stdin=subprocess.DEVNULL)
+            if tool == "magick":
+                # `magick identify -format …` also works; same output.
+                pass
+            parts = (out.stdout or "").split()
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                w, h = int(parts[0]), int(parts[1])
+                if w > 0 and h > 0:
+                    return w, h
+        except Exception:
+            continue
+    return None
+
+
+_CHAFA_CELL_PX = {}
+
+
+def _chafa_cell_px(path: str):
+    """(w, h) of ONE chafa output cell in pixels, measured once per session.
+
+    chafa rasterises --size WxH at its own cell metric (≈10x20 px here), NOT at
+    the terminal's real cell size (8x16): asking for 49 columns produced a
+    490 px image that occupied 61 real columns and spilled out of the panel —
+    the "image became huge and shifted left" report. Measuring the ratio lets
+    us convert a real-cell region into the chafa box that fits it exactly.
+    """
+    if _CHAFA_CELL_PX:
+        return _CHAFA_CELL_PX["w"], _CHAFA_CELL_PX["h"]
+    try:
+        import re as _re
+
+        probe = subprocess.run(
+            [_CHAFA_PATH or "chafa", "--format", "sixels", "--probe", "off",
+             "--size", "10x10", path],
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=8)
+        match = _re.search(rb'"1;1;(\d+);(\d+)', probe.stdout or b"")
+        if match:
+            _CHAFA_CELL_PX["w"] = max(1, int(match.group(1)) / 10.0)
+            _CHAFA_CELL_PX["h"] = max(1, int(match.group(2)) / 10.0)
+    except Exception:
+        pass
+    _CHAFA_CELL_PX.setdefault("w", 10.0)
+    _CHAFA_CELL_PX.setdefault("h", 20.0)
+    return _CHAFA_CELL_PX["w"], _CHAFA_CELL_PX["h"]
+
+
+def poster_cells(path: str, cols: int, rows: int) -> tuple:
+    """(chafa_cols, chafa_rows, real_cols, real_rows) fitting the poster.
+
+    * fits the image aspect inside the region, in REAL terminal pixels, so the
+      poster never spills out of its panel;
+    * converts that pixel box into chafa's own cell metric;
+    * returns the real cell size too, so the paint can be centred.
+    Unknown image size → the whole region, as before.
+    """
+    cell_w, cell_h = _cell_pixels()
+    chafa_w, chafa_h = _chafa_cell_px(path)
+    region_px_w, region_px_h = int(cols) * cell_w, int(rows) * cell_h
+    dims = _image_aspect(path)
+    if dims:
+        img_w, img_h = dims
+        scale = min(region_px_w / img_w, region_px_h / img_h)
+        px_w, px_h = max(1, int(img_w * scale)), max(1, int(img_h * scale))
+    else:
+        px_w, px_h = region_px_w, region_px_h
+    chafa_cols = max(1, round(px_w / chafa_w))
+    chafa_rows = max(1, round(px_h / chafa_h))
+    real_cols = max(1, min(int(cols), round(px_w / cell_w)))
+    real_rows = max(1, min(int(rows), round(px_h / cell_h)))
+    return chafa_cols, chafa_rows, real_cols, real_rows
+
+
+def _preview_renderer(path: str, cols: int, rows: int) -> list:
+    """Command that renders ONE sixel poster for a cols x rows region.
+
+    chafa is the default (its sixel output is already native-resolution and
+    dithered for terminals). ``FREEFLIX_SIXEL_ENGINE=magick`` switches to
+    ImageMagick, which can rasterise at an EXACT pixel size with a different
+    resampler — useful to A/B two engines on the same poster; it stays opt-in
+    because chafa's output is sharper for line art and needs no extra tool.
+    """
+    engine = (os.environ.get("FREEFLIX_SIXEL_ENGINE") or "chafa").lower()
+    if engine == "magick":
+        magick = shutil.which("magick") or shutil.which("convert")
+        if magick:
+            cw, ch = _cell_pixels()
+            px_w, px_h = max(8, cols * cw), max(8, rows * ch)
+            return [magick, path, "-filter", "Lanczos",
+                    "-resize", f"{px_w}x{px_h}", "sixel:-"]
+    chafa = _CHAFA_PATH
+    if not chafa:
+        chafa_available()          # resolves and caches the binary path
+        chafa = _CHAFA_PATH or shutil.which("chafa") or "chafa"
+    return [chafa, "--format", "sixels", *_probe_args(),
+            *_color_args(), *_quality_args(),
+            "--size", f"{cols}x{rows}", path]
+
+
 def render_sixel_positioned(url: str, cols: int, rows: int,
                             row: int, col: int, out_fd: int) -> bool:
     """Paint `url`'s cover as SIXEL at screen cell (row, col), sized cols×rows,
@@ -1054,14 +1183,24 @@ def render_sixel_positioned(url: str, cols: int, rows: int,
     if not path or not chafa_available():
         return False
     try:
-        os.write(out_fd, b"\x1b7" + ("\x1b[%d;%dH" % (row, col)).encode())
-        subprocess.run(
-            [_CHAFA_PATH, "--format", "sixels", *_probe_args(),
-             *_color_args(), *_quality_args(),
-              "--size", f"{cols}x{rows}", path],
-            stdin=subprocess.DEVNULL, stdout=out_fd, stderr=subprocess.DEVNULL,
-            timeout=8,
-        )
+        chafa_cols, chafa_rows, real_cols, real_rows = poster_cells(
+            path, cols, rows)
+        # Centre the fitted poster inside the reserved region (a portrait cover
+        # in a wide box used to be painted at the left edge).
+        row_c = row + max(0, (int(rows) - real_rows) // 2)
+        col_c = col + max(0, (int(cols) - real_cols) // 2)
+        os.write(out_fd, b"\x1b7" + ("\x1b[%d;%dH" % (row_c, col_c)).encode())
+        data = sixel_bytes(url, chafa_cols, chafa_rows)
+        if data:
+            # One write for the whole image: the fastest path the terminal
+            # allows, and re-selecting an item costs no chafa run at all.
+            os.write(out_fd, data)
+        else:
+            subprocess.run(
+                _preview_renderer(path, chafa_cols, chafa_rows),
+                stdin=subprocess.DEVNULL, stdout=out_fd,
+                stderr=subprocess.DEVNULL, timeout=8,
+            )
         os.write(out_fd, b"\x1b8")
         return True
     except Exception:
@@ -1070,6 +1209,57 @@ def render_sixel_positioned(url: str, cols: int, rows: int,
         except Exception:
             pass
         return False
+
+
+# Rendered sixel payloads, keyed by (cover url, cols, rows). A poster is
+# re-painted every time the user moves the cursor back onto it, and chafa costs
+# 200-500 ms per run (more on Windows, where process spawn is slower): caching
+# the BYTES makes re-selection instant without touching quality.
+_SIXEL_CACHE: "OrderedDict[tuple, bytes]" = OrderedDict()
+_SIXEL_CACHE_MAX = 24          # session-sized (a cover is ~0.4-0.8 MB)
+_SIXEL_CACHE_BYTES = 40 * 1024 * 1024
+_sixel_cache_size = 0
+_sixel_lock = threading.Lock()
+
+
+def sixel_bytes(url: str, cols: int, rows: int):
+    """Cached sixel payload for (cover, cols, rows), or None when unavailable.
+
+    Never blocks on the network: the image must already be on disk.
+    """
+    global _sixel_cache_size
+    path = get_download_path(url)
+    if not path or not chafa_available():
+        return None
+    key = (url, int(cols), int(rows))
+    with _sixel_lock:
+        hit = _SIXEL_CACHE.get(key)
+        if hit is not None:
+            _SIXEL_CACHE.move_to_end(key)
+            return hit
+    try:
+        res = subprocess.run(_preview_renderer(path, cols, rows),
+                             stdin=subprocess.DEVNULL,
+                             capture_output=True, timeout=8)
+        data = res.stdout or b""
+    except Exception:
+        return None
+    if not data:
+        return None
+    with _sixel_lock:
+        _SIXEL_CACHE[key] = data
+        _sixel_cache_size += len(data)
+        while _SIXEL_CACHE and (
+                len(_SIXEL_CACHE) > _SIXEL_CACHE_MAX
+                or _sixel_cache_size > _SIXEL_CACHE_BYTES):
+            _old_key, _old = _SIXEL_CACHE.popitem(last=False)
+            _sixel_cache_size -= len(_old)
+    return data
+
+
+def warm_sixel(url: str, cols: int, rows: int) -> bool:
+    """Render a poster's sixel in the background so its paint is instant."""
+    return sixel_bytes(url, cols, rows) is not None
 
 
 def get_cached_text(url: str, cols: int = 30, rows: int = 16):

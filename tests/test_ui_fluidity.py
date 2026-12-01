@@ -210,3 +210,54 @@ def test_preview_poster_gets_more_cells_than_the_list(monkeypatch):
     assert right_w > left_w, "the poster column must be the wider one"
     assert p_cols >= 30
     assert p_rows == h - 6
+
+
+def test_preview_poster_fits_and_centres_within_its_region(monkeypatch):
+    """Reported: the French-Stream poster got huge and shifted left.
+
+    chafa rasterises --size at ITS cell metric (10x16 here) while the terminal
+    cell is 8x16, so asking for 49 columns emitted 490 px = 61 real columns and
+    spilled out of the panel; a portrait cover then sat at the left edge. The
+    renderer now converts a real-cell region into the chafa box that fits, and
+    the paint is centred with the REAL cell size.
+    """
+    from freeflix_cli import terminal_image as ti
+
+    monkeypatch.setattr(ti, "_cell_pixels", lambda: (8, 16))
+    monkeypatch.setattr(ti, "_chafa_cell_px", lambda path: (10.0, 16.0))
+    monkeypatch.setattr(ti, "_image_aspect", lambda path: (425, 600))
+
+    chafa_cols, chafa_rows, real_cols, real_rows = ti.poster_cells("/x.jpg", 49, 44)
+    assert real_cols <= 49 and real_rows <= 44, "must fit the region"
+    assert real_cols * 8 <= 392 + 8, "must not exceed the pixel width"
+    # A portrait cover fills the WIDTH here (region is wider than the image)
+    assert real_cols == 49
+    assert real_rows < 44, "portrait must not be stretched vertically"
+    assert chafa_cols * 10 <= 400
+
+
+def test_sixel_payload_is_cached_so_repaint_is_instant(monkeypatch, tmp_path):
+    from freeflix_cli import terminal_image as ti
+
+    img = tmp_path / "p.jpg"
+    img.write_bytes(b"x")
+    calls = []
+
+    class R:
+        stdout = b'\x1bP0;1;0q"1;1;390;560#0;2;0;0;0\x1b\\'
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return R()
+
+    monkeypatch.setattr(ti, "get_download_path", lambda url: str(img))
+    monkeypatch.setattr(ti, "chafa_available", lambda: True)
+    monkeypatch.setattr(ti, "_preview_renderer", lambda p, c, r: ["chafa"])
+    monkeypatch.setattr(ti.subprocess, "run", fake_run)
+    ti._SIXEL_CACHE.clear()
+
+    first = ti.sixel_bytes("u", 39, 35)
+    second = ti.sixel_bytes("u", 39, 35)
+    assert first == second and first
+    assert len(calls) == 1, "the second paint must come from the cache"
+    ti._SIXEL_CACHE.clear()

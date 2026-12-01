@@ -108,8 +108,12 @@ def test_failed_upgrade_falls_back_automatically(monkeypatch):
     monkeypatch.setattr(uc, "update_plan", lambda pkg: ("1.0", "2.0"))
     assert uc.run_update("freeflix-cli") is True
     assert len(tried) == 2
-    assert tried[1][1:] == ["-m", "pip", "install", "--upgrade",
-                            "--disable-pip-version-check", "freeflix-cli"]
+    fallback = tried[1]
+    assert fallback[1:] [:3] == ["-m", "pip", "install"]
+    assert "--upgrade" in fallback
+    # Never compile a dependency from source on a user's machine.
+    assert "--only-binary=:all:" in fallback
+    assert fallback[-1] == "freeflix-cli"
 
 
 def test_unknown_installer_upgrades_instead_of_asking_for_a_command(monkeypatch):

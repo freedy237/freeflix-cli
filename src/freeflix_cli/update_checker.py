@@ -286,16 +286,35 @@ def _spawn_detached(cmd: list, mode: str, package_name: str = "freeflix-cli"):
 
 
 def _fallback_upgrade(package_name: str = "freeflix-cli") -> bool:
-    """Second automatic attempt with an installer we can run unconditionally.
+    """Second automatic attempt that never needs a compiler.
 
-    Windows' "os error 32" and half-finished environments can leave uv unable
-    to replace its own tool: pip into the SAME environment (the running
-    interpreter) is the fallback that needs no user knowledge of the install.
+    Reported on Windows: the uv upgrade failed, then the pip fallback tried to
+    BUILD lxml from source (no libxml2 headers, MSVC) and dumped a compiler
+    wall. A downgrade must never do that, so:
+
+    * a uv/pipx copy retries through uv itself (`uv tool install --force`),
+      which reuses the same wheels and the right interpreter;
+    * a pip fallback is pinned to wheels only (`--only-binary=:all:`), so a
+      missing wheel fails fast instead of compiling.
     """
+    kind = installer_kind()
+    uv = _find_tool("uv")
+    if kind in ("uv", "pipx") and uv:
+        try:
+            rc = _run_update_command(
+                [uv, "tool", "install", "--force", package_name],
+                package_name,
+            )
+        except Exception:  # noqa: BLE001
+            rc = 1
+        if rc in (0, None):
+            return True
+    os.environ["PIP_ONLY_BINARY"] = ":all:"
     try:
         rc = _run_update_command(
             [sys.executable, "-m", "pip", "install", "--upgrade",
-             "--disable-pip-version-check", package_name],
+             "--only-binary=:all:", "--disable-pip-version-check",
+             package_name],
             package_name,
         )
     except Exception:  # noqa: BLE001 - any failure just means "not updated"

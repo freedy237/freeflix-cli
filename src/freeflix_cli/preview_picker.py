@@ -154,13 +154,36 @@ def select_with_preview(labels, prompt, previews, default_index=0):
             dl_pool.submit(terminal_image.prefetch, cover)
         rndr_pool.submit(terminal_image.render_to_text, cover, cols, rows)
 
+    def _sixel_size():
+        """Current poster cell size (cheap: the pure layout function)."""
+        _, _, _, pc, pr = _dims()
+        return pc, pr
+
+    def _warm_cover(cover):
+        """Render the sixel ONCE, off the UI thread, so painting is instant.
+
+        Painting used to run chafa inline (200-500 ms, more on Windows where
+        process spawn is slower) every time the cursor came back to a cover.
+        The payload is cached per (cover, cols, rows), so a warm cover is a
+        single write; warming the neighbours means landing on them is instant
+        too, with no quality change.
+        """
+        if not cover or not overlay[0]:
+            return
+        pc, pr = _sixel_size()
+        dl_pool.submit(lambda: (terminal_image.prefetch(cover),
+                                terminal_image.warm_sixel(cover, pc, pr)))
+
     def _prefetch_cover(cover):
         """Download `cover` in the background so the SHARP sixel overlay can be
         painted straight to the terminal once the image is on disk (the paint
         itself runs chafa positioned — no capture — for native resolution)."""
         import time as _time
         now = _time.time()
-        if not cover or terminal_image.get_download_path(cover) is not None:
+        if not cover:
+            return
+        if terminal_image.get_download_path(cover) is not None:
+            _warm_cover(cover)          # already downloaded: pre-render it
             return
         if now - dl_submitted.get(cover, 0) < _RETRY_AFTER:
             return
@@ -229,6 +252,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
             cover = previews[i].get("cover", "")
             if rank < 8:
                 _submit(cover, p_cols, p_rows)
+                _warm_cover(cover)      # instant first paint when landing on it
             else:
                 _prefetch_cover(cover)
 

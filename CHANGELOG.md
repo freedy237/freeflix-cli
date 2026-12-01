@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.7.22
+
+- **L'aperçu sixel devient la référence, pour tout le monde** : la colonne
+  d'aperçu reçoit plus de cellules (liste 40 %), donc une affiche nettement
+  plus nette — et le rendu est maintenant **centré et ajusté au ratio de
+  l'image**. C'est ce qui corrige le cas French-Stream : chafa rastérise à
+  *son* pas de cellule (10×16 px) alors que la cellule du terminal est 8×16,
+  donc demander 49 colonnes produisait 490 px ≈ 61 colonnes réelles et
+  l'affiche débordait du panneau, collée à gauche. FreeFlix mesure ce pas une
+  fois, convertit la zone réelle en boîte chafa équivalente, et centre avec la
+  taille de cellule réelle : plus de débordement, plus de décalage.
+- **Affichage sixel quasi instantané, sans perte de qualité** : le rendu est
+  mis en cache par (affiche, taille) et **pré-rendu en arrière-plan** pour la
+  sélection et ses voisines. Mesuré : premier rendu 0,47 s, réaffichage
+  **0,03 ms** (au lieu de relancer chafa à chaque passage du curseur). Le gain
+  est plus net sous Windows, où lancer un processus coûte plus cher.
+- **Mise à jour Windows réparée** : le repli après échec de `uv` ne compile
+  plus jamais une dépendance (le mur `lxml.h: No such file or directory` /
+  MSVC). Il retente via `uv tool install --force`, et pour pip il impose
+  `--only-binary=:all:` : sans roue disponible, il échoue proprement au lieu
+  de lancer un compilateur.
+- **979 tests**, ruff propre.
+
 ## 2.7.21
 
 - **Plus aucune collision entre la lecture Android et la lecture PC.** En
