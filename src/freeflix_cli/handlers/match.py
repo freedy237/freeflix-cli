@@ -15,10 +15,12 @@ from datetime import datetime, timedelta, timezone
 from ..cli_utils import (
     print_error,
     print_info,
+    print_success,
     print_warning,
     select_from_list,
     spinner,
 )
+from ..clipboard import copy_text
 from ..i18n import t
 from ..icons import icon
 from ..scraping import yacine_match as ym
@@ -395,6 +397,35 @@ def _choose_player(current: str, allow_cancel: bool = False):
     return None if allow_cancel else current
 
 
+def _copy_stream_url(event: ym.MatchEvent, streams: list) -> None:
+    """Pick one source and put its URL on the clipboard (one level below the
+    quality screen: Esc / Back returns there).
+
+    Only the URL is copied, not the HTTP headers FreeFlix sends with it. When
+    no clipboard tool is available the URL is printed so it can be selected by
+    hand.
+    """
+    from rich.markup import escape
+
+    options = [str(s.get("name") or "?") for s in streams]
+    options.append(t("← Back"))
+    idx = select_from_list(
+        options,
+        f"{t('Copy which stream URL?')}  ·  {event.home}  VS  {event.away}",
+        header=f"{icon('copy')} {t('Copy a stream URL')}",
+    )
+    if idx < 0 or idx >= len(streams):
+        return
+    stream = streams[idx]
+    name = str(stream.get("name") or "?")
+    url = str(stream.get("url") or "")
+    if url and copy_text(url):
+        print_success(f"{t('Stream URL copied:')} {name}")
+    else:
+        print_warning(t("Could not copy automatically. Select the URL below:"))
+        print_info(escape(url))
+
+
 def handle_match() -> None:
     """Live football list → quality (Auto at the bottom) → playback."""
     while True:
@@ -510,8 +541,11 @@ def handle_match() -> None:
 
         options = [_quality_label(s) for s in streams]
         options.append(f"{icon('sparkle')} {t('Auto (best quality)')}")
+        options.append(f"{icon('copy')} {t('Copy a stream URL')}")
         options.append(t("← Back"))
         auto_idx = len(streams)
+        copy_idx = auto_idx + 1
+        back_idx = auto_idx + 2
 
         # Back stack: players → quality → match list → home. Each screen goes
         # exactly one level up: Esc/← Back on the quality screen used to close
@@ -526,8 +560,11 @@ def handle_match() -> None:
                         + (f"  ·  {_channel_label(event.channel)}"
                            if event.channel else "")),
             )
-            if choice < 0 or choice == auto_idx + 1:
+            if choice < 0 or choice == back_idx:
                 break  # → match list (one level up)
+            if choice == copy_idx:
+                _copy_stream_url(event, streams)
+                continue  # → quality screen again
             if choice == auto_idx:
                 stream = ym.pick_auto(streams)
                 if not stream:

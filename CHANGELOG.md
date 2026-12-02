@@ -1,5 +1,41 @@
 # Changelog
 
+## Non publié
+
+- **Téléchargements : « Ouvrir avec FDM ».** Dans le gestionnaire de
+  téléchargements, un téléchargement interrompu a une ligne « Ouvrir avec FDM »
+  (visible seulement si Free Download Manager est installé) qui lui envoie
+  l'URL du flux. FDM ne reçoit que l'URL, pas les en-têtes HTTP (Referer,
+  cookies) : un hébergeur qui les exige refusera chez lui, « Reprendre le
+  téléchargement » reste alors la voie à suivre. Testé sur Windows avec
+  FDM 6.33 ; ailleurs, FDM n'est cherché que dans le PATH (non testé).
+
+- **Mise à jour (uv/pipx, Windows) : plus de fenêtre qui s'ouvre, et plus
+  d'échec silencieux.** Le lanceur détaché démarrait sans console
+  (`DETACHED_PROCESS`) : tout programme console lancé ensuite (l'alias
+  `python3` du Microsoft Store, puis `uv.exe`) ouvrait sa propre fenêtre.
+  Il a maintenant sa propre console **cachée**, héritée par ses enfants.
+  Il attend aussi la fermeture du FreeFlix qui l'a lancé (avant, `uv`
+  démarrait pendant que `freeflix.exe` était encore verrouillé), réessaie
+  3 fois et écrit un journal (`freeflix-update.log` dans le dossier
+  temporaire). Si une autre fenêtre FreeFlix est ouverte, la mise à jour
+  s'arrête avec un message clair au lieu d'échouer (Windows ne remplace pas
+  `freeflix.exe` tant qu'une copie tourne). Au lancement suivant, FreeFlix
+  dit si la dernière mise à jour a réussi ou où lire l'erreur. L'ancien
+  message promettait un redémarrage automatique qui n'existait pas.
+
+- **Copier l'URL d'un flux depuis les menus de lecture.** Matchs (écran
+  « Choisis la qualité ») et menu « Choisis le lecteur » de toutes les sources
+  qui passent par `play_episode_flow` (Anime-Sama, French-Stream, Coflix,
+  French Manga, AniList) ont une ligne « Copier l'URL d'un flux » : elle liste
+  les flux, résout celui que tu choisis (même résolution que la lecture) et le
+  met dans le presse-papiers (Windows : API système, macOS `pbcopy`, Linux
+  `wl-copy`/`xclip`/`xsel`, Android `termux-clipboard-set`). Si le flux ne se
+  résout pas, l'URL de la page du lecteur est copiée à la place. Seule l'URL
+  est copiée, pas les en-têtes HTTP. Sans outil de presse-papiers, l'URL est
+  affichée pour une copie à la main. Pas encore couvert : GoldenAnime,
+  GoldenMS et HiAnime (ils appellent `play_video` directement).
+
 ## 2.7.24
 
 - **Le choix « sixel » est respecté (plus besoin de le re-sélectionner)**.

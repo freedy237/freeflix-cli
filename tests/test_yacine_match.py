@@ -178,7 +178,8 @@ def test_match_handler_lists_live_and_auto_quality(monkeypatch):
     first_header = next(iter(headers["g"].values()))
     assert t("LIVE now") in first_header
     assert calls[1][-1] == t("← Back")
-    assert "Auto" in calls[1][-2]
+    assert "Auto" in calls[1][-3]
+    assert t("Copy a stream URL") in calls[1][-2]
     assert played and "hd.m3u8" in played[0][0]
 
 

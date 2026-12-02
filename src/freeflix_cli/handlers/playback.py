@@ -16,6 +16,7 @@ from ..player_manager import (
     estimate_episode_seconds, clean_season_title, clean_episode_title,
     is_likely_ad_placeholder,
 )
+from ..clipboard import copy_text
 from ..tracker import tracker
 from ..scraping import player
 from ..scraping.utils import ANIME_SAMA_SIGNED_SENTINEL
@@ -235,6 +236,59 @@ def _player_label(name: str, host: str, quality: str) -> str:
     return label
 
 
+def _resolve_stream_url(p, headers) -> str:
+    """The direct stream URL behind a player row ('' when it cannot be
+    resolved). Same resolution as playback: an already-minted slot is used
+    as is, anything else goes through the shared resolver (and its cache)."""
+    if (getattr(p, "meta", None) or {}).get("direct_media"):
+        return p.url
+    from ..player_manager import _cached_resolve
+
+    url = p.url
+    if isinstance(getattr(player, "new_url", None), dict):
+        for old, new in player.new_url.items():
+            url = url.replace(old, new)
+    stream = _cached_resolve(url, headers or {})
+    if stream and stream.startswith("/"):
+        stream = ("https://" + url.removeprefix("https://")
+                  .removeprefix("http://").split("/")[0] + stream)
+    return stream or ""
+
+
+def _copy_player_url(players: list, headers: dict, labels: list) -> None:
+    """Pick a player and put its stream URL on the clipboard (one level below
+    the player menu). Falls back to the player page when the stream cannot be
+    resolved, and to printing the URL when no clipboard tool exists. Only the
+    URL is copied, not the HTTP headers FreeFlix sends with it."""
+    from rich.markup import escape
+
+    options = list(labels) + [t("← Back")]
+    idx = select_from_list(
+        options, f"{icon('copy')} {t('Copy which stream URL?')}", inline=True)
+    if idx < 0 or idx >= len(players):
+        return
+    chosen = players[idx]
+    stream = ""
+    with spinner(t("Resolving the stream link…")):
+        # A signed slot has no URL until the site mints one.
+        if _is_signed_slot(chosen) and not _resolve_signed_player(chosen, headers):
+            print_error(t("This player could not be opened by the site."))
+            return
+        try:
+            stream = _resolve_stream_url(chosen, headers)
+        except Exception:
+            stream = ""
+    if stream:
+        text, said = stream, t("Stream URL copied:")
+    else:
+        text, said = chosen.url, t("Player page URL copied (stream not resolved):")
+    if text and copy_text(text):
+        print_success(f"{said} {chosen.name}")
+    else:
+        print_warning(t("Could not copy automatically. Select the URL below:"))
+        print_info(escape(text))
+
+
 def play_episode_flow(
     provider_name: str,
     series_title: str,
@@ -367,7 +421,10 @@ def play_episode_flow(
         for p in supported_players:
             host = _player_host(p)
             player_options.append(_player_label(p.name, host, quality_map.get(p.url, "")))
+        player_labels = list(player_options)
+        player_options.append(f"{icon('copy')} {t('Copy a stream URL')}")
         player_options.append(t("← Back"))
+        copy_idx = len(supported_players)
 
         # Pre-select the last server the user picked, for fewer clicks.
         last = tracker.get_last_server()
@@ -395,7 +452,10 @@ def play_episode_flow(
             inline=True,
         )
 
-        if player_idx == len(supported_players):  # Back selected
+        if player_idx == copy_idx:  # Copy a stream URL, then back to this menu
+            _copy_player_url(supported_players, headers, player_labels)
+            continue
+        if player_idx < 0 or player_idx > copy_idx:  # Back / Esc
             return False
 
         selected_player = supported_players[player_idx]

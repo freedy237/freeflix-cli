@@ -190,11 +190,19 @@ def _run_update_command(cmd: list, package_name: str = "freeflix-cli"):
         relaunch_mode = ""
     if not relaunch_mode:
         return subprocess.run(cmd, check=False).returncode
+    # Another FreeFlix window keeps freeflix.exe locked: the upgrade cannot
+    # replace it whatever we do, so stop here with an actionable message.
+    others = _other_instances()
+    if others:
+        raise RuntimeError(
+            f"{t('Close the other FreeFlix windows first, then update again.')}"
+            f" ({others})")
     helper = _spawn_detached(cmd, relaunch_mode, package_name)
     if helper is None:
         return subprocess.run(cmd, check=False).returncode
-    print_info(t("FreeFlix is closing so the update can replace it — "
-                 "it will restart automatically."))
+    print_info(t("FreeFlix is closing so the update can replace it. "
+                 "Start FreeFlix again in a minute: the result is shown "
+                 "at the next launch."))
     try:
         sys.stdout.flush()
         sys.stderr.flush()
@@ -240,6 +248,132 @@ def _system_python():
     return None
 
 
+_NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
+
+# Body of the throwaway upgrade script (the command line is prepended by
+# _helper_script). Kept as plain text so it runs under ANY interpreter.
+#
+# Why each part exists (all of them were real failures on Windows):
+# * creationflags=CREATE_NO_WINDOW: the helper is DETACHED (no console), so a
+#   console program it starts (uv.exe) used to allocate a NEW visible console
+#   window, the "command prompt" that popped up during an update.
+# * wait for the launching FreeFlix to exit: the old helper started uv the same
+#   instant, while freeflix.exe was still locked (os error 32).
+# * a few retries: the lock can outlive the process by a moment.
+# * output goes to a log file, so a failure can be read instead of guessed.
+_HELPER_BODY = '''\
+import ctypes, os, subprocess, sys, time
+
+status, log = sys.argv[1], sys.argv[2]
+pids = [int(p) for p in sys.argv[3:]]
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def wait_exit(pid, seconds=20):
+    if os.name == "nt":
+        handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, pid)
+        if handle:
+            ctypes.windll.kernel32.WaitForSingleObject(handle, seconds * 1000)
+            ctypes.windll.kernel32.CloseHandle(handle)
+        return
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return
+        time.sleep(0.2)
+
+
+for pid in pids:
+    wait_exit(pid)
+rc = 1
+with open(log, "wb") as out:
+    for attempt in range(3):
+        out.write(("attempt %d: %s\\n" % (attempt + 1, " ".join(cmd))).encode())
+        out.flush()
+        try:
+            rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT,
+                                creationflags=NO_WINDOW).returncode
+        except OSError as exc:
+            out.write(repr(exc).encode())
+            rc = 1
+        if rc == 0:
+            break
+        time.sleep(float(os.environ.get("FREEFLIX_UPDATE_RETRY_DELAY", "3")))
+with open(status, "w", encoding="utf-8") as fh:
+    fh.write(str(rc))
+'''
+
+
+def _helper_script(cmd: list) -> str:
+    return "cmd = " + repr(list(cmd)) + "\n" + _HELPER_BODY
+
+
+def _update_files() -> tuple:
+    """(script, status, log) paths used by the detached upgrade."""
+    import tempfile
+
+    tmp = tempfile.gettempdir()
+    return (os.path.join(tmp, "freeflix_upgrade.py"),
+            os.path.join(tmp, "freeflix-update.status"),
+            os.path.join(tmp, "freeflix-update.log"))
+
+
+def _other_instances() -> int:
+    """How many OTHER FreeFlix launchers (freeflix.exe) are running (Windows).
+
+    Windows refuses to replace freeflix.exe while ANY copy runs, so an upgrade
+    started with a second FreeFlix window open is doomed. We can only release
+    our own process: better to say so up front than to fail silently later.
+    """
+    if os.name != "nt":
+        return 0
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq freeflix.exe", "/FO", "CSV",
+             "/NH"],
+            capture_output=True, timeout=10,
+            creationflags=_NO_WINDOW).stdout.decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - cannot tell: do not block the update
+        return 0
+    return len(_launcher_pids(out) - {os.getpid(), os.getppid()})
+
+
+def _launcher_pids(tasklist_csv: str) -> set:
+    """PIDs of every freeflix.exe in `tasklist /FO CSV /NH` output."""
+    import csv
+
+    pids = set()
+    for row in csv.reader(tasklist_csv.splitlines()):
+        if len(row) >= 2 and row[0].lower() == "freeflix.exe":
+            try:
+                pids.add(int(row[1]))
+            except ValueError:
+                continue
+    return pids
+
+
+def report_last_update() -> None:
+    """At launch: tell the user how the last detached upgrade ended."""
+    script, stamp, log = _update_files()
+    try:
+        with open(stamp, encoding="utf-8") as fh:
+            rc = fh.read().strip()
+    except OSError:
+        return
+    for path in (stamp, script):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if rc == "0":
+        print_success(t("The last update was installed."))
+    else:
+        print_warning(f"{t('The last update failed. Details:')} {log}")
+
+
 def _spawn_detached(cmd: list, mode: str, package_name: str = "freeflix-cli"):
     """Launch the upgrade outside our process. Returns the Popen or None.
 
@@ -252,18 +386,14 @@ def _spawn_detached(cmd: list, mode: str, package_name: str = "freeflix-cli"):
     import tempfile
 
     try:
-        stamp = os.path.join(tempfile.gettempdir(), "freeflix-update.status")
-        try:
-            os.unlink(stamp)
-        except OSError:
-            pass
-        script = os.path.join(tempfile.gettempdir(), "freeflix_upgrade.py")
+        script, stamp, log = _update_files()
+        for stale in (stamp, log):
+            try:
+                os.unlink(stale)
+            except OSError:
+                pass
         with open(script, "w", encoding="utf-8") as fh:
-            fh.write(
-                "import subprocess, sys\n"
-                f"rc = subprocess.run({cmd!r}).returncode\n"
-                "open(sys.argv[1], 'w', encoding='utf-8').write(str(rc))\n"
-            )
+            fh.write(_helper_script(cmd))
         if mode == "python":
             runner = _system_python()
         else:
@@ -275,12 +405,21 @@ def _spawn_detached(cmd: list, mode: str, package_name: str = "freeflix-cli"):
                   "stdout": subprocess.DEVNULL,
                   "stderr": subprocess.DEVNULL}
         if os.name == "nt":
-            # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-            detach["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
+            # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: the helper gets its
+            # OWN hidden console, which every child inherits. DETACHED_PROCESS
+            # (no console at all) was the bug: any console program started
+            # afterwards (the Microsoft Store "python3" alias, which relaunches
+            # the real interpreter, then uv.exe) allocated a NEW console, shown
+            # as a command-prompt / Windows Terminal window during the update.
+            # The hidden console is not the terminal's, so closing the terminal
+            # does not kill the upgrade.
+            detach["creationflags"] = 0x00000200 | _NO_WINDOW
         else:
             detach["start_new_session"] = True
-        return subprocess.Popen([runner, script, stamp], close_fds=True,
-                                **detach)
+        # Wait for us AND the launcher that started us before touching files.
+        return subprocess.Popen(
+            [runner, script, stamp, log, str(os.getpid()), str(os.getppid())],
+            close_fds=True, **detach)
     except Exception:
         return None
 

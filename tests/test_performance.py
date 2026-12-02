@@ -80,7 +80,7 @@ def test_player_menu_hides_dead_and_ad_players(monkeypatch):
         "French-Stream", "Show", "Season 1", episode,
         "https://x/show", "https://x/show/season1", headers={},
     ) is False
-    assert len(captured["opts"]) == 2  # only "good" + Back
+    assert len(captured["opts"]) == 3  # only "good" + Copy a stream URL + Back
     assert "dead" not in captured["opts"][0]
     assert "ad" not in captured["opts"][0]
     assert "good" in captured["opts"][0]

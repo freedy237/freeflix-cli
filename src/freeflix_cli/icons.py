@@ -65,6 +65,7 @@ _EMOJI = {
     "books": "📚",
     "package": "📦",
     "football": "⚽",
+    "copy": "📋",
 }
 
 # Semantic name -> Nerd Font codepoint (Font Awesome range, present in every
@@ -122,6 +123,7 @@ _NERD = {
     "books": chr(0xF02D),     # book
     "package": chr(0xF187),   # archive
     "football": chr(0xF1E3),  # Font Awesome soccer ball (same size as peers)
+    "copy": chr(0xF0C5),      # Font Awesome files-o (copy)
 }
 
 

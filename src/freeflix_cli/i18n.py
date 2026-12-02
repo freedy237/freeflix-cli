@@ -966,9 +966,15 @@ _FR = {
     'Updating FreeFlix…': 'Mise à jour de FreeFlix…',
     'Update installed:': 'Mise à jour installée :',
     'Update failed:': 'Échec de la mise à jour :',
-    'FreeFlix is closing so the update can replace it — it will restart automatically.':
+    'FreeFlix is closing so the update can replace it. Start FreeFlix again in a minute: the result is shown at the next launch.':
         'FreeFlix se ferme pour que la mise à jour puisse remplacer le '
-        'programme — il redémarre automatiquement.',
+        'programme. Relance FreeFlix dans une minute : le résultat '
+        's’affiche au prochain lancement.',
+    'Close the other FreeFlix windows first, then update again.':
+        'Ferme les autres fenêtres FreeFlix d’abord, puis relance la mise à jour.',
+    'The last update was installed.': 'La dernière mise à jour est installée.',
+    'The last update failed. Details:':
+        'La dernière mise à jour a échoué. Détails :',
     'Update failed.': 'Échec de la mise à jour.',
     "Update FreeFlix": "Mettre à jour FreeFlix",
     "uv tool": "outil uv",
@@ -1078,6 +1084,19 @@ _FR = {
         'Choisis un autre lecteur, ou réessaie dans un instant.',
     'Auto (best quality)': 'Auto (meilleure qualité)',
     'Auto quality:': 'Qualité auto :',
+    'Copy a stream URL': 'Copier l’URL d’un flux',
+    'Copy which stream URL?': 'Copier l’URL de quel flux ?',
+    'Stream URL copied:': 'URL du flux copiée :',
+    'Open with FDM': 'Ouvrir avec FDM',
+    'Sent to Free Download Manager.': 'Envoyé à Free Download Manager.',
+    'FDM does not receive the HTTP headers: if it fails there, use Resume download.':
+        'FDM ne reçoit pas les en-têtes HTTP : s’il échoue, utilise Reprendre le téléchargement.',
+    'Could not start Free Download Manager.':
+        'Impossible de lancer Free Download Manager.',
+    'Player page URL copied (stream not resolved):':
+        'URL de la page du lecteur copiée (flux non résolu) :',
+    'Could not copy automatically. Select the URL below:':
+        'Copie automatique impossible. Sélectionne l’URL ci-dessous :',
     'Selected quality:': 'Qualité sélectionnée :',
     'Could not start the match stream.':
         'Impossible de lancer le flux du match.',

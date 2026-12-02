@@ -18,7 +18,7 @@ from .cli_utils import (
 )
 from .i18n import t
 from .icons import icon
-from .update_checker import prompt_and_update
+from .update_checker import prompt_and_update, report_last_update
 from . import setup_assistant
 from .tracker import tracker
 from .providers_registry import registry
@@ -113,11 +113,32 @@ def _handle_partial_download(it):
     import shutil as _sh
     from .player_manager import resume_download
 
-    act = select_from_list(
-        [t("Resume download"), t("Delete partial"), t("← Back")],
+    from .fdm import find_fdm, open_in_fdm
+
+    # "Open with FDM" only when FDM is installed and the stream URL was saved.
+    stream_url = (it.get("meta") or {}).get("stream_url") or ""
+    with_fdm = bool(stream_url) and bool(find_fdm())
+    actions = ["resume"] + (["fdm"] if with_fdm else []) + ["delete"]
+    labels = {"resume": t("Resume download"),
+              "fdm": f"{icon('download')} {t('Open with FDM')}",
+              "delete": t("Delete partial")}
+    pick = select_from_list(
+        [labels[a] for a in actions] + [t("← Back")],
         f"{it['title']} — {t('interrupted')}",
     )
-    if act == 0:
+    act = {"resume": 0, "fdm": 2, "delete": 1}.get(
+        actions[pick] if 0 <= pick < len(actions) else "", -1)
+    if act == 2:
+        # FDM gets the URL only (no Referer/cookies): hosts that insist on
+        # them will refuse it there, and "Resume download" stays the way.
+        if open_in_fdm(stream_url):
+            print_success(t("Sent to Free Download Manager."))
+            print_info(t("FDM does not receive the HTTP headers: if it "
+                         "fails there, use Resume download."))
+        else:
+            print_warning(t("Could not start Free Download Manager."))
+        pause()
+    elif act == 0:
         clear_screen()
         if resume_download(it["meta"]):
             print_success(t("Download completed."))
@@ -1439,6 +1460,7 @@ def _main():
 
     # Check for updates: ask y/n (o/n in French), install, then reload on Enter.
     try:
+        report_last_update()
         prompt_and_update()
     except KeyboardInterrupt:
         pass
