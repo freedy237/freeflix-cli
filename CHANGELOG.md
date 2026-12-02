@@ -2,6 +2,13 @@
 
 ## Non publié
 
+- **Sixel : une sonde lancée hors terminal n'est plus mémorisée sous Windows
+  non plus.** La protection de la 2.7.24 (pas de terminal ⇒ pas de mise en
+  cache du « non ») ne couvrait que POSIX : sous Windows, doctor, `--test` ou
+  une sortie redirigée mémorisaient `False` pour tout le processus. C'était
+  aussi la seule cause du test rouge `test_probe_outside_a_tty_never_poisons_
+  the_cache` sur les exécuteurs Windows de la CI.
+
 - **Téléchargements : « Ouvrir avec FDM ».** Dans le gestionnaire de
   téléchargements, un téléchargement interrompu a une ligne « Ouvrir avec FDM »
   (visible seulement si Free Download Manager est installé) qui lui envoie

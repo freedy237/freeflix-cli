@@ -589,9 +589,21 @@ def test_da1_parser_recognises_sixel_attribute():
     assert ti._da1_has_sixel(b"") is False
 
 
+def _pretend_interactive_terminal(monkeypatch, ti):
+    """The probe talks to the console through the standard handles, so it only
+    runs with a real terminal on stdin/stdout (pytest captures both)."""
+    class _TTY:
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(ti.sys, "stdin", _TTY(), raising=False)
+    monkeypatch.setattr(ti.sys, "stdout", _TTY(), raising=False)
+
+
 def test_windows_sixel_probe_asks_the_console(monkeypatch):
     from freeflix_cli import terminal_image as ti
 
+    _pretend_interactive_terminal(monkeypatch, ti)
     monkeypatch.setattr(ti.os, "name", "nt")
     monkeypatch.setenv("WT_SESSION", "abc")
     monkeypatch.setattr(ti, "_SIXEL_OK", None)
@@ -609,6 +621,7 @@ def test_windows_sixel_probe_skips_legacy_console(monkeypatch):
     """conhost/cmd.exe cannot render sixel: never probe, never emit garbage."""
     from freeflix_cli import terminal_image as ti
 
+    _pretend_interactive_terminal(monkeypatch, ti)
     monkeypatch.setattr(ti.os, "name", "nt")
     monkeypatch.delenv("WT_SESSION", raising=False)
     monkeypatch.setattr(ti, "_SIXEL_OK", None)
