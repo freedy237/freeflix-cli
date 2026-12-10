@@ -97,6 +97,13 @@
 - **Un `poster_mode="sixel"` forcé ne laisse plus un écran vide.** Si le
   terminal ne confirme pas sixel (VTE, sixel désactivé…), le mode repasse en
   `auto` au lancement : chafa prend le relais au lieu de ne rien afficher.
+- **Affiches : plus jamais dessous les menus de visionnage.** En sixel
+  (Konsole, foot…), l'image n'avançait pas le curseur texte : le titre et les
+  menus saison / épisode / lecteur se dessinaient par-dessus, illisibles.
+  L'affiche est maintenant centrée horizontalement, le curseur descend d'une
+  ligne par ligne d'image, et sa hauteur réserve la place des menus (8–24
+  lignes selon la taille du terminal). En blocs chafa, `--align top,center`
+  centre aussi l'image.
 - **Messages d'installation adaptés à la distribution.** Plus de
   `sudo dnf install …` servi à un utilisateur Ubuntu : `apt`, `dnf`, `pacman`,
   `zypper` et `apk` sont détectés (avec `libnotify-bin` côté Debian et
@@ -122,7 +129,7 @@
   Manager ; `_base_aria_cmd` ne met plus `None` comme argv[0] quand aria2c
   manque.
 
-- **1066 tests**, ruff propre.
+- **1072 tests**, ruff propre.
 
 - **Sixel : une sonde lancée hors terminal n'est plus mémorisée sous Windows
   non plus.** La protection de la 2.7.24 (pas de terminal ⇒ pas de mise en

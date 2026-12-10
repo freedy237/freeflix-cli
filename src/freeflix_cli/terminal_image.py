@@ -630,12 +630,17 @@ def _optimize_args() -> list:
     return ["--optimize", "9"] if "--optimize" in _chafa_help() else []
 
 
+def _align_args() -> list:
+    """Centre the block art horizontally inside the poster box."""
+    return ["--align", "top,center"] if "--align" in _chafa_help() else []
+
+
 def _chafa_text(path: str, cols: int, rows: int) -> bytes:
     """Render one image as Unicode blocks (ANSI) at cols×rows cells."""
     if not chafa_available():
         return b""
     cmd = [_CHAFA_PATH, "--format", "symbols", *_probe_args(), *_color_args(),
-           "--work", "9", *_optimize_args(), *_symbol_args(),
+           "--work", "9", *_optimize_args(), *_align_args(), *_symbol_args(),
            "--size", f"{int(cols)}x{int(rows)}", path]
     try:
         res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
@@ -687,11 +692,11 @@ def _poster_size():
     except Exception:
         pass
 
-    # A bigger poster means more character cells, hence more pixels/detail.
-    # Half the width (clamped) and nearly the full height: it still scrolls
-    # naturally and the title/info lines stay right underneath.
-    width = max(20, min(56, cols // 2 - 2))
-    height = max(10, min(32, rows - 4))
+    # Half the width (clamped) for detail, but the height must LEAVE ROOM for
+    # the menu that follows (season/episode/player): a poster that eats the
+    # whole screen pushed those choices off-screen on a 24-row terminal.
+    width = max(16, min(48, cols // 2 - 2))
+    height = max(8, min(24, rows - 12))
     return width, height
 
 
@@ -1328,16 +1333,29 @@ def render_url(url: str, width: int = None, height: int = None) -> bool:
         height = height or rows
 
     if proto == "sixel":
-        px_w, px_h, _rc, _rr = poster_pixels(path, width, height)
+        px_w, px_h, real_cols, real_rows = poster_pixels(path, width, height)
         data = sixel_bytes(url, px_w, px_h)
         if not data:
             return False
         try:
+            try:
+                total_cols = (_console.size.width if _console is not None
+                              else shutil.get_terminal_size((80, 24)).columns)
+            except Exception:
+                total_cols = 80
+            pad = max(0, (int(total_cols) - int(real_cols)) // 2)
             sys.stdout.write("\x1b7")
+            if pad:
+                sys.stdout.write(f"\x1b[{pad}C")
             sys.stdout.flush()
             sys.stdout.buffer.write(data)
             sys.stdout.buffer.flush()
             sys.stdout.write("\x1b8")
+            # Sixel does not advance the TEXT cursor (we restore it right
+            # after painting). Without this, the title and the next inline
+            # menu were printed ON TOP of the poster — unreadable in Konsole.
+            # Leave one line per poster row so everything lands underneath.
+            sys.stdout.write("\n" * max(1, int(real_rows)))
             sys.stdout.flush()
             _pixel_image_visible = True
             return True

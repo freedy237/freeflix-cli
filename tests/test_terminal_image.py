@@ -302,3 +302,80 @@ def test_other_terminals_still_need_the_da1_confirmation(monkeypatch):
     _sixel(monkeypatch, False)
     assert ti._terminal_has_sixel_by_default() is False
     assert ti._sixel_usable() is False      # no garbage on a sixel-off xterm
+
+
+def test_sixel_poster_is_centred_and_text_starts_below(monkeypatch):
+    """Sixel does not advance the text cursor.
+
+    Painting then restoring the cursor left the title and the next inline menu
+    ON TOP of the poster (unreadable in Konsole). The renderer must centre the
+    image and emit one newline per poster row so the menu lands underneath.
+    """
+    import types
+
+    from freeflix_cli import terminal_image as ti
+
+    written = []
+
+    class _Buf:
+        def write(self, data):
+            written.append(("bin", data))
+
+        def flush(self):
+            pass
+
+    class _Out:
+        buffer = _Buf()
+
+        def write(self, text):
+            written.append(("txt", text))
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(ti, "sys", types.SimpleNamespace(stdout=_Out()))
+    monkeypatch.setattr(ti, "detect_image_protocol", lambda: "sixel")
+    monkeypatch.setattr(ti, "get_download_path", lambda url: "/x.jpg")
+    monkeypatch.setattr(ti, "poster_pixels", lambda p, w, h: (300, 300, 20, 10))
+    monkeypatch.setattr(ti, "sixel_bytes", lambda url, w, h: b"SIXEL")
+    monkeypatch.setattr(
+        ti, "_console", types.SimpleNamespace(
+            size=types.SimpleNamespace(width=80, height=24)))
+
+    assert ti.render_url("http://x/y.jpg", width=40, height=20)
+    text = "".join(s for kind, s in written if kind == "txt")
+    payload = b"".join(b for kind, b in written if kind == "bin")
+    assert payload == b"SIXEL"
+    assert "\x1b7" in text and "\x1b8" in text
+    assert "\x1b[30C" in text          # (80 - 20) / 2 → centred
+    assert text.endswith("\n" * 10)    # one row per poster cell
+
+
+def test_chafa_poster_uses_the_densest_symbols_and_centring(monkeypatch):
+    from freeflix_cli import terminal_image as ti
+
+    monkeypatch.setattr(ti, "_CHAFA_PATH", "/usr/bin/chafa")
+    monkeypatch.setattr(ti, "_CHAFA_VER", (1, 18))
+    monkeypatch.setattr(ti, "_PROBE_OK", True)
+    monkeypatch.setattr(ti, "_chafa_help",
+                        lambda: "--optimize --align sextant quad half")
+    monkeypatch.setattr(ti, "_poster_font_family", lambda: "Nerd Mono")
+    monkeypatch.setattr(ti, "_fc_family_for_charset",
+                        lambda family, cp: "Nerd Mono")
+    monkeypatch.setattr(ti, "_symbol_cache", {})
+
+    seen = {}
+
+    class _R:
+        stdout = "▀".encode()
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return _R()
+
+    monkeypatch.setattr(ti.subprocess, "run", fake_run)
+    ti._chafa_text("/x.jpg", 30, 15)
+    cmd = seen["cmd"]
+    assert "--align" in cmd and "top,center" in cmd
+    assert "--symbols" in cmd and "sextant" in cmd
+    assert "--optimize" in cmd
