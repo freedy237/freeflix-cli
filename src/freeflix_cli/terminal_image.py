@@ -1201,17 +1201,19 @@ def render_url(url: str, width: int = None, height: int = None) -> bool:
         height = height or rows
 
     if proto == "sixel":
-        px_w, px_h, _rc, _rr = poster_pixels(path, width, height)
+        px_w, px_h, _rc, real_rows = poster_pixels(path, width, height)
         data = sixel_bytes(url, px_w, px_h)
         if not data:
             return False
         try:
-            sys.stdout.write("\x1b7")
-            sys.stdout.flush()
-            sys.stdout.buffer.write(data)
+            # Paint at the cursor, then RESERVE the rows the image covers by
+            # moving the cursor BELOW it. Konsole (and Windows Terminal) tie
+            # sixel pixels to the text cells they overlap: text written over
+            # those cells ERASES the image, which is why a poster used to
+            # appear and vanish as soon as its title/menu was printed on top.
+            sys.stdout.buffer.write(b"\x1b7" + data + b"\x1b8")
+            sys.stdout.buffer.write(b"\n" * max(1, int(real_rows)))
             sys.stdout.buffer.flush()
-            sys.stdout.write("\x1b8")
-            sys.stdout.flush()
             _pixel_image_visible = True
             return True
         except Exception:

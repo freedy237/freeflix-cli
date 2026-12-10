@@ -302,3 +302,54 @@ def test_other_terminals_still_need_the_da1_confirmation(monkeypatch):
     _sixel(monkeypatch, False)
     assert ti._terminal_has_sixel_by_default() is False
     assert ti._sixel_usable() is False      # no garbage on a sixel-off xterm
+
+# ── the image must SURVIVE the text printed after it (Konsole) ────────
+class _PipeOut:
+    """Stand-in for sys.stdout that records what reaches the terminal."""
+
+    def __init__(self):
+        self.data = b""
+        outer = self
+
+        class _Buf:
+            def write(self, chunk):
+                outer.data += chunk
+
+            def flush(self):
+                pass
+
+        self.buffer = _Buf()
+
+    def write(self, text):
+        self.data += text.encode()
+
+    def flush(self):
+        pass
+
+
+def test_sixel_poster_reserves_its_rows(monkeypatch):
+    """Reported: 'ca vient et ca part vite' - the poster appeared then vanished.
+
+    Konsole ties sixel pixels to the text cells they overlap, so printing the
+    title/menu on top of them ERASES the image. render_url must paint, then move
+    the cursor BELOW the picture so later text never lands on it.
+    """
+    monkeypatch.setattr(ti, "_terminal_supports_sixel", lambda: True)
+    monkeypatch.setattr(ti, "get_download_path", lambda url: "/tmp/cover.jpg")
+    monkeypatch.setattr(ti, "_cell_pixels", lambda: (8, 16))
+    monkeypatch.setattr(ti, "_image_aspect", lambda p: (425, 600))
+    payload = b"\x1bP0;1;0qFAKE\x1b\\"
+    monkeypatch.setattr(ti, "sixel_bytes", lambda url, w, h: payload)
+
+    out = _PipeOut()
+    monkeypatch.setattr(ti.sys, "stdout", out)
+    assert ti.render_url("u", 40, 20) is True
+
+    assert payload in out.data, "the sixel payload must be written"
+    # Cursor is saved, restored, then moved DOWN over the image's rows.
+    assert out.data.startswith(b"\x1b7")
+    tail = out.data.split(b"\x1b8", 1)[1]
+    assert tail.strip(b"\n") == b"", "only newlines may follow the restore"
+    _, _, _cols, rows = ti.poster_pixels("/tmp/cover.jpg", 40, 20)
+    assert tail.count(b"\n") == max(1, rows), (
+        "the poster's rows must be reserved so the next text cannot erase it")

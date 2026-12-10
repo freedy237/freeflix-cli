@@ -2,6 +2,11 @@
 
 ## 2.7.26
 
+- **La pochette ne disparaît plus juste après s'être affichée.** Konsole (et
+  Windows Terminal) attachent les pixels sixel aux cellules de texte qu'ils
+  recouvrent : écrire le titre ou le menu par-dessus **efface l'image**. FreeFlix
+  réserve désormais les lignes de l'image (le curseur descend sous la pochette)
+  avant d'écrire quoi que ce soit.
 - **Les pochettes réapparaissent sur Konsole.** Konsole a sixel **activé par
   défaut** mais ne le déclare pas dans sa réponse DA1 : la détection ne se
   fiait qu'à cette réponse, concluait « pas de sixel » et n'affichait donc plus
