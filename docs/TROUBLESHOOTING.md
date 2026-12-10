@@ -266,3 +266,16 @@ freeflix
 
 Les téléchargements dans `~/Downloads/FreeFlix` ne sont jamais supprimés par
 ces commandes.
+
+### Les pochettes ne s'affichent plus (Konsole)
+
+Konsole a sixel activé par défaut ; FreeFlix le reconnaît d'office. Si les
+images manquent quand même, vérifie le moteur choisi :
+
+```bash
+freeflix --doctor            # TERMINAL & IMAGES → imagemagick / image protocol
+```
+
+`image protocol = chafa` signifie que le terminal n'a pas sixel : les pochettes
+passent en blocs Unicode (repli). `none` = aucun moteur : installer ImageMagick
+ou chafa.

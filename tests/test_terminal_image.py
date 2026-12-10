@@ -130,13 +130,13 @@ def test_clear_graphics_noop_without_a_pixel_poster(monkeypatch):
 
 
 def test_sixel_hint_when_known_capable_but_off(monkeypatch):
-    # Konsole supports sixel, but only when the feature is enabled.
+    # Konsole/foot are trusted as sixel-by-default, so posters just work there
+    # — no "enable sixel" hint is needed.
     monkeypatch.setenv("KONSOLE_VERSION", "260403")
     _sixel(monkeypatch, False)
-    hint = ti.sixel_hint()
-    assert hint and "Sixel" in hint
+    assert ti.sixel_hint() is None
 
-    # sixel active → nothing to say
+    # sixel active → nothing to say either
     _sixel(monkeypatch, True)
     assert ti.sixel_hint() is None
 
@@ -270,3 +270,35 @@ def test_chafa_render_closes_stdin_and_uses_symbols(monkeypatch):
     cmd, kw = calls[-1]
     assert "--format" in cmd and "symbols" in cmd
     assert kw.get("stdin") == _sp.DEVNULL
+
+
+# ── known sixel-by-default terminals (regression) ─────────────────────
+def test_konsole_is_trusted_without_the_da1_probe(monkeypatch):
+    """Konsole has sixel ON by default and does NOT advertise attribute 4 in
+    DA1, so probing only DA1 made the poster disappear on it."""
+    monkeypatch.setenv("KONSOLE_VERSION", "260403")
+    _sixel(monkeypatch, False)          # DA1 says "no" — must be ignored
+    assert ti._terminal_has_sixel_by_default() is True
+    assert ti._sixel_usable() is True
+    assert ti.detect_image_protocol() == "sixel"
+
+
+def test_old_konsole_version_is_not_trusted(monkeypatch):
+    monkeypatch.setenv("KONSOLE_VERSION", "210800")   # pre-22.12: no sixel
+    _sixel(monkeypatch, False)
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    assert ti._terminal_has_sixel_by_default() is False
+    assert ti.detect_image_protocol() == "chafa"    # chafa fallback takes over
+
+
+def test_foot_terminal_is_trusted(monkeypatch):
+    monkeypatch.setenv("TERM", "foot")
+    _sixel(monkeypatch, False)
+    assert ti._terminal_has_sixel_by_default() is True
+
+
+def test_other_terminals_still_need_the_da1_confirmation(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    _sixel(monkeypatch, False)
+    assert ti._terminal_has_sixel_by_default() is False
+    assert ti._sixel_usable() is False      # no garbage on a sixel-off xterm
