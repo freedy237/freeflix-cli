@@ -2274,6 +2274,26 @@ def collect_terminal() -> list:
                           f"{type(exc).__name__}: {exc}"))
 
     try:
+        from .setup_assistant import _icon_fallback_installed
+        if _icon_fallback_installed():
+            out.append(_entry(
+                "terminal", "icon fallback", PASS,
+                "fontconfig rule installed (large Nerd icons, text font "
+                "unchanged)"))
+        else:
+            try:
+                _style = _tracker().get_icon_style()
+            except Exception:
+                _style = "emoji"
+            if _style == "nerd":
+                out.append(_entry(
+                    "terminal", "icon fallback", INFO,
+                    "not installed - Nerd icons may render smaller or as boxes",
+                    "relaunch FreeFlix once to install it"))
+    except Exception:
+        pass
+
+    try:
         disabled = os.environ.get("FREEFLIX_NO_MOUSE", "").lower() in (
             "1", "true", "yes", "on")
         if disabled:
