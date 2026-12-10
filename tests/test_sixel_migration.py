@@ -84,7 +84,9 @@ def test_modernz_is_downloaded_into_the_freeflix_mpv_dir(tmp_path, monkeypatch):
 
     def fake_download(url, dest, quiet=False):
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"x" * 400)
+        # The icon font is validated by its sfnt magic, the text files by size.
+        dest.write_bytes(b"\x00\x01\x00\x00" + b"x" * 20_000
+                         if dest.suffix == ".ttf" else b"x" * 400)
         saved.append(dest.relative_to(tmp_path).as_posix())
         return True
 
@@ -92,7 +94,8 @@ def test_modernz_is_downloaded_into_the_freeflix_mpv_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(sa, "print_success", lambda *a, **k: None)
     monkeypatch.setattr(sa, "print_info", lambda *a, **k: None)
     assert sa.install_modernz(quiet=True) is True
-    assert saved == ["scripts/modernz.lua", "script-opts/modernz.conf"]
+    assert saved == ["scripts/modernz.lua", "script-opts/modernz.conf",
+                     "fonts/modernz-icons.ttf"], "the icon font is required"
 
 
 def test_modernz_can_be_disabled_or_removed_by_the_user(tmp_path, monkeypatch):

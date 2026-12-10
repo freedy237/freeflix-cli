@@ -1368,6 +1368,7 @@ def _safe_extract_zip(zf, dest_dir: str) -> None:
 # deleted the script keeps their choice (a marker records it).
 _MODERNZ_LUA = "modernz.lua"
 _MODERNZ_CONF = "modernz.conf"
+_MODERNZ_ICONS = "modernz-icons.ttf"
 
 
 def _modernz_files() -> list:
@@ -1376,6 +1377,9 @@ def _modernz_files() -> list:
         (f"{REPO_RAW}/config/{_MODERNZ_LUA}", cfg / "scripts" / _MODERNZ_LUA),
         (f"{REPO_RAW}/config/{_MODERNZ_CONF}",
          cfg / "script-opts" / _MODERNZ_CONF),
+        # ModernZ draws its buttons with this font; without it every icon is a
+        # tofu box ("gribouillis") on a machine that has no Nerd Font.
+        (f"{REPO_RAW}/config/{_MODERNZ_ICONS}", cfg / "fonts" / _MODERNZ_ICONS),
     ]
 
 
@@ -1409,6 +1413,26 @@ def _bundled_modernz(dest: Path) -> bool:
     return False
 
 
+def _modernz_file_ok(path: Path) -> bool:
+    """A valid ModernZ asset already on disk (script, config or icon font)."""
+    try:
+        if not path.is_file():
+            return False
+        size = path.stat().st_size
+    except OSError:
+        return False
+    if path.suffix == ".ttf":
+        # A font is binary: check the sfnt magic, not just "non-empty"
+        # (chafa/HTML error pages saved as .ttf would render tofu).
+        try:
+            head = path.read_bytes()[:4]
+        except OSError:
+            return False
+        return size > 10_000 and head in (b"\x00\x01\x00\x00", b"OTTO",
+                                          b"true", b"ttcf")
+    return size > 200
+
+
 def install_modernz(quiet: bool = False) -> bool:
     """Install the ModernZ OSC into FreeFlix's OWN mpv config dir.
 
@@ -1431,7 +1455,7 @@ def install_modernz(quiet: bool = False) -> bool:
 
     ok = True
     for url, dest in _modernz_files():
-        if _text_file_ok(dest, min_bytes=200):
+        if _modernz_file_ok(dest):
             if not quiet:
                 print_info(f"  • {dest.name} {t('already installed — kept')}")
             continue
