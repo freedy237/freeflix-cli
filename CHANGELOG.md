@@ -2,6 +2,10 @@
 
 ## 2.7.26
 
+- **Chaque sélection repart d'une page propre.** Choisir un autre résultat de
+  recherche empilait la nouvelle pochette sous l'ancienne (deux affiches + les
+  anciens « saisons » restaient à l'écran). L'écran est maintenant nettoyé au
+  début de chaque fiche, avant de dessiner l'affiche.
 - **La pochette ne disparaît plus juste après s'être affichée.** Konsole (et
   Windows Terminal) attachent les pixels sixel aux cellules de texte qu'ils
   recouvrent : écrire le titre ou le menu par-dessus **efface l'image**. FreeFlix

@@ -353,3 +353,35 @@ def test_sixel_poster_reserves_its_rows(monkeypatch):
     _, _, _cols, rows = ti.poster_pixels("/tmp/cover.jpg", 40, 20)
     assert tail.count(b"\n") == max(1, rows), (
         "the poster's rows must be reserved so the next text cannot erase it")
+
+
+def test_show_poster_starts_from_a_clean_page(monkeypatch):
+    """Reported: picking another search result kept the OLD poster on screen.
+
+    show_poster used to draw the new artwork below/over the previous page, so
+    two posters (and the old season count) stayed stacked. Every detail page
+    must start by clearing the screen.
+    """
+    import freeflix_cli.cli_utils as cu
+
+    calls = []
+    monkeypatch.setattr(cu, "clear_screen", lambda: calls.append("clear"))
+    monkeypatch.setattr(ti, "render_url",
+                        lambda url, w=None, h=None: calls.append("paint") or True)
+    monkeypatch.setattr(ti, "_clean_line", lambda v: "" if v is None else str(v))
+
+    assert ti.show_poster("/tmp/cover.jpg", title="FROM",
+                          info_lines=["4 saisons"]) is True
+    assert calls == ["clear", "paint"], "the page must be cleared BEFORE painting"
+
+
+def test_show_poster_can_skip_the_clear(monkeypatch):
+    import freeflix_cli.cli_utils as cu
+
+    calls = []
+    monkeypatch.setattr(cu, "clear_screen", lambda: calls.append("clear"))
+    monkeypatch.setattr(ti, "render_url", lambda url, w=None, h=None: True)
+    monkeypatch.setattr(ti, "_clean_line", lambda v: "" if v is None else str(v))
+
+    ti.show_poster("/tmp/cover.jpg", title="X", clear=False)
+    assert "clear" not in calls

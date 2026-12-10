@@ -1281,13 +1281,26 @@ def _clean_line(value) -> str:
         return ""
 
 
-def show_poster(cover_url: str, title: str = None, info_lines=None) -> bool:
-    """Draw an item's poster (SIXEL) then its title / info lines underneath.
+def show_poster(cover_url: str, title: str = None, info_lines=None,
+                clear: bool = True) -> bool:
+    """Start a CLEAN page, then draw the poster with its title/info below.
 
-    Safe to call always: no cover, no ImageMagick or no sixel → it simply
-    prints the text. Returns True when pixels were painted.
+    ``clear`` matters: picking another search result used to draw the new
+    artwork over the previous one, leaving two posters (and the old title/
+    season count) stacked on screen. Every detail page now starts from a clean
+    screen, exactly like a freshly opened menu.
+
+    Safe to call always: no cover, no renderer or no sixel → it simply prints
+    the text. Returns True when pixels were painted.
     """
     global _last_poster_title
+    if clear:
+        try:
+            from .cli_utils import clear_screen
+
+            clear_screen()
+        except Exception:
+            pass
     drew = render_url(cover_url) if cover_url else False
 
     title = _clean_line(title)
