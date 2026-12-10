@@ -9,7 +9,7 @@ menu". Two root causes are pinned here:
    piling up while a poster renders) matched nothing, so every press but the
    first was silently DROPPED — the cursor appeared stuck then jumped. Extra
    events must now be replayed by the next call.
-2. The preview picker painted a ~0.5 MB chafa SIXEL synchronously on every
+2. The preview picker painted a ~0.5 MB sixel payload synchronously on every
    cursor move. The poster repaint must wait for the navigation to settle
    (``_poster_paint_due``), so input stays instant like in ``select_from_list``.
 
@@ -215,25 +215,25 @@ def test_preview_poster_gets_more_cells_than_the_list(monkeypatch):
 def test_preview_poster_fits_and_centres_within_its_region(monkeypatch):
     """Reported: the French-Stream poster got huge and shifted left.
 
-    chafa rasterises --size at ITS cell metric (10x16 here) while the terminal
-    cell is 8x16, so asking for 49 columns emitted 490 px = 61 real columns and
-    spilled out of the panel; a portrait cover then sat at the left edge. The
-    renderer now converts a real-cell region into the chafa box that fits, and
-    the paint is centred with the REAL cell size.
+    Sixel is painted in PIXELS, so the renderer fits the cover's aspect inside
+    the cell region (real cell size from ioctl) and reports the cells it will
+    occupy, so the paint can be centred instead of spilling out of the panel.
     """
     from freeflix_cli import terminal_image as ti
 
     monkeypatch.setattr(ti, "_cell_pixels", lambda: (8, 16))
-    monkeypatch.setattr(ti, "_chafa_cell_px", lambda path: (10.0, 16.0))
     monkeypatch.setattr(ti, "_image_aspect", lambda path: (425, 600))
 
-    chafa_cols, chafa_rows, real_cols, real_rows = ti.poster_cells("/x.jpg", 49, 44)
+    px_w, px_h, real_cols, real_rows = ti.poster_pixels("/x.jpg", 49, 44)
     assert real_cols <= 49 and real_rows <= 44, "must fit the region"
-    assert real_cols * 8 <= 392 + 8, "must not exceed the pixel width"
-    # A portrait cover fills the WIDTH here (region is wider than the image)
-    assert real_cols == 49
-    assert real_rows < 44, "portrait must not be stretched vertically"
-    assert chafa_cols * 10 <= 400
+    assert px_w <= 49 * 8, "must not exceed the region's pixel width"
+    assert px_h <= 44 * 16, "must not exceed the region's pixel height"
+    # 425x600 in a 392x704 px region: the WIDTH is the limiting side, so the
+    # cover fills it and keeps its portrait ratio (553 px tall, not 704).
+    assert px_w == 49 * 8
+    assert px_h < 44 * 16
+    assert px_w < px_h, "portrait must not be stretched"
+    assert real_rows <= 44
 
 
 def test_sixel_payload_is_cached_so_repaint_is_instant(monkeypatch, tmp_path):
@@ -251,8 +251,7 @@ def test_sixel_payload_is_cached_so_repaint_is_instant(monkeypatch, tmp_path):
         return R()
 
     monkeypatch.setattr(ti, "get_download_path", lambda url: str(img))
-    monkeypatch.setattr(ti, "chafa_available", lambda: True)
-    monkeypatch.setattr(ti, "_preview_renderer", lambda p, c, r: ["chafa"])
+    monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: True)
     monkeypatch.setattr(ti.subprocess, "run", fake_run)
     ti._SIXEL_CACHE.clear()
 
@@ -263,20 +262,19 @@ def test_sixel_payload_is_cached_so_repaint_is_instant(monkeypatch, tmp_path):
     ti._SIXEL_CACHE.clear()
 
 
-def test_forced_sixel_does_not_need_the_da1_probe(monkeypatch):
-    """Reported: 'I still have to pick sixel by hand'.
+def test_preview_overlay_is_sixel_only(monkeypatch):
+    """The picker overlay paints SIXEL pixels at an exact screen position.
 
-    poster_mode="sixel" is an explicit choice; requiring DA1 confirmation on
-    top of it left the preview in blurry blocks whenever that probe failed.
+    On a chafa-only terminal (GNOME Terminal / VTE, the Ubuntu default) block
+    art cannot be positioned per-frame, so the overlay stays off there and the
+    full-screen poster path is used instead.
     """
-    from freeflix_cli import terminal_image as ti
+    import freeflix_cli.preview_picker as pp
 
-    # "sixel" is authoritative even when the DA1 probe says no.
-    monkeypatch.setattr(ti, "is_vte_terminal", lambda: False)
-    assert ti.should_use_sixel_overlay("sixel") is True
-    # "auto" keeps the DA1 confirmation.
-    monkeypatch.setattr(ti, "detect_image_protocol", lambda: "auto")
-    assert ti.should_use_sixel_overlay("auto") is False
+    src = open(pp.__file__, encoding="utf-8").read()
+    assert 'detect_image_protocol() == "sixel"' in src
+    # The chafa/off modes must not enable the pixel overlay.
+    assert '_pmode != "off"' not in src
 
 
 def test_probe_outside_a_tty_never_poisons_the_cache(monkeypatch):

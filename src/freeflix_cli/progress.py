@@ -27,7 +27,7 @@ from rich.align import Align
 from rich.live import Live
 from rich.panel import Panel
 
-from .cli_utils import console, mouse_tracking, _MOUSE_RE_S, _mouse_from_match
+from .cli_utils import console
 from .themes import color
 from .icons import icon
 from .i18n import t
@@ -379,7 +379,6 @@ class _EscCancel:
         self._armed = 0.0
         self.active = False
         self._in_paste = False  # inside an unterminated bracketed-paste blob
-        self._mouse_gate = None
 
     def __enter__(self):
         import os
@@ -399,12 +398,6 @@ class _EscCancel:
                 self.active = True
         except Exception:
             self.active = False
-        if self.active:
-            try:
-                self._mouse_gate = mouse_tracking()
-                self._mouse_gate.__enter__()
-            except Exception:
-                self._mouse_gate = None
         return self
 
     def _register_escs(self, escs: int) -> bool:
@@ -417,13 +410,6 @@ class _EscCancel:
             self._armed = now
         return False
 
-    @staticmethod
-    def _bottom_cancel(ev) -> bool:
-        """A single click on the visible bottom Cancel bar is enough."""
-        try:
-            return bool(ev.is_left and ev.y >= console.size.height - 1)
-        except Exception:
-            return False
 
     @staticmethod
     def _strip_paste(buf: str) -> str:
@@ -479,17 +465,6 @@ class _EscCancel:
                 buf += ch
         except Exception:
             return False
-        # A left click is a cancel intent too (double-click = cancel).
-        mm = _MOUSE_RE_S.search(buf)
-        if mm:
-            try:
-                ev = _mouse_from_match(mm)
-                if ev.is_left:
-                    if self._bottom_cancel(ev):
-                        return True
-                    return self._register_escs(1)
-            except Exception:
-                pass
         buf = self._clean(buf)
         escs, i = 0, 0
         while i < len(buf):
@@ -516,17 +491,6 @@ class _EscCancel:
         except Exception:
             return False
         raw = data.decode("utf-8", "ignore")
-        # Mouse click = one cancel intent; double-click cancels immediately.
-        mm = _MOUSE_RE_S.search(raw)
-        if mm:
-            try:
-                ev = _mouse_from_match(mm)
-                if ev.is_left:
-                    if self._bottom_cancel(ev):
-                        return True
-                    return self._register_escs(1)
-            except Exception:
-                pass
         data = self._clean(raw).encode()
         escs, i = 0, 0
         while i < len(data):
@@ -546,14 +510,9 @@ class _EscCancel:
         if not self.active:
             return ""
         return ("! " + t("again to cancel") if self.armed
-                else t("Esc Esc / double-click / bottom bar : cancel"))
+                else t("Esc Esc : cancel"))
 
     def __exit__(self, *exc):
-        if self._mouse_gate is not None:
-            try:
-                self._mouse_gate.__exit__(None, None, None)
-            except Exception:
-                pass
         if self._old is not None:
             try:
                 import termios
@@ -681,21 +640,66 @@ class BatchView:
 
 
 
-def _terminate(proc, grace: float = 5.0):
-    """Terminate a child process, escalating to SIGKILL after *grace* seconds."""
-    try:
-        proc.terminate()
-    except Exception:
-        pass
-    try:
-        proc.wait(timeout=grace)
+def _kill_tree(proc, grace: float = 3.0) -> None:
+    """Kill a download AND its children (yt-dlp spawns ffmpeg, aria2c forks).
+
+    Reported symptom: cancelling a download did not really cancel it — the
+    file kept growing. Killing only the direct child left ffmpeg/aria2c
+    workers writing in the background. The process is started in its OWN group
+    (see _popen_download), so the whole tree can be signalled at once.
+    """
+    if proc is None:
         return
-    except Exception:
-        pass
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                capture_output=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=grace)
+        except Exception:
+            pass
+        return
+
+    import signal
+
+    pgid = None
     try:
-        proc.kill()
+        pgid = os.getpgid(proc.pid)
     except Exception:
-        pass
+        pgid = None
+    for sig, wait_for in ((signal.SIGTERM, grace), (signal.SIGKILL, 2.0)):
+        try:
+            if pgid is not None:
+                os.killpg(pgid, sig)
+            else:
+                proc.send_signal(sig)
+        except Exception:
+            try:
+                proc.terminate() if sig == signal.SIGTERM else proc.kill()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=wait_for)
+            if sig == signal.SIGTERM:
+                # Parent gone; children may still be alive → SIGKILL the group
+                # too, otherwise ffmpeg keeps writing the file.
+                if pgid is not None:
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except Exception:
+                        pass
+                return
+        except Exception:
+            continue
+
+
+def _terminate(proc, grace: float = 5.0):
+    """Backwards-compatible wrapper: terminate the whole tree."""
+    _kill_tree(proc, grace=grace)
 
 
 def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
@@ -756,10 +760,20 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
         finally:
             state["done"] = True
 
+    # Own process GROUP (POSIX) / tree (Windows): cancelling must stop the
+    # grandchildren too (yt-dlp → ffmpeg, aria2c workers), otherwise the file
+    # keeps downloading after "Cancel".
+    _pop_kwargs: dict = {}
+    if os.name == "nt":
+        _pop_kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        _pop_kwargs["start_new_session"] = True
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            bufsize=0, env=env,
+            bufsize=0, env=env, **_pop_kwargs,
         )
     except Exception:
         return subprocess.run(cmd, env=env).returncode
@@ -772,7 +786,7 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
         return Group(
             Align.center(_render_download(title, info, tick, hint),
                          vertical="middle", height=max(1, h - 1)),
-            Text(f"  [ {t('Cancel')} ]  ·  {t('click to cancel')}",
+            Text(f"  [ {t('Esc Esc to cancel')} ]",
                  justify="center", style=color("warning")),
         )
 

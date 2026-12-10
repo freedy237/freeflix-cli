@@ -275,15 +275,29 @@ class ProgressTracker:
         self.data["anime_language"] = lang_code
         self._save_data()
 
-    # Poster display mode for anime covers in the terminal (via chafa) :
-    #   "auto"  → chafa picks the best format the terminal supports
+    # Poster display for anime covers in the terminal (SIXEL only) :
+    #   "sixel" → sharpest renderer, the default and only engine
     #   "sixel" → force sixel (photo quality ; needs Konsole Sixel enabled)
     #   "off"   → never draw posters
     def get_poster_mode(self) -> str:
-        return self.data.get("poster_mode", "auto")
+        """Poster renderer: "auto" (sixel, else chafa blocks), "sixel",
+        "chafa", or "off".
+
+        Old configs stored "blocks": that maps to "chafa" (same renderer).
+        """
+        mode = str(self.data.get("poster_mode") or "auto").lower()
+        if mode == "blocks":
+            mode = "chafa"
+        if mode not in ("auto", "sixel", "chafa", "off"):
+            mode = "auto"
+        return mode
 
     def set_poster_mode(self, mode: str):
-        self.data["poster_mode"] = mode
+        mode = str(mode).lower()
+        if mode == "blocks":
+            mode = "chafa"
+        self.data["poster_mode"] = (
+            mode if mode in ("auto", "sixel", "chafa", "off") else "auto")
         self._save_data()
 
     # Icon style : "emoji" (default, universal) or "nerd" (needs a Nerd Font

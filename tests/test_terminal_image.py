@@ -1,9 +1,13 @@
 """
-Tests for terminal image protocol selection (freeflix_cli.terminal_image).
+Tests for the SIXEL-only terminal poster renderer (freeflix_cli.terminal_image).
 
-Pins the conservative detection : we only override chafa's own autodetection
-when the environment AND chafa version make a graphics protocol certain, and
-we never emit kitty/iterm on a chafa too old to support it.
+The old chafa engine (kitty/iTerm2/Unicode-blocks autodetection) is gone: there
+is exactly one renderer now — ImageMagick encoding sixel — and these tests pin
+how it is chosen:
+
+  * no ImageMagick / no sixel support  → "none"   (no escape garbage, ever)
+  * posters turned off by the user     → "none"
+  * otherwise                          → "sixel"
 """
 
 import pytest
@@ -20,92 +24,75 @@ def _clean_env(monkeypatch):
     # Neutralise the real DA1 sixel probe by default so tests are deterministic
     # and never touch a tty. Individual tests opt into sixel via _sixel(True).
     monkeypatch.setattr(ti, "_terminal_supports_sixel", lambda: False)
+    # Both renderers are faked: a test must not depend on the machine.
+    # Default = sixel available, chafa absent (individual tests opt in).
+    monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: True)
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: False)
+    monkeypatch.setattr(ti, "get_poster_mode", lambda: "sixel", raising=False)
     yield
-
-
-def _ver(monkeypatch, v):
-    monkeypatch.setattr(ti, "_chafa_version", lambda: v)
 
 
 def _sixel(monkeypatch, ok):
     monkeypatch.setattr(ti, "_terminal_supports_sixel", lambda: ok)
 
 
-def test_kitty_env_recent_chafa(monkeypatch):
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("KITTY_WINDOW_ID", "3")
-    assert ti.detect_image_protocol() == "kitty"
-    assert ti._render_format("auto") == "kitty"
+def _mode(monkeypatch, mode):
+    from freeflix_cli.tracker import tracker
+
+    monkeypatch.setattr(tracker, "get_poster_mode", lambda: mode)
 
 
-def test_kitty_env_old_chafa_falls_back(monkeypatch):
-    # chafa too old for the kitty format → don't force it.
-    _ver(monkeypatch, (1, 8))
-    monkeypatch.setenv("KITTY_WINDOW_ID", "3")
-    assert ti.detect_image_protocol() == "auto"
-    assert ti._render_format("auto") is None
-
-
-def test_iterm_env(monkeypatch):
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
-    assert ti.detect_image_protocol() == "iterm"
-
-
-def test_plain_terminal_defers_to_chafa(monkeypatch):
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("TERM", "xterm-256color")
-    assert ti.detect_image_protocol() == "auto"
-    assert ti._render_format("auto") is None  # None → chafa autodetects
-
-
-def test_sixel_mode_forces_sixels(monkeypatch):
-    _ver(monkeypatch, (1, 14))
-    assert ti._render_format("sixel") == "sixels"
-
-
-def test_blocks_mode_forces_symbols(monkeypatch):
-    _ver(monkeypatch, (1, 14))
-    assert ti._render_format("blocks") == "symbols"
-
-
-def test_konsole_is_always_sixel(monkeypatch):
-    # Konsole (>= 22.12) has sixel ON by default and does NOT advertise it in
-    # DA1 — so we must trust KONSOLE_VERSION, not the query (else the overlay
-    # would never activate, which was the bug).
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("KONSOLE_VERSION", "260403")
-    monkeypatch.setenv("TERM", "xterm-256color")
-    _sixel(monkeypatch, False)          # DA1 says "no" — must be ignored here
-    assert ti.detect_image_protocol() == "sixel"
-    assert ti._render_format("auto") == "sixels"
-
-
-def test_old_konsole_without_sixel_defers(monkeypatch):
-    # Pre-22.12 Konsole has no sixel engine → don't force it.
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("KONSOLE_VERSION", "210800")   # 21.08
-    _sixel(monkeypatch, False)
-    assert ti.detect_image_protocol() == "auto"
-
-
-def test_sixel_via_da1_when_confirmed(monkeypatch):
-    # A non-Konsole terminal (e.g. Windows Terminal / xterm+sixel): trust DA1.
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("TERM", "xterm-256color")
+def test_sixel_when_confirmed(monkeypatch):
     _sixel(monkeypatch, True)
     assert ti.detect_image_protocol() == "sixel"
-    assert ti._render_format("auto") == "sixels"
 
 
-def test_sixel_off_falls_back_to_blocks(monkeypatch):
-    # Non-Konsole terminal with sixel OFF (DA1 says no) → must NOT emit sixel
-    # (would paint escape garbage); fall back to chafa autodetect/blocks.
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("TERM", "xterm-256color")
+def test_no_sixel_means_no_poster(monkeypatch):
+    # A terminal that does not confirm sixel must NOT receive escape garbage.
     _sixel(monkeypatch, False)
-    assert ti.detect_image_protocol() == "auto"
-    assert ti._render_format("auto") is None
+    assert ti.detect_image_protocol() == "none"
+
+
+def test_missing_imagemagick_means_no_poster(monkeypatch):
+    # No sixel encoder AND no chafa → nothing can be painted.
+    monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: False)
+    _sixel(monkeypatch, True)
+    assert ti.detect_image_protocol() == "none"
+
+
+def test_posters_off_means_no_poster(monkeypatch):
+    _sixel(monkeypatch, True)
+    _mode(monkeypatch, "off")
+    assert ti.detect_image_protocol() == "none"
+
+
+def test_legacy_modes_still_paint_sixel(monkeypatch):
+    # Old configs stored "auto"/"blocks": they must render sixel now.
+    _sixel(monkeypatch, True)
+    for legacy in ("auto", "blocks", "sixel"):
+        _mode(monkeypatch, legacy)
+        assert ti.detect_image_protocol() == "sixel", legacy
+
+
+def test_warm_up_reports_the_protocol(monkeypatch):
+    _sixel(monkeypatch, True)
+    assert ti.warm_up() == "sixel"
+    _sixel(monkeypatch, False)
+    assert ti.warm_up() == "none"
+
+
+def test_posters_available_covers_both_renderers(monkeypatch):
+    """Any renderer is enough: sixel OR chafa blocks."""
+    monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: True)
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: False)
+    assert ti.posters_available() is True
+
+    monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: False)
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    assert ti.posters_available() is True      # chafa-only machine
+
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: False)
+    assert ti.posters_available() is False
 
 
 class _FakeOut:
@@ -133,16 +120,6 @@ def test_clear_graphics_konsole_drops_sixel_layer(monkeypatch):
     assert ti._pixel_image_visible is False
 
 
-def test_clear_graphics_kitty_delete(monkeypatch):
-    monkeypatch.setattr(ti, "detect_image_protocol", lambda: "kitty")
-    monkeypatch.setattr(ti, "_pixel_image_visible", True)
-    out = _FakeOut()
-    monkeypatch.setattr(ti.sys, "stdout", out)
-
-    assert ti.clear_graphics() is True
-    assert out.data == "\x1b_Ga=d\x1b\\"
-
-
 def test_clear_graphics_noop_without_a_pixel_poster(monkeypatch):
     monkeypatch.setattr(ti, "_pixel_image_visible", False)
     out = _FakeOut()
@@ -152,31 +129,31 @@ def test_clear_graphics_noop_without_a_pixel_poster(monkeypatch):
     assert out.data == ""
 
 
-def test_sixel_needs_chafa_1_4(monkeypatch):
-    _ver(monkeypatch, (1, 2))          # too old for sixel
-    _sixel(monkeypatch, True)
-    assert ti.detect_image_protocol() == "auto"
-
-
-def test_kitty_wins_over_sixel(monkeypatch):
-    # A terminal that could do both → prefer the sharper kitty protocol.
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("KITTY_WINDOW_ID", "1")
-    _sixel(monkeypatch, True)
-    assert ti.detect_image_protocol() == "kitty"
-
-
-def test_sixel_hint_only_when_off(monkeypatch):
-    # Windows Terminal relies on DA1 (opt-in sixel) → hint when OFF, gone when ON.
-    _ver(monkeypatch, (1, 14))
-    monkeypatch.setenv("WT_SESSION", "abc")
+def test_sixel_hint_when_known_capable_but_off(monkeypatch):
+    # Konsole supports sixel, but only when the feature is enabled.
+    monkeypatch.setenv("KONSOLE_VERSION", "260403")
     _sixel(monkeypatch, False)
-    assert ti.sixel_hint() and "Sixel" in ti.sixel_hint()
-    _sixel(monkeypatch, True)          # sixel on → no hint
+    hint = ti.sixel_hint()
+    assert hint and "Sixel" in hint
+
+    # sixel active → nothing to say
+    _sixel(monkeypatch, True)
     assert ti.sixel_hint() is None
 
 
-# Captured at import (before the autouse fixture mocks it) : the REAL DA1/nt
+def test_sixel_hint_on_windows_terminal(monkeypatch):
+    monkeypatch.setenv("WT_SESSION", "abc")
+    _sixel(monkeypatch, False)
+    assert ti.sixel_hint() and "Sixel" in ti.sixel_hint()
+
+
+def test_sixel_hint_silent_on_unknown_terminal(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    _sixel(monkeypatch, False)
+    assert ti.sixel_hint() is None
+
+
+# Captured at import (before the autouse fixture mocks it): the REAL DA1/nt
 # probe, to pin the Windows behaviour without touching a tty.
 _real_sixel_probe = ti._terminal_supports_sixel
 
@@ -184,45 +161,112 @@ _real_sixel_probe = ti._terminal_supports_sixel
 def test_windows_never_trusts_wt_session_for_sixel(monkeypatch):
     """Windows Terminal sets WT_SESSION even when its opt-in Sixel flag is
     OFF — trusting it painted sixels that never render (blank preview).
-    The nt branch must fail closed so posters fall back to blocks."""
+    The nt branch must fail closed."""
     monkeypatch.setattr(ti.os, "name", "nt")
     monkeypatch.setenv("WT_SESSION", "abc")
     monkeypatch.setattr(ti, "_SIXEL_OK", None)
     assert _real_sixel_probe() is False
 
 
-def test_chafa_renders_never_read_tty(monkeypatch):
-    """chafa must run with stdin closed : its terminal queries would
-    otherwise land in our menu reads as phantom Esc presses."""
+def test_renderers_never_read_the_keyboard(monkeypatch):
+    """ImageMagick must run with stdin closed: its reads would otherwise land
+    in our menu input as phantom key presses."""
     import subprocess as _sp
-    from freeflix_cli import terminal_image as ti
 
     calls = []
     real_run = _sp.run
 
     def _fake_run(cmd, **kw):
-        if "--version" in cmd:
-            class _V:
-                returncode = 0
-                stdout = ""
-            return _V()
         calls.append((cmd, kw))
-        if kw.get("capture_output"):
+        if "sixel:-" in cmd:
             class _R:
-                stdout = ""
+                stdout = b"\x1bPq...\x1b\\"
+                returncode = 0
             return _R()
-        return real_run(["true"])
+
+        class _V:
+            stdout = "ImageMagick 7.1.1-30"
+            returncode = 0
+        return _V()
 
     monkeypatch.setattr(_sp, "run", _fake_run)
-    monkeypatch.setattr(ti, "_CHAFA_PATH", "/usr/bin/chafa")
+    monkeypatch.setattr(ti, "_MAGICK_PATH", "/usr/bin/magick")
+    monkeypatch.setattr(ti, "_MAGICK_VER", (7, 1))
     monkeypatch.setattr(ti, "_download", lambda url: "/tmp/x.jpg")
-    ti.render_url("http://x/y.jpg", width=20, height=10)
-    ti.render_to_text("http://x/y.jpg", cols=20, rows=10)
-    assert calls, "expected chafa invocations"
-    # Fontconfig / `chafa --help` probes are not renders; the invariant is
-    # about the actual image render, which carries the image path.
-    renders = [(c, k) for c, k in calls if "/tmp/x.jpg" in c]
-    assert renders
-    assert all(k.get("stdin") == _sp.DEVNULL for _, k in renders)
-    assert all("--probe" in c for c, _ in renders), (
-        "every chafa render must pass --probe off")
+    data = ti._magick_sixel("/tmp/x.jpg", 20, 10)
+    assert data
+    assert calls, "expected an ImageMagick invocation"
+    assert all(k.get("stdin") == _sp.DEVNULL for _cmd, k in calls)
+    real_run(["true"])
+
+
+def test_poster_pixels_fits_the_aspect_ratio(monkeypatch):
+    monkeypatch.setattr(ti, "_cell_pixels", lambda: (8, 16))
+    monkeypatch.setattr(ti, "_image_aspect", lambda p: (1000, 1500))  # portrait
+    px_w, px_h, real_cols, real_rows = ti.poster_pixels("/tmp/x.jpg", 40, 20)
+    assert px_h == 20 * 16            # uses the full available height
+    assert px_w < px_h                # portrait stays portrait
+    assert 1 <= real_cols <= 40 and 1 <= real_rows <= 20
+
+
+# ── chafa blocks fallback (Ubuntu / GNOME Terminal has no sixel) ──────
+def test_chafa_is_used_when_sixel_is_unavailable(monkeypatch):
+    """GNOME Terminal (VTE) has NO sixel support — Ubuntu's default. Posters
+    must still appear there, through chafa's Unicode blocks."""
+    _sixel(monkeypatch, False)
+    _mode(monkeypatch, "auto")
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    assert ti.detect_image_protocol() == "chafa"
+
+
+def test_sixel_wins_over_chafa(monkeypatch):
+    _sixel(monkeypatch, True)
+    _mode(monkeypatch, "auto")
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    assert ti.detect_image_protocol() == "sixel"
+
+
+def test_nothing_at_all_means_no_poster(monkeypatch):
+    _sixel(monkeypatch, False)
+    _mode(monkeypatch, "auto")
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: False)
+    assert ti.detect_image_protocol() == "none"
+
+
+def test_explicit_chafa_choice_is_honoured(monkeypatch):
+    _sixel(monkeypatch, True)          # sixel available, but the user chose chafa
+    _mode(monkeypatch, "chafa")
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    assert ti.detect_image_protocol() == "chafa"
+
+
+def test_explicit_sixel_choice_never_falls_back(monkeypatch):
+    _sixel(monkeypatch, False)
+    _mode(monkeypatch, "sixel")
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    assert ti.detect_image_protocol() == "none"
+
+
+def test_chafa_render_closes_stdin_and_uses_symbols(monkeypatch):
+    """A chafa render must never read the keyboard, and must ask for blocks."""
+    import subprocess as _sp
+
+    calls = []
+
+    class _R:
+        stdout = b"\x1b[38;2;1;2;3m" + "▀▄".encode() + b"\x1b[0m"
+        returncode = 0
+
+    def _fake_run(cmd, **kw):
+        calls.append((cmd, kw))
+        return _R()
+
+    monkeypatch.setattr(ti, "_CHAFA_PATH", "/usr/bin/chafa")
+    monkeypatch.setattr(ti, "_CHAFA_VER", (1, 18))
+    monkeypatch.setattr(ti, "_PROBE_OK", True)
+    monkeypatch.setattr(_sp, "run", _fake_run)
+    data = ti._chafa_text("/tmp/x.jpg", 30, 15)
+    assert data
+    cmd, kw = calls[-1]
+    assert "--format" in cmd and "symbols" in cmd
+    assert kw.get("stdin") == _sp.DEVNULL

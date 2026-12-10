@@ -35,7 +35,7 @@ from .cli_utils import (
 __all__ = ["select_with_preview"]
 
 # How long the cursor must stay still before the (expensive) SIXEL poster is
-# repainted. A chafa run costs ~100 ms and writes up to ~0.5 MB to the
+# repainted. An encode run costs ~100 ms and writes up to ~0.5 MB to the
 # terminal; doing that on EVERY keystroke starved the input loop, so queued
 # arrow presses lagged and looked like cursor jumps while posters loaded.
 # ~2 key-repeat intervals: navigation is never delayed, the image follows as
@@ -62,7 +62,7 @@ def preview_dims(width: int, height: int):
     wider than narrow terminals, pushing the preview off screen.
 
     The preview carries a SIXEL poster, and sixel sharpness is the NUMBER OF
-    CELLS it covers (chafa rasterises cells × cell-pixels) — so the right
+    CELLS it covers (sixel is rasterised pixels) — so the right
     column gets the larger share and the poster the full height minus the
     title strip. The list keeps ~40%: titles truncate, they need no more.
     Pure function, unit-tested: the poster used to be smaller (and blurrier)
@@ -82,7 +82,7 @@ def preview_dims(width: int, height: int):
 def select_with_preview(labels, prompt, previews, default_index=0):
     """
     Interactive list with a LIVE preview pane on the right (poster + info).
-    Pure rich + chafa, 100% terminal. Optimised for fluidity :
+    Pure rich + sixel, 100% terminal. Optimised for fluidity :
       * posters render in BACKGROUND threads (cached) — navigation never
         blocks ; a ⏳ placeholder shows until a poster is ready ;
       * a non-blocking refresh loop (Unix raw mode) keeps it real-time :
@@ -116,15 +116,15 @@ def select_with_preview(labels, prompt, previews, default_index=0):
     # TWO pools, because the work has opposite needs :
     #  * downloads are I/O-bound and release the GIL → high concurrency is a
     #    free win (covers land on disk fast) ;
-    #  * chafa + Text.from_ansi is CPU-bound and HOLDS the GIL → too many at
+    #  * the encode is CPU-bound and HOLDS the GIL → too many at
     #    once starve the UI thread and make navigation feel frozen.
     # So we download wide (6) and render narrow (2). Downloads are deduped per
     # URL ; renders per (url, cols, rows).
-    # chafa runs as a SEPARATE process (subprocess releases the GIL while it
+    # the encode runs as a SEPARATE process (subprocess releases the GIL while it
     # works), so more render workers just means posters appear sooner — the old
     # 2-worker cap was over-cautious. Downloads stay wide-open.
     dl_pool = ThreadPoolExecutor(max_workers=6)
-    # 2 render workers : 4 concurrent max-quality chafa processes thrashed
+    # 2 render workers : 4 concurrent max-quality encodes thrashed
     # the CPU during big searches and starved the input loop (arrow keys felt
     # stuck). Previews are small — 2 workers keep up without jank.
     rndr_pool = ThreadPoolExecutor(max_workers=2)
@@ -162,7 +162,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
     def _warm_cover(cover):
         """Render the sixel ONCE, off the UI thread, so painting is instant.
 
-        Painting used to run chafa inline (200-500 ms, more on Windows where
+        Painting used to run inline (200-500 ms, more on Windows where
         process spawn is slower) every time the cursor came back to a cover.
         The payload is cached per (cover, cols, rows), so a warm cover is a
         single write; warming the neighbours means landing on them is instant
@@ -177,7 +177,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
     def _prefetch_cover(cover):
         """Download `cover` in the background so the SHARP sixel overlay can be
         painted straight to the terminal once the image is on disk (the paint
-        itself runs chafa positioned — no capture — for native resolution)."""
+        itself paints sixel positioned — no capture — at native resolution)."""
         import time as _time
         now = _time.time()
         if not cover:
@@ -192,8 +192,8 @@ def select_with_preview(labels, prompt, previews, default_index=0):
 
     def _poster_text(cover, cols, rows):
         """Cached poster Text if ready, else None (queueing a render). Never
-        blocks — the actual chafa work happens in the background pool."""
-        if not cover or not terminal_image.chafa_available():
+        nothing — the encode happens in the background pool."""
+        if not cover or not terminal_image.posters_available():
             return None
         cached = terminal_image.get_cached_text(cover, cols, rows)
         if cached is not None:
@@ -211,9 +211,20 @@ def select_with_preview(labels, prompt, previews, default_index=0):
             txt.no_wrap = True       # crop, never wrap → can't spill the frame
             txt.overflow = "crop"
             return Align.center(txt)
-        if cover and terminal_image.chafa_available():
-            return Align.center(Spinner("dots", style=color("accent")))
-        return Align.center(Text(icon("poster"), style=color("dim")))
+        if cover and terminal_image.posters_available():
+            return _centered_loading(p_rows)
+        return _centered_loading(p_rows, glyph=True)
+
+    def _centered_loading(rows, glyph=False):
+        """A loading indicator centred in BOTH axes of the poster region.
+
+        The picker used to draw only a spinner glyph on the first line (or a
+        left-aligned spinner), so the "little thing that turns before the
+        photo appears" sat in a corner while the poster was still downloading.
+        """
+        widget = (Text(icon("poster"), style=color("dim")) if glyph
+                  else Spinner("dots", style=color("accent")))
+        return Align.center(widget, vertical="middle", height=max(1, int(rows)))
 
     def _dims():
         """Layout dimensions for the CURRENT terminal (see preview_dims)."""
@@ -233,13 +244,13 @@ def select_with_preview(labels, prompt, previews, default_index=0):
     def _prewarm(p_cols=None, p_rows=None):
         """Warm the posters around the cursor, not the whole result list.
 
-        Rendering 50+ covers through chafa in the background (even with only
+        Rendering 50+ covers in the background (even with only
         2 workers) competed with the input loop and made the first seconds of
         a long list sluggish. We now DOWNLOAD every cover (cheap, I/O-bound)
         but RENDER only the selected one ±7; a distant row is rendered on
         demand when the cursor reaches it.
         """
-        if not terminal_image.chafa_available():
+        if not terminal_image.posters_available():
             return
         if p_cols is None or p_rows is None:
             _, _, _, p_cols, p_rows = _dims()
@@ -391,9 +402,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
             })
             ready = terminal_image.get_download_path(cover) is not None
             if cover and not ready:
-                poster_widget = Align.center(Spinner("dots", style=color("accent")))
-                # pad below the spinner so the title sits where the poster ends
-                body = [poster_widget, Text("\n" * max(0, p_rows - 1))]
+                body = [_centered_loading(p_rows)]   # centred, fixed height
             else:
                 body = [Text("\n" * max(0, p_rows - 1))]  # blank canvas for pixels
         else:
@@ -554,7 +563,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
         pending, or the poster currently on screen hasn't finished rendering
         (its spinner must keep ticking / be swapped for the image). When this is
         False the loop goes idle — navigation stays instant, CPU drops to ~0."""
-        if not terminal_image.chafa_available():
+        if not terminal_image.posters_available():
             return False
         _, _, _, pc, pr = _dims()
         if warmed_size[0] != (pc, pr):
@@ -570,7 +579,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
 
     def _paint_sixel():
         """Paint the selected cover as SHARP sixel over the reserved region
-        (called right after each Live frame). chafa writes straight to the
+        (called right after each Live frame). sixel writes straight to the
         terminal at the region's cell so it renders at native resolution; cursor
         is saved/restored. No-op until the image is downloaded. Best-effort."""
         if not overlay[0] or not ov_region:
@@ -596,24 +605,14 @@ def select_with_preview(labels, prompt, previews, default_index=0):
         use_raw = False
 
     # Enable the photo-sharp SIXEL overlay when: we drive the raw POSIX loop
-    # (so we control exactly when frames repaint), chafa is present, posters
-    # aren't forced to blocks/off, and the terminal actually has sixel ON
-    # (confirmed via DA1 — never paints garbage on a sixel-off terminal). This
-    # is the DEFAULT for everyone (poster mode defaults to "auto"), including
-    # existing users after an update — no setting to flip.
+    # (so we control exactly when frames repaint). The overlay paints SIXEL
+    # pixels at an exact screen position, which only exists when the terminal
+    # confirmed sixel. On a chafa-only terminal (GNOME Terminal / VTE, the
+    # Ubuntu default) the overlay stays off on purpose: block art cannot be
+    # positioned per-frame and looked bad there, so that mode keeps the fast
+    # text UI and paints posters through the full-screen path instead.
     try:
-        from .tracker import tracker as _tracker
-        _pmode = (_tracker.get_poster_mode() or "auto").lower()
-        # An explicit "sixel" choice is authoritative (a transient DA1 failure
-        # must not force blocks), but a terminal that PROVABLY cannot render
-        # sixel (VTE: Ptyxis / GNOME Terminal / Tilix) must fall back to the
-        # Unicode-block preview — otherwise it silently drops the escapes and
-        # the poster area stays empty.
-        overlay[0] = (
-            use_raw
-            and terminal_image.chafa_available()
-            and terminal_image.should_use_sixel_overlay(_pmode)
-        )
+        overlay[0] = bool(use_raw) and terminal_image.detect_image_protocol() == "sixel"
     except Exception:
         overlay[0] = False
 
@@ -643,7 +642,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                     live.refresh()
                     # The first frame wiped the poster region: paint the sixel
                     # once it is ready (marked as painted so the idle branch
-                    # below does not do the exact same chafa run twice).
+                    # below does not do the exact same encode twice).
                     if overlay[0] and ov_region:
                         _k0 = (
                             ov_region.get("cover"), ov_region.get("cols"),
@@ -655,7 +654,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                     import time as _ltime
                     last_anim_tick = [0.0]
                     last_input_at = [0.0]
-                    # Back-off for a FAILED chafa paint (missing/broken chafa,
+                    # Back-off for a FAILED poster paint (missing/broken ImageMagick,
                     # transient error): don't retry it 16x/s forever.
                     paint_retry_at = [0.0]
                     # Bound the per-iteration input drain so a continuous mouse
@@ -740,16 +739,16 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                                 if overlay[0] and ov_region:
                                     # The frame just wrote over the poster area,
                                     # so the pixels are gone: repaint ONLY once
-                                    # navigation settles. A synchronous chafa
+                                    # navigation settles. A synchronous encode
                                     # paint (~0.5 MB, >100 ms) on EVERY arrow
                                     # press is what starved the input loop and
                                     # made the cursor flicker/jump while posters
                                     # were loading. The idle branch below paints
-                                    # after the batch, one chafa run instead of N.
+                                    # after the batch, one encode instead of N.
                                     painted[0] = None
                                 else:
                                     # Block preview: note whether the image was
-                                    # actually in THIS frame. If chafa is still
+                                    # actually in THIS frame. If the encode is still
                                     # running, `painted` stays stale so the
                                     # ready-transition below repaints it without
                                     # waiting for a keypress.
@@ -761,7 +760,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                                         painted[0] = (cc, pc, pr)
                         elif visible:
                             # No key/resize/loading tick, but the selected
-                            # poster may have JUST finished rendering (chafa is
+                            # poster may have JUST finished rendering (the encode is
                             # slow), or the navigation just settled and left the
                             # region blank: swap spinner → image / paint the
                             # sixel immediately instead of waiting for a key.
@@ -772,7 +771,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                                 k = (cc, pc, pr, ov_region.get("row"),
                                      ov_region.get("col"))
                                 # Wait for a real pause before the expensive
-                                # chafa paint, so a key pressed right after a
+                                # poster paint, so a key pressed right after a
                                 # single tap isn't delayed by it.
                                 if (cc and _poster_paint_due(
                                         quiet, painted[0], k,
@@ -797,7 +796,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
             mp = {readchar.key.UP: "UP", readchar.key.DOWN: "DOWN",
                   readchar.key.ENTER: "ENTER", readchar.key.ESC: "ESC",
                   readchar.key.BACKSPACE: "BACKSPACE"}
-            # get_renderable=render so the background chafa render swaps the
+            # get_renderable=render so the background poster render swaps the
             # spinner for the image on its own (same fix as the POSIX loop):
             # previously the frozen frame meant Windows users also had to press
             # a key to see a slow poster.

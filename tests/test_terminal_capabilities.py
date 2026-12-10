@@ -22,25 +22,27 @@ def _clean_env(monkeypatch):
     for key in ("VTE_VERSION", "TERM_PROGRAM", "TERM", "KITTY_WINDOW_ID",
                 "KONSOLE_VERSION", "WT_SESSION", "WEZTERM_PANE"):
         monkeypatch.delenv(key, raising=False)
+    # Defaults: "auto" on a terminal with chafa but no sixel.
+    monkeypatch.setattr(ti, "_poster_mode", lambda: "auto")
     monkeypatch.setattr(ti, "_chafa_version", lambda: (1, 18))
-    monkeypatch.setattr(ti, "_terminal_supports_sixel", lambda: False)
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    monkeypatch.setattr(ti, "_sixel_usable", lambda: False)
+    monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: False)
     yield
 
 
 # ── Terminal detection ────────────────────────────────────────────────
-def test_vte_version_marks_terminal_as_blocks(monkeypatch):
+def test_vte_version_is_detected(monkeypatch):
     monkeypatch.setenv("VTE_VERSION", "8400")
     assert ti.is_vte_terminal() is True
-    assert ti.detect_image_protocol() == "blocks"
 
 
-def test_ptyxis_term_program_marks_terminal_as_blocks(monkeypatch):
+def test_ptyxis_term_program_is_detected(monkeypatch):
     monkeypatch.setenv("TERM_PROGRAM", "ptyxis")
     assert ti.is_vte_terminal() is True
-    assert ti.detect_image_protocol() == "blocks"
 
 
-def test_gnome_terminal_program_marks_terminal_as_blocks(monkeypatch):
+def test_gnome_terminal_program_is_detected(monkeypatch):
     monkeypatch.setenv("TERM_PROGRAM", "gnome-terminal")
     assert ti.is_vte_terminal() is True
 
@@ -48,33 +50,39 @@ def test_gnome_terminal_program_marks_terminal_as_blocks(monkeypatch):
 def test_non_vte_terminal_is_untouched(monkeypatch):
     monkeypatch.setenv("TERM", "xterm-256color")
     assert ti.is_vte_terminal() is False
-    assert ti.detect_image_protocol() == "auto"
 
 
-# ── Poster mode on VTE ────────────────────────────────────────────────
-def test_explicit_sixel_falls_back_to_blocks_on_vte(monkeypatch):
+# ── Renderer choice (sixel > chafa > none) ────────────────────────────
+def test_vte_falls_back_to_chafa(monkeypatch):
     monkeypatch.setenv("VTE_VERSION", "8400")
-    assert ti._render_format("sixel") == "symbols"
-    assert ti.should_use_sixel_overlay("sixel") is False
-    assert ti.should_use_sixel_overlay("auto") is False
+    assert ti.detect_image_protocol() == "chafa"
 
 
-def test_explicit_sixel_is_honoured_elsewhere(monkeypatch):
-    monkeypatch.setenv("TERM", "xterm-256color")
-    assert ti._render_format("sixel") == "sixels"
-    assert ti.should_use_sixel_overlay("sixel") is True
+def test_forced_sixel_without_support_draws_nothing(monkeypatch):
+    monkeypatch.setenv("VTE_VERSION", "8400")
+    monkeypatch.setattr(ti, "_poster_mode", lambda: "sixel")
+    assert ti.detect_image_protocol() == "none"
 
 
-def test_blocks_and_off_never_overlay(monkeypatch):
-    monkeypatch.setenv("KONSOLE_VERSION", "260403")
-    assert ti.should_use_sixel_overlay("blocks") is False
-    assert ti.should_use_sixel_overlay("off") is False
+def test_sixel_is_used_when_the_terminal_confirms_it(monkeypatch):
+    monkeypatch.setattr(ti, "_sixel_usable", lambda: True)
+    assert ti.detect_image_protocol() == "sixel"
+
+
+def test_off_means_no_poster(monkeypatch):
+    monkeypatch.setattr(ti, "_poster_mode", lambda: "off")
+    assert ti.detect_image_protocol() == "none"
+
+
+def test_forced_chafa_uses_blocks(monkeypatch):
+    monkeypatch.setattr(ti, "_poster_mode", lambda: "chafa")
+    assert ti.detect_image_protocol() == "chafa"
 
 
 def test_vte_hint_explains_blocks(monkeypatch):
     monkeypatch.setenv("VTE_VERSION", "8400")
     hint = ti.sixel_hint()
-    assert hint and "cannot display inline images" in hint
+    assert hint and "no inline-image support" in hint
 
 
 # ── Icons: installed ≠ used ───────────────────────────────────────────
@@ -155,21 +163,19 @@ def test_icons_stay_nerd_when_font_is_usable(monkeypatch):
 
 
 # ── Stored poster mode on VTE ─────────────────────────────────────────
-def test_stored_sixel_mode_is_restored_on_vte(monkeypatch):
+def test_stored_sixel_mode_is_restored_when_unusable(monkeypatch):
     fake = _Tracker({"poster_mode": "sixel"})
     monkeypatch.setattr(sa, "tracker", fake)
-    monkeypatch.setattr(sa, "detect_os", lambda: "linux")
-    monkeypatch.setattr(ti, "is_vte_terminal", lambda: True)
+    monkeypatch.setattr(ti, "_sixel_usable", lambda: False)
     monkeypatch.setattr(sa, "print_info", lambda *a, **k: None)
     sa.ensure_poster_mode_renderable()
     assert fake.data["poster_mode"] == "auto"
 
 
-def test_stored_sixel_mode_kept_on_capable_terminal(monkeypatch):
+def test_stored_sixel_mode_kept_when_usable(monkeypatch):
     fake = _Tracker({"poster_mode": "sixel"})
     monkeypatch.setattr(sa, "tracker", fake)
-    monkeypatch.setattr(sa, "detect_os", lambda: "linux")
-    monkeypatch.setattr(ti, "is_vte_terminal", lambda: False)
+    monkeypatch.setattr(ti, "_sixel_usable", lambda: True)
     monkeypatch.setattr(sa, "print_info", lambda *a, **k: None)
     sa.ensure_poster_mode_renderable()
     assert fake.data["poster_mode"] == "sixel"

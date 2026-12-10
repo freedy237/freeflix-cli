@@ -116,13 +116,14 @@ refresh_pkg_index() {
 }
 
 # ─── 2. Install system packages (only the missing ones) ──────────────
-# chafa renders anime posters inline in the terminal ; vlc is the alt player.
+# ImageMagick renders sixel posters, chafa is the blocks fallback
+# (terminals without sixel, e.g. GNOME Terminal on Ubuntu) ; vlc is the alt player.
 # `libnotify` is the Fedora/openSUSE name, `libnotify-bin` the Debian one.
-SYSTEM_PKGS_FEDORA="mpv vlc yt-dlp ffmpeg aria2 libnotify chafa python3 python3-pip curl"
-SYSTEM_PKGS_DEBIAN="mpv vlc yt-dlp ffmpeg aria2 libnotify-bin chafa python3 python3-pip python3-venv curl"
-SYSTEM_PKGS_ARCH="mpv vlc yt-dlp ffmpeg aria2 libnotify chafa python python-pip curl"
-SYSTEM_PKGS_OPENSUSE="mpv vlc yt-dlp ffmpeg aria2 libnotify-tools chafa python3 python3-pip curl"
-SYSTEM_PKGS_ALPINE="mpv vlc yt-dlp ffmpeg aria2 libnotify chafa python3 py3-pip curl"
+SYSTEM_PKGS_FEDORA="mpv vlc yt-dlp ffmpeg aria2 libnotify ImageMagick chafa python3 python3-pip curl"
+SYSTEM_PKGS_DEBIAN="mpv vlc yt-dlp ffmpeg aria2 libnotify-bin imagemagick chafa python3 python3-pip python3-venv curl"
+SYSTEM_PKGS_ARCH="mpv vlc yt-dlp ffmpeg aria2 libnotify imagemagick chafa python python-pip curl"
+SYSTEM_PKGS_OPENSUSE="mpv vlc yt-dlp ffmpeg aria2 libnotify-tools ImageMagick chafa python3 python3-pip curl"
+SYSTEM_PKGS_ALPINE="mpv vlc yt-dlp ffmpeg aria2 libnotify imagemagick chafa python3 py3-pip curl"
 
 # A player installed via Flatpak is already usable by FreeFlix; trying to
 # `dnf install vlc` on top of it fails (no RPM Fusion) and printed errors on

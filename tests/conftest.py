@@ -8,7 +8,7 @@ when catalogue caching was added.
 
 The managed-binary directory is isolated too: `test_managed_binaries` used to
 create and `shutil.rmtree` the REAL ``~/.local/share/freeflix-cli/bin``, which
-could delete the ffmpeg/mpv/chafa that FreeFlix downloaded for the user.
+could delete the ffmpeg/mpv that FreeFlix downloaded for the user.
 """
 
 import pytest

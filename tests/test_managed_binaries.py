@@ -1,4 +1,4 @@
-"""Tests for self-managed binary downloads (ffmpeg, aria2c, mpv, chafa).
+"""Tests for self-managed binary downloads (ffmpeg, aria2c, mpv).
 
 Verifies the directory helpers, source config, managed-binary detection,
 and the auto-install entry point (download is mocked).
@@ -96,7 +96,7 @@ class TestHaveManaged:
 
     def test_not_found_returns_false(self):
         (Path(self._tmpdir) / "mpv").touch()
-        assert _have_managed(("chafa",)) is False
+        assert _have_managed(("magick",)) is False
 
     def test_windows_exe_suffix(self):
         if sys.platform in ("win32", "cygwin"):

@@ -11,6 +11,9 @@ Add a key here once and prefix every call site with t(...).
 
 _FR = {
     "Sharper sixel preview": "Aperçu sixel plus net",
+    "Modern player controls (ModernZ)":
+        "Contrôles de lecture modernes (ModernZ)",
+
     "Posters are now sharper (sixel) — switched back to automatic. "
     "Settings → Show Posters to change it.":
         "Les affiches sont plus nettes (sixel) — repassé en automatique. "
@@ -71,6 +74,22 @@ _FR = {
     "← Back": "← Retour",
     "← Cancel": "← Annuler",
     "Cancel": "Annuler",
+    "Esc Esc to cancel": "Échap Échap pour annuler",
+    "ImageMagick is missing — posters need it (sudo dnf install ImageMagick).":
+        "ImageMagick manque — il est requis pour les affiches "
+        "(sudo dnf install ImageMagick).",
+    "Sixel support": "Support sixel",
+    "auto (sixel, else chafa blocks)": "auto (sixel, sinon blocs chafa)",
+    "sixel (sharp photo quality)": "sixel (qualité photo nette)",
+    "chafa (Unicode blocks, works everywhere)":
+        "chafa (blocs Unicode, fonctionne partout)",
+    "No poster renderer installed — install ImageMagick (sixel) or chafa (blocks).":
+        "Aucun moteur de pochettes installé — installe ImageMagick (sixel) "
+        "ou chafa (blocs).",
+    "chafa is not installed — the blocks fallback is unavailable.":
+        "chafa n’est pas installé — le repli en blocs est indisponible.",
+    "not detected": "non détecté",
+    "off (no posters)": "désactivé (aucune affiche)",
     "Back": "Retour",
     "Yes": "Oui",
     "No": "Non",
@@ -326,8 +345,8 @@ _FR = {
     "Tip: a VPN or the Cloudflare/FlareSolverr settings can help.":
         "Astuce : un VPN ou les réglages Cloudflare/FlareSolverr peuvent aider.",
     "Something went wrong with this source.": "Un problème est survenu avec cette source.",
-    "Install yt-dlp + ffmpeg + aria2 + chafa (package manager)":
-        "Installer yt-dlp + ffmpeg + aria2 + chafa (gestionnaire de paquets)",
+    "Install yt-dlp + ffmpeg + aria2 + ImageMagick (package manager)":
+        "Installer yt-dlp + ffmpeg + aria2 + ImageMagick (gestionnaire de paquets)",
     "Guide you to install mpv-android for playback":
         "Te guider pour installer mpv-android (lecture vidéo)",
     "To play videos, install mpv-android (F-Droid):":
@@ -579,6 +598,8 @@ _FR = {
         "chafa affiche les pochettes d'anime dans le terminal (optionnel).",
     "chafa is not installed — posters will not show until you install it:":
         "chafa n'est pas installé — les pochettes ne s'afficheront pas tant qu'il n'est pas installé :",
+    "ImageMagick is not installed — posters won't show until you install it (e.g. sudo dnf install ImageMagick).":
+        "ImageMagick n'est pas installé — les pochettes ne s'afficheront pas tant qu'il n'est pas installé (ex. sudo dnf install ImageMagick).",
     "macOS Apple Silicon detected": "macOS Apple Silicon détecté",
     "macOS Intel detected": "macOS Intel détecté",
     "macOS auto-selects between iGPU and dGPU based on app":
@@ -601,7 +622,7 @@ _FR = {
     '  1. Install tuned mpv.conf + input.conf + position-resume hook': '  1. Installe mpv.conf + input.conf optimisés + hook de reprise',
     "  1. Use 'Windows Terminal' (Store / winget), NOT the old": "  1. Utilise « Windows Terminal » (Store / winget), PAS l'ancien",
     '  2. Download Anime4K shaders (Mode A_S + A_VL, ~290 KB)': '  2. Télécharge les shaders Anime4K (Mode A_S + A_VL, ~290 Ko)',
-    '  3. Install the Nerd Font + chafa (crisp icons & posters)': '  3. Installe la Nerd Font + chafa (icônes nettes & pochettes)',
+    '  3. Install the Nerd Font + ImageMagick (crisp icons & posters)': '  3. Installe la Nerd Font + ImageMagick (icônes nettes & pochettes)',
     '  4. Offer to set up FlareSolverr (auto-solve Cloudflare, optional)': '  4. Propose de configurer FlareSolverr (résout Cloudflare tout seul, optionnel)',
     '(BitTorrent — speed depends on seeders ; press Ctrl-C to abort)': '(BitTorrent — la vitesse dépend des seeders ; Ctrl-C pour annuler)',
     '(Close the player to stop the download ; progress is kept and resumable)': '(Ferme le lecteur pour arrêter le téléchargement ; la progression est gardée et reprenable)',
@@ -616,8 +637,8 @@ _FR = {
     'Android setup complete. Launching FreeFlix…': 'Installation Android terminée. Lancement de FreeFlix…',
     'AniList API Error:': 'Erreur API AniList :',
     'AniList updated to episode': "AniList mis à jour à l'épisode",
-    'Anime posters (chafa)…': "Pochettes d'anime (chafa)…",
-    'Anime posters need chafa': "Les pochettes d'anime ont besoin de chafa",
+    'Anime posters (ImageMagick + sixel)…': "Pochettes d'anime (ImageMagick + sixel)…",
+    'Anime posters need ImageMagick': "Les pochettes d'anime ont besoin d'ImageMagick",
     'Auto IMDB search failed:': 'Échec de la recherche IMDB auto :',
     'Auto-install failed:': 'Installation auto échouée :',
     'Batch Download': 'Téléchargement groupé',
@@ -631,7 +652,7 @@ _FR = {
     'Could not automatically find Episode': 'Épisode introuvable automatiquement',
     'Could not download': 'Téléchargement impossible',
     'Could not finalize download:': 'Impossible de finaliser le téléchargement :',
-    'Could not find a package manager for chafa. Install it manually to enable anime posters': "Aucun gestionnaire de paquets trouvé pour chafa. Installe-le manuellement pour activer les pochettes d'anime",
+    'Could not find a package manager for ImageMagick. Install it manually to enable posters': "Aucun gestionnaire de paquets trouvé pour ImageMagick. Installe-le manuellement pour activer les pochettes",
     'Could not load movie:': 'Impossible de charger le film :',
     'Could not load season:': 'Impossible de charger la saison :',
     'Could not save subtitle next to video:': "Impossible d'enregistrer le sous-titre à côté de la vidéo :",
@@ -662,13 +683,23 @@ _FR = {
     'Esc': 'Échap',
     'Esc Esc : cancel': 'Échap Échap : annuler',
     'Esc again to cancel': 'Échap pour annuler',
-    'Esc Esc / double-click : cancel': 'Échap ×2 / double-clic : annuler',
-    'Esc Esc / double-click / bottom bar : cancel':
-        'Échap ×2 / double-clic / barre du bas : annuler',
-    'click to cancel': 'clique pour annuler',
     'This uqload stream is a short placeholder. Choose another player.':
         'Ce flux uqload est un extrait de 30 s. Choisis un autre lecteur.',
     'again to cancel': 'encore pour annuler',
+    'Anime posters (ImageMagick + chafa)…':
+        "Pochettes d'anime (ImageMagick + chafa)…",
+    'Could not find a package manager for chafa. Install it manually to enable posters on terminals without sixel':
+        'Aucun gestionnaire de paquets trouvé pour chafa. Installe-le manuellement pour activer les pochettes sur les terminaux sans sixel',
+    'chafa draws the poster as Unicode blocks on terminals without sixel (optional).':
+        'chafa affiche la pochette en blocs Unicode sur les terminaux sans sixel (optionnel).',
+    'Install chafa now?':
+        'Installer chafa maintenant ?',
+    'ImageMagick already installed — sixel posters enabled':
+        'ImageMagick déjà installé — pochettes sixel activées',
+    'ImageMagick renders anime covers as sharp sixel posters inside the terminal (optional).':
+        "ImageMagick affiche les pochettes d'anime en sixel net dans le terminal (optionnel).",
+    'installed — sixel posters enabled':
+        'installé — pochettes sixel activées',
     'sequential retry': 'nouvelle tentative séquentielle',
     'This player returned a very short video (ad/preview), not the episode. Pick another server.':
         "Ce lecteur a renvoyé une vidéo très courte (pub/aperçu), pas l'épisode. Choisis un autre serveur.",
@@ -702,7 +733,7 @@ _FR = {
     'Install Podman now?': 'Installer Podman maintenant ?',
     'Install a PRIME wrapper so standalone mpv uses the': 'Installe un wrapper PRIME pour que mpv seul utilise le',
     'Install a container runtime to enable FlareSolverr, e.g.:': 'Installe un moteur de conteneurs pour activer FlareSolverr, ex. :',
-    'Install chafa now?': 'Installer chafa maintenant ?',
+    'Install ImageMagick now?': 'Installer ImageMagick maintenant ?',
     'Install it manually, then try again.': 'Installe-le manuellement, puis réessaie.',
     'Install it now? [Y/n] ': "L'installer maintenant ? [Y/n] ",
     'Install missing tools': 'Installer les outils manquants',
@@ -714,7 +745,7 @@ _FR = {
     'Installing dependencies…': 'Installation des dépendances…',
     'Installing media players (mpv + VLC)…': 'Installation des lecteurs (mpv + VLC)…',
     'Installing mpv configuration…': 'Installation de la config mpv…',
-    'Installing yt-dlp + ffmpeg + aria2 + chafa…': 'Installation de yt-dlp + ffmpeg + aria2 + chafa…',
+    'Installing yt-dlp + ffmpeg + aria2 + ImageMagick…': 'Installation de yt-dlp + ffmpeg + aria2 + ImageMagick…',
     'Installing:': 'Installation de :',
     'Launching': 'Lancement de',
     'Linked to': 'Lié à',
@@ -866,7 +897,6 @@ _FR = {
     'now via': 'maintenant via',
     'now?': 'maintenant ?',
     'off (always iGPU)': 'off (toujours iGPU)',
-    'off (no posters)': 'off (pas de pochettes)',
     'on (force Nvidia)': 'on (force Nvidia)',
     'on Anime-Sama': 'sur Anime-Sama',
     'on new entry...': 'sur la nouvelle entrée…',
