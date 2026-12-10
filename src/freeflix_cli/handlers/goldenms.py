@@ -462,6 +462,10 @@ def _flow_goldenms_stream(
     # Display Title
     if is_movie:
         display_title = f"{title} ({t('Movie')})"
+    elif season is None or episode is None:
+        # EZTV releases can carry no season/episode (0/absent); formatting
+        # None as :02d raised TypeError and killed the source on Stream.
+        display_title = title
     else:
         display_title = f"{title} - S{season:02d}E{episode:02d}"
 

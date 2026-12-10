@@ -913,3 +913,43 @@ def test_proxy_recovers_a_stale_live_segment(monkeypatch):
     assert (conn, resp) == ("conn", "resp")
     # The stale URL is skipped and the newest live segment is fetched.
     assert asked == ["http://cdn/live/new.ts"]
+
+
+class _FakeConn:
+    def close(self):
+        pass
+
+
+class _FakeResp:
+    def __init__(self, body):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+
+def test_master_collapse_rewrites_segments_against_the_media_playlist(monkeypatch):
+    """A master → media collapse moves the base URL into a subdirectory.
+
+    Segments are relative to the MEDIA playlist; resolving them against the
+    original master made every segment 404 and killed live playback.
+    """
+    from freeflix_cli.yacine_live_proxy import _LiveProxy
+
+    master = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\n"
+              "sd/index.m3u8\n")
+    media = "#EXTM3U\n#EXTINF:6,\nseg1.ts\n"
+
+    def fake_request(url, headers, hops=5):
+        body = master if url.endswith("master.m3u8") else media
+        return _FakeConn(), _FakeResp(body.encode())
+
+    monkeypatch.setattr(_LiveProxy, "_request", staticmethod(fake_request))
+    proxy = _LiveProxy("https://cdn.example/hls/master.m3u8", {})
+
+    text = proxy._playlist("https://cdn.example/hls/master.m3u8").decode()
+    registered = [url for url, _kind in proxy.items.values()]
+    assert "https://cdn.example/hls/sd/seg1.ts" in registered
+    assert "https://cdn.example/hls/seg1.ts" not in registered
+    assert proxy.master_url == "https://cdn.example/hls/sd/index.m3u8"
+    assert ".ts" in text

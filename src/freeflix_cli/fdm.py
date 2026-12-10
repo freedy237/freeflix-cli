@@ -36,6 +36,31 @@ def _registered_windows_path() -> str | None:
     return command.split(" ", 1)[0] or None
 
 
+_LINUX_FDM_PATHS = (
+    "/opt/freedownloadmanager/fdm",
+    "/opt/freedownloadmanager/freedownloadmanager",
+    "/usr/bin/freedownloadmanager",
+)
+
+
+def _is_free_download_manager(exe: str) -> bool:
+    """True when `exe` really is Free Download Manager.
+
+    Ubuntu's `universe` ships an unrelated ``fdm`` mail fetcher
+    ("fetch and deliver mail"), so blindly launching `fdm` would hand the
+    stream URL to a mail tool. Ask the binary to identify itself.
+    """
+    try:
+        out = subprocess.run(
+            [exe, "--version"], capture_output=True, text=True, timeout=4,
+            encoding="utf-8", errors="replace")
+        blob = (out.stdout or "") + (out.stderr or "")
+    except Exception:
+        return False
+    low = blob.lower()
+    return "free download manager" in low or "softdeluxe" in low
+
+
 def find_fdm() -> str | None:
     """Path of the FDM executable, or None when FDM is not installed."""
     if sys.platform == "win32":
@@ -49,7 +74,22 @@ def find_fdm() -> str | None:
         for cand in candidates:
             if cand and os.path.isfile(cand):
                 return cand
-    return shutil.which("fdm") or shutil.which("freedownloadmanager")
+        return None
+    if sys.platform.startswith("linux"):
+        for cand in _LINUX_FDM_PATHS:
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+        found = shutil.which("freedownloadmanager")
+        if found:
+            return found
+        found = shutil.which("fdm")
+        if found and _is_free_download_manager(found):
+            return found
+        return None
+    found = shutil.which("fdm")
+    if found and _is_free_download_manager(found):
+        return found
+    return shutil.which("freedownloadmanager")
 
 
 def open_in_fdm(url: str) -> bool:

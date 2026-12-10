@@ -104,11 +104,13 @@ def chafa_available() -> bool:
 def reset_cache():
     """Forget cached probes (call after installing chafa or toggling the
     terminal's Sixel setting) so protocol detection re-runs fresh."""
-    global _CHAFA_PATH, _CHAFA_VER, _SIXEL_OK, _PROBE_OK
+    global _CHAFA_PATH, _CHAFA_VER, _SIXEL_OK, _PROBE_OK, _CHAFA_HELP
     _CHAFA_PATH = None
     _CHAFA_VER = None
     _SIXEL_OK = None
     _PROBE_OK = None
+    _CHAFA_HELP = None
+    _symbol_cache.clear()
 
 
 _CHAFA_VER = None
@@ -166,11 +168,38 @@ def _int(s) -> int:
         return 0
 
 
+# VTE-based terminals (Ptyxis — the Ubuntu 25.10+/26.04 default —, GNOME
+# Terminal, Tilix, Terminator, Xfce4-terminal…) implement NO inline-image
+# protocol: neither sixel nor the kitty graphics protocol. They are the
+# default desktop terminals on Ubuntu, so this matters: emitting sixel to them
+# produces escape sequences they silently drop, i.e. "the poster never shows".
+# VTE exports VTE_VERSION to every child process, which makes this a reliable
+# cheap signal (Ptyxis sets it too); TERM_PROGRAM covers the same terminals
+# when the variable is stripped by a wrapper.
+_VTE_TERM_PROGRAMS = frozenset({
+    "ptyxis", "gnome-terminal", "tilix", "terminator", "xfce4-terminal",
+    "mate-terminal", "lxterminal", "guake", "tilda", "kgx",
+})
+
+
+def is_vte_terminal() -> bool:
+    """True when the terminal is VTE-based → posters can only be blocks.
+
+    Safe direction: VTE never renders sixel/kitty, so treating it as
+    "blocks only" can only turn an invisible poster into a visible one.
+    """
+    env = os.environ
+    if env.get("VTE_VERSION"):
+        return True
+    return (env.get("TERM_PROGRAM") or "").lower() in _VTE_TERM_PROGRAMS
+
+
 def detect_image_protocol() -> str:
     """
     The best REAL-PIXEL image protocol the current terminal speaks, so we hand
     chafa a graphics format (photo-quality) instead of Unicode blocks. Returns
-    'kitty' | 'iterm' | 'sixel' | 'auto'.
+    'kitty' | 'iterm' | 'sixel' | 'blocks' | 'auto' ("blocks" = the terminal
+    provably cannot display images at all, e.g. VTE/Ptyxis).
 
     Detection is env-based (zero-risk, cross-platform: Linux / macOS / Windows)
     and covers every mainstream pixel-capable terminal. 'auto' means "let chafa
@@ -181,6 +210,8 @@ def detect_image_protocol() -> str:
       • iTerm2 inline  : iTerm2 (macOS), WezTerm             (chafa ≥ 1.6)
       • sixel          : Konsole, foot, Windows Terminal,
                          contour, mlterm, xterm(+sixel), rio (chafa ≥ 1.4)
+      • none (blocks)  : VTE terminals — Ptyxis, GNOME Terminal, Tilix,
+                         Terminator, Xfce4-terminal… (no pixel protocol)
     """
     env = os.environ
     term = (env.get("TERM") or "").lower()
@@ -199,7 +230,14 @@ def detect_image_protocol() -> str:
     if ver >= (1, 6) and (prog == "iterm.app" or env.get("ITERM_SESSION_ID")):
         return "iterm"
 
-    # 3) sixel — the widest pixel protocol (Konsole, foot, Windows Terminal,
+    # 3) VTE-based terminals have NO inline-image protocol at all. Detect them
+    #    explicitly so an explicit "sixel" choice can fall back to blocks
+    #    instead of painting escape codes the terminal silently drops — the
+    #    "posters never show on Ubuntu" bug (Ptyxis & GNOME Terminal are VTE).
+    if is_vte_terminal():
+        return "blocks"
+
+    # 4) sixel — the widest pixel protocol (Konsole, foot, Windows Terminal,
     #    contour, mlterm, rio, sixel-enabled xterm).
     if ver >= (1, 4):
         # Terminals where sixel is ALWAYS ON (no toggle) → trust the env, because
@@ -422,9 +460,13 @@ def warm_up() -> str:
 
 def sixel_hint() -> str | None:
     """A one-line tip when the terminal is a KNOWN sixel-capable one but sixel
-    came back OFF — so the user can flip it on for photo-sharp posters. Returns
-    None when nothing to say (kitty/iterm/other, or sixel already on)."""
+    came back OFF, or when it can never show inline images. Returns None when
+    nothing to say (kitty/iterm/other, or sixel already on)."""
     env = os.environ
+    if is_vte_terminal():
+        return ("This terminal (VTE: Ptyxis / GNOME Terminal / Tilix) cannot "
+                "display inline images — posters are drawn as Unicode blocks. "
+                "kitty, WezTerm, Konsole or foot show photo-sharp posters.")
     if detect_image_protocol() != "auto":
         return None  # already using a real pixel protocol
     if env.get("KONSOLE_VERSION"):
@@ -437,6 +479,21 @@ def sixel_hint() -> str | None:
     return None
 
 
+def should_use_sixel_overlay(mode: str) -> bool:
+    """Whether the live list preview may paint a SIXEL overlay.
+
+    An explicit "sixel" is honoured (a transient DA1 failure must not force
+    blocks), EXCEPT on a terminal that provably cannot render sixel: VTE/Ptyxis
+    would silently drop the escape codes and the preview would stay blank.
+    """
+    mode = (mode or "auto").lower()
+    if mode == "sixel":
+        return not is_vte_terminal()
+    if mode == "auto":
+        return detect_image_protocol() == "sixel"
+    return False
+
+
 def _render_format(mode: str):
     """chafa --format value for the full-screen poster, or None to let chafa
     autodetect. `mode` is the user's poster setting.
@@ -445,7 +502,11 @@ def _render_format(mode: str):
     (kitty > iterm > sixel), so ANY pixel-capable terminal gets photo-quality
     posters instead of blocks — while unknown terminals fall back safely."""
     if mode == "sixel":
-        return "sixels"
+        # Honour the explicit choice — EXCEPT on a terminal that provably
+        # cannot render sixel (VTE family): emitting sixel there paints
+        # invisible escape codes, which is exactly the "no posters on Ubuntu"
+        # report. Unicode blocks are the correct, visible fallback.
+        return "symbols" if is_vte_terminal() else "sixels"
     if mode == "blocks":
         return "symbols"          # explicit user override → force Unicode blocks
     if mode == "auto":
@@ -454,6 +515,11 @@ def _render_format(mode: str):
             return proto
         if proto == "sixel":
             return "sixels"
+        if proto == "blocks":
+            # Terminal provably cannot show images (VTE): force the visible
+            # Unicode-block renderer instead of leaving it to chafa's env
+            # autodetection, which could still pick a pixel format.
+            return "symbols"
     return None
 
 
@@ -478,6 +544,102 @@ def _quality_args(work: int = 9) -> list:
     return ["--work", str(work)]
 
 
+# ── Block-mode density ───────────────────────────────────────────────
+# chafa's symbols renderer packs several subpixels into ONE character cell:
+#   sextant (2x3 = 6 subpixels) > quadrant (2x2 = 4) > half (1x2 = 2).
+# A denser set is visibly sharper, but the glyphs must exist in the font the
+# terminal actually uses — otherwise they show as tofu. fontconfig tells us
+# which family answers for a codepoint; we only pick a set when the terminal's
+# own family is the answer. FREEFLIX_CHAFA_SYMBOLS overrides the choice.
+_SYMBOL_SETS = (("sextant", 0x1FB00), ("quad", 0x2596), ("half", 0x2580))
+_symbol_cache: dict = {}
+_CHAFA_HELP = None
+
+
+def _chafa_help() -> str:
+    """`chafa --help` once, to know which options/classes this build supports."""
+    global _CHAFA_HELP
+    if _CHAFA_HELP is None:
+        _CHAFA_HELP = ""
+        try:
+            if chafa_available():
+                _CHAFA_HELP = subprocess.run(
+                    [_CHAFA_PATH, "--help"], capture_output=True, text=True,
+                    timeout=5, encoding="utf-8", errors="replace",
+                    stdin=subprocess.DEVNULL).stdout or ""
+        except Exception:
+            _CHAFA_HELP = ""
+    return _CHAFA_HELP
+
+
+def _chafa_supports(flag: str) -> bool:
+    return flag in _chafa_help()
+
+
+def _fc_family_for_charset(family: str, cp: int) -> str:
+    """Family fontconfig resolves for `family` when it must cover `cp`."""
+    try:
+        out = subprocess.run(
+            ["fc-match", "-f", "%{family}", f"{family}:charset={cp:x}"],
+            capture_output=True, text=True, timeout=3,
+            encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL).stdout or ""
+    except Exception:
+        return ""
+    return out.strip().split(",")[0].strip()
+
+
+def _poster_font_family() -> str:
+    """Family of the font the terminal uses, or '' when it can't be known."""
+    try:
+        from .setup_assistant import terminal_font_family
+        family = terminal_font_family()
+    except Exception:
+        family = ""
+    if not family:
+        try:
+            family = subprocess.run(
+                ["fc-match", "-f", "%{family}", "monospace"],
+                capture_output=True, text=True, timeout=3,
+                encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL).stdout or ""
+        except Exception:
+            return ""
+        family = family.strip().split(",")[0].strip()
+    # terminal_font_family() returns a Pango description ("… Mono 11");
+    # fontconfig wants the bare family.
+    return re.sub(r"\s+\d+(?:\.\d+)?$", "", family.strip()).strip()
+
+
+def _symbol_args() -> list:
+    """chafa `--symbols` args for the densest set the terminal font provides."""
+    forced = (os.environ.get("FREEFLIX_CHAFA_SYMBOLS") or "").strip()
+    if forced:
+        return ["--symbols", forced]
+    family = _poster_font_family()
+    if not family:
+        return []
+    key = family.lower()
+    if key in _symbol_cache:
+        return _symbol_cache[key]
+    chosen = []
+    help_text = _chafa_help()
+    for cls, cp in _SYMBOL_SETS:
+        if cls not in help_text:
+            continue  # this chafa is too old for that class
+        resolved = _fc_family_for_charset(family, cp).lower()
+        if resolved and resolved == key:
+            chosen = ["--symbols", cls]
+            break
+    _symbol_cache[key] = chosen
+    return chosen
+
+
+def _optimize_args() -> list:
+    """`--optimize 9` when supported: smaller escape output, same quality."""
+    return ["--optimize", "9"] if _chafa_supports("--optimize") else []
+
+
 def _poster_size():
     """
     Responsive poster size (columns x rows) derived from the live terminal
@@ -493,10 +655,11 @@ def _poster_size():
     except Exception:
         pass
 
-    # Poster takes ~1/3 of the width, clamped to a sane range, and a
-    # height roughly proportional (anime covers are ~2:3 portrait).
-    width = max(16, min(40, cols // 3))
-    height = max(8, min(22, rows - 6))
+    # A bigger poster means more character cells, hence more pixels/detail.
+    # Half the width (clamped) and nearly the full height: it still scrolls
+    # naturally and the title/info lines stay right underneath.
+    width = max(20, min(56, cols // 2 - 2))
+    height = max(10, min(32, rows - 4))
     return width, height
 
 
@@ -924,16 +1087,33 @@ def render_url(url: str, width: int = None, height: int = None) -> bool:
         return False
 
     try:
-        cmd = [_CHAFA_PATH, "--size", f"{width}x{height}"]
+        # Prefer a real graphics protocol (kitty/iterm = photo quality) when we
+        # can confirm the terminal speaks it; "sixel" forces sixels; otherwise
+        # Unicode blocks, with the densest symbol set the font can draw.
+        fmt = _render_format(mode)
+        pixel = fmt in ("sixels", "kitty", "iterm")
+        if pixel:
+            # Size the raster in chafa cells that match the terminal's REAL
+            # cell pixels (poster_cells), so a sixel/kitty poster is emitted at
+            # native resolution instead of chafa's assumed 10x20 cell → less
+            # upscaling, visibly sharper.
+            try:
+                w, h, _rc, _rr = poster_cells(path, width, height)
+            except Exception:
+                w, h = width, height
+        else:
+            w, h = width, height
+        cmd = [_CHAFA_PATH, "--size", f"{w}x{h}"]
         cmd += _probe_args()        # no terminal queries → no late replies
         cmd += _color_args()      # crisp truecolor when the terminal supports it
         cmd += _quality_args()    # max work factor → sharper
-        # Prefer a real graphics protocol (kitty/iterm = photo quality) when we
-        # can confirm the terminal speaks it; "sixel" forces sixels; otherwise
-        # leave it to chafa's own autodetection (blocks as a last resort).
-        fmt = _render_format(mode)
-        if fmt:
+        cmd += _optimize_args()   # smaller escape stream, same quality
+        if pixel:
             cmd += ["--format", fmt]
+        elif fmt:
+            cmd += ["--format", fmt, *_symbol_args()]
+        else:
+            cmd += _symbol_args()
         cmd.append(path)
         # stdin=CLOSED : chafa queries the terminal (colors, cell geometry)
         # when it can read replies — sharing OUR stdin meant its replies
@@ -1012,8 +1192,8 @@ def render_to_text(url: str, cols: int = 30, rows: int = 16):
                 # search on Windows (only the direct full-screen render worked).
                 out = subprocess.run(
                     [_CHAFA_PATH, "--format", "symbols", *_probe_args(),
-                     *_color_args(),
-                     *_quality_args(5), "--size", f"{cols}x{rows}", path],
+                     *_color_args(), *_quality_args(7), *_optimize_args(),
+                     *_symbol_args(), "--size", f"{cols}x{rows}", path],
                     capture_output=True, text=True, timeout=8,
                     encoding="utf-8", errors="replace",
                     stdin=subprocess.DEVNULL,  # never let chafa read our tty

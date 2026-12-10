@@ -90,7 +90,11 @@ def _format_row(r: dict) -> str:
 
 
 def _base_aria_cmd(magnet: str, sequential: bool = False) -> list:
-    aria = _aria2c_path()
+    # `_aria2c_path()` is None when aria2c is missing. Keep the command a list
+    # of STRINGS in that case: callers that forgot the guard would otherwise
+    # crash on subprocess/Popen with a None argv element instead of showing the
+    # "install aria2" message. Callers still check availability first.
+    aria = _aria2c_path() or "aria2c"
     cmd = [
         aria,
         "--enable-dht=true",

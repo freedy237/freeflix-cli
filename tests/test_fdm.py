@@ -94,3 +94,16 @@ def test_resume_and_delete_still_work_with_the_fdm_row(monkeypatch):
 
     _, sent, resumed = _drive(monkeypatch, True, t("Resume download"))
     assert resumed and sent == []
+
+
+def test_find_fdm_ignores_ubuntus_mail_fdm(monkeypatch):
+    """Ubuntu ships an unrelated `fdm` mail fetcher in universe."""
+    monkeypatch.setattr(fdm.sys, "platform", "linux")
+    monkeypatch.setattr(fdm.os.path, "isfile", lambda p: False)
+    monkeypatch.setattr(fdm.shutil, "which",
+                        lambda n: "/usr/bin/fdm" if n == "fdm" else None)
+    monkeypatch.setattr(fdm, "_is_free_download_manager", lambda exe: False)
+    assert fdm.find_fdm() is None
+    # A real FDM that identifies itself is still accepted.
+    monkeypatch.setattr(fdm, "_is_free_download_manager", lambda exe: True)
+    assert fdm.find_fdm() == "/usr/bin/fdm"

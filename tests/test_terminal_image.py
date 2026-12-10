@@ -219,6 +219,10 @@ def test_chafa_renders_never_read_tty(monkeypatch):
     ti.render_url("http://x/y.jpg", width=20, height=10)
     ti.render_to_text("http://x/y.jpg", cols=20, rows=10)
     assert calls, "expected chafa invocations"
-    assert all(k.get("stdin") == _sp.DEVNULL for _, k in calls)
-    assert all("--probe" in c for c, _ in calls), (
+    # Fontconfig / `chafa --help` probes are not renders; the invariant is
+    # about the actual image render, which carries the image path.
+    renders = [(c, k) for c, k in calls if "/tmp/x.jpg" in c]
+    assert renders
+    assert all(k.get("stdin") == _sp.DEVNULL for _, k in renders)
+    assert all("--probe" in c for c, _ in renders), (
         "every chafa render must pass --probe off")

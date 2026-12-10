@@ -269,12 +269,14 @@ def test_forced_sixel_does_not_need_the_da1_probe(monkeypatch):
     poster_mode="sixel" is an explicit choice; requiring DA1 confirmation on
     top of it left the preview in blurry blocks whenever that probe failed.
     """
-    import freeflix_cli.preview_picker as pp
+    from freeflix_cli import terminal_image as ti
 
-    src = open(pp.__file__, encoding="utf-8").read()
-    assert '_pmode == "sixel"' in src
-    # "auto" keeps the confirmation.
-    assert 'detect_image_protocol() == "sixel"' in src
+    # "sixel" is authoritative even when the DA1 probe says no.
+    monkeypatch.setattr(ti, "is_vte_terminal", lambda: False)
+    assert ti.should_use_sixel_overlay("sixel") is True
+    # "auto" keeps the DA1 confirmation.
+    monkeypatch.setattr(ti, "detect_image_protocol", lambda: "auto")
+    assert ti.should_use_sixel_overlay("auto") is False
 
 
 def test_probe_outside_a_tty_never_poisons_the_cache(monkeypatch):

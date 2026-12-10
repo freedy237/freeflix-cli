@@ -1483,6 +1483,21 @@ def _linux_chafa_cmd():
     return _linux_pkg_cmd("chafa")
 
 
+def linux_pkg_hint(apt_name: str, fedora_name: str = None) -> str:
+    """Exact install command for a user-facing hint, with the distro's name.
+
+    Ubuntu and Fedora occasionally use different package names (libnotify-bin
+    vs libnotify), and printing "sudo dnf …" to an Ubuntu user is useless.
+    """
+    pkg = apt_name
+    if (shutil.which("dnf") or shutil.which("yum")) and fedora_name:
+        pkg = fedora_name
+    cmd = _linux_pkg_cmd(pkg)
+    if cmd:
+        return " ".join(cmd)
+    return f"sudo apt install {pkg}"
+
+
 def _linux_install_missing(missing_ess: list) -> bool:
     """
     Auto-install missing essentials (mpv, ffmpeg…) via the distro package
@@ -1510,14 +1525,14 @@ def _linux_install_missing(missing_ess: list) -> bool:
         return False
 
     sudo = _privilege_prefix()
-    managers = [
-        ("apt-get", [*sudo, "apt-get", "install", "-y", *pkgs]),
-        ("dnf",     [*sudo, "dnf", "install", "-y", *pkgs]),
-        ("pacman",  [*sudo, "pacman", "-S", "--needed", "--noconfirm", *pkgs]),
-        ("zypper",  [*sudo, "zypper", "install", "-y", *pkgs]),
-        ("apk",     [*sudo, "apk", "add", *pkgs]),
-    ]
-    chosen = next(((b, c) for b, c in managers if shutil.which(b)), None)
+    managers = {
+        "apt-get": lambda p: [*sudo, "apt-get", "install", "-y", p],
+        "dnf":     lambda p: [*sudo, "dnf", "install", "-y", p],
+        "pacman":  lambda p: [*sudo, "pacman", "-S", "--needed", "--noconfirm", p],
+        "zypper":  lambda p: [*sudo, "zypper", "install", "-y", p],
+        "apk":     lambda p: [*sudo, "apk", "add", p],
+    }
+    chosen = next((b for b in managers if shutil.which(b)), None)
     if not chosen:
         return False
 
@@ -1526,7 +1541,7 @@ def _linux_install_missing(missing_ess: list) -> bool:
     try:
         if not ask_yes_no(
             f"{t('Install missing tools')} ({', '.join(pkgs)}) {t('now via')} "
-            f"{chosen[0]}?",
+            f"{chosen}?",
             default=True,
         ):
             tracker.data["deps_declined_version"] = ver
@@ -1536,11 +1551,30 @@ def _linux_install_missing(missing_ess: list) -> bool:
         return False
 
     print_info(f"{t('Installing')} {', '.join(pkgs)} ({t('sudo may ask your password')})…")
-    try:
-        return subprocess.run(chosen[1], timeout=1800).returncode == 0
-    except Exception as e:
-        print_warning(f"{t('Auto-install failed:')} {e}")
-        return False
+    # apt keeps a cached index that is EMPTY on fresh/minimal images and stale
+    # on long-lived ones → "Unable to locate package" for mpv/ffmpeg that do
+    # exist. Refresh once, non-interactively (no debconf prompt in raw mode).
+    env = dict(os.environ)
+    if chosen == "apt-get":
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        try:
+            subprocess.run([*sudo, "apt-get", "update", "-qq"],
+                           timeout=600, env=env)
+        except Exception:
+            pass
+    # One package at a time: an unavailable name (VLC without universe, a
+    # restricted repo…) must not abort the essentials in the same transaction.
+    ok_all = True
+    for pkg in pkgs:
+        try:
+            rc = subprocess.run(managers[chosen](pkg), timeout=1800,
+                                env=env).returncode
+            if rc != 0:
+                ok_all = False
+        except Exception as e:
+            print_warning(f"{t('Auto-install failed:')} {e}")
+            ok_all = False
+    return ok_all
 
 
 def _show_linux_commands(missing_ess: list[str]):
@@ -1857,6 +1891,180 @@ def detect_nerd_font() -> bool:
     return False
 
 
+# ─── Is the terminal ACTUALLY using a Nerd Font? ──────────────────────
+# Installing a Nerd Font is not enough: the terminal keeps using its
+# configured font until the user changes it. Nerd glyphs live in the
+# Private Use Area, so a terminal whose font lacks them shows tofu/blank.
+# FreeFlix used to enable "nerd" icons as soon as the .ttf files existed,
+# which is why icons were invisible on Ubuntu (Ptyxis keeps "Monospace").
+_NERD_FONT_NAME_MARKERS = ("nerd font", "nerdfont", "nerd-font", "caskaydia")
+
+
+def _is_nerd_font_family(name: str) -> bool:
+    """True when a font family name is a patched Nerd Font family."""
+    low = (name or "").lower()
+    return any(marker in low for marker in _NERD_FONT_NAME_MARKERS)
+
+
+def _strip_font_size(name: str) -> str:
+    """'CaskaydiaCove Nerd Font Mono 12' → 'CaskaydiaCove Nerd Font Mono'."""
+    return re.sub(r"\s+\d+(?:\.\d+)?$", "", (name or "").strip()).strip()
+
+
+def _fc_match_family(name: str) -> str:
+    """Resolve a font description to the family fontconfig actually picks."""
+    family = _strip_font_size(name)
+    if not family or not shutil.which("fc-match"):
+        return ""
+    try:
+        out = subprocess.run(
+            ["fc-match", "-f", "%{family}", family],
+            capture_output=True, text=True, timeout=3,
+            encoding="utf-8", errors="replace").stdout or ""
+    except Exception:
+        return ""
+    # %{family} may list several aliases, comma-separated.
+    return out.strip().split(",")[0].strip()
+
+
+def _gsettings_get(schema: str, key: str) -> str:
+    """Read a gsettings value as a plain string ('' on any failure)."""
+    if not shutil.which("gsettings"):
+        return ""
+    try:
+        out = subprocess.run(
+            ["gsettings", "get", schema, key],
+            capture_output=True, text=True, timeout=3,
+            encoding="utf-8", errors="replace").stdout or ""
+    except Exception:
+        return ""
+    val = out.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        val = val[1:-1]
+    return val
+
+
+def terminal_font_family() -> str:
+    """The font the RUNNING terminal is configured to use, or '' if unknown.
+
+    Only VTE terminals expose this in a machine-readable way: Ptyxis and GNOME
+    Terminal store it in gsettings. On other terminals the font lives in a
+    config file we cannot query reliably, so we return '' (unknown) rather
+    than guess.
+    """
+    if detect_os() != "linux":
+        return ""
+    try:
+        from . import terminal_image
+        if not terminal_image.is_vte_terminal():
+            return ""
+    except Exception:
+        return ""
+    sys_mono = "org.gnome.desktop.interface"
+    # Ptyxis (Ubuntu 25.10+ / 26.04 default).
+    use_system = _gsettings_get("org.gnome.Ptyxis", "use-system-font")
+    if use_system in ("true", "false"):
+        if use_system == "true":
+            return _gsettings_get(sys_mono, "monospace-font-name")
+        return _gsettings_get("org.gnome.Ptyxis", "font-name")
+    # GNOME Terminal: the active profile carries the font.
+    uuid = _gsettings_get("org.gnome.Terminal.ProfilesList", "default")
+    if uuid:
+        path = ("org.gnome.Terminal.Legacy.Profile:"
+                f"/org/gnome/terminal/legacy/profiles:/:{uuid}/")
+        use_system = _gsettings_get(path, "use-system-font")
+        if use_system == "true":
+            return _gsettings_get(sys_mono, "monospace-font-name")
+        if use_system == "false":
+            return _gsettings_get(path, "font")
+    return ""
+
+
+def terminal_nerd_font_status():
+    """True/False/None: does the terminal's OWN font include Nerd Font glyphs?
+
+    Returns None when it cannot be determined (non-VTE terminal, no gsettings,
+    no fc-match) so callers never downgrade on a guess.
+    """
+    if detect_os() != "linux":
+        return None
+    try:
+        from . import terminal_image
+        if not terminal_image.is_vte_terminal():
+            return None
+    except Exception:
+        return None
+    configured = terminal_font_family()
+    if not configured:
+        return None
+    resolved = _fc_match_family(configured) or _strip_font_size(configured)
+    return bool(_is_nerd_font_family(configured)
+                or _is_nerd_font_family(resolved))
+
+
+def ensure_icons_renderable() -> None:
+    """Fall back to emoji when the terminal font cannot draw Nerd glyphs.
+
+    The installer drops the Nerd Font on disk, but terminals (Ptyxis / GNOME
+    Terminal) keep their configured font until the user changes it — so an
+    auto-enabled ``icon_style=nerd`` produced invisible/tofu icons on Ubuntu.
+    When we can PROVE the terminal is not using a Nerd Font, switch to emoji
+    (which always render) and explain how to get the crisp icons back. A user
+    who explicitly chose nerd is never overridden.
+    """
+    if detect_os() != "linux":
+        return
+    try:
+        if tracker.get_icon_style() != "nerd":
+            return
+        if tracker.data.get("icon_style_explicit"):
+            return
+        status = terminal_nerd_font_status()
+    except Exception:
+        return
+    if status is not False:
+        return
+    family = _strip_font_size(terminal_font_family())
+    tracker.set_icon_style("emoji")
+    try:
+        tracker._save_data()
+    except Exception:
+        pass
+    print_info(t("Icons switched to emoji: your terminal font is not a "
+                 "Nerd Font, so Nerd icons would not display."))
+    if family:
+        print_info(f"{t('Terminal font:')} {family}")
+    print_info(t("To use crisp icons: set your terminal font to "
+                 "'CaskaydiaCove Nerd Font Mono', then Settings → Icon Style "
+                 "→ nerd."))
+
+
+def ensure_poster_mode_renderable() -> None:
+    """Down-grade a stored ``poster_mode='sixel'`` on a terminal that cannot
+    render sixel (VTE: Ptyxis / GNOME Terminal / Tilix).
+
+    Those terminals silently drop sixel escape sequences, so the stored
+    choice made every poster invisible. ``auto`` still picks sixel the moment
+    FreeFlix runs in a sixel-capable terminal, so nothing is lost.
+    """
+    if detect_os() != "linux":
+        return
+    try:
+        from . import terminal_image
+        if (tracker.get_poster_mode() or "auto").lower() != "sixel":
+            return
+        if not terminal_image.is_vte_terminal():
+            return
+        tracker.set_poster_mode("auto")
+        tracker._save_data()
+    except Exception:
+        return
+    print_info(t("Posters restored: this terminal cannot display sixel, so "
+                 "posters now use Unicode blocks."))
+    print_info(t("For photo-sharp posters, use kitty, WezTerm, Konsole or "
+                 "foot."))
+
+
 def _set_windows_terminal_font(face: str) -> bool:
     """
     Point Windows Terminal at `face` so the Nerd glyphs actually render —
@@ -1934,7 +2142,13 @@ def maybe_default_nerd_icons() -> None:
     if "icon_style" in tracker.data:
         return
     try:
-        if detect_nerd_font():
+        # Only switch to nerd when the glyphs will actually render:
+        #  * known terminal font (VTE/Ptyxis/GNOME Terminal) → require it to
+        #    BE a Nerd Font, not merely installed;
+        #  * unknown terminal → keep the old "font installed" behaviour, since
+        #    power-user terminals (kitty/WezTerm) usually configure it.
+        status = terminal_nerd_font_status()
+        if status is True or (status is None and detect_nerd_font()):
             tracker.data["icon_style"] = "nerd"
             tracker._save_data()
     except Exception:
@@ -2721,8 +2935,10 @@ def _migrate_install_nerd_font():
     try:
         if not _nerd_font_installed():
             install_nerd_font()
-        if _nerd_font_installed() and "icon_style" not in tracker.data:
-            tracker.set_icon_style("nerd")
+        # Default to nerd icons only when the terminal will actually render
+        # them (maybe_default_nerd_icons checks the terminal's configured font).
+        if _nerd_font_installed():
+            maybe_default_nerd_icons()
     except Exception:
         pass
 

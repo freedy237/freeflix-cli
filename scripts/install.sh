@@ -33,7 +33,22 @@ ask() {
     [[ "$ans" =~ ^[Yy] ]]
 }
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# `curl … | bash` has no BASH_SOURCE: fail with a clear message instead of
+# "BASH_SOURCE[0]: unbound variable" under `set -u`.
+_SRC="${BASH_SOURCE[0]:-}"
+if [[ -n "${FREEFLIX_PROJECT_ROOT:-}" ]]; then
+    PROJECT_ROOT="$FREEFLIX_PROJECT_ROOT"
+elif [[ -n "$_SRC" && -f "$_SRC" ]]; then
+    PROJECT_ROOT="$(cd "$(dirname "$_SRC")/.." && pwd)"
+else
+    PROJECT_ROOT="$(pwd)"
+fi
+if [[ ! -f "$PROJECT_ROOT/pyproject.toml" ]]; then
+    err "Cannot find the FreeFlix checkout (no pyproject.toml in $PROJECT_ROOT)."
+    err "Run this script from the repository, or use the one-liner installer:"
+    err "  curl -fsSL https://raw.githubusercontent.com/freedy237/freeflix-cli/main/scripts/install.py | python3"
+    exit 1
+fi
 
 # ─── 1. Detect distro ────────────────────────────────────────────────
 detect_distro() {
@@ -45,7 +60,21 @@ detect_distro() {
     if [[ -f /etc/os-release ]]; then
         # shellcheck source=/dev/null
         . /etc/os-release
-        echo "${ID:-unknown}"
+        local id="${ID:-unknown}" like="${ID_LIKE:-}"
+        case "$id" in
+            fedora|rhel|centos|rocky|alma|debian|ubuntu|linuxmint|pop|arch|manjaro|endeavouros|alpine|opensuse*|suse|sles)
+                echo "$id"; return ;;
+        esac
+        # Derivatives (elementary, Zorin, Kali, LMDE, Raspberry Pi OS…) put
+        # their family in ID_LIKE. Ignoring it printed "Unsupported distro"
+        # and skipped EVERY system package on an otherwise supported box.
+        case "$like" in
+            *debian*|*ubuntu*) echo "debian" ;;
+            *rhel*|*fedora*)   echo "fedora" ;;
+            *arch*)            echo "arch" ;;
+            *suse*)            echo "opensuse" ;;
+            *)                 echo "$id" ;;
+        esac
     else
         echo "unknown"
     fi
@@ -59,8 +88,32 @@ log "Project root : $PROJECT_ROOT"
 # failed with a confusing "sudo: command not found".
 SUDO=""
 if [[ ${EUID:-0} -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
-    SUDO="sudo"
+    if [[ -t 0 ]]; then
+        SUDO="sudo"
+    else
+        # Piped/CI run: never block forever on a password prompt.
+        SUDO="sudo -n"
+    fi
 fi
+# A debconf prompt in a non-interactive run hangs forever (also as root).
+if [[ ! -t 0 ]]; then
+    export DEBIAN_FRONTEND=noninteractive
+fi
+
+# apt reuses a cached index that can be months old (or empty on fresh/minimal
+# images): "Unable to locate package" for packages that do exist. Refresh it
+# ONCE, before the first missing package, not on every re-run.
+refresh_pkg_index() {
+    case "$DISTRO" in
+        debian|ubuntu|linuxmint|pop)
+            log "Refreshing apt package index …"
+            $SUDO apt-get update -qq || warn "apt-get update failed — using the current index."
+            ;;
+        opensuse*|suse|sles)
+            $SUDO zypper --non-interactive refresh >/dev/null 2>&1 || true
+            ;;
+    esac
+}
 
 # ─── 2. Install system packages (only the missing ones) ──────────────
 # chafa renders anime posters inline in the terminal ; vlc is the alt player.
@@ -129,6 +182,13 @@ install_system_pkgs() {
     # RPM Fusion, Alpine has no vlc, …).
     local failed=()
     local skipped=0
+    local missing=0
+    for p in "${pkgs[@]}"; do
+        pkg_installed "$p" || missing=$((missing + 1))
+    done
+    if ((missing > 0)); then
+        refresh_pkg_index
+    fi
     for p in "${pkgs[@]}"; do
         if pkg_installed "$p"; then
             skipped=$((skipped + 1))
@@ -144,6 +204,20 @@ install_system_pkgs() {
         esac
     done
     if ((${#failed[@]})); then
+        # A "successful" install with no player is not a success. Report the
+        # essential failures loudly and exit non-zero so CI/provisioning can
+        # see it; optional packages (chafa, vlc…) only warn.
+        local essential_failed=()
+        for p in "${failed[@]}"; do
+            case " mpv ffmpeg yt-dlp " in
+                *" $p "*) essential_failed+=("$p") ;;
+            esac
+        done
+        if ((${#essential_failed[@]})); then
+            err "Essential packages failed to install: ${essential_failed[*]}"
+            err "FreeFlix cannot play anything without them. Fix the error above and re-run."
+            exit 1
+        fi
         warn "Optional packages not installed: ${failed[*]}"
         warn "FreeFlix can still run; install them later if a feature needs them."
     elif ((skipped > 0)); then

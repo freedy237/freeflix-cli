@@ -1211,8 +1211,10 @@ def _settings_menu(version: str):
                         if os.name == "nt":
                             print_error(t("Failed to enable. Make sure Task Scheduler is available."))
                         else:
-                            print_error(t("Failed to enable. Make sure systemd --user works "
-                                          "and 'libnotify' is installed (sudo dnf install libnotify)."))
+                            _pkg = setup_assistant.linux_pkg_hint(
+                                "libnotify-bin", "libnotify")
+                            print_error(
+                                f'{t("Failed to enable. Make sure systemd --user works and notify-send is installed")} ({_pkg}).')
                         pause()
 
         def _a_nvidia():
@@ -1233,8 +1235,16 @@ def _settings_menu(version: str):
                       t("off (no posters)")]
             p_vals = ["auto", "sixel", "blocks", "off"]
             if not terminal_image.chafa_available():
-                print_warning(t("chafa is not installed — posters won't show until you "
-                                "install it (e.g. sudo dnf install chafa)."))
+                if os.name == "nt":
+                    _hint = "winget install hpjansson.Chafa"
+                elif sys.platform == "darwin":
+                    _hint = "brew install chafa"
+                else:
+                    _cmd = setup_assistant._linux_pkg_cmd("chafa")
+                    _hint = (" ".join(_cmd) if _cmd else
+                             "sudo apt install chafa / sudo dnf install chafa")
+                print_warning(
+                    f'{t("chafa is not installed — posters will not show until you install it:")} {_hint}')
             else:
                 proto = terminal_image.detect_image_protocol()
                 nice = {"kitty": t("kitty graphics (sharp)"), "iterm": t("iTerm2 (sharp)"),
@@ -1245,9 +1255,18 @@ def _settings_menu(version: str):
                     print_warning(hint)
             c = _pick(p_opts, t("Show Posters:"))
             if c is not None:
-                tracker.set_poster_mode(p_vals[c])
+                chosen = p_vals[c]
+                # VTE terminals (Ptyxis / GNOME Terminal / Tilix) silently
+                # drop sixel: forcing it would leave the poster invisible.
+                if chosen == "sixel" and terminal_image.is_vte_terminal():
+                    print_warning(t("This terminal cannot display sixel — "
+                                    "posters will use Unicode blocks. In a "
+                                    "sixel-capable terminal (kitty, WezTerm, "
+                                    "Konsole, foot) they switch automatically."))
+                    chosen = "auto"
+                tracker.set_poster_mode(chosen)
                 terminal_image.reset_cache()
-                toast(f"{t('Show Posters')}: {p_vals[c]}")
+                toast(f"{t('Show Posters')}: {chosen}")
 
         def _a_icons():
             i_opts = [t("emoji (works everywhere)"), t("nerd (crisp icons, needs a Nerd Font)")]
@@ -1256,11 +1275,27 @@ def _settings_menu(version: str):
             if c is None:
                 return
             picked = i_vals[c]
-            if picked == "nerd" and not setup_assistant.detect_nerd_font():
-                print_info(t("CaskaydiaCove Nerd Font not found on this system."))
-                if ask_yes_no(t("Install it now?"), default=True):
-                    setup_assistant.install_nerd_font()
+            if picked == "nerd":
+                status = setup_assistant.terminal_nerd_font_status()
+                if status is False:
+                    print_warning(t("Nerd icons need the terminal's own font to "
+                                    "be a Nerd Font — otherwise they show as "
+                                    "boxes."))
+                    _fam = setup_assistant._strip_font_size(
+                        setup_assistant.terminal_font_family())
+                    if _fam:
+                        print_info(f"{t('Terminal font:')} {_fam}")
+                    print_info(t("Set the terminal font to 'CaskaydiaCove Nerd "
+                                 "Font Mono' for the glyphs to render."))
+                elif not setup_assistant.detect_nerd_font():
+                    print_info(t("CaskaydiaCove Nerd Font not found on this system."))
+                    if ask_yes_no(t("Install it now?"), default=True):
+                        setup_assistant.install_nerd_font()
             tracker.set_icon_style(picked)
+            # A deliberate choice must survive the automatic "this terminal
+            # can't draw nerd glyphs" fallback on the next launch.
+            tracker.data["icon_style_explicit"] = True
+            tracker._save_data()
             print_success(f"{t('Icon Style')}: {picked}")
             print_info(t("Restart FreeFlix to apply icons everywhere."))
             pause()
@@ -1416,6 +1451,12 @@ def _main():
 
     # ── First launch only : default to nerd icons if a Nerd Font is present ──
     setup_assistant.maybe_default_nerd_icons()
+    # Linux: make sure the icon style matches what the terminal can DRAW
+    # (a Nerd Font on disk is useless if the terminal still uses Monospace).
+    setup_assistant.ensure_icons_renderable()
+    # Linux: a stored "sixel" poster choice on a VTE terminal (Ptyxis/GNOME
+    # Terminal) paints invisible escapes — restore visible posters.
+    setup_assistant.ensure_poster_mode_renderable()
     # Windows: make sure the terminal actually USES the Nerd Font (once).
     setup_assistant.ensure_nerd_terminal_font()
 
