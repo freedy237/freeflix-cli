@@ -303,37 +303,101 @@ def test_other_terminals_still_need_the_da1_confirmation(monkeypatch):
     assert ti._terminal_has_sixel_by_default() is False
     assert ti._sixel_usable() is False      # no garbage on a sixel-off xterm
 
+# ── the image must SURVIVE the text printed after it (Konsole) ────────
+class _PipeOut:
+    """Stand-in for sys.stdout that records what reaches the terminal."""
+
+    def __init__(self):
+        self.data = b""
+        outer = self
+
+        class _Buf:
+            def write(self, chunk):
+                outer.data += chunk
+
+            def flush(self):
+                pass
+
+        self.buffer = _Buf()
+
+    def write(self, text):
+        self.data += text.encode()
+
+    def flush(self):
+        pass
+
+
+def test_sixel_poster_reserves_its_rows(monkeypatch):
+    """Reported: 'ca vient et ca part vite' - the poster appeared then vanished.
+
+    Konsole ties sixel pixels to the text cells they overlap, so printing the
+    title/menu on top of them ERASES the image. render_url must paint, then move
+    the cursor BELOW the picture so later text never lands on it.
+    """
+    monkeypatch.setattr(ti, "_terminal_supports_sixel", lambda: True)
+    monkeypatch.setattr(ti, "get_download_path", lambda url: "/tmp/cover.jpg")
+    monkeypatch.setattr(ti, "_cell_pixels", lambda: (8, 16))
+    monkeypatch.setattr(ti, "_image_aspect", lambda p: (425, 600))
+    payload = b"\x1bP0;1;0qFAKE\x1b\\"
+    monkeypatch.setattr(ti, "sixel_bytes", lambda url, w, h: payload)
+
+    out = _PipeOut()
+    monkeypatch.setattr(ti.sys, "stdout", out)
+    assert ti.render_url("u", 40, 20) is True
+
+    assert payload in out.data, "the sixel payload must be written"
+    # Cursor is saved, restored, then moved DOWN over the image's rows.
+    assert out.data.startswith(b"\x1b7")
+    tail = out.data.split(b"\x1b8", 1)[1]
+    assert tail.strip(b"\n") == b"", "only newlines may follow the restore"
+    _, _, _cols, rows = ti.poster_pixels("/tmp/cover.jpg", 40, 20)
+    assert tail.count(b"\n") == max(1, rows), (
+        "the poster's rows must be reserved so the next text cannot erase it")
+
+
+def test_show_poster_starts_from_a_clean_page(monkeypatch):
+    """Reported: picking another search result kept the OLD poster on screen.
+
+    show_poster used to draw the new artwork below/over the previous page, so
+    two posters (and the old season count) stayed stacked. Every detail page
+    must start by clearing the screen.
+    """
+    import freeflix_cli.cli_utils as cu
+
+    calls = []
+    monkeypatch.setattr(cu, "clear_screen", lambda: calls.append("clear"))
+    monkeypatch.setattr(ti, "render_url",
+                        lambda url, w=None, h=None: calls.append("paint") or True)
+    monkeypatch.setattr(ti, "_clean_line", lambda v: "" if v is None else str(v))
+
+    assert ti.show_poster("/tmp/cover.jpg", title="FROM",
+                          info_lines=["4 saisons"]) is True
+    assert calls == ["clear", "paint"], "the page must be cleared BEFORE painting"
+
+
+def test_show_poster_can_skip_the_clear(monkeypatch):
+    import freeflix_cli.cli_utils as cu
+
+    calls = []
+    monkeypatch.setattr(cu, "clear_screen", lambda: calls.append("clear"))
+    monkeypatch.setattr(ti, "render_url", lambda url, w=None, h=None: True)
+    monkeypatch.setattr(ti, "_clean_line", lambda v: "" if v is None else str(v))
+
+    ti.show_poster("/tmp/cover.jpg", title="X", clear=False)
+    assert "clear" not in calls
+
 
 def test_sixel_poster_is_centred_and_text_starts_below(monkeypatch):
-    """Sixel does not advance the text cursor.
+    """The sixel poster must be centred AND reserve its rows.
 
-    Painting then restoring the cursor left the title and the next inline menu
-    ON TOP of the poster (unreadable in Konsole). The renderer must centre the
-    image and emit one newline per poster row so the menu lands underneath.
+    Konsole ties pixels to the text cells they overlap, so the title/menu must
+    start BELOW the picture — and the picture is centred in the terminal.
     """
     import types
-
     from freeflix_cli import terminal_image as ti
 
-    written = []
-
-    class _Buf:
-        def write(self, data):
-            written.append(("bin", data))
-
-        def flush(self):
-            pass
-
-    class _Out:
-        buffer = _Buf()
-
-        def write(self, text):
-            written.append(("txt", text))
-
-        def flush(self):
-            pass
-
-    monkeypatch.setattr(ti, "sys", types.SimpleNamespace(stdout=_Out()))
+    out = _PipeOut()
+    monkeypatch.setattr(ti.sys, "stdout", out)
     monkeypatch.setattr(ti, "detect_image_protocol", lambda: "sixel")
     monkeypatch.setattr(ti, "get_download_path", lambda url: "/x.jpg")
     monkeypatch.setattr(ti, "poster_pixels", lambda p, w, h: (300, 300, 20, 10))
@@ -343,12 +407,11 @@ def test_sixel_poster_is_centred_and_text_starts_below(monkeypatch):
             size=types.SimpleNamespace(width=80, height=24)))
 
     assert ti.render_url("http://x/y.jpg", width=40, height=20)
-    text = "".join(s for kind, s in written if kind == "txt")
-    payload = b"".join(b for kind, b in written if kind == "bin")
-    assert payload == b"SIXEL"
-    assert "\x1b7" in text and "\x1b8" in text
-    assert "\x1b[30C" in text          # (80 - 20) / 2 → centred
-    assert text.endswith("\n" * 10)    # one row per poster cell
+    assert out.data.startswith(b"\x1b7\x1b[30C")   # (80 - 20) / 2 → centred
+    assert b"SIXEL" in out.data
+    tail = out.data.split(b"\x1b8", 1)[1]
+    assert tail.strip(b"\n") == b"", "only newlines may follow the restore"
+    assert tail.count(b"\n") == 10
 
 
 def test_chafa_poster_uses_the_densest_symbols_and_centring(monkeypatch):

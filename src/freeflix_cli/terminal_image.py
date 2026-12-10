@@ -1344,19 +1344,18 @@ def render_url(url: str, width: int = None, height: int = None) -> bool:
             except Exception:
                 total_cols = 80
             pad = max(0, (int(total_cols) - int(real_cols)) // 2)
-            sys.stdout.write("\x1b7")
+            # Paint the poster (centred), then RESERVE the rows it covers by
+            # moving the TEXT cursor BELOW it. Konsole (and Windows Terminal)
+            # tie sixel pixels to the text cells they overlap: any text written
+            # over them ERASES the image — which is why the title/menu used to
+            # sit on top of (and wipe) the artwork.
+            out = b"\x1b7"
             if pad:
-                sys.stdout.write(f"\x1b[{pad}C")
-            sys.stdout.flush()
-            sys.stdout.buffer.write(data)
+                out += f"\x1b[{pad}C".encode()
+            out += data + b"\x1b8"
+            out += b"\n" * max(1, int(real_rows))
+            sys.stdout.buffer.write(out)
             sys.stdout.buffer.flush()
-            sys.stdout.write("\x1b8")
-            # Sixel does not advance the TEXT cursor (we restore it right
-            # after painting). Without this, the title and the next inline
-            # menu were printed ON TOP of the poster — unreadable in Konsole.
-            # Leave one line per poster row so everything lands underneath.
-            sys.stdout.write("\n" * max(1, int(real_rows)))
-            sys.stdout.flush()
             _pixel_image_visible = True
             return True
         except Exception:
@@ -1424,13 +1423,26 @@ def _clean_line(value) -> str:
         return ""
 
 
-def show_poster(cover_url: str, title: str = None, info_lines=None) -> bool:
-    """Draw an item's poster (SIXEL) then its title / info lines underneath.
+def show_poster(cover_url: str, title: str = None, info_lines=None,
+                clear: bool = True) -> bool:
+    """Start a CLEAN page, then draw the poster with its title/info below.
 
-    Safe to call always: no cover, no ImageMagick or no sixel → it simply
-    prints the text. Returns True when pixels were painted.
+    ``clear`` matters: picking another search result used to draw the new
+    artwork over the previous one, leaving two posters (and the old title/
+    season count) stacked on screen. Every detail page now starts from a clean
+    screen, exactly like a freshly opened menu.
+
+    Safe to call always: no cover, no renderer or no sixel → it simply prints
+    the text. Returns True when pixels were painted.
     """
     global _last_poster_title
+    if clear:
+        try:
+            from .cli_utils import clear_screen
+
+            clear_screen()
+        except Exception:
+            pass
     drew = render_url(cover_url) if cover_url else False
 
     title = _clean_line(title)
