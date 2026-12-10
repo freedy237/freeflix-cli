@@ -367,9 +367,38 @@ def _poster_mode() -> str:
         return "auto"
 
 
+def _int(value) -> int:
+    """Parse an int from a string (e.g. KONSOLE_VERSION='260403'), else 0."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _terminal_has_sixel_by_default() -> bool:
+    """Terminals where sixel is ALWAYS ON and never advertised in DA1.
+
+    Konsole ships sixel enabled by default since 22.12 (KONSOLE_VERSION
+    221200) and does NOT report attribute 4 in its Primary Device Attributes
+    reply, so the DA1 probe returns False there. Trusting only DA1 made the
+    poster disappear entirely on Konsole — the very terminal many users run.
+    ``foot`` always supports sixel too.
+    """
+    env = os.environ
+    if _int(env.get("KONSOLE_VERSION")) >= 221200:
+        return True
+    return "foot" in (env.get("TERM") or "").lower()
+
+
 def _sixel_usable() -> bool:
-    """ImageMagick can encode sixel AND the terminal confirmed it supports it."""
-    return _magick_sixel_ok() and _terminal_supports_sixel()
+    """True when a sixel poster can be painted here.
+
+    ImageMagick must be able to encode sixel, and the terminal must either be
+    a known sixel-by-default one (Konsole, foot) or confirm sixel via DA1.
+    """
+    if not _magick_sixel_ok():
+        return False
+    return _terminal_has_sixel_by_default() or _terminal_supports_sixel()
 
 
 def detect_image_protocol() -> str:

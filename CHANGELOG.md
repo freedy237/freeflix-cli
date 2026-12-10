@@ -2,6 +2,12 @@
 
 ## 2.7.26
 
+- **Les pochettes réapparaissent sur Konsole.** Konsole a sixel **activé par
+  défaut** mais ne le déclare pas dans sa réponse DA1 : la détection ne se
+  fiait qu'à cette réponse, concluait « pas de sixel » et n'affichait donc plus
+  l'image après sélection. Konsole (≥ 22.12) et foot sont de nouveau reconnus
+  d'office comme terminaux sixel ; les autres continuent d'exiger la
+  confirmation (jamais d'échappements sixel sur un terminal qui ne les gère pas).
 - **Coflix ne reste plus « sans résultats » après un changement de domaine.**
   Coflix change de miroir tous les quelques jours et l'adresse trouvée était
   gardée 24 h : une fois le domaine déplacé, chaque requête échouait sur un
