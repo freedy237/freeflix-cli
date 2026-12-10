@@ -14,13 +14,13 @@ while still being executable on this Linux/macOS host:
     build recipes now pass ``--collect-data freeflix_cli`` and the loader
     resolves the files from ``_MEIPASS/freeflix_cli/data`` — pinned below.
   * The Windows bootstrap installs the same five media tools as install.sh
-    (mpv, VLC, ffmpeg, aria2c, chafa) instead of a reduced set.
+    (mpv, VLC, ffmpeg, aria2c, ImageMagick) instead of a reduced set.
   * A frozen build on any OS is told to download the artifact of ITS OWN OS
     (the old hint always named ``freeflix-windows-x86_64.exe``, even on a
     frozen Linux/macOS build).
   * The robust ffmpeg→player pipe is still used for mpv on Windows; only
     VLC's stdin variant is POSIX-only and degrades to the local HLS proxy.
-  * A chafa installed by the Windows winget fallback is usable in the SAME
+  * An ImageMagick installed by the Windows winget fallback is usable in the SAME
     session (poster probe cache reset), not only after a restart.
 """
 
@@ -144,7 +144,7 @@ _WINGET_MEDIA_IDS = {
     "vlc": ("VideoLAN.VLC",),
     "ffmpeg": ("Gyan.FFmpeg",),
     "aria2c": ("aria2.aria2",),
-    "chafa": ("hpjansson.Chafa",),
+    "magick": ("ImageMagick.ImageMagick",),
 }
 
 
@@ -155,7 +155,7 @@ def test_install_ps1_installs_every_media_tool_linux_gets():
         assert any(pkg_id in ps1 for pkg_id in ids), (
             f"install.ps1 no longer installs {label}")
     sh = (REPO / "scripts/install.sh").read_text(encoding="utf-8")
-    for pkg in ("mpv", "vlc", "ffmpeg", "aria2", "chafa"):
+    for pkg in ("mpv", "vlc", "ffmpeg", "aria2", "ImageMagick"):
         assert re.search(rf"\b{pkg}\b", sh), (
             f"install.sh lost {pkg} — parity reference is stale")
 
@@ -168,7 +168,7 @@ def test_setup_assistant_winget_fallback_covers_the_same_tools():
     for label, pkg_id, _bins, _essential in sa._TOOLS:
         ids = (pkg_id,) if isinstance(pkg_id, str) else tuple(pkg_id)
         tools[label] = ids
-    assert "hpjansson.Chafa" in tools["chafa"]
+    assert "ImageMagick.ImageMagick" in tools["magick"]
     assert "aria2.aria2" in tools["aria2"]
     assert "yt-dlp.yt-dlp" in tools["yt-dlp"]
     assert "Gyan.FFmpeg" in tools["ffmpeg"]
@@ -281,7 +281,7 @@ def test_play_direct_stream_vlc_pipe_is_posix_only(monkeypatch):
     assert started["cmd"][-1] == "http://127.0.0.1:9/p/x.m3u8"
 
 
-# ── first-run Windows: chafa usable in the SAME session ───────────────
+# ── first-run Windows: ImageMagick usable in the SAME session ─────────
 
 
 class _DummyLoadingScreen:
@@ -298,7 +298,7 @@ class _DummyLoadingScreen:
         pass
 
 
-def test_winget_chafa_is_usable_immediately(monkeypatch):
+def test_winget_imagemagick_is_usable_immediately(monkeypatch):
     """terminal_image caches its PATH lookup; a winget install in the first-run
     dependency gate must reset it or posters stay off until the next launch."""
     from freeflix_cli import progress
@@ -318,7 +318,8 @@ def test_winget_chafa_is_usable_immediately(monkeypatch):
                         lambda name: r"C:\winget.exe" if name == "winget"
                         else None)
     monkeypatch.setattr(sa, "missing_tools",
-                        lambda: [("chafa", "hpjansson.Chafa", ("chafa",))])
+                        lambda: [("magick", "ImageMagick.ImageMagick",
+                                  ("magick",))])
     monkeypatch.setattr(sa, "_have", lambda bins: False)
     monkeypatch.setattr(sa, "_winget_install", lambda *a, **k: True)
     monkeypatch.setattr(sa, "_refresh_winget_path", lambda: None)
@@ -333,7 +334,8 @@ def test_winget_chafa_is_usable_immediately(monkeypatch):
 
     assert sa.ensure_runtime_deps() is True
     assert reset.called, (
-        "chafa was installed by winget but the poster probe stayed cached off")
+        "ImageMagick was installed by winget but the poster probe stayed "
+        "cached off")
 
 
 # tiny mutable list for the side_effect lambda above (kept at module level so
@@ -344,26 +346,25 @@ _runtime_calls: list = []
 # ── Windows portability of the managed tools / config paths ────────────
 
 
-def test_chafa_is_found_in_winget_links_on_windows(tmp_path, monkeypatch):
-    """Posters need chafa; winget only refreshes PATH for FUTURE processes.
-
-    The resolver must also look in %LOCALAPPDATA%\\Microsoft\\WinGet\\Links (and
-    the Program Files install) so posters work in the same session.
+def test_imagemagick_is_found_in_winget_links_on_windows(tmp_path, monkeypatch):
+    """Posters need ImageMagick; winget only refreshes PATH for FUTURE
+    processes, so the resolver must also look in
+    %LOCALAPPDATA%\\Microsoft\\WinGet\\Links to work in the same session.
     """
     from freeflix_cli import terminal_image as ti
 
     links = tmp_path / "Microsoft" / "WinGet" / "Links"
     links.mkdir(parents=True)
-    exe = links / "chafa.exe"
+    exe = links / "magick.exe"
     exe.write_bytes(b"MZ")
 
-    monkeypatch.setattr(ti.os, "name", "nt")
+    monkeypatch.setattr(ti.sys, "platform", "win32")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "Program Files"))
     monkeypatch.setattr(ti.shutil, "which", lambda name: None)
-    monkeypatch.setattr(ti, "_CHAFA_PATH", None)
-    assert ti.chafa_available() is True
-    assert ti._CHAFA_PATH == str(exe)
+    monkeypatch.setattr(ti, "_MAGICK_PATH", None)
+    assert ti.magick_available() is True
+    assert ti._MAGICK_PATH == str(exe)
 
 
 def test_mpv_config_dir_on_windows_is_appdata(monkeypatch, tmp_path):

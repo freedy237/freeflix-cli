@@ -1,26 +1,17 @@
 """
-Render posters INSIDE the terminal, via chafa — as REAL PIXELS when possible.
+Render posters INSIDE the terminal — SIXEL only.
 
-chafa is only the encoder; the goal is to *avoid* its blocky Unicode-block
-output and use a true graphics protocol whenever the terminal speaks one, so
-posters look photo-sharp instead of like coloured ▀▄ mosaics:
+FreeFlix paints posters and previews as real SIXEL pixels (sharp photo quality)
+on every platform: KDE Konsole, Windows Terminal, foot, WezTerm, xterm with
+sixel enabled… The terminal is ASKED whether sixel is active (Primary Device
+Attributes / DA1), and the ImageMagick `magick` binary does the rasterising.
+There is no Unicode-block engine any more: one renderer, the sharpest one.
 
-  • kitty graphics  → Kitty, Ghostty, WezTerm            (sharpest)
-  • iTerm2 inline   → iTerm2 (macOS), WezTerm
-  • sixel           → KDE Konsole, foot, Windows Terminal, xterm(+sixel)…
-  • Unicode blocks  → universal last-resort fallback (any terminal, SSH, cmd)
-
-``detect_image_protocol`` picks the best one; sixel is confirmed by ASKING the
-terminal (DA1) so we never paint escape garbage on a terminal where sixel is
-merely *possible* but currently off (e.g. Konsole's default).
-
-Everything degrades gracefully :
-  * chafa not installed         → functions are no-ops (return False) ;
-  * image download fails        → no-op ;
-  * poster mode set to "off"    → no-op ;
-  * no pixel protocol           → coloured Unicode blocks.
-
-So the rest of the app can call render_url() unconditionally, on any OS.
+Everything degrades gracefully:
+  * ImageMagick missing  → functions are no-ops (return False) ;
+  * image download fails → no-op ;
+  * poster mode "off"    → no-op ;
+  * terminal without sixel → nothing is painted (never escape garbage).
 """
 
 from __future__ import annotations  # `str | None` annotations work on Python 3.9
@@ -49,180 +40,114 @@ try:
 except Exception:  # pragma: no cover
     _console = None
 
-# Cache the chafa lookup so we don't hit the filesystem every call.
-_CHAFA_PATH = None
-
 # True once show_poster() has painted real pixels on the NORMAL screen. Konsole
 # keeps sixel in a separate graphics layer that console.clear()/ED does not
 # erase, so clear_screen() must explicitly drop it (see clear_graphics).
 _pixel_image_visible = False
 
 
-def _resolve_chafa() -> str:
-    """Locate chafa on PATH, then in winget's Links/package folders.
+# ─── ImageMagick (the only renderer) ────────────────────────────────
+_MAGICK_PATH = None
 
-    winget installs portable shims into %LOCALAPPDATA%\\Microsoft\\WinGet\\
-    Links and only updates PATH for FUTURE processes. The current session
-    would therefore claim "chafa missing" (no posters) right after a
-    successful install until the user opened a new terminal.
+
+def _windows_magick_candidates() -> list:
+    """Where winget / the classic installer put magick.exe on Windows.
+
+    winget installs into %LOCALAPPDATA%\\Microsoft\\WinGet\\Links and only
+    updates PATH for FUTURE processes, so a first run right after installing
+    would otherwise report "no ImageMagick" for the whole session.
     """
-    found = shutil.which("chafa")
-    if found:
-        return found
-    if os.name != "nt":
-        return ""
-    local = os.environ.get("LOCALAPPDATA", "")
-    candidates = [
-        os.path.join(local, "Microsoft", "WinGet", "Links", "chafa.exe"),
-        os.path.join(os.environ.get("ProgramFiles", ""), "chafa", "bin",
-                     "chafa.exe"),
-    ]
-    for candidate in candidates:
-        if candidate and os.path.isfile(candidate):
-            return candidate
-    if local:
-        pattern = os.path.join(
-            local, "Microsoft", "WinGet", "Packages",
-            "hpjansson.Chafa*", "**", "chafa.exe")
-        try:
-            for candidate in glob.glob(pattern, recursive=True):
-                if os.path.isfile(candidate):
-                    return candidate
-        except OSError:
-            pass
-    return ""
+    out = []
+    for base in (os.environ.get("LOCALAPPDATA"),
+                 os.environ.get("ProgramFiles"),
+                 os.environ.get("ProgramFiles(x86)")):
+        if not base:
+            continue
+        out.append(os.path.join(base, "Microsoft", "WinGet", "Links",
+                                "magick.exe"))
+        out.append(os.path.join(base, "ImageMagick-7.1.1-Q16-HDRI",
+                                "magick.exe"))
+        out.append(os.path.join(base, "ImageMagick", "magick.exe"))
+    return out
 
 
-def chafa_available() -> bool:
-    """True if the `chafa` binary can be found and launched."""
-    global _CHAFA_PATH
-    if _CHAFA_PATH is None:
-        _CHAFA_PATH = _resolve_chafa()
-    return bool(_CHAFA_PATH)
+def _resolve_magick() -> str:
+    """Path of `magick` (ImageMagick 7) or `convert` (6), cached."""
+    global _MAGICK_PATH
+    if _MAGICK_PATH is None:
+        found = (shutil.which("magick") or shutil.which("convert")
+                 or shutil.which("magick.exe"))
+        if not found and sys.platform == "win32":
+            for cand in _windows_magick_candidates():
+                if os.path.isfile(cand):
+                    found = cand
+                    break
+        _MAGICK_PATH = found or ""
+    return _MAGICK_PATH or ""
+
+
+def magick_available() -> bool:
+    return bool(_resolve_magick())
 
 
 def reset_cache():
-    """Forget cached probes (call after installing chafa or toggling the
-    terminal's Sixel setting) so protocol detection re-runs fresh."""
-    global _CHAFA_PATH, _CHAFA_VER, _SIXEL_OK, _PROBE_OK
+    """Forget cached probes (after installing ImageMagick or changing the
+    terminal's sixel setting) so detection re-runs fresh."""
+    global _MAGICK_PATH, _SIXEL_OK, _MAGICK_OK, _MAGICK_VER
+    global _CHAFA_PATH, _CHAFA_VER, _PROBE_OK
+    _MAGICK_PATH = None
+    _SIXEL_OK = None
+    _MAGICK_OK = None
+    _MAGICK_VER = None
     _CHAFA_PATH = None
     _CHAFA_VER = None
-    _SIXEL_OK = None
     _PROBE_OK = None
+_MAGICK_VER = None
 
 
-_CHAFA_VER = None
+_MAGICK_OK = None
 
 
-def _chafa_version() -> tuple:
-    """(major, minor) of the installed chafa, cached. (0, 0) if unknown."""
-    global _CHAFA_VER
-    if _CHAFA_VER is None:
-        _CHAFA_VER = (0, 0)
-        try:
-            out = subprocess.run([_CHAFA_PATH, "--version"],
-                                 capture_output=True, text=True, timeout=3,
-                                 encoding="utf-8", errors="replace").stdout or ""
-            m = re.search(r"(\d+)\.(\d+)", out)
-            if m:
-                _CHAFA_VER = (int(m.group(1)), int(m.group(2)))
-        except Exception:
-            pass
-    return _CHAFA_VER
-
-
-_PROBE_OK = None
-
-
-def _probe_args() -> list:
-    """`--probe off` when chafa supports it (probed once per session).
-
-    chafa probes the terminal (colors, size…) even in our renders, and the
-    late/fragmented replies used to land in our menu reads — each stray
-    ``\\x1b`` decoding as an Esc press (phantom backs straight through the
-    double-Esc gate). Disabling probing removes the replies at the source ;
-    geometry still comes from ioctl, output is unchanged.
-    """
-    global _PROBE_OK
-    if _PROBE_OK is None:
-        _PROBE_OK = False
-        try:
-            if not chafa_available():
-                return []
-            r = subprocess.run(
-                [_CHAFA_PATH, "--probe", "off", "--version"],
-                capture_output=True, timeout=5)
-            _PROBE_OK = (r.returncode == 0)
-        except Exception:
-            pass
-    return ["--probe", "off"] if _PROBE_OK else []
-
-
-def _int(s) -> int:
-    """Parse an int from a string (e.g. KONSOLE_VERSION='260403'), else 0."""
+def _magick_version() -> tuple:
+    """(major, minor) of ImageMagick, or (0, 0) when unavailable (cached)."""
+    global _MAGICK_VER
+    if _MAGICK_VER is not None:
+        return _MAGICK_VER
+    exe = _resolve_magick()
+    if not exe:
+        _MAGICK_VER = (0, 0)
+        return _MAGICK_VER
     try:
-        return int(s)
-    except (TypeError, ValueError):
-        return 0
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True,
+                             timeout=10).stdout or ""
+        # "ImageMagick 7.1.1-30 …" / "ImageMagick 6.9.11-60 …"
+        m = re.search(r"ImageMagick\s+(\d+)\.(\d+)", out)
+        _MAGICK_VER = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    except Exception:
+        _MAGICK_VER = (0, 0)
+    return _MAGICK_VER
 
 
-def detect_image_protocol() -> str:
-    """
-    The best REAL-PIXEL image protocol the current terminal speaks, so we hand
-    chafa a graphics format (photo-quality) instead of Unicode blocks. Returns
-    'kitty' | 'iterm' | 'sixel' | 'auto'.
-
-    Detection is env-based (zero-risk, cross-platform: Linux / macOS / Windows)
-    and covers every mainstream pixel-capable terminal. 'auto' means "let chafa
-    autodetect" — a safe fallback that still upgrades on some terminals.
-
-    Pixel support by terminal (all handled below):
-      • kitty protocol : Kitty, Ghostty, WezTerm            (chafa ≥ 1.12)
-      • iTerm2 inline  : iTerm2 (macOS), WezTerm             (chafa ≥ 1.6)
-      • sixel          : Konsole, foot, Windows Terminal,
-                         contour, mlterm, xterm(+sixel), rio (chafa ≥ 1.4)
-    """
-    env = os.environ
-    term = (env.get("TERM") or "").lower()
-    prog = (env.get("TERM_PROGRAM") or "").lower()
-    ver = _chafa_version()
-
-    # 1) kitty graphics protocol — sharpest. Kitty / Ghostty / WezTerm.
-    if ver >= (1, 12) and (
-        env.get("KITTY_WINDOW_ID") or "kitty" in term
-        or prog == "ghostty" or env.get("GHOSTTY_RESOURCES_DIR")
-        or "WEZTERM_PANE" in env
-    ):
-        return "kitty"
-
-    # 2) iTerm2 inline images — macOS iTerm2.
-    if ver >= (1, 6) and (prog == "iterm.app" or env.get("ITERM_SESSION_ID")):
-        return "iterm"
-
-    # 3) sixel — the widest pixel protocol (Konsole, foot, Windows Terminal,
-    #    contour, mlterm, rio, sixel-enabled xterm).
-    if ver >= (1, 4):
-        # Terminals where sixel is ALWAYS ON (no toggle) → trust the env, because
-        # many of them (Konsole included) don't advertise sixel in their DA1
-        # reply, so the query below would wrongly say "no" and we'd fall back to
-        # blocks. Konsole has shipped sixel enabled-by-default since 22.12
-        # (KONSOLE_VERSION 221200); foot always supports it.
-        kv = _int(env.get("KONSOLE_VERSION"))
-        if kv >= 221200 or "foot" in term:
-            return "sixel"
-        # Otherwise CONFIRM via DA1 — covers Windows Terminal (opt-in), contour,
-        # mlterm, rio, and sixel-enabled xterm — and, crucially, never emits
-        # sixel to a terminal that has it OFF (which would paint escape garbage).
-        if _terminal_supports_sixel():
-            return "sixel"
-
-    return "auto"
+def _magick_sixel_ok() -> bool:
+    """True when this ImageMagick can WRITE sixel (cached)."""
+    global _MAGICK_OK
+    if _MAGICK_OK is not None:
+        return _MAGICK_OK
+    _MAGICK_OK = False
+    exe = _resolve_magick()
+    if not exe:
+        return False
+    try:
+        out = subprocess.run([exe, "-list", "format"], capture_output=True,
+                             text=True, timeout=10).stdout or ""
+        _MAGICK_OK = "six" in out.lower()
+    except Exception:
+        _MAGICK_OK = False
+    return _MAGICK_OK
 
 
-# Tri-state cache : None = not probed yet, True/False = probe result.
+# Sixel is only painted where it can work; the DA1 probe below confirms it.
 _SIXEL_OK = None
-
-# DA1 reply: ESC [ ? <attr>;<attr>… c ; attribute 4 = sixel support.
 _DA1_RE = re.compile(rb"\x1b\[\?([0-9;]+)c")
 
 
@@ -249,7 +174,7 @@ def _win_console_read_da1(timeout: float = 0.4) -> bytes:
     ENABLE_VIRTUAL_TERMINAL_INPUT on input, write ``ESC [ c``, then read the
     reply characters through msvcrt until *timeout*. The original console
     modes are ALWAYS restored and nothing escapes — an unsupported console
-    simply returns b"" (→ blocks, same as the old fail-closed behaviour).
+    simply returns b"" (→ no poster, the fail-closed behaviour).
 
     Isolated from the parser so the logic is testable on Linux.
     """
@@ -333,22 +258,23 @@ def _win_console_read_da1(timeout: float = 0.4) -> bytes:
         return b""
 
 
+
 def _terminal_supports_sixel() -> bool:
     """Ask the terminal (Primary Device Attributes) whether sixel is ACTIVE.
 
     Sends ``ESC [ c`` and parses the reply ``ESC [ ? … c`` : attribute ``4``
     means sixel. Universal (every VT100+ terminal answers DA1) and authoritative
     — it reflects whether sixel is actually enabled RIGHT NOW, not just that the
-    emulator could do it. Cached; best-effort (any issue → False → blocks).
+    emulator could do it. Cached; best-effort (any issue → False → no poster).
 
     Windows: Windows Terminal 1.22+ implements sixel, and recent versions have
     it ON by default — but an older/disabled console must not receive sixel
     (it would paint garbage). So instead of trusting ``WT_SESSION``, we ASK the
     console for DA1 exactly like on POSIX; a console that cannot answer keeps
-    the safe blocks fallback.
+    the safe "no poster" fallback.
 
     Must run on the MAIN thread (it briefly manipulates the tty/console modes);
-    the inline-blocks path never calls it, and the full-screen render does so
+    the fail-closed path never calls it, and the full-screen render does so
     from the main thread.
     """
     global _SIXEL_OK
@@ -410,23 +336,176 @@ def _terminal_supports_sixel() -> bool:
     return _SIXEL_OK
 
 
+
+def _poster_mode() -> str:
+    try:
+        return str(tracker.get_poster_mode() or "auto").lower()
+    except Exception:
+        return "auto"
+
+
+def _sixel_usable() -> bool:
+    """ImageMagick can encode sixel AND the terminal confirmed it supports it."""
+    return _magick_sixel_ok() and _terminal_supports_sixel()
+
+
+def detect_image_protocol() -> str:
+    """Which poster renderer to use: "sixel", "chafa" or "none".
+
+    Order (poster_mode "auto"): SIXEL when the terminal confirms it, else
+    chafa's Unicode blocks, else nothing. This matters in practice: GNOME
+    Terminal / VTE (the Ubuntu default) has NO sixel support, so Ubuntu users
+    would otherwise get no posters at all. Sixel is never guessed — it is
+    confirmed by ASKING the terminal (DA1) — so a terminal where sixel is
+    merely *possible* but disabled never receives escape garbage.
+    """
+    mode = _poster_mode()
+    if mode == "off":
+        return "none"
+    if mode == "sixel":
+        return "sixel" if _sixel_usable() else "none"
+    if mode == "chafa":
+        return "chafa" if _chafa_version_ok() else "none"
+    # auto
+    if _sixel_usable():
+        return "sixel"
+    if _chafa_version_ok():
+        return "chafa"
+    return "none"
+
+
 def warm_up() -> str:
-    """Probe the terminal ONCE, on the main thread, at startup — before any
-    Rich Live grabs the tty — so the sixel DA1 query never races the UI. Returns
-    the detected protocol (also caches it). Safe no-op if chafa is absent."""
+    """Probe once at startup so the first poster is not delayed."""
     try:
         return detect_image_protocol()
     except Exception:
-        return "auto"
+        return "none"
+
+
+def posters_available() -> bool:
+    """True when SOME renderer can paint a poster (sixel or chafa blocks)."""
+    return _magick_sixel_ok() or _chafa_version_ok()
+
+
+
+# ─── chafa (fallback renderer: Unicode blocks) ─────────────────────
+# Sixel cannot work everywhere: GNOME Terminal / VTE (the Ubuntu default) has
+# NO sixel support, and many minimal/SSH setups have none either. There chafa
+# still paints a recognisable cover out of Unicode blocks, so posters keep
+# working — sixel stays preferred whenever the terminal confirms it.
+_CHAFA_PATH = None
+_CHAFA_VER = None
+_PROBE_OK = None
+
+
+def _resolve_chafa() -> str:
+    """Locate chafa on PATH, then in winget's Links/package folders."""
+    found = shutil.which("chafa")
+    if found:
+        return found
+    if os.name != "nt":
+        return ""
+    local = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        os.path.join(local, "Microsoft", "WinGet", "Links", "chafa.exe"),
+        os.path.join(os.environ.get("ProgramFiles", ""), "chafa", "bin",
+                     "chafa.exe"),
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    if local:
+        pattern = os.path.join(
+            local, "Microsoft", "WinGet", "Packages",
+            "hpjansson.Chafa*", "**", "chafa.exe")
+        try:
+            for candidate in glob.glob(pattern, recursive=True):
+                if os.path.isfile(candidate):
+                    return candidate
+        except OSError:
+            pass
+    return ""
+
+
+def chafa_available() -> bool:
+    """True when the chafa binary is usable (the block fallback renderer)."""
+    global _CHAFA_PATH
+    if _CHAFA_PATH is None:
+        _CHAFA_PATH = _resolve_chafa()
+    return bool(_CHAFA_PATH)
+
+
+def _chafa_version() -> tuple:
+    """(major, minor) of the installed chafa, cached. (0, 0) if unknown."""
+    global _CHAFA_VER
+    if _CHAFA_VER is not None:
+        return _CHAFA_VER
+    _CHAFA_VER = (0, 0)
+    if not chafa_available():
+        return _CHAFA_VER
+    try:
+        out = subprocess.run([_CHAFA_PATH, "--version"], capture_output=True,
+                             text=True, timeout=5,
+                             encoding="utf-8", errors="replace").stdout or ""
+        m = re.search(r"(\d+)\.(\d+)", out)
+        if m:
+            _CHAFA_VER = (int(m.group(1)), int(m.group(2)))
+    except Exception:
+        pass
+    return _CHAFA_VER
+
+
+def _probe_args() -> list:
+    """`--probe off` when chafa supports it: its terminal queries would
+    otherwise land in our menu reads as phantom Esc presses."""
+    global _PROBE_OK
+    if _PROBE_OK is None:
+        _PROBE_OK = False
+        if chafa_available():
+            try:
+                r = subprocess.run([_CHAFA_PATH, "--probe", "off", "--version"],
+                                   capture_output=True, timeout=5,
+                                   stdin=subprocess.DEVNULL)
+                _PROBE_OK = (r.returncode == 0)
+            except Exception:
+                pass
+    return ["--probe", "off"] if _PROBE_OK else []
+
+
+def _color_args() -> list:
+    """Force truecolor when the terminal advertises it (else chafa may band)."""
+    ct = (os.environ.get("COLORTERM") or "").lower()
+    if "truecolor" in ct or "24bit" in ct:
+        return ["--colors", "full"]
+    return []
+
+
+def _chafa_text(path: str, cols: int, rows: int) -> bytes:
+    """Render one image as Unicode blocks (ANSI) at cols×rows cells."""
+    if not chafa_available():
+        return b""
+    cmd = [_CHAFA_PATH, "--format", "symbols", *_probe_args(), *_color_args(),
+           "--work", "9", "--size", f"{int(cols)}x{int(rows)}", path]
+    try:
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+                             capture_output=True, timeout=15)
+        return res.stdout or b""
+    except Exception:
+        return b""
+
+
+def _chafa_version_ok() -> bool:
+    """chafa >= 1.10 renders the posters we expect (older ones band badly)."""
+    return chafa_available() and _chafa_version() >= (1, 10)
 
 
 def sixel_hint() -> str | None:
     """A one-line tip when the terminal is a KNOWN sixel-capable one but sixel
     came back OFF — so the user can flip it on for photo-sharp posters. Returns
-    None when nothing to say (kitty/iterm/other, or sixel already on)."""
+    None when nothing to say (unknown terminal, or sixel already on)."""
     env = os.environ
-    if detect_image_protocol() != "auto":
-        return None  # already using a real pixel protocol
+    if detect_image_protocol() == "sixel":
+        return None  # sixel already active: nothing to fix
     if env.get("KONSOLE_VERSION"):
         return ("Konsole can show photo-sharp posters via Sixel — enable it in "
                 "Settings → Edit Profile → Terminal Features → Sixel graphics.")
@@ -436,46 +515,6 @@ def sixel_hint() -> str | None:
                 "the terminal.")
     return None
 
-
-def _render_format(mode: str):
-    """chafa --format value for the full-screen poster, or None to let chafa
-    autodetect. `mode` is the user's poster setting.
-
-    'auto' now picks the sharpest protocol the terminal actually supports
-    (kitty > iterm > sixel), so ANY pixel-capable terminal gets photo-quality
-    posters instead of blocks — while unknown terminals fall back safely."""
-    if mode == "sixel":
-        return "sixels"
-    if mode == "blocks":
-        return "symbols"          # explicit user override → force Unicode blocks
-    if mode == "auto":
-        proto = detect_image_protocol()
-        if proto == "kitty" or proto == "iterm":
-            return proto
-        if proto == "sixel":
-            return "sixels"
-    return None
-
-
-def _color_args() -> list:
-    """
-    Force full (truecolor) output when the terminal advertises it, so posters
-    stay sharp. Cross-distro/SSH sessions often don't propagate COLORTERM, so
-    chafa mis-detects the depth and falls back to 256/16 colors → visibly
-    BLURRY / banded. We only UPGRADE to full when we're sure (COLORTERM says
-    truecolor) — never downgrade — so this can't make any terminal look worse.
-    """
-    ct = (os.environ.get("COLORTERM") or "").lower()
-    if "truecolor" in ct or "24bit" in ct:
-        return ["--colors", "full"]
-    return []
-
-
-def _quality_args(work: int = 9) -> list:
-    """Max chafa work factor : better symbol/color matching → noticeably sharper
-    output (posters are small, so the extra CPU is negligible for ONE render,
-    but background preview pools pass a lower level to avoid jank)."""
-    return ["--work", str(work)]
 
 
 def _poster_size():
@@ -501,7 +540,7 @@ def _poster_size():
 
 
 # url -> local file path. The downloaded IMAGE is cached per URL (independent
-# of render size) so resizing only re-runs chafa on the local file instead of
+# of render size) so resizing only re-encodes the local file instead of
 # re-downloading. Files are kept for the session and cleaned up at exit.
 _img_cache = {}
 
@@ -511,6 +550,7 @@ _img_cache = {}
 _cover_index = None
 _cover_lock = threading.Lock()
 _COVER_TTL = 7 * 24 * 3600  # untouched covers are pruned after a week
+
 
 
 def _cover_dir():
@@ -681,7 +721,7 @@ def _prune_covers(index: dict) -> None:
 
 def _is_fast_cdn(url: str) -> bool:
     """High-resolution, fast CDNs we fetch DIRECTLY (no wsrv resize) to keep the
-    full detail. They serve chafa-readable JPEG. (jsdelivr/anime-sama is fast too
+    full detail, because they serve plain JPEG. (jsdelivr/anime-sama is fast too
     but serves WEBP thumbnails → we route those through wsrv for jpg + resize.)"""
     u = url or ""
     return ("image.tmdb.org" in u or "s4.anilist.co" in u
@@ -701,7 +741,7 @@ def _upgrade_source(url: str) -> str:
     AniList (GoldenAnime) is handled at the SOURCE instead — its per-size file
     names differ, so the URL can't be rewritten; the scraper asks for
     ``coverImage.extraLarge`` directly. The bigger file is downloaded ONCE,
-    cached, and chafa downscales it to the pane — so it only ever helps."""
+    cached, and the renderer scales it to the pane — so it only ever helps."""
     if not url:
         return url
     url = re.sub(r"(image\.tmdb\.org/t/p/)(?:w\d+|original)/", r"\1original/", url)
@@ -841,7 +881,7 @@ def _fast_url(url: str, width: int = 720) -> str:
 def prefetch(url: str):
     """Download (and cache) an image without rendering it. Pure I/O, releases
     the GIL — safe to run with high concurrency in a download pool so covers
-    are on disk by the time the (CPU-bound, low-concurrency) chafa render runs."""
+    are on disk by the time the (CPU-bound, low-concurrency) encode runs."""
     return _download(url)
 
 
@@ -902,52 +942,6 @@ except Exception:  # pragma: no cover
     pass
 
 
-def render_url(url: str, width: int = None, height: int = None) -> bool:
-    """
-    Download an image URL and draw it in the terminal with chafa.
-
-    Returns True if something was actually drawn, False otherwise (so the
-    caller can decide whether to print a text-only fallback).
-    """
-    global _pixel_image_visible
-    mode = (tracker.get_poster_mode() or "auto").lower()
-    if mode == "off" or not chafa_available():
-        return False
-
-    if width is None or height is None:
-        w, h = _poster_size()
-        width = width or w
-        height = height or h
-
-    path = _download(url)
-    if not path:
-        return False
-
-    try:
-        cmd = [_CHAFA_PATH, "--size", f"{width}x{height}"]
-        cmd += _probe_args()        # no terminal queries → no late replies
-        cmd += _color_args()      # crisp truecolor when the terminal supports it
-        cmd += _quality_args()    # max work factor → sharper
-        # Prefer a real graphics protocol (kitty/iterm = photo quality) when we
-        # can confirm the terminal speaks it; "sixel" forces sixels; otherwise
-        # leave it to chafa's own autodetection (blocks as a last resort).
-        fmt = _render_format(mode)
-        if fmt:
-            cmd += ["--format", fmt]
-        cmd.append(path)
-        # stdin=CLOSED : chafa queries the terminal (colors, cell geometry)
-        # when it can read replies — sharing OUR stdin meant its replies
-        # landed in our menu reads, fragmented, each \x1b alone reading as
-        # an Esc press (phantom backs, even paired through double-Esc).
-        # With stdin closed there are no replies at all ; geometry still
-        # comes from ioctl, output is unchanged.
-        subprocess.run(cmd, check=False, stdin=subprocess.DEVNULL)
-        if fmt in ("sixels", "kitty", "iterm"):
-            _pixel_image_visible = True
-        return True
-    except Exception:
-        return False
-
 
 def clear_graphics() -> bool:
     """Erase a full-screen pixel poster before the text screen is cleared.
@@ -955,8 +949,7 @@ def clear_graphics() -> bool:
     Konsole stores sixel images in a separate graphics layer: ``console.clear``
     (ED) removes the text but leaves the poster pixels, so the next menu is
     drawn on top of the old image. Toggling the alternate screen buffer drops
-    that layer on Konsole. Kitty graphics have an explicit delete command; the
-    other protocols are plain text (blocks) or are erased by the text clear.
+    that layer on Konsole; elsewhere the text clear erases it.
     """
     global _pixel_image_visible
     if not _pixel_image_visible:
@@ -971,14 +964,9 @@ def clear_graphics() -> bool:
             sys.stdout.flush()
             _pixel_image_visible = False
             return True
-        if proto == "kitty":
-            sys.stdout.write("\x1b_Ga=d\x1b\\")
-            sys.stdout.flush()
-            _pixel_image_visible = False
-            return True
     except Exception:
         return False
-    # Blocks / sixel on terminals that erase images with text: nothing extra.
+    # Sixel on terminals that erase images with the text clear: nothing extra.
     _pixel_image_visible = False
     return False
 
@@ -986,61 +974,7 @@ def clear_graphics() -> bool:
 _text_cache = {}
 
 
-def render_to_text(url: str, cols: int = 30, rows: int = 16):
-    """
-    Render an image as a rich Text of coloured Unicode blocks (chafa
-    --format symbols → Text.from_ansi), so it can live INSIDE a rich Layout
-    (the preview pane). Cached per (url, size). Returns an empty Text if it
-    can't render (no chafa / download failed).
-    """
-    from rich.text import Text
 
-    key = (url, cols, rows)
-    if key in _text_cache:
-        return _text_cache[key]
-
-    result = Text("")
-    ok = False
-    if url and chafa_available():
-        path = _download(url)
-        if path:
-            try:
-                # encoding="utf-8" is REQUIRED : chafa emits UTF-8 block glyphs
-                # (▀▄) + truecolor escapes. Without it, text=True decodes with
-                # the locale codec — cp1252 on Windows — and raises
-                # UnicodeDecodeError, so posters silently never rendered during
-                # search on Windows (only the direct full-screen render worked).
-                out = subprocess.run(
-                    [_CHAFA_PATH, "--format", "symbols", *_probe_args(),
-                     *_color_args(),
-                     *_quality_args(5), "--size", f"{cols}x{rows}", path],
-                    capture_output=True, text=True, timeout=8,
-                    encoding="utf-8", errors="replace",
-                    stdin=subprocess.DEVNULL,  # never let chafa read our tty
-                ).stdout
-                if out:
-                    result = Text.from_ansi(out)
-                    ok = True
-            except Exception:
-                pass
-    # Only cache a SUCCESSFUL render. Caching an empty result used to make a
-    # transient download/render failure permanent ("sometimes never shows") —
-    # now a later attempt can still succeed.
-    if ok:
-        _text_cache[key] = result
-    return result
-
-
-# ── SIXEL overlay for the live search-list preview ────────────────────
-# The inline preview (render_to_text) is blocky because it's captured Text in a
-# Rich Layout. For photo-sharp pixels we instead paint chafa's SIXEL DIRECTLY to
-# the terminal, positioned over a reserved region (done in cli_utils).
-#
-# CRUCIAL: chafa must write to the REAL terminal (not a captured pipe) — that's
-# the only way it can ioctl(TIOCGWINSZ) for the true cell pixel size and render
-# at native resolution. Capturing the output makes chafa assume a smaller cell
-# → fewer pixels → an upscaled, BLURRY poster (the bug this replaces). This is
-# exactly what render_url/show_poster does, which is why those are sharp.
 def get_download_path(url: str):
     """The local path of `url`'s already-downloaded image, or None. Pure cache
     lookup — never hits the network, so it's safe to poll from the UI loop
@@ -1051,6 +985,7 @@ def get_download_path(url: str):
         url = "https:" + url
     p = _img_cache.get(url)
     return p if (p and os.path.exists(p)) else None
+
 
 
 def _cell_pixels() -> tuple:
@@ -1071,7 +1006,7 @@ def _cell_pixels() -> tuple:
 def _image_aspect(path: str):
     """(width, height) of an image file, or None when unknown.
 
-    Used to fit the poster into its region WITHOUT stretching: chafa's
+    Used to fit the poster into its region WITHOUT stretching: the
     ``--size`` is a box, so a portrait cover in a wide box was emitted at the
     box's left edge (the "image shifted left instead of centred" report) and a
     tall one could even overflow the rows.
@@ -1097,121 +1032,71 @@ def _image_aspect(path: str):
     return None
 
 
-_CHAFA_CELL_PX = {}
-
-
-def _chafa_cell_px(path: str):
-    """(w, h) of ONE chafa output cell in pixels, measured once per session.
-
-    chafa rasterises --size WxH at its own cell metric (≈10x20 px here), NOT at
-    the terminal's real cell size (8x16): asking for 49 columns produced a
-    490 px image that occupied 61 real columns and spilled out of the panel —
-    the "image became huge and shifted left" report. Measuring the ratio lets
-    us convert a real-cell region into the chafa box that fits it exactly.
-    """
-    if _CHAFA_CELL_PX:
-        return _CHAFA_CELL_PX["w"], _CHAFA_CELL_PX["h"]
+def _magick_sixel(path: str, px_w: int, px_h: int) -> bytes:
+    """Encode one image as sixel bytes at an exact pixel size (ImageMagick)."""
+    exe = _resolve_magick()
+    if not exe or not _magick_sixel_ok():
+        return b""
     try:
-        import re as _re
-
-        probe = subprocess.run(
-            [_CHAFA_PATH or "chafa", "--format", "sixels", "--probe", "off",
-             "--size", "10x10", path],
-            capture_output=True, stdin=subprocess.DEVNULL, timeout=8)
-        match = _re.search(rb'"1;1;(\d+);(\d+)', probe.stdout or b"")
-        if match:
-            _CHAFA_CELL_PX["w"] = max(1, int(match.group(1)) / 10.0)
-            _CHAFA_CELL_PX["h"] = max(1, int(match.group(2)) / 10.0)
+        res = subprocess.run(
+            [exe, path, "-filter", "Lanczos", "-resize", f"{px_w}x{px_h}",
+             "sixel:-"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        return res.stdout or b""
     except Exception:
-        pass
-    _CHAFA_CELL_PX.setdefault("w", 10.0)
-    _CHAFA_CELL_PX.setdefault("h", 20.0)
-    return _CHAFA_CELL_PX["w"], _CHAFA_CELL_PX["h"]
+        return b""
 
 
-def poster_cells(path: str, cols: int, rows: int) -> tuple:
-    """(chafa_cols, chafa_rows, real_cols, real_rows) fitting the poster.
+def poster_pixels(path: str, cols: int, rows: int) -> tuple:
+    """(px_w, px_h, real_cols, real_rows) for a poster in a cell region.
 
-    * fits the image aspect inside the region, in REAL terminal pixels, so the
-      poster never spills out of its panel;
-    * converts that pixel box into chafa's own cell metric;
-    * returns the real cell size too, so the paint can be centred.
-    Unknown image size → the whole region, as before.
+    Sixel resolution is pixels, so we fit the image's aspect inside the region
+    in REAL terminal pixels (cell size from ioctl) and report the cell size it
+    occupies, so the paint can be centred.
     """
     cell_w, cell_h = _cell_pixels()
-    chafa_w, chafa_h = _chafa_cell_px(path)
     region_px_w, region_px_h = int(cols) * cell_w, int(rows) * cell_h
     dims = _image_aspect(path)
     if dims:
         img_w, img_h = dims
         scale = min(region_px_w / img_w, region_px_h / img_h)
-        px_w, px_h = max(1, int(img_w * scale)), max(1, int(img_h * scale))
+        px_w = max(8, int(img_w * scale))
+        px_h = max(8, int(img_h * scale))
     else:
         px_w, px_h = region_px_w, region_px_h
-    chafa_cols = max(1, round(px_w / chafa_w))
-    chafa_rows = max(1, round(px_h / chafa_h))
     real_cols = max(1, min(int(cols), round(px_w / cell_w)))
     real_rows = max(1, min(int(rows), round(px_h / cell_h)))
-    return chafa_cols, chafa_rows, real_cols, real_rows
-
-
-def _preview_renderer(path: str, cols: int, rows: int) -> list:
-    """Command that renders ONE sixel poster for a cols x rows region.
-
-    chafa is the default (its sixel output is already native-resolution and
-    dithered for terminals). ``FREEFLIX_SIXEL_ENGINE=magick`` switches to
-    ImageMagick, which can rasterise at an EXACT pixel size with a different
-    resampler — useful to A/B two engines on the same poster; it stays opt-in
-    because chafa's output is sharper for line art and needs no extra tool.
-    """
-    engine = (os.environ.get("FREEFLIX_SIXEL_ENGINE") or "chafa").lower()
-    if engine == "magick":
-        magick = shutil.which("magick") or shutil.which("convert")
-        if magick:
-            cw, ch = _cell_pixels()
-            px_w, px_h = max(8, cols * cw), max(8, rows * ch)
-            return [magick, path, "-filter", "Lanczos",
-                    "-resize", f"{px_w}x{px_h}", "sixel:-"]
-    chafa = _CHAFA_PATH
-    if not chafa:
-        chafa_available()          # resolves and caches the binary path
-        chafa = _CHAFA_PATH or shutil.which("chafa") or "chafa"
-    return [chafa, "--format", "sixels", *_probe_args(),
-            *_color_args(), *_quality_args(),
-            "--size", f"{cols}x{rows}", path]
+    return px_w, px_h, real_cols, real_rows
 
 
 def render_sixel_positioned(url: str, cols: int, rows: int,
                             row: int, col: int, out_fd: int) -> bool:
     """Paint `url`'s cover as SIXEL at screen cell (row, col), sized cols×rows,
-    writing straight to `out_fd` (the terminal) so chafa renders at native
-    resolution — SHARP, same as the full-screen poster. Cursor is saved/restored
+    writing straight to `out_fd` (the terminal) so ImageMagick renders at
+    native resolution — SHARP, same as the full-screen poster. Cursor is saved/restored
     so the surrounding Rich frame is undisturbed. No-op (False) until the image
     is downloaded; never blocks the UI (no network here). stdin is /dev/null so
-    chafa can't touch the keyboard, and the format is forced (no capability
+    ImageMagick can't touch the keyboard.
     query)."""
     path = get_download_path(url)
-    if not path or not chafa_available():
+    if not path or not _magick_sixel_ok():
         return False
     try:
-        chafa_cols, chafa_rows, real_cols, real_rows = poster_cells(
-            path, cols, rows)
+        px_w, px_h, real_cols, real_rows = poster_pixels(path, cols, rows)
         # Centre the fitted poster inside the reserved region (a portrait cover
         # in a wide box used to be painted at the left edge).
         row_c = row + max(0, (int(rows) - real_rows) // 2)
         col_c = col + max(0, (int(cols) - real_cols) // 2)
         os.write(out_fd, b"\x1b7" + ("\x1b[%d;%dH" % (row_c, col_c)).encode())
-        data = sixel_bytes(url, chafa_cols, chafa_rows)
+        data = sixel_bytes(url, px_w, px_h)
         if data:
             # One write for the whole image: the fastest path the terminal
-            # allows, and re-selecting an item costs no chafa run at all.
+            # allows, and re-selecting an item costs no render at all.
             os.write(out_fd, data)
         else:
-            subprocess.run(
-                _preview_renderer(path, chafa_cols, chafa_rows),
-                stdin=subprocess.DEVNULL, stdout=out_fd,
-                stderr=subprocess.DEVNULL, timeout=8,
-            )
+            raw = _magick_sixel(path, px_w, px_h)
+            if raw:
+                os.write(out_fd, raw)
         os.write(out_fd, b"\x1b8")
         return True
     except Exception:
@@ -1223,7 +1108,7 @@ def render_sixel_positioned(url: str, cols: int, rows: int,
 
 
 # Rendered sixel payloads, keyed by (cover url, cols, rows). A poster is
-# re-painted every time the user moves the cursor back onto it, and chafa costs
+# re-painted every time the user moves the cursor back onto it, and a render costs
 # 200-500 ms per run (more on Windows, where process spawn is slower): caching
 # the BYTES makes re-selection instant without touching quality.
 _SIXEL_CACHE: "OrderedDict[tuple, bytes]" = OrderedDict()
@@ -1233,28 +1118,24 @@ _sixel_cache_size = 0
 _sixel_lock = threading.Lock()
 
 
+
 def sixel_bytes(url: str, cols: int, rows: int):
-    """Cached sixel payload for (cover, cols, rows), or None when unavailable.
+    """Cached sixel payload for (cover, pixel_w, pixel_h), or None.
 
     Never blocks on the network: the image must already be on disk.
     """
     global _sixel_cache_size
     path = get_download_path(url)
-    if not path or not chafa_available():
+    if not path or not _magick_sixel_ok():
         return None
+    # cols/rows here are PIXEL dimensions (poster_pixels output).
     key = (url, int(cols), int(rows))
     with _sixel_lock:
         hit = _SIXEL_CACHE.get(key)
         if hit is not None:
             _SIXEL_CACHE.move_to_end(key)
             return hit
-    try:
-        res = subprocess.run(_preview_renderer(path, cols, rows),
-                             stdin=subprocess.DEVNULL,
-                             capture_output=True, timeout=8)
-        data = res.stdout or b""
-    except Exception:
-        return None
+    data = _magick_sixel(path, int(cols), int(rows))
     if not data:
         return None
     with _sixel_lock:
@@ -1273,22 +1154,94 @@ def warm_sixel(url: str, cols: int, rows: int) -> bool:
     return sixel_bytes(url, cols, rows) is not None
 
 
+def render_url(url: str, width: int = None, height: int = None) -> bool:
+    """Draw an image URL as a full-screen poster (SIXEL, else chafa blocks).
+
+    ``width``/``height`` are CELLS. Returns True when something was drawn.
+    """
+    global _pixel_image_visible
+    proto = detect_image_protocol()
+    if proto == "none" or not url:
+        return False
+    path = get_download_path(url) or prefetch(url)
+    if not path:
+        return False
+    if width is None or height is None:
+        cols, rows = _poster_size()
+        width = width or cols
+        height = height or rows
+
+    if proto == "sixel":
+        px_w, px_h, _rc, _rr = poster_pixels(path, width, height)
+        data = sixel_bytes(url, px_w, px_h)
+        if not data:
+            return False
+        try:
+            sys.stdout.write("\x1b7")
+            sys.stdout.flush()
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+            sys.stdout.write("\x1b8")
+            sys.stdout.flush()
+            _pixel_image_visible = True
+            return True
+        except Exception:
+            return False
+
+    # chafa blocks: plain ANSI text, the caller's layout owns the position.
+    text = _chafa_text(path, width, height)
+    if not text:
+        return False
+    try:
+        sys.stdout.buffer.write(text)
+        sys.stdout.buffer.flush()
+        return True
+    except Exception:
+        return False
+
+
+def render_to_text(url: str, cols: int = 30, rows: int = 16):
+    """Compatibility shim: sixel is painted directly, so there is no Text.
+
+    Callers that used a rendered Rich Text now get None; the preview
+    picker paints real pixels through render_sixel_positioned() instead.
+    """
+    return None
+
+
+# ─── Compatibility shims (preview picker) ───────────────────────────
+# The preview used to render a Rich Text through a block renderer. Sixel is painted
+# directly now, so these keep the picker's "is the poster ready?" logic
+# working without a block renderer: a cover is "ready" once it is on disk and
+# its sixel payload is cached (or producible).
+_TEXT_READY: set = set()
+
+
 def get_cached_text(url: str, cols: int = 30, rows: int = 16):
+    """Placeholder object when the poster's sixel is already prepared.
+
+    Returns None while there is nothing to paint, so the picker keeps showing
+    its spinner; a truthy marker once pixels are available.
     """
-    Return the already-rendered Text for (url, size) from cache, or None if
-    it hasn't been rendered yet. NEVER does network/chafa work — safe to call
-    from a UI render loop (the actual rendering is done in a background
-    thread via render_to_text()).
-    """
-    return _text_cache.get((url, cols, rows))
+    try:
+        path = get_download_path(url)
+        if not path:
+            return None
+        px_w, px_h, _rc, _rr = poster_pixels(path, cols, rows)
+        key = (url, int(px_w), int(px_h))
+        with _sixel_lock:
+            return True if key in _SIXEL_CACHE else None
+    except Exception:
+        return None
 
 
-_last_poster_title = ""
+def poster_ready(url: str, cols: int, rows: int) -> bool:
+    """True when painting this cover needs no render work."""
+    return get_cached_text(url, cols, rows) is not None
 
 
 def _clean_line(value) -> str:
-    """Collapse whitespace so scraped titles never print double spaces.
-    None / empty values vanish entirely (never print the literal "None")."""
+    """Collapse whitespace so scraped titles never print double spaces."""
     if value is None:
         return ""
     try:
@@ -1298,15 +1251,10 @@ def _clean_line(value) -> str:
 
 
 def show_poster(cover_url: str, title: str = None, info_lines=None) -> bool:
-    """
-    Present an anime : draw its poster (if possible) then print the title
-    and a few info lines underneath. Safe to call always — if no cover or
-    no chafa, it just prints the text info.
+    """Draw an item's poster (SIXEL) then its title / info lines underneath.
 
-    The title is omitted when the menu that led here ALREADY printed the same
-    title (the usual flow), which used to duplicate it in the scrollback.
-
-    Returns True if a poster image was drawn.
+    Safe to call always: no cover, no ImageMagick or no sixel → it simply
+    prints the text. Returns True when pixels were painted.
     """
     global _last_poster_title
     drew = render_url(cover_url) if cover_url else False
@@ -1327,3 +1275,14 @@ def show_poster(cover_url: str, title: str = None, info_lines=None) -> bool:
         for line in lines:
             print("  " + line)
     return drew
+
+
+_last_poster_title = ""
+
+
+__all__ = [
+    "magick_available", "reset_cache", "detect_image_protocol",
+    "sixel_hint", "prefetch", "prefetch_many", "get_download_path",
+    "poster_pixels", "render_url", "render_sixel_positioned",
+    "sixel_bytes", "warm_sixel", "show_poster", "clear_graphics",
+]

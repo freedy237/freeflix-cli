@@ -1,5 +1,48 @@
 # Changelog
 
+## 2.7.26
+
+- **Coflix ne reste plus « sans résultats » après un changement de domaine.**
+  Coflix change de miroir tous les quelques jours et l'adresse trouvée était
+  gardée 24 h : une fois le domaine déplacé, chaque requête échouait sur un
+  hôte mort et la source semblait ne plus rien donner. Le miroir en cache est
+  maintenant vérifié en ~0,3 s avant d'être utilisé, et si une recherche échoue
+  pour une raison réseau, FreeFlix oublie le miroir, en résout un nouveau et
+  réessaie **une fois** (une erreur de parsing, elle, n'est jamais masquée).
+- **Les pochettes s'affichent aussi là où sixel n'existe pas.** Sixel reste le
+  rendu par défaut (net, en pixels), mais beaucoup de terminaux ne le
+  supportent pas — **GNOME Terminal / VTE, le terminal par défaut d'Ubuntu**,
+  en tête. chafa revient donc comme **repli** : il dessine la pochette en blocs
+  Unicode. Ordre : sixel si le terminal le confirme, sinon chafa, sinon rien.
+- **Réglage dans Paramètres → Afficher les pochettes** : `auto` (sixel, sinon
+  chafa), `sixel`, `chafa`, `désactivé`. Une configuration existante qui était
+  forcée sur `sixel` est remise en `auto` au premier lancement après mise à
+  jour (migration 2.7.26) : sinon ces utilisateurs n'auraient plus aucune
+  pochette sur un terminal sans sixel.
+- **L'aperçu dans les listes reste en sixel uniquement** : les blocs chafa ne
+  peuvent pas être dessinés à une position précise à chaque image, le rendu y
+  était moins bon. Sur un terminal sans sixel, la liste garde son interface
+  texte et les pochettes passent par l'affichage plein écran.
+- **Téléchargements : annulation fiable et au clavier.** « Annuler » ne laisse
+  plus yt-dlp/ffmpeg/aria2c continuer d'écrire en arrière-plan : le
+  téléchargement tourne dans son propre groupe de processus et l'annulation
+  tue **tout l'arbre**, puis supprime le `.part`. L'annulation à la **souris
+  est retirée** (un clic accidentel tuait un téléchargement) : c'est
+  **Échap Échap**, et le pied de l'écran l'indique.
+- **mpv : les flèches avancent de nouveau.** Le petit script d'affichage de la
+  barre remplaçait le comportement des touches (`add_forced_key_binding`) sans
+  faire le saut : il fait maintenant le seek lui-même (←/→ ±5 s, PgUp/PgDn
+  ±60 s, Shift ±1 s, Ctrl ±30 s) puis réaffiche la barre.
+- **Barre de lecture : secondes de cache explicites** (`demuxer-readahead-secs`
+  = 30 s, buffers 512/128 Mio) et affichage du cache sur la barre
+  (`cache_info=yes`), touches `8`/`9` (qualité max/min) et `0` (piste vidéo).
+- **Terminal silencieux en lecture** : plus de `[modernz] URL detected…`, plus
+  de `[osd/libass] fontselect…` ni de commande yt-dlp affichée au lancement.
+- Bouton « télécharger » du lecteur : les fichiers vont dans le dossier de
+  téléchargements FreeFlix (`download_path`), plus au Bureau.
+- Miniatures sur la barre de progression via **thumbfast**, police d'icônes
+  **modernz-icons.ttf** incluse (les boutons ne sont plus des carrés vides).
+
 ## 2.7.25
 
 - **Contrôles de lecture modernes (ModernZ) intégrés à FreeFlix.** L'OSC par

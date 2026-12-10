@@ -22,9 +22,40 @@ from ..player_manager import episode_badges
 from ..cli_utils import skeleton, spinner
 
 
+def _connect() -> bool:
+    """Resolve Coflix's live mirror, with ONE retry and a clear message.
+
+    Coflix rotates its domain (coflix.ac → coflix.cymru → …). Before this, a
+    resolution failure bubbled up as the generic "something went wrong with
+    this source" panel — the user saw Coflix as "not giving anything any more"
+    even though a fresh resolution would have worked.
+    """
+    for attempt in (1, 2):
+        try:
+            coflix.get_website_url()
+            return True
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            if attempt == 2:
+                print_warning(f"{icon('movie')} Coflix — "
+                              f"{t('source unreachable')}: {str(e)[:120]}")
+                print_info(t("The site is down or your network/ISP is blocking "
+                             "it. Try again later, or another source."))
+                print_info(t("Tip: a VPN or the Cloudflare/FlareSolverr "
+                             "settings can help."))
+                pause()
+                return False
+            # A moved mirror is the common case: forget it and re-resolve.
+            try:
+                coflix.forget_origin()
+            except Exception:
+                pass
+    return False
+
+
 def handle_coflix():
     """Handle Coflix provider flow."""
-    coflix.get_website_url()
+    if not _connect():
+        return
 
     while True:
         clear_screen()  # each new search starts clean

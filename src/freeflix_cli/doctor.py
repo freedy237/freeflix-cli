@@ -87,6 +87,7 @@ _MIN_VERSIONS = {
     "ffmpeg": (5, 0),
     "yt-dlp": (2023, 1, 1),
     "aria2c": (1, 36),
+    "magick": (6, 0),
     "chafa": (1, 10),
     "vlc": (3, 0),
 }
@@ -572,6 +573,7 @@ _WINGET_IDS = {
     "vlc": "VideoLAN.VLC",
     "yt-dlp": "yt-dlp.yt-dlp",
     "aria2c": "aria2.aria2",
+    "magick": "ImageMagick.ImageMagick",
     "chafa": "hpjansson.Chafa",
     "uv": "astral-sh.uv",
     "gh": "GitHub.cli",
@@ -584,6 +586,7 @@ _LINUX_PKG = {
     "vlc": "vlc",
     "yt-dlp": "yt-dlp",
     "aria2c": "aria2",
+    "magick": "imagemagick",
     "chafa": "chafa",
     "uv": "uv",
     "gh": "gh",
@@ -592,6 +595,8 @@ _LINUX_PKG = {
 _MAC_PKG = {
     "aria2c": "aria2",
     "aria2": "aria2",
+    "magick": "imagemagick",
+    "chafa": "chafa",
 }
 
 
@@ -1182,7 +1187,8 @@ _BINARY_SPECS = (
     ("ffprobe", "media", WARN, "stream analysis"),
     ("yt-dlp", "downloader", WARN, "downloads / some hosts"),
     ("aria2c", "downloader", WARN, "fast downloads, torrents"),
-    ("chafa", "posters", WARN, "terminal poster rendering"),
+    ("magick", "posters", WARN, "sixel poster rendering"),
+    ("chafa", "posters", INFO, "Unicode-block poster fallback"),
     ("uv", "installer", INFO, "installer / updates"),
     ("gh", "upload", INFO, "used by --doctor --upload"),
 )
@@ -1244,7 +1250,6 @@ def collect_binaries() -> list:
             ("ffmpeg (managed)", "ffmpeg"),
             ("mpv (managed)", "mpv"),
             ("aria2c (managed)", "aria2c"),
-            ("chafa (managed)", "chafa"),
         ):
             status, info, path = _check_managed_bin(label, name)
             if status == "MISSING":
@@ -2163,32 +2168,44 @@ def collect_terminal() -> list:
 
     try:
         from . import terminal_image
-        available = terminal_image.chafa_available()
-        if not available:
+        # ImageMagick is the sixel encoder (the only renderer).
+        if not terminal_image.magick_available():
             out.append(_entry(
-                "terminal", "chafa", WARN,
+                "terminal", "imagemagick", WARN,
                 "not installed - posters disabled (list view still works)",
-                _install_command("chafa")))
+                _install_command("magick")))
         else:
-            version = terminal_image._chafa_version()
-            minimum = (1, 10)
+            version = terminal_image._magick_version()
+            minimum = (6, 0)
             status = PASS if tuple(version) >= minimum else WARN
-            action = "" if status == PASS else _install_command("chafa")
+            action = "" if status == PASS else _install_command("magick")
             out.append(_entry(
-                "terminal", "chafa", status,
+                "terminal", "imagemagick", status,
                 f"{'.'.join(map(str, version)) or '?'} "
-                f"(minimum {'.'.join(map(str, minimum))})",
+                f"(minimum {'.'.join(map(str, minimum))}, sixel "
+                + ("yes" if terminal_image._magick_sixel_ok() else "NO")
+                + ")",
                 action))
         try:
             protocol = _timed(terminal_image.detect_image_protocol, 2.5)
-            if protocol in ("kitty", "iterm", "sixel"):
+            if protocol == "sixel":
                 out.append(_entry("terminal", "image protocol", PASS,
-                                  f"{protocol} (real pixels)"))
+                                  "sixel (sharp pixels)"))
+            elif protocol == "chafa":
+                out.append(_entry(
+                    "terminal", "image protocol", INFO,
+                    "chafa Unicode blocks - this terminal has no sixel "
+                    "(GNOME Terminal/VTE, or sixel disabled); posters still "
+                    "show, enable sixel for sharper ones"))
+                out.append(_entry(
+                    "terminal", "poster renderer", INFO,
+                    "chafa " + ("1.10+" if terminal_image._chafa_version_ok()
+                                else "older than 1.10 (upgrade for sharper)")
+                    + " - ImageMagick sixel unused here"))
             else:
-                out.append(_entry("terminal", "image protocol", INFO,
-                                  f"{protocol} - Unicode blocks "
-                                  "(install chafa/use a pixel terminal "
-                                  "for sharper posters)"))
+                out.append(_entry("terminal", "image protocol", WARN,
+                                  "no poster renderer active - install "
+                                  "ImageMagick (sixel) or chafa (blocks)"))
             hint = terminal_image.sixel_hint()
             if hint:
                 out.append(_entry("terminal", "image hint", INFO, hint))
@@ -2583,7 +2600,7 @@ def collect_windows() -> list:
     try:
         paths = _app_paths()
         managed_dir = paths["managed_bins"]
-        for name in ("mpv.exe", "ffmpeg.exe", "chafa.exe", "aria2c.exe"):
+        for name in ("mpv.exe", "ffmpeg.exe", "magick.exe", "aria2c.exe"):
             target = managed_dir / name
             if target.is_file():
                 out.append(_entry("windows", f"managed {name}", PASS,

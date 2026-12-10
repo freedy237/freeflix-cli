@@ -291,15 +291,13 @@ def test_input_click_cancel(monkeypatch):
 
 # ── Download cancel ──────────────────────────────────────────────────
 
-def test_download_cancel_accepts_double_click(monkeypatch):
+def test_download_cancel_ignores_even_a_double_click(monkeypatch):
+    """Cancelling a download is keyboard-only (Esc Esc): clicks — even two in
+    a row — must never abort a transfer."""
     from unittest import mock
     from freeflix_cli import progress as pg
 
-    runs = [
-        list("\x1b[<0;10;5M"),
-        list("\x1b[<0;10;5M"),
-    ]
-    state = {"queue": list(runs[0])}
+    state = {"queue": []}
     fake = types.ModuleType("msvcrt")
     fake.kbhit = lambda: bool(state["queue"])
     fake.getwch = lambda: state["queue"].pop(0)
@@ -307,10 +305,11 @@ def test_download_cancel_accepts_double_click(monkeypatch):
         with mock.patch.object(cu.os, "name", "nt"):
             esc = pg._EscCancel()
             esc.active = True
-            assert esc.poll() is False
-            state["queue"] = list(runs[1])
-            assert esc.poll() is True
-            assert esc.armed is True
+            for _ in range(2):
+                state["queue"] = list("\x1b[<0;10;5M")
+                assert esc.poll() is False
+            # No click ever armed the "press again" timer.
+            assert esc.armed is False
 
 
 # ── Clickable Yes / No ──────────────────────────────────────────────
@@ -422,7 +421,9 @@ def test_preview_scrollbar_click_jumps(monkeypatch):
     assert cu.select_with_preview(labels, "Pick", previews) == 19
 
 
-def test_download_cancel_single_click_bottom_bar(monkeypatch):
+def test_download_cancel_mouse_click_is_ignored(monkeypatch):
+    """A single click no longer cancels a download (keyboard Esc Esc only):
+    an accidental click used to kill a long transfer."""
     from unittest import mock
     from freeflix_cli import progress as pg
 
@@ -435,7 +436,7 @@ def test_download_cancel_single_click_bottom_bar(monkeypatch):
         with mock.patch.object(cu.os, "name", "nt"):
             esc = pg._EscCancel()
             esc.active = True
-            assert esc.poll() is True
+            assert esc.poll() is False
 
 
 def test_escape_incomplete_detects_split_mouse_report():

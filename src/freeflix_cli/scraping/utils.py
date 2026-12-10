@@ -224,6 +224,27 @@ def store_origin(key: str, origin: str):
         pass
 
 
+def remove_origin(key: str):
+    """Forget ONE source's settled origin (others keep theirs)."""
+    import json
+    try:
+        path = _origin_cache_file()
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict) or key not in data:
+            return
+        data.pop(key, None)
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
 def clear_origin_cache():
     try:
         _origin_cache_file().unlink()

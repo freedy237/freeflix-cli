@@ -264,7 +264,7 @@ def _setup_was_started() -> bool:
     """True when a previous (possibly interrupted / offline) setup ran.
 
     Used to keep retrying *silently* instead of re-opening the full wizard —
-    with its "Proceed?", chafa, Nerd Font and FlareSolverr questions — on
+    with its "Proceed?", ImageMagick, Nerd Font and FlareSolverr questions — on
     every launch after a partial install (the reported false prompts).
     """
     if tracker.data.get("setup_attempted"):
@@ -422,7 +422,7 @@ _BINARY_SOURCES: dict[str, dict[str, dict]] = {
             "sha256": "67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288",
             "min_bytes": 2_400_000,
         },
-        # chafa: no Windows binary in official releases (source-only)
+        # magick: installed through winget (see _WINGET_TOOLS), not downloaded
         "mpv": {
             "url": "https://github.com/mpv-player/mpv/releases/download/v0.41.0/mpv-v0.41.0-x86_64-w64-mingw32.zip",
             "type": "zip", "binary": "mpv.exe", "extras": [],
@@ -847,6 +847,7 @@ _TOOLS = [
     ("yt-dlp",  "yt-dlp.yt-dlp",   ("yt-dlp",),              True),
     ("ffmpeg",  "Gyan.FFmpeg",     ("ffmpeg",),              True),
     ("aria2",   "aria2.aria2",     ("aria2c",),              False),
+    ("magick",  "ImageMagick.ImageMagick", ("magick",),      False),
     ("chafa",   "hpjansson.Chafa", ("chafa",),               False),
 ]
 
@@ -857,7 +858,7 @@ _ANDROID_PKG_FOR = {
     "yt-dlp": ("yt-dlp",),
     "ffmpeg": ("ffmpeg",),
     "aria2": ("aria2",),
-    "chafa": ("chafa",),
+    "magick": ("imagemagick",),
 }
 
 
@@ -1056,11 +1057,11 @@ def ensure_runtime_deps(auto_install: bool = True) -> bool:
                     if not _have(bins):
                         _winget_install(pkg_id, bins)
                         _refresh_winget_path()
-                        if label == "chafa":
+                        if label in ("magick", "chafa"):
                             # terminal_image caches its PATH lookup for the
                             # session: without this reset, posters stayed off
                             # until the NEXT launch even though winget had just
-                            # installed chafa — a first-run Windows downgrade.
+                            # installed ImageMagick — a first-run downgrade.
                             from . import terminal_image
                             terminal_image.reset_cache()
                 _ls.status(t("Finishing up…"), frac=1.0)
@@ -1273,13 +1274,13 @@ def _ensure_match_data_async() -> None:
 # plancher de taille la protège, comme les builds ffmpeg nightly.
 _FILE_PINS: dict[str, dict] = {
     "mpv.conf": {
-        "sha256": "2b57e69eb1c077e216143f8349e1d36dbd47d075d8e61f64308c129c27a19a84",
+        "sha256": "50ea95b473cf0df9c05bc023f40bfe434376227f7068079e96c2a2b2c6741282",
         "min_bytes": 2000,
         "repo": True,
-        "sha256_crlf": "1177284b71d74befaf8fc172f5716dc64ef7ec443d4c6c6a7554dab16f58a207",
+        "sha256_crlf": "d425e59eae03694c0fa60d0825ffa58e84800850f70a3bf81680eb4e177a0871",
     },
     "input.conf": {
-        "sha256": "0f0a2ab7e3175b0fb8b47dce9b095854df202374496299c5f5123f02a223c78a",
+        "sha256": "08327c88c2220b021a799f1e6d4741462ca005878cf05f4729f9d8d6a2ad1c16",
         "min_bytes": 800,
         "repo": True,
     },
@@ -1369,6 +1370,12 @@ def _safe_extract_zip(zf, dest_dir: str) -> None:
 _MODERNZ_LUA = "modernz.lua"
 _MODERNZ_CONF = "modernz.conf"
 _MODERNZ_ICONS = "modernz-icons.ttf"
+# FreeFlix's own mpv helper: keyboard seeks reveal the bar, video-track keys.
+_FF_OSC = "freeflix_osc.lua"
+# ModernZ draws the seek-bar preview with thumbfast (po5/thumbfast, MPL-2.0):
+# without it the tooltip stays text-only.
+_THUMBFAST = "thumbfast.lua"
+_THUMBFAST_CONF = "thumbfast.conf"
 
 
 def _modernz_files() -> list:
@@ -1380,6 +1387,10 @@ def _modernz_files() -> list:
         # ModernZ draws its buttons with this font; without it every icon is a
         # tofu box ("gribouillis") on a machine that has no Nerd Font.
         (f"{REPO_RAW}/config/{_MODERNZ_ICONS}", cfg / "fonts" / _MODERNZ_ICONS),
+        (f"{REPO_RAW}/config/{_THUMBFAST}", cfg / "scripts" / _THUMBFAST),
+        (f"{REPO_RAW}/config/{_THUMBFAST_CONF}",
+         cfg / "script-opts" / _THUMBFAST_CONF),
+        (f"{REPO_RAW}/config/{_FF_OSC}", cfg / "scripts" / _FF_OSC),
     ]
 
 
@@ -1413,6 +1424,38 @@ def _bundled_modernz(dest: Path) -> bool:
     return False
 
 
+def _point_download_dir_at_freeflix() -> None:
+    """Make the OSC download button save into FreeFlix's own download folder.
+
+    mpv has no `download-dir` option; the button is ModernZ's, and it reads
+    `download_path` from script-opts. Rewrite ONLY that line with the real
+    folder on this machine (per OS), leaving every other setting alone.
+    """
+    try:
+        from .player_manager import DOWNLOAD_DIR
+    except Exception:
+        return
+    conf = get_mpv_config_dir() / "script-opts" / "modernz.conf"
+    try:
+        text = conf.read_text(encoding="utf-8")
+    except OSError:
+        return
+    target = f"download_path={DOWNLOAD_DIR}"
+    lines, changed = [], False
+    for line in text.splitlines():
+        if line.strip().startswith("download_path="):
+            if line.strip() != target:
+                changed = True
+            lines.append(target)
+        else:
+            lines.append(line)
+    if changed:
+        try:
+            conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
+
 def _modernz_file_ok(path: Path) -> bool:
     """A valid ModernZ asset already on disk (script, config or icon font)."""
     try:
@@ -1423,7 +1466,7 @@ def _modernz_file_ok(path: Path) -> bool:
         return False
     if path.suffix == ".ttf":
         # A font is binary: check the sfnt magic, not just "non-empty"
-        # (chafa/HTML error pages saved as .ttf would render tofu).
+        # (HTML error pages saved as .ttf would render tofu).
         try:
             head = path.read_bytes()[:4]
         except OSError:
@@ -1470,6 +1513,7 @@ def install_modernz(quiet: bool = False) -> bool:
         _restore_builtin_osc()
     else:
         _ensure_modernz_osc_setting()
+    _point_download_dir_at_freeflix()
     return ok
 
 
@@ -1632,9 +1676,18 @@ def _linux_pkg_cmd(pkg: str):
     return None
 
 
-def _linux_chafa_cmd():
-    """Return the install command for chafa for the detected package manager."""
-    return _linux_pkg_cmd("chafa")
+def _linux_imagemagick_cmd():
+    """Return the install command for ImageMagick (sixel posters).
+
+    The package is `ImageMagick` on RPM distros and `imagemagick` on
+    Debian/Arch/Alpine; `_linux_pkg_cmd` returns the first manager found, so
+    the name is chosen from the detected manager.
+    """
+    if shutil.which("dnf") or shutil.which("zypper"):
+        pkg = "ImageMagick"
+    else:
+        pkg = "imagemagick"
+    return _linux_pkg_cmd(pkg)
 
 
 def _linux_install_missing(missing_ess: list) -> bool:
@@ -1847,19 +1900,21 @@ def install_media_player(name: str) -> bool:
 
 
 def install_chafa() -> bool:
-    """
-    Install chafa (anime posters in the terminal) using the OS package
-    manager. Interactive : asks before touching the system. Returns True
-    if chafa ends up available.
+    """Install chafa — the Unicode-blocks poster renderer (sixel fallback).
+
+    Needed on terminals without sixel (GNOME Terminal / VTE, the Ubuntu
+    default) for posters to appear at all. Optional: without it, sixel
+    terminals still show sharp posters.
     """
     _refresh_winget_path()
-    if shutil.which("chafa"):
-        print_success(t("chafa already installed — anime posters enabled"))
+    from . import terminal_image
+
+    if terminal_image.chafa_available():
         return True
 
     os_name = detect_os()
     if os_name == "linux":
-        cmd = _linux_chafa_cmd()
+        cmd = _linux_pkg_cmd("chafa")
     elif os_name == "macos":
         cmd = ["brew", "install", "chafa"] if shutil.which("brew") else None
     elif os_name == "windows":
@@ -1870,17 +1925,74 @@ def install_chafa() -> bool:
         )
     else:
         cmd = None
-
     if not cmd:
         print_warning(
-            f"{t('Could not find a package manager for chafa. Install it manually to enable anime posters')} (https://hpjansson.org/chafa/)."
+            f"{t('Could not find a package manager for chafa. Install it manually to enable posters on terminals without sixel')} (https://hpjansson.org/chafa/)."
         )
         return False
 
-    print_info(t("chafa draws anime cover art inside the terminal (optional)."))
+    print_info(t("chafa draws the poster as Unicode blocks on terminals "
+                 "without sixel (optional)."))
+    try:
+        if not ask_yes_no(f"{t('Install chafa now?')} ({' '.join(cmd)})",
+                          default=True):
+            return False
+    except (EOFError, KeyboardInterrupt):
+        return False
+    try:
+        subprocess.run(cmd, check=False, timeout=1800)
+    except Exception as e:
+        print_warning(f"chafa {t('install failed')} ({type(e).__name__}: {e})")
+        return False
+    _refresh_winget_path()
+    terminal_image.reset_cache()
+    if terminal_image.chafa_available():
+        print_success(f"  ✓ chafa {t('installed')}")
+        return True
+    print_warning(f"  ! chafa {t('installed but not yet on PATH — open a NEW terminal and relaunch freeflix.')}")
+    return False
+
+
+def install_imagemagick() -> bool:
+    """Install ImageMagick — the SIXEL renderer for posters — via the OS
+    package manager. Interactive: asks before touching the system.
+
+    ImageMagick is what turns a cover into sixel pixels; without it FreeFlix
+    simply draws no posters (nothing else breaks).
+    """
+    _refresh_winget_path()
+    from . import terminal_image
+
+    if terminal_image.magick_available() and terminal_image._magick_sixel_ok():
+        print_success(t("ImageMagick already installed — sixel posters enabled"))
+        return True
+
+    os_name = detect_os()
+    if os_name == "linux":
+        cmd = _linux_imagemagick_cmd()
+    elif os_name == "macos":
+        cmd = (["brew", "install", "imagemagick"]
+               if shutil.which("brew") else None)
+    elif os_name == "windows":
+        cmd = (
+            ["winget", "install", "--silent", "--accept-source-agreements",
+             "--accept-package-agreements", "--id", "ImageMagick.ImageMagick"]
+            if shutil.which("winget") else None
+        )
+    else:
+        cmd = None
+
+    if not cmd:
+        print_warning(
+            f"{t('Could not find a package manager for ImageMagick. Install it manually to enable posters')} (https://imagemagick.org/)."
+        )
+        return False
+
+    print_info(t("ImageMagick renders anime covers as sharp sixel posters "
+                 "inside the terminal (optional)."))
     try:
         if not ask_yes_no(
-            f"{t('Install chafa now?')} ({' '.join(cmd)})",
+            f"{t('Install ImageMagick now?')} ({' '.join(cmd)})",
             default=True,
         ):
             return False
@@ -1890,19 +2002,19 @@ def install_chafa() -> bool:
     try:
         subprocess.run(cmd, check=False, timeout=1800)
     except Exception as e:
-        print_warning(f"chafa {t('install failed')} ({type(e).__name__}: {e})")
+        print_warning(f"ImageMagick {t('install failed')} "
+                      f"({type(e).__name__}: {e})")
         return False
 
-    # winget installs chafa.exe into its Links folder and only updates the
+    # winget installs magick.exe into its Links folder and only updates the
     # user PATH for FUTURE processes. Refresh now, and clear the poster cache
     # so the current session immediately sees it.
     _refresh_winget_path()
-    from . import terminal_image
     terminal_image.reset_cache()
-    if terminal_image.chafa_available():
-        print_success(f"  ✓ chafa {t('installed — anime posters enabled')}")
+    if terminal_image.magick_available():
+        print_success(f"  ✓ ImageMagick {t('installed — sixel posters enabled')}")
         return True
-    print_warning(f"  ! chafa {t('still not found — posters will stay off for now')}")
+    print_warning(f"  ! ImageMagick {t('still not found — posters will stay off for now')}")
     return False
 
 
@@ -2653,7 +2765,7 @@ def _run_android_setup() -> bool:
     print_info(t("FreeFlix CLI — Android setup (Termux / proot)"))
     print_info("─" * 60)
     print_info(t("This will :"))
-    print_info(f"  1. {t('Install yt-dlp + ffmpeg + aria2 + chafa (package manager)')}")
+    print_info(f"  1. {t('Install yt-dlp + ffmpeg + aria2 + ImageMagick (package manager)')}")
     print_info(f"  2. {t('Guide you to install mpv-android for playback')}")
     print_info("")
     try:
@@ -2667,8 +2779,8 @@ def _run_android_setup() -> bool:
 
     # yt-dlp is REQUIRED to download HLS streams (aria2c only handles direct
     # mp4). It was missing from the list before — every HLS download failed.
-    print_info(f"\n• {t('Installing yt-dlp + ffmpeg + aria2 + chafa…')}")
-    _android_install_pkgs(["yt-dlp", "ffmpeg", "aria2", "chafa"])
+    print_info(f"\n• {t('Installing yt-dlp + ffmpeg + aria2 + ImageMagick…')}")
+    _android_install_pkgs(["yt-dlp", "ffmpeg", "aria2", "imagemagick"])
 
     print_info("")
     print_info(t("To play videos, install mpv-android (F-Droid):"))
@@ -2706,7 +2818,7 @@ def run_setup(force: bool = False) -> bool:
             return False
         # A previous setup attempt has already been consented to (and may have
         # been interrupted by a network error): finish it silently instead of
-        # re-opening the whole wizard — with its "Proceed?", chafa, Nerd Font
+        # re-opening the whole wizard — with its "Proceed?", ImageMagick, Nerd Font
         # and FlareSolverr questions — on every single launch.
         if _setup_was_started():
             return _repair_setup_silently()
@@ -2725,7 +2837,7 @@ def run_setup(force: bool = False) -> bool:
     print_info(t("This will :"))
     print_info(t("  1. Install tuned mpv.conf + input.conf + position-resume hook"))
     print_info(t("  2. Download Anime4K shaders (Mode A_S + A_VL, ~290 KB)"))
-    print_info(t("  3. Install the Nerd Font + chafa (crisp icons & posters)"))
+    print_info(t("  3. Install the Nerd Font + ImageMagick (crisp icons & posters)"))
     print_info(t("  4. Offer to set up FlareSolverr (auto-solve Cloudflare, optional)"))
     if os_name == "linux" and (gpus["nvidia"] or gpus["amd_discrete"]):
         gpu = "Nvidia" if gpus["nvidia"] else "AMD"
@@ -2752,8 +2864,9 @@ def run_setup(force: bool = False) -> bool:
     install_config_files()
     print_info(f"\n• {t('Downloading Anime4K shaders…')}")
     install_anime4k_shaders()
-    print_info(f"\n• {t('Anime posters (chafa)…')}")
-    install_chafa()
+    print_info(f"\n• {t('Anime posters (ImageMagick + chafa)…')}")
+    install_imagemagick()   # sixel renderer (sharp terminals)
+    install_chafa()         # blocks fallback (terminals without sixel)
     # Nerd Font is a required dependency for crisp icons — install it on every
     # OS and make 'nerd' the default icon style once it's present.
     print_info(f"\n• {t('Installing Nerd Font (crisp icons)…')}")
@@ -2941,14 +3054,34 @@ def _migrate_modernz_osc() -> None:
         pass
 
 
+def _migrate_poster_mode_auto() -> None:
+    """Let the poster renderer pick sixel OR chafa again.
+
+    An earlier build pinned ``poster_mode`` to "sixel" (the setting was
+    temporarily removed). On a terminal without sixel — GNOME Terminal / VTE,
+    the Ubuntu default — that meant NO posters at all, while chafa could still
+    draw them. Reset the stored value to "auto" so detection decides, and a
+    user who truly wants chafa/sixel picks it in Settings → Show Posters.
+    """
+    try:
+        if (tracker.get_poster_mode() or "") != "auto":
+            tracker.set_poster_mode("auto")
+            from . import terminal_image
+
+            terminal_image.reset_cache()
+    except Exception:
+        pass
+
+
 def _migrations():
     return [
-        ("1.5.7", "Anime posters need chafa", install_chafa),
+        ("1.5.7", "Anime posters need ImageMagick", install_imagemagick),
         ("1.7.4", "Fix Anime4K shader toggle on Windows", _fix_anime4k_input_conf),
         ("2.2.1", "Disable Anime4K by default (user opt-in)", _fix_anime4k_input_conf),
         ("1.7.8", "Install Nerd Font for crisp icons", _migrate_install_nerd_font),
         ("2.7.22", "Sharper sixel preview", _migrate_sixel_posters),
         ("2.7.25", "Modern player controls (ModernZ)", _migrate_modernz_osc),
+        ("2.7.26", "Posters: sixel, else chafa blocks", _migrate_poster_mode_auto),
     ]
 
 

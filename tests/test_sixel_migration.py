@@ -94,8 +94,14 @@ def test_modernz_is_downloaded_into_the_freeflix_mpv_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(sa, "print_success", lambda *a, **k: None)
     monkeypatch.setattr(sa, "print_info", lambda *a, **k: None)
     assert sa.install_modernz(quiet=True) is True
-    assert saved == ["scripts/modernz.lua", "script-opts/modernz.conf",
-                     "fonts/modernz-icons.ttf"], "the icon font is required"
+    assert saved == [
+        "scripts/modernz.lua",
+        "script-opts/modernz.conf",
+        "fonts/modernz-icons.ttf",          # the buttons would be tofu without it
+        "scripts/thumbfast.lua",            # seek-bar thumbnails
+        "script-opts/thumbfast.conf",
+        "scripts/freeflix_osc.lua",         # keyboard seeks reveal the bar
+    ]
 
 
 def test_modernz_can_be_disabled_or_removed_by_the_user(tmp_path, monkeypatch):

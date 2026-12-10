@@ -647,7 +647,7 @@ def _home_choice_is_valid(choice_idx) -> bool:
 
 
 def _browse_new_releases(items=None):
-    """Show the background-fetched new releases with posters (chafa preview
+    """Show the background-fetched new releases with posters (sixel preview
     pane); selecting one jumps straight into its latest season. When the silent
     background feed hasn't landed yet, wait for it (bounded) with a spinner.
 
@@ -1227,22 +1227,22 @@ def _settings_menu(version: str):
 
         def _a_posters():
             from . import terminal_image
-            p_opts = [t("auto (best pixel protocol, else blocks)"),
-                      t("sixel (force photo quality — needs terminal Sixel)"),
-                      t("blocks (Unicode blocks everywhere)"),
+            p_opts = [t("auto (sixel, else chafa blocks)"),
+                      t("sixel (sharp photo quality)"),
+                      t("chafa (Unicode blocks, works everywhere)"),
                       t("off (no posters)")]
-            p_vals = ["auto", "sixel", "blocks", "off"]
+            p_vals = ["auto", "sixel", "chafa", "off"]
+            if not terminal_image.posters_available():
+                print_warning(t("No poster renderer installed — install "
+                                "ImageMagick (sixel) or chafa (blocks)."))
+            # Tell the user what this terminal can actually do.
+            print_info(f"{t('Sixel support')}: "
+                       + ("[green]✓[/green]"
+                          if terminal_image._sixel_usable()
+                          else f"[yellow]{t('not detected')}[/yellow]"))
             if not terminal_image.chafa_available():
-                print_warning(t("chafa is not installed — posters won't show until you "
-                                "install it (e.g. sudo dnf install chafa)."))
-            else:
-                proto = terminal_image.detect_image_protocol()
-                nice = {"kitty": t("kitty graphics (sharp)"), "iterm": t("iTerm2 (sharp)"),
-                        "sixel": t("sixel (sharp)")}.get(proto, t("Unicode blocks"))
-                print_info(f"{t('Detected image protocol')}: [cyan]{nice}[/cyan]")
-                hint = terminal_image.sixel_hint()
-                if hint:
-                    print_warning(hint)
+                print_info(t("chafa is not installed — the blocks fallback "
+                             "is unavailable."))
             c = _pick(p_opts, t("Show Posters:"))
             if c is not None:
                 tracker.set_poster_mode(p_vals[c])

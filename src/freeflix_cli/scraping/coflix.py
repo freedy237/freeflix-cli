@@ -76,6 +76,42 @@ def _get_cached(url: str, ttl: int = 600) -> str:
     return body
 
 
+def forget_origin() -> None:
+    """Drop the settled mirror so the next call re-resolves it.
+
+    Coflix rotates domains every few days (coflix.ac → coflix.cymru → …) and
+    the settled origin is persisted for 24 h. Serving a DEAD mirror made the
+    source look like it "no longer gives anything" — every request failing on
+    a host that had moved. Callers use this after a network failure so the
+    next attempt heals itself instead of staying broken for a day.
+    """
+    global website_origin
+    website_origin = ""
+    try:
+        from .utils import remove_origin
+
+        remove_origin("coflix")     # only OUR entry: other sources keep theirs
+    except Exception:
+        pass
+
+
+def _origin_alive(origin: str, timeout: float = 8.0) -> bool:
+    """Cheap liveness check for a CACHED mirror (one small GET)."""
+    if not origin:
+        return False
+    try:
+        resp = cloudflare.cf_get(scraper, origin.rstrip("/") + "/",
+                                 timeout=timeout)
+        if resp is None:
+            return False
+        status = getattr(resp, "status_code", 0) or 0
+        if status >= 400 or status == 0:
+            return False
+        return not cloudflare.is_blocked(resp)
+    except Exception:
+        return False
+
+
 def get_website_url(portal=portals["coflix"]):
     global website_origin
 
@@ -84,8 +120,13 @@ def get_website_url(portal=portals["coflix"]):
 
     cached = resilient_origin("coflix")
     if cached:
-        website_origin = cached
-        return
+        # A cached mirror is only trusted after ONE cheap probe: domains move,
+        # and a dead entry used to break the source for the whole 24 h TTL.
+        if not _origin_alive(cached):
+            forget_origin()
+        else:
+            website_origin = cached
+            return
 
     base = portal if portal.startswith("http") else "https://" + portal
 
@@ -265,47 +306,8 @@ def _search_rest(query: str, per_page: int = 100) -> list[SearchResult]:
     return out
 
 
-def search(query: str) -> list[SearchResult]:
-    """
-    Search Coflix (WordPress site — the old /suggest.php 500s).
-
-    BOTH indexes are merged, not swapped: the HTML page carries posters but
-    only a few cards, while the REST endpoint is complete (series +
-    ``/anime/`` pages included). HTML rows keep their poster; REST-only rows
-    are appended, so the list is never shorter than the catalogue.
-
-    The MERGED list is cached (10 min): re-running the same search used to
-    re-hit the 400 KB results page AND the REST index (~44 s on a slow link).
-    """
-    ckey = f"coflix:search-merged:{query.strip().lower()}"
-    cached = httpcache.get(ckey, 600)
-    if cached is not None:
-        try:
-            import json as _json
-            rows = _json.loads(cached)
-            if isinstance(rows, list) and rows:
-                return [SearchResult(r[0], r[1], r[2], list(r[3] or []))
-                        for r in rows]
-        except Exception:
-            pass
-    html_results: list[SearchResult] = []
-    try:
-        html_results = _search_html(query)
-    except Exception:
-        html_results = []
-
-    try:
-        rest_results = _search_rest(query)
-    except RuntimeError:
-        if not html_results:
-            raise
-        rest_results = []
-    except Exception:
-        rest_results = []
-
-    if not html_results and not rest_results:
-        return []
-
+def _merge_results(html_results: list, rest_results: list) -> list:
+    """Merge the results page (posters) with the complete REST index."""
     def _norm(u: str) -> str:
         return (u or "").rstrip("/").lower()
 
@@ -318,15 +320,92 @@ def search(query: str) -> list[SearchResult]:
             continue
         have.add(_norm(r.url))
         merged.append(r)
+    return merged
+
+
+def _has_network_error(exc: Exception) -> bool:
+    """True when *exc* looks like "the mirror is gone" rather than a site bug."""
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(m in text for m in (
+        "connection", "timeout", "timed out", "dns", "resolve", "ssl", "tls",
+        "unreachable", "reset", "refused", "403", "429", "blocked",
+        "curl", "name or service",
+    ))
+
+
+def search(query: str) -> list[SearchResult]:
+    """
+    Search Coflix (WordPress site — the old /suggest.php 500s).
+
+    BOTH indexes are merged, not swapped: the HTML page carries posters but
+    only a few cards, while the REST endpoint is complete (series +
+    ``/anime/`` pages included). HTML rows keep their poster; REST-only rows
+    are appended, so the list is never shorter than the catalogue.
+
+    The MERGED list is cached (10 min): re-running the same search used to
+    re-hit the 400 KB results page AND the REST index (~44 s on a slow link).
+
+    SELF-HEALING MIRROR: Coflix rotates domains every few days. When every
+    request fails, that is almost always a moved domain — not "this source has
+    nothing". The cached origin is dropped, re-resolved, and the search retried
+    ONCE, so a user never has to clear a cache by hand.
+    """
+    ckey = f"coflix:search-merged:{query.strip().lower()}"
+    cached = httpcache.get(ckey, 600)
+    if cached is not None:
+        try:
+            import json as _json
+            rows = _json.loads(cached)
+            if isinstance(rows, list) and rows:
+                return [SearchResult(r[0], r[1], r[2], list(r[3] or []))
+                        for r in rows]
+        except Exception:
+            pass
+
+    def _attempt() -> list:
+        html_results: list[SearchResult] = []
+        failure: Exception | None = None
+        try:
+            html_results = _search_html(query)
+        except Exception as exc:      # noqa: BLE001 - reported to the caller
+            failure = exc
+        rest_results: list[SearchResult] = []
+        try:
+            rest_results = _search_rest(query)
+        except RuntimeError as exc:
+            # 429 = the site is throttling us: surface it, do not hide it.
+            if not html_results:
+                raise exc
+        except Exception as exc:      # noqa: BLE001
+            failure = failure or exc
+        if not html_results and not rest_results and failure is not None:
+            raise failure
+        return _merge_results(html_results, rest_results)
+
+    try:
+        results = _attempt()
+    except Exception as exc:          # noqa: BLE001
+        if not _has_network_error(exc):
+            raise
+        # The mirror moved: resolve a fresh one and try exactly once more.
+        try:
+            forget_origin()
+            get_website_url()
+        except Exception:
+            raise exc from None
+        results = _attempt()
+
+    if not results:
+        return []
     try:
         import json as _json
         httpcache.store(ckey, _json.dumps(
-            [[r.title, r.url, r.img, r.genres] for r in merged],
+            [[r.title, r.url, r.img, r.genres] for r in results],
             ensure_ascii=False,
         ))
     except Exception:
         pass
-    return merged
+    return results
 
 
 def get_players(players_url: str) -> list[Player]:
