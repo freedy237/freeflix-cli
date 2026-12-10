@@ -2,6 +2,15 @@
 
 ## 2.7.26
 
+- **Chaque sélection repart d'une page propre.** Choisir un autre résultat de
+  recherche empilait la nouvelle pochette sous l'ancienne (deux affiches + les
+  anciens « saisons » restaient à l'écran). L'écran est maintenant nettoyé au
+  début de chaque fiche, avant de dessiner l'affiche.
+- **La pochette ne disparaît plus juste après s'être affichée.** Konsole (et
+  Windows Terminal) attachent les pixels sixel aux cellules de texte qu'ils
+  recouvrent : écrire le titre ou le menu par-dessus **efface l'image**. FreeFlix
+  réserve désormais les lignes de l'image (le curseur descend sous la pochette)
+  avant d'écrire quoi que ce soit.
 - **Les pochettes réapparaissent sur Konsole.** Konsole a sixel **activé par
   défaut** mais ne le déclare pas dans sa réponse DA1 : la détection ne se
   fiait qu'à cette réponse, concluait « pas de sixel » et n'affichait donc plus
@@ -91,19 +100,17 @@
   disponible, chafa reçoit le jeu de symboles le plus dense que la police du
   terminal sait vraiment dessiner : sextant (2×3 sous-pixels par cellule)
   quand elle le couvre, sinon quadrant, sinon demi-bloc. Le poster de détail
-  occupe la moitié de la largeur et presque toute la hauteur, et
+  occupe la moitié de la largeur et une hauteur adaptée, et
   `--optimize 9` réduit le flux d'échappement. `FREEFLIX_CHAFA_SYMBOLS`
   force un jeu.
 - **Un `poster_mode="sixel"` forcé ne laisse plus un écran vide.** Si le
   terminal ne confirme pas sixel (VTE, sixel désactivé…), le mode repasse en
   `auto` au lancement : chafa prend le relais au lieu de ne rien afficher.
-- **Affiches : plus jamais dessous les menus de visionnage.** En sixel
-  (Konsole, foot…), l'image n'avançait pas le curseur texte : le titre et les
-  menus saison / épisode / lecteur se dessinaient par-dessus, illisibles.
-  L'affiche est maintenant centrée horizontalement, le curseur descend d'une
-  ligne par ligne d'image, et sa hauteur réserve la place des menus (8–24
-  lignes selon la taille du terminal). En blocs chafa, `--align top,center`
-  centre aussi l'image.
+- **Affiches centrées et menus lisibles.** La pochette est centrée
+  horizontalement et sa hauteur réserve la place des menus (8–24 lignes selon
+  la taille du terminal), au lieu de repousser les choix saison / épisode /
+  lecteur hors de l'écran. En blocs chafa, `--align top,center` centre aussi
+  l'image.
 - **Messages d'installation adaptés à la distribution.** Plus de
   `sudo dnf install …` servi à un utilisateur Ubuntu : `apt`, `dnf`, `pacman`,
   `zypper` et `apk` sont détectés (avec `libnotify-bin` côté Debian et
@@ -129,7 +136,7 @@
   Manager ; `_base_aria_cmd` ne met plus `None` comme argv[0] quand aria2c
   manque.
 
-- **1072 tests**, ruff propre.
+- **1075 tests**, ruff propre.
 
 - **Sixel : une sonde lancée hors terminal n'est plus mémorisée sous Windows
   non plus.** La protection de la 2.7.24 (pas de terminal ⇒ pas de mise en
