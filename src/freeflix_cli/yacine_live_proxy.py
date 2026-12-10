@@ -204,17 +204,20 @@ class _LiveProxy:
         conn, resp = self._request(url, self.headers)
         try:
             raw = resp.read()
-            base = url
             try:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError:
                 return raw
-            text = self._resolve_master(text, url)
+            # _resolve_master may collapse a MASTER to a media playlist on a
+            # DIFFERENT path/host; relative segment URIs must then be resolved
+            # against that media playlist, never against the original master
+            # (otherwise every rewritten segment URL 404s).
+            text, base = self._resolve_master(text, url)
             return self._rewrite(text, base).encode("utf-8")
         finally:
             conn.close()
 
-    def _resolve_master(self, text: str, url: str) -> str:
+    def _resolve_master(self, text: str, url: str):
         """Collapse a MASTER playlist into its first playable media playlist.
 
         YacineTV's non-"Multi" sources are served through a master manifest
@@ -230,10 +233,14 @@ class _LiveProxy:
         the per-URI proxying, which is the old behaviour).
         """
         if "#EXT-X-STREAM-INF" not in text:
-            return text  # already a media playlist
+            return text, url  # already a media playlist
         lines = [ln.strip() for ln in text.splitlines()]
+        # The variant URI is the line AFTER the tag. Collecting the tag line
+        # itself (the old code) made urljoin() return "master.m3u8#EXT-X-
+        # STREAM-INF…": the collapse never happened and players still got the
+        # raw master with .php variants they cannot open.
         candidates = [
-            lines[i] for i, ln in enumerate(lines[:-1])
+            lines[i + 1] for i, ln in enumerate(lines[:-1])
             if ln.startswith("#EXT-X-STREAM-INF")
             and lines[i + 1] and not lines[i + 1].startswith("#")
         ]
@@ -250,8 +257,8 @@ class _LiveProxy:
             if "#EXTINF" not in media:
                 continue  # a nested master: keep the per-URI proxy instead
             self.master_url = media_url
-            return media
-        return text
+            return media, media_url
+        return text, url
 
 
     # ── HTTP handler ────────────────────────────────────────────────

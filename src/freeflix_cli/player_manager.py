@@ -1255,7 +1255,11 @@ def _run_with_data_meter(cmd, env=None, quiet=False):
     total = proxy.get_bytes_served() / (1024 * 1024)
     if total > 0:
         print_info(f"{icon('stats')} {t('Data used')}: {total:.1f} MB")
-    if rc != 0:
+    # mpv exit code 4 = "quit due to a signal" (Ctrl+C in the video window) —
+    # a normal stop, not a failure. Treating it as an error showed the
+    # "player failed" menu after a successful playback.
+    _is_mpv = "mpv" in os.path.basename(str(cmd[0])).lower() if cmd else False
+    if rc != 0 and not (_is_mpv and rc == 4):
         raise subprocess.CalledProcessError(rc, cmd)
     return rc
 
@@ -1752,7 +1756,16 @@ def _install_hint(*tools: str) -> str:
         return "winget install " + " ".join(ids.get(x, x) for x in tools)
     if sys.platform == "darwin":
         return "brew install " + " ".join(tools)
-    return "sudo dnf install " + " ".join(tools) + "  (ou apt/pacman)"
+    # Linux: show the command for THIS distro, not Fedora's by default.
+    pkg_names = [{"aria2c": "aria2", "yt-dlp": "yt-dlp"}.get(x, x)
+                 for x in tools]
+    if shutil.which("dnf") or shutil.which("yum"):
+        return "sudo dnf install " + " ".join(pkg_names)
+    if shutil.which("pacman"):
+        return "sudo pacman -S --needed " + " ".join(pkg_names)
+    if shutil.which("zypper"):
+        return "sudo zypper install " + " ".join(pkg_names)
+    return "sudo apt install " + " ".join(pkg_names)
 
 
 def _resolve_tool(name: str) -> str | None:
@@ -3780,8 +3793,12 @@ def play_video(
 
     # Determine player configuration
     player_config = {}
+    _host = player._url_host(url)
     for player_name, config in player.players.items():
-        if player_name in url.lower():
+        # Host/label matching, not substring: a query like "?ref=sibnet" or a
+        # path containing "veev"/"ok.ru" used to select the WRONG player config
+        # (wrong Referer/mode → CDN 403 or a bypassed proxy).
+        if player._host_matches(_host, player_name):
             player_config = config
             break
 

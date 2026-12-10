@@ -1160,3 +1160,12 @@ def test_report_is_shareable_plain_text(sample_entries):
     assert report.startswith("=" * doctor._REPORT_WIDTH)
     assert report.endswith("=" * doctor._REPORT_WIDTH)
     assert "tokens" in report and "passwords" in report
+
+
+def test_uv_install_hint_uses_the_upstream_installer(monkeypatch):
+    """`uv` is not in the Ubuntu/Debian archive — apt pointed at nothing."""
+    from freeflix_cli import doctor
+
+    monkeypatch.setattr(doctor, "_os", lambda: "linux")
+    monkeypatch.setattr(doctor, "_linux_family", lambda: "apt")
+    assert "astral.sh/uv" in doctor._install_command("uv")

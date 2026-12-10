@@ -211,7 +211,12 @@ def test_install_hint_is_platform_specific(monkeypatch):
     monkeypatch.setattr(pm.sys, "platform", "darwin")
     assert pm._install_hint("yt-dlp").startswith("brew install")
     monkeypatch.setattr(pm.sys, "platform", "linux")
+    # Linux: the hint must match THIS distro (Fedora=dnf, Ubuntu=apt), not a
+    # hardcoded one — Ubuntu users were told to run dnf.
+    monkeypatch.setattr(pm.shutil, "which", lambda name: "/usr/bin/dnf" if name == "dnf" else None)
     assert pm._install_hint("yt-dlp").startswith("sudo dnf install")
+    monkeypatch.setattr(pm.shutil, "which", lambda name: None)
+    assert pm._install_hint("yt-dlp").startswith("sudo apt install")
 
 
 def test_resume_download_reuses_signed_headers(monkeypatch):

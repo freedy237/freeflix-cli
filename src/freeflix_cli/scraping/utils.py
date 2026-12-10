@@ -38,8 +38,11 @@ def parse_episodes_from_js(js_code: str, host_map: dict = None) -> List[Episode]
         if urls:
             lecteurs[int(lecteur_num)] = urls
             continue
-        # Indirect format: one quoted entry per episode slot.
-        entries = re.findall(r'"([^"]*)"', content)
+        # Indirect format: one quoted entry per episode slot. Some mirrors
+        # emit single-quoted arrays (`['lien:111','lien:112']`), which the
+        # double-quote-only regex silently turned into "no episodes found".
+        entries = [m.group(2) for m in
+                   re.finditer(r"""(["'])(.*?)\1""", content)]
         slots = []
         for entry in entries:
             entry = entry.strip()

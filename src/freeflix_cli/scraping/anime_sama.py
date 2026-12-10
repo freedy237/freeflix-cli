@@ -409,7 +409,10 @@ def get_season(url: str) -> SamaSeason:
                         pending = [c for c in pending if c in declared]
 
     # Stable display order (pool completion order is not deterministic).
-    valid_lang.sort(key=lang_codes.index)
+    # Unknown codes (a new language announced by the site) sort last instead
+    # of raising ValueError and aborting the whole season.
+    valid_lang.sort(
+        key=lambda c: lang_codes.index(c) if c in lang_codes else len(lang_codes))
 
     # Clean up the title based on the URL
     parts = url.removesuffix("/").split("/")

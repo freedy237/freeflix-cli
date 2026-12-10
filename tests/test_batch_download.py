@@ -156,9 +156,11 @@ class TestRealDownload:
 
     def test_run_download_with_bar_sequential(self):
         """Single download via run_download_with_bar — expected to succeed."""
-        aria = os.environ.get("FREEFLIX_TEST_DOWNLOADER") or shutil.which("aria2c") or shutil.which("yt-dlp")
+        # These cases pass aria2c-only flags (--continue=true, --dir…), so a
+        # yt-dlp fallback cannot work — it would parse them as its own options.
+        aria = os.environ.get("FREEFLIX_TEST_DOWNLOADER") or shutil.which("aria2c")
         if not aria:
-            pytest.skip("No aria2c or yt-dlp available")
+            pytest.skip("aria2c not available")
         url = f"http://127.0.0.1:{self.port}/test.bin"
         out = os.path.join(tempfile.gettempdir(), f"freeflix_test_{int(time.time())}.mp4")
         try:
@@ -177,9 +179,9 @@ class TestRealDownload:
 
     def test_suppressed_print_during_download(self):
         """Download with print suppression should not produce log messages."""
-        aria = shutil.which("aria2c") or shutil.which("yt-dlp")
+        aria = os.environ.get("FREEFLIX_TEST_DOWNLOADER") or shutil.which("aria2c")
         if not aria:
-            pytest.skip("No aria2c or yt-dlp available")
+            pytest.skip("aria2c not available")
         url = f"http://127.0.0.1:{self.port}/test.bin"
         out = os.path.join(tempfile.gettempdir(), f"freeflix_test_{int(time.time())}.mp4")
         captured = []

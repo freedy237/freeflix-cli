@@ -161,3 +161,20 @@ def test_setup_never_overwrites_an_existing_config(monkeypatch, tmp_path):
     assert (tmp_path / "mpv.conf").read_text(encoding="utf-8") == "hwdec=vaapi-copy\n"
     assert "mpv.conf" not in downloaded
     assert "input.conf" in downloaded  # missing files are still pulled
+
+
+def test_bootstrap_installer_version_matches_pyproject():
+    """`curl | python3` users see this version in --version and bug reports."""
+    version = re.search(
+        r'^version = "([^"]+)"', _read("pyproject.toml"), re.M
+    ).group(1)
+    assert f'VERSION = "{version}"' in _read("scripts/install.py")
+
+
+def test_linux_installer_refreshes_apt_and_honours_id_like():
+    sh = _read("scripts/install.sh")
+    # Stale/empty apt indexes made `apt-get install mpv` fail on fresh Ubuntu.
+    assert "apt-get update" in sh
+    # Derivatives (elementary, Zorin, Kali…) only advertise their family in
+    # ID_LIKE; ignoring it skipped every system package.
+    assert "ID_LIKE" in sh

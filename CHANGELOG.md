@@ -2,6 +2,65 @@
 
 ## Non publié
 
+- **Ubuntu : les affiches et les icônes réapparaissent (Ptyxis / GNOME
+  Terminal).** Deux réglages hérités rendaient l'interface muette sur les
+  terminaux VTE, le défaut d'Ubuntu :
+  - `poster_mode = "sixel"` : ces terminaux ne savent pas afficher le sixel,
+    chafa écrivait donc des séquences que le terminal jetait — aucune affiche
+    n'apparaissait. VTE est maintenant détecté (`VTE_VERSION` /
+    `TERM_PROGRAM`), un choix « sixel » y retombe proprement sur les blocs
+    Unicode, et un réglage `sixel` déjà enregistré repasse en `auto` au
+    lancement.
+  - `icon_style = "nerd"` : il était activé dès que la police Nerd Font était
+    *installée*, alors que le terminal continuait d'utiliser sa police
+    (Ubuntu Sans Mono) → glyphes invisibles. Le style n'est désormais activé
+    que si la police **du terminal** est une Nerd Font (celle de Ptyxis /
+    GNOME Terminal est lue via gsettings puis résolue par fc-match) ; sinon
+    retour aux emoji, avec la marche à suivre pour retrouver les icônes Nerd.
+    `--doctor` affiche la police du terminal et le vrai diagnostic.
+- **Affiches en blocs plus nettes, sixel/kitty à la taille réelle.** En mode
+  symboles, chafa reçoit le jeu le plus dense que la police du terminal sait
+  vraiment dessiner : sextant (2×3 sous-pixels par cellule) quand elle le
+  couvre, sinon quadrant, sinon demi-bloc. Le poster de détail occupe
+  maintenant la moitié de la largeur et presque toute la hauteur, et
+  `--optimize 9` réduit le flux d'échappement. En sixel/kitty, ce poster est
+  rastérisé à la taille réelle des cellules du terminal (au lieu du 10×20
+  supposé par chafa), donc plus net. `FREEFLIX_CHAFA_SYMBOLS` force un jeu.
+- **Icônes Nerd : la vraie cause du « certaines ne s'affichent pas ».**
+  Arial et Verdana (msttcorefonts) revendiquent des points du Private Use
+  Area avec des glyphes de largeur nulle ou sans rapport (U+F02D, U+F005…)
+  et gagnent le fallback fontconfig devant les Nerd Fonts — d'où des icônes
+  qui disparaissent alors que d'autres s'affichent. `--doctor` nomme
+  désormais la police du terminal ; la correction est d'utiliser
+  `CaskaydiaCove Nerd Font Mono` comme police du terminal (ce qui aligne
+  aussi parfaitement les sextants).
+- **Messages d'installation adaptés à la distribution.** Plus de
+  `sudo dnf install …` servi à un utilisateur Ubuntu : `apt`, `dnf`, `pacman`,
+  `zypper` et `apk` sont détectés (avec `libnotify-bin` côté Debian et
+  `libnotify` côté Fedora). L'installateur `install.sh` rafraîchit l'index apt
+  (absent sur les images minimales), lit `ID_LIKE` (elementary, Zorin, Kali,
+  LMDE…), ne bloque plus sur sudo en mode non interactif et sort en erreur si
+  un paquet essentiel (mpv, ffmpeg, yt-dlp) n'a pas pu être installé. `doctor`
+  n'envoie plus `apt install uv` (paquet inexistant sur Ubuntu) mais vers
+  l'installateur officiel. La version affichée par `scripts/install.py`
+  (restée en 2.6.1) est resynchronisée, avec un test qui l'empêche de dériver.
+- **Match (football) : lecture live réparée.** Le repli de la playlist maître
+  sélectionnait la ligne du tag au lieu de l'URL de la variante, et les
+  segments relatifs étaient résolus contre la maître au lieu de la playlist
+  média → tous les segments répondaient 404. Les deux sont corrigés.
+- **Autres corrections.** Épisodes Anime-Sama à guillemets simples ;
+  saison/épisode absents (EZTV) ne font plus planter GoldenMS ; un code de
+  langue inconnu ne casse plus le tri Anime-Sama ; un arrêt mpv par Ctrl-C
+  (code 4) n'est plus traité comme un échec ; la config du lecteur est choisie
+  par hôte et non par sous-chaîne d'URL ; l'analyse de disponibilité Match ne
+  bloque plus sur un `read()` plein ; la saison/l'épisode des sous-titres
+  n'est plus déduite de nombres ordinaires (« Fast & Furious 9 ») ; le `fdm`
+  d'Ubuntu (un outil de courriel) n'est plus confondu avec Free Download
+  Manager ; `_base_aria_cmd` ne met plus `None` comme argv[0] quand aria2c
+  manque.
+
+- **1043 tests**, ruff propre.
+
 - **Sixel : une sonde lancée hors terminal n'est plus mémorisée sous Windows
   non plus.** La protection de la 2.7.24 (pas de terminal ⇒ pas de mise en
   cache du « non ») ne couvrait que POSIX : sous Windows, doctor, `--test` ou

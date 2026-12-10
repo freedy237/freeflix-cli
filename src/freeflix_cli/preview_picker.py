@@ -604,15 +604,15 @@ def select_with_preview(labels, prompt, previews, default_index=0):
     try:
         from .tracker import tracker as _tracker
         _pmode = (_tracker.get_poster_mode() or "auto").lower()
-        # An explicit "sixel" choice is authoritative: requiring the DA1
-        # confirmation on top made the preview stay blurry (blocks) whenever
-        # that probe failed, and the user had to re-select sixel every time.
+        # An explicit "sixel" choice is authoritative (a transient DA1 failure
+        # must not force blocks), but a terminal that PROVABLY cannot render
+        # sixel (VTE: Ptyxis / GNOME Terminal / Tilix) must fall back to the
+        # Unicode-block preview — otherwise it silently drops the escapes and
+        # the poster area stays empty.
         overlay[0] = (
             use_raw
             and terminal_image.chafa_available()
-            and (_pmode == "sixel"
-                 or (_pmode == "auto"
-                     and terminal_image.detect_image_protocol() == "sixel"))
+            and terminal_image.should_use_sixel_overlay(_pmode)
         )
     except Exception:
         overlay[0] = False

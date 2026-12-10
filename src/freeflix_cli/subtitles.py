@@ -33,14 +33,22 @@ def _parse_episode_info(title: str) -> Dict[str, Any]:
     Best-effort extraction of (series, season, episode) from a window title
     like "Naruto - Saison 1 - Episode 5".
     """
-    s = re.search(r"(?:saison|season|s)[\s_-]*(\d+)", title, re.IGNORECASE)
-    e = re.search(r"(?:episode|ep|e)[\s_-]*(\d+)", title, re.IGNORECASE)
+    # Strict tokens only: the old single-letter alternatives ("s", "e", "ep")
+    # matched ordinary words, so "Fast & Furious 9" became S09 and
+    # "The 100" became episode 100 — the OpenSubtitles lookup then failed.
+    sxe = re.search(r"\bS(\d{1,2})[ ._-]?E(\d{1,3})\b", title, re.IGNORECASE)
+    s = re.search(r"\b(?:saison|season)[\s._-]*(\d{1,2})\b", title,
+                  re.IGNORECASE)
+    e = re.search(r"\b(?:episode|épisode|ep)[\s._-]*(\d{1,3})\b", title,
+                  re.IGNORECASE)
     parts = re.split(r"\s+-\s+|\s+—\s+", title, maxsplit=1)
     series = parts[0].strip() if parts else title.strip()
+    season = int(sxe.group(1)) if sxe else (int(s.group(1)) if s else None)
+    episode = int(sxe.group(2)) if sxe else (int(e.group(1)) if e else None)
     return {
         "series": series,
-        "season": int(s.group(1)) if s else None,
-        "episode": int(e.group(1)) if e else None,
+        "season": season,
+        "episode": episode,
     }
 
 

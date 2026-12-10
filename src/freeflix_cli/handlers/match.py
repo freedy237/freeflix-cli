@@ -276,7 +276,10 @@ def _probe_stream(stream: dict, timeout: float = 18.0) -> dict | None:
             import select
             ready, _, _ = select.select([proc.stdout], [], [], 0.5)
             if ready:
-                chunk = proc.stdout.read(65536)
+                # read1() returns what is available; read(n) would block
+                # until n bytes or EOF and could hang past the deadline when
+                # a source sends a burst then stalls.
+                chunk = proc.stdout.read1(65536)
                 if not chunk:
                     break
                 got += len(chunk)

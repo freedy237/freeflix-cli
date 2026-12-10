@@ -16,6 +16,22 @@ _FR = {
         "Les affiches sont plus nettes (sixel) — repassé en automatique. "
         "Réglages → Affiches pour changer.",
 
+    "Icons switched to emoji: your terminal font is not a Nerd Font, so Nerd icons would not display.":
+        "Icônes repassées en emoji : la police de ton terminal n'est pas une Nerd Font, les icônes Nerd ne s'afficheraient pas.",
+    "Terminal font:": "Police du terminal :",
+    "To use crisp icons: set your terminal font to 'CaskaydiaCove Nerd Font Mono', then Settings → Icon Style → nerd.":
+        "Pour des icônes nettes : configure la police de ton terminal sur « CaskaydiaCove Nerd Font Mono », puis Réglages → Style d'icônes → nerd.",
+    "Posters restored: this terminal cannot display sixel, so posters now use Unicode blocks.":
+        "Affiches restaurées : ce terminal ne peut pas afficher le sixel, les affiches utilisent donc des blocs Unicode.",
+    "For photo-sharp posters, use kitty, WezTerm, Konsole or foot.":
+        "Pour des affiches nettes comme des photos, utilise kitty, WezTerm, Konsole ou foot.",
+    "This terminal cannot display sixel — posters will use Unicode blocks. In a sixel-capable terminal (kitty, WezTerm, Konsole, foot) they switch automatically.":
+        "Ce terminal ne peut pas afficher le sixel — les affiches utiliseront des blocs Unicode. Dans un terminal compatible sixel (kitty, WezTerm, Konsole, foot), elles basculent automatiquement.",
+    "Nerd icons need the terminal's own font to be a Nerd Font — otherwise they show as boxes.":
+        "Les icônes Nerd exigent que la police du terminal soit une Nerd Font — sinon elles apparaissent en carrés.",
+    "Set the terminal font to 'CaskaydiaCove Nerd Font Mono' for the glyphs to render.":
+        "Configure la police du terminal sur « CaskaydiaCove Nerd Font Mono » pour que les glyphes s'affichent.",
+
     # ── Home menu ────────────────────────────────────────────────
     "FreeFlix CLI - Home": "FreeFlix CLI — Accueil",
     "anime · manga · movies · series": "anime · manga · films · séries",
@@ -479,8 +495,8 @@ _FR = {
     "Downloading subtitle file for compatibility...":
         "Téléchargement du fichier de sous-titres pour compatibilité…",
     "Expected a Movie but got something else.": "Un film était attendu, mais autre chose a été reçu.",
-    "Failed to enable. Make sure systemd --user works and 'libnotify' is installed (sudo dnf install libnotify).":
-        "Activation échouée. Vérifie que systemd --user fonctionne et que 'libnotify' est installé (sudo dnf install libnotify).",
+    "Failed to enable. Make sure systemd --user works and notify-send is installed":
+        "Activation échouée. Vérifie que systemd --user fonctionne et que notify-send est installé",
     "Failed to extract raw stream from player.": "Échec de l'extraction du flux brut depuis le lecteur.",
     "Fetching metadata…": "Récupération des métadonnées…",
     "Fetching your watching list from AniList...": "Récupération de ta liste « en cours » depuis AniList…",
@@ -561,8 +577,8 @@ _FR = {
         "chafa déjà installé — pochettes d'anime activées",
     "chafa draws anime cover art inside the terminal (optional).":
         "chafa affiche les pochettes d'anime dans le terminal (optionnel).",
-    "chafa is not installed — posters won't show until you install it (e.g. sudo dnf install chafa).":
-        "chafa n'est pas installé — les pochettes ne s'afficheront pas tant qu'il n'est pas installé (ex. sudo dnf install chafa).",
+    "chafa is not installed — posters will not show until you install it:":
+        "chafa n'est pas installé — les pochettes ne s'afficheront pas tant qu'il n'est pas installé :",
     "macOS Apple Silicon detected": "macOS Apple Silicon détecté",
     "macOS Intel detected": "macOS Intel détecté",
     "macOS auto-selects between iGPU and dGPU based on app":

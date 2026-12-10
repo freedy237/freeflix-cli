@@ -570,7 +570,8 @@ def _fake_install_env(tmp_path: Path):
     (tmp_path / "home").mkdir()
 
     # sudo → run the command directly (the fake dnf/apt never needs root).
-    _write_executable(fake / "sudo", 'exec "$@"\n')
+    # Accept -n (used when the installer runs without a TTY) like real sudo.
+    _write_executable(fake / "sudo", 'if [ "$1" = "-n" ]; then shift; fi\nexec "$@"\n')
     # rpm -q <pkg> → succeeded iff the fake dnf "installed" it before.
     _write_executable(fake / "rpm", """
 state="$FAKE_STATE"

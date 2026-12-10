@@ -637,6 +637,11 @@ def _install_command(name: str) -> str:
         return f"brew install {package}"
     family = _linux_family()
     package = _LINUX_PKG.get(key, key)
+    if key == "uv" and family == "apt":
+        # `uv` is not packaged in Ubuntu/Debian (verified on 26.04), so
+        # `sudo apt install uv` was a dead end. Official installer instead;
+        # Fedora/Arch keep their packaged version.
+        return "curl -LsSf https://astral.sh/uv/install.sh | sh"
     if family == "apt":
         return f"sudo apt install -y {package}"
     if family == "dnf":
@@ -2184,6 +2189,12 @@ def collect_terminal() -> list:
             if protocol in ("kitty", "iterm", "sixel"):
                 out.append(_entry("terminal", "image protocol", PASS,
                                   f"{protocol} (real pixels)"))
+            elif protocol == "blocks":
+                out.append(_entry(
+                    "terminal", "image protocol", INFO,
+                    "Unicode blocks - this terminal (VTE: Ptyxis / GNOME "
+                    "Terminal / Tilix) cannot display inline images; posters "
+                    "still render as blocks"))
             else:
                 out.append(_entry("terminal", "image protocol", INFO,
                                   f"{protocol} - Unicode blocks "
@@ -2192,6 +2203,18 @@ def collect_terminal() -> list:
             hint = terminal_image.sixel_hint()
             if hint:
                 out.append(_entry("terminal", "image hint", INFO, hint))
+            try:
+                pmode = (_tracker().get_poster_mode() or "auto").lower()
+                if (pmode == "sixel"
+                        and terminal_image.is_vte_terminal()):
+                    out.append(_entry(
+                        "terminal", "poster mode", WARN,
+                        "poster_mode is 'sixel' but this terminal cannot "
+                        "render sixel (posters fall back to blocks)",
+                        "Settings -> Show Posters -> auto (also fixed "
+                        "automatically on the next launch)"))
+            except Exception:
+                pass
         except Exception as exc:  # noqa: BLE001
             out.append(_entry("terminal", "image protocol", WARN,
                               f"{type(exc).__name__}: {exc}"))
@@ -2205,7 +2228,27 @@ def collect_terminal() -> list:
             icon_style = _tracker().get_icon_style()
         except Exception:
             icon_style = "emoji"
-        if present:
+        # Being installed is not enough: the terminal must USE the font.
+        terminal_font = ""
+        status = None
+        try:
+            from .setup_assistant import (_strip_font_size,
+                                          terminal_font_family,
+                                          terminal_nerd_font_status)
+            terminal_font = _strip_font_size(terminal_font_family())
+            status = terminal_nerd_font_status()
+        except Exception:
+            pass
+        if terminal_font:
+            out.append(_entry("terminal", "terminal font", INFO, terminal_font))
+        if icon_style == "nerd" and status is False:
+            out.append(_entry(
+                "terminal", "nerd font", WARN,
+                f"icons are 'nerd' but the terminal font ({terminal_font}) is "
+                "not a Nerd Font",
+                "set the terminal font to CaskaydiaCove Nerd Font Mono, or switch "
+                "icons to 'emoji' in Settings"))
+        elif present:
             out.append(_entry("terminal", "nerd font", PASS, how))
         elif icon_style == "nerd":
             out.append(_entry(
