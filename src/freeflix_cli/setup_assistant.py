@@ -1273,13 +1273,13 @@ def _ensure_match_data_async() -> None:
 # plancher de taille la protège, comme les builds ffmpeg nightly.
 _FILE_PINS: dict[str, dict] = {
     "mpv.conf": {
-        "sha256": "3df7e713a2ff2853825d108c9985a78b7a44da84ca16d7a0493395049c09c2d5",
+        "sha256": "2b57e69eb1c077e216143f8349e1d36dbd47d075d8e61f64308c129c27a19a84",
         "min_bytes": 2000,
         "repo": True,
-        "sha256_crlf": "9ce3b165ff65a3feb67b0f2db83d8dd62e9fe698ca22494f4d016dd612bcb96a",
+        "sha256_crlf": "1177284b71d74befaf8fc172f5716dc64ef7ec443d4c6c6a7554dab16f58a207",
     },
     "input.conf": {
-        "sha256": "3cb7d4db0481232cfe6c74101e7c2f97bcfb6ba2ff20a1f1f51717a0d2560bf5",
+        "sha256": "0f0a2ab7e3175b0fb8b47dce9b095854df202374496299c5f5123f02a223c78a",
         "min_bytes": 800,
         "repo": True,
     },
