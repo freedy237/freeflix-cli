@@ -195,7 +195,7 @@ if (Test-Tool @("yt-dlp")) {
 }
 
 # ===== 3b. Media tools via winget (best-effort, never fatal) =====
-# Linux install.sh ships mpv/vlc/ffmpeg/aria2/chafa ; Windows gets the same
+# Linux install.sh ships mpv/vlc/ffmpeg/aria2/ImageMagick/chafa ; Windows gets the same
 # set here so playback, posters and downloads behave identically.
 # Each install is independent: one failure never aborts the rest, and an
 # already-present tool is never reinstalled.
@@ -215,7 +215,12 @@ if (Get-Command "winget" -ErrorAction SilentlyContinue) {
            Cmds = @("ffmpeg"); Paths = @("$wingetLinks\ffmpeg.exe") },
         @{ Ids = @("aria2.aria2");      Name = "aria2c";
            Cmds = @("aria2c"); Paths = @("$wingetLinks\aria2c.exe") },
-        @{ Ids = @("hpjansson.Chafa");  Name = "chafa (posters)";
+        @{ Ids = @("ImageMagick.ImageMagick"); Name = "ImageMagick (sixel posters)";
+           Cmds = @("magick");
+           Paths = @("$wingetLinks\magick.exe",
+                     "$env:ProgramFiles\ImageMagick-7.1.1-Q16-HDRI\magick.exe",
+                     "$env:ProgramFiles\ImageMagick\magick.exe") },
+        @{ Ids = @("hpjansson.Chafa"); Name = "chafa (poster fallback)";
            Cmds = @("chafa"); Paths = @("$wingetLinks\chafa.exe") }
     )
     foreach ($p in $mediaPkgs) {

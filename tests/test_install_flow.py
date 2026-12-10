@@ -6,7 +6,7 @@ The user-visible bugs these guard against:
   already installed" — every step must skip what exists and is valid.
 * "freeflix asks again about mpv/setup at every launch" — a partial or
   interrupted setup must finish silently (fetching only the missing files)
-  instead of re-opening the wizard (and its chafa / Nerd Font / FlareSolverr
+  instead of re-opening the wizard (and its ImageMagick / Nerd Font / FlareSolverr
   questions) on every start.
 * "errors when a tool is already installed" — detection must use the same
   locations the app uses (PATH + managed bin dir + Windows install dirs).
@@ -119,9 +119,16 @@ def test_install_config_files_keeps_existing_and_counts_downloads(monkeypatch, t
     _fake_downloader(monkeypatch, written)
 
     assert sa.install_config_files(quiet=True) is True
+    # ModernZ is part of the same install now. This test fakes only the
+    # VERIFIED downloader (config files), so the ModernZ fetch goes through
+    # its own path — assert the outcome on disk instead.
     assert written == ["input.conf", "freeflix_position.lua"]
-    # A user-tuned mpv.conf is never overwritten.
-    assert (cfg / "mpv.conf").read_text(encoding="utf-8") == "hwdec=vaapi-copy\n"
+    assert (cfg / "scripts" / "modernz.lua").stat().st_size > 50_000
+    # A user-tuned mpv.conf is never rewritten: at most the two-line ModernZ
+    # marker is appended so both controllers cannot draw at once.
+    text = (cfg / "mpv.conf").read_text(encoding="utf-8")
+    assert text.startswith("hwdec=vaapi-copy\n")
+    assert text.count("hwdec=") == 1
 
 
 def test_install_anime4k_shaders_keeps_valid_and_repairs_corrupt(monkeypatch, tmp_path):
@@ -171,7 +178,7 @@ def test_wizard_failure_marks_attempted_then_repairs_silently(monkeypatch, tmp_p
     monkeypatch.setattr(sa, "_download_verified", lambda *a, **k: False)
     monkeypatch.setattr(sa, "_download", lambda *a, **k: False)
     monkeypatch.setattr(sa, "ask_yes_no", lambda *a, **k: True)
-    monkeypatch.setattr(sa, "install_chafa", lambda: True)
+    monkeypatch.setattr(sa, "install_imagemagick", lambda: True)
     monkeypatch.setattr(sa, "install_nerd_font", lambda: False)
     monkeypatch.setattr(sa, "install_flaresolverr", lambda: False)
     monkeypatch.setattr(sa, "install_prime_wrappers", lambda gpus: True)
@@ -211,7 +218,7 @@ def test_setup_done_when_required_files_are_valid_despite_optional_failure(
         "intel_integrated": False, "apple_silicon": False,
     })
     monkeypatch.setattr(sa, "ask_yes_no", lambda *a, **k: True)
-    monkeypatch.setattr(sa, "install_chafa", lambda: True)
+    monkeypatch.setattr(sa, "install_imagemagick", lambda: True)
     monkeypatch.setattr(sa, "install_nerd_font", lambda: False)
     monkeypatch.setattr(sa, "install_flaresolverr", lambda: False)
     monkeypatch.setattr(sa, "install_prime_wrappers", lambda gpus: True)

@@ -50,7 +50,7 @@ brew_installed() {
 }
 
 log "Installing system deps via brew (missing only)…"
-for pkg in python yt-dlp ffmpeg aria2 mpv chafa; do
+for pkg in python yt-dlp ffmpeg aria2 mpv imagemagick chafa; do
     if brew_installed "$pkg"; then
         continue
     fi

@@ -40,7 +40,7 @@ def handle_anilist_continue():
         print_warning(t("No anime currently watching found on AniList."))
         return
 
-    # Selection list WITH posters (chafa), like the regular source flows.
+    # Selection list WITH sixel posters, like the regular source flows.
     labels, previews = [], []
     for e in entries:
         title = e["media"]["title"]["english"] or e["media"]["title"]["romaji"]

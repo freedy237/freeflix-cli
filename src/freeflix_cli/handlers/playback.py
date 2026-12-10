@@ -909,6 +909,8 @@ def download_episodes_batch(
 
     sel = [(i, episodes[i]) for i in picked]
     total = len(sel)
+
+
     labels = [f"[{n+1}/{total}] {ep.title}" for n, (i, ep) in enumerate(sel)]
     batch = BatchView(labels)
     results: dict = {ep.title: False for ep in episodes}
@@ -942,7 +944,7 @@ def download_episodes_batch(
             return Group(
                 Align.center(renderable, vertical="middle",
                              height=max(1, height - 1)),
-                Text(f"  [ {t('Cancel')} ]  ·  {t('click to cancel')}",
+                Text(f"  [ {t('Esc Esc to cancel')} ]",
                      justify="center", style=color("warning")),
             )
 

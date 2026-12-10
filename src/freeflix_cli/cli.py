@@ -16,7 +16,7 @@ def _utf8_console() -> None:
     The Windows standalone binary inherits a cp1252 console; --doctor (box
     drawing, arrows) then crashed with UnicodeEncodeError before printing
     anything. TUI output uses the same code path. Setting Python's streams is
-    not enough for chafa: it writes UTF-8 block glyphs directly to the console,
+    not enough for sixel: the terminal must understand the sixel protocol,
     which cp1252 would print as mojibake, so switch the console itself to 65001.
     """
     if os.name == "nt":

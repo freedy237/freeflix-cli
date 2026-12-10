@@ -446,7 +446,7 @@ def test_collect_binaries_reports_missing_and_old(monkeypatch):
             return ("OK", "mpv v0.41.0", "/usr/bin/mpv")
         if name == "vlc":
             return ("OK", "VLC version 3.0.24", "/usr/bin/vlc")
-        if name == "chafa":
+        if name == "magick":
             return ("MISSING", "—", "—")
         if name == "yt-dlp":
             return ("OK", "2022.01.01", "/usr/bin/yt-dlp")
@@ -459,8 +459,8 @@ def test_collect_binaries_reports_missing_and_old(monkeypatch):
                         lambda label, name: ("MISSING", "—", "—"))
     entries = doctor.collect_binaries()
     assert _label(entries, "ffmpeg")["status"] == doctor.PASS
-    assert _label(entries, "chafa")["status"] == doctor.WARN
-    assert "chafa" in _label(entries, "chafa")["action"].lower()
+    assert _label(entries, "magick")["status"] == doctor.WARN
+    assert "magick" in _label(entries, "magick")["action"].lower()
     assert _label(entries, "yt-dlp")["status"] == doctor.WARN   # OLD
     assert _label(entries, "aria2c")["status"] == doctor.FAIL   # BROKEN
     assert not any(status == doctor.ERROR for status in _statuses(entries))
@@ -921,8 +921,10 @@ def test_stream_entry_resolver_crash_is_warn(monkeypatch):
 # ── TERMINAL & IMAGES ────────────────────────────────────────────────
 def test_collect_terminal_reports_images_font_and_mouse(monkeypatch):
     import freeflix_cli.terminal_image as ti
-    monkeypatch.setattr(ti, "chafa_available", lambda: True)
-    monkeypatch.setattr(ti, "_chafa_version", lambda: (1, 18))
+    # ImageMagick is the sixel encoder (the only renderer).
+    monkeypatch.setattr(ti, "magick_available", lambda: True)
+    monkeypatch.setattr(ti, "_magick_version", lambda: (7, 1))
+    monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: True)
     monkeypatch.setattr(ti, "detect_image_protocol", lambda: "sixel")
     monkeypatch.setattr(ti, "sixel_hint", lambda: None)
     monkeypatch.setattr(doctor, "_nerd_font_present",
@@ -930,25 +932,25 @@ def test_collect_terminal_reports_images_font_and_mouse(monkeypatch):
     monkeypatch.setattr(doctor, "_stdout_isatty", lambda: False)
     entries = doctor.collect_terminal()
     labels = {entry["label"] for entry in entries}
-    assert {"chafa", "image protocol", "nerd font", "mouse",
+    assert {"imagemagick", "image protocol", "nerd font", "mouse",
             "alternate screen", "colors"} <= labels
-    assert _label(entries, "chafa")["status"] == doctor.PASS
+    assert _label(entries, "imagemagick")["status"] == doctor.PASS
     assert _label(entries, "image protocol")["status"] == doctor.PASS
 
 
-def test_collect_terminal_missing_chafa_is_warn(monkeypatch):
+def test_collect_terminal_missing_imagemagick_is_warn(monkeypatch):
     import freeflix_cli.terminal_image as ti
-    monkeypatch.setattr(ti, "chafa_available", lambda: False)
+    monkeypatch.setattr(ti, "magick_available", lambda: False)
     monkeypatch.setattr(doctor, "_nerd_font_present", lambda: (False, ""))
     monkeypatch.setattr(doctor, "_stdout_isatty", lambda: False)
     monkeypatch.setitem(tracker.data, "icon_style", "emoji")
     entries = doctor.collect_terminal()
-    assert _label(entries, "chafa")["status"] == doctor.WARN
+    assert _label(entries, "imagemagick")["status"] == doctor.WARN
 
 
 def test_collect_terminal_nerd_icons_without_font_is_warn(monkeypatch):
     import freeflix_cli.terminal_image as ti
-    monkeypatch.setattr(ti, "chafa_available", lambda: False)
+    monkeypatch.setattr(ti, "magick_available", lambda: False)
     monkeypatch.setattr(doctor, "_nerd_font_present", lambda: (False, ""))
     monkeypatch.setattr(doctor, "_stdout_isatty", lambda: False)
     monkeypatch.setitem(tracker.data, "icon_style", "nerd")

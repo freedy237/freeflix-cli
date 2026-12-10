@@ -1,31 +1,71 @@
 # Changelog
 
+## 2.7.26
+
+- **Coflix ne reste plus « sans résultats » après un changement de domaine.**
+  Coflix change de miroir tous les quelques jours et l'adresse trouvée était
+  gardée 24 h : une fois le domaine déplacé, chaque requête échouait sur un
+  hôte mort et la source semblait ne plus rien donner. Le miroir en cache est
+  maintenant vérifié en ~0,3 s avant d'être utilisé, et si une recherche échoue
+  pour une raison réseau, FreeFlix oublie le miroir, en résout un nouveau et
+  réessaie **une fois** (une erreur de parsing, elle, n'est jamais masquée).
+- **Les pochettes s'affichent aussi là où sixel n'existe pas.** Sixel reste le
+  rendu par défaut (net, en pixels), mais beaucoup de terminaux ne le
+  supportent pas — **GNOME Terminal / VTE, le terminal par défaut d'Ubuntu**,
+  en tête. chafa revient donc comme **repli** : il dessine la pochette en blocs
+  Unicode. Ordre : sixel si le terminal le confirme, sinon chafa, sinon rien.
+- **Réglage dans Paramètres → Afficher les pochettes** : `auto` (sixel, sinon
+  chafa), `sixel`, `chafa`, `désactivé`. Une configuration existante qui était
+  forcée sur `sixel` est remise en `auto` au premier lancement après mise à
+  jour (migration 2.7.26) : sinon ces utilisateurs n'auraient plus aucune
+  pochette sur un terminal sans sixel.
+- **L'aperçu dans les listes reste en sixel uniquement** : les blocs chafa ne
+  peuvent pas être dessinés à une position précise à chaque image, le rendu y
+  était moins bon. Sur un terminal sans sixel, la liste garde son interface
+  texte et les pochettes passent par l'affichage plein écran.
+- **Téléchargements : annulation fiable et au clavier.** « Annuler » ne laisse
+  plus yt-dlp/ffmpeg/aria2c continuer d'écrire en arrière-plan : le
+  téléchargement tourne dans son propre groupe de processus et l'annulation
+  tue **tout l'arbre**, puis supprime le `.part`. L'annulation à la **souris
+  est retirée** (un clic accidentel tuait un téléchargement) : c'est
+  **Échap Échap**, et le pied de l'écran l'indique.
+- **mpv : les flèches avancent de nouveau.** Le petit script d'affichage de la
+  barre remplaçait le comportement des touches (`add_forced_key_binding`) sans
+  faire le saut : il fait maintenant le seek lui-même (←/→ ±5 s, PgUp/PgDn
+  ±60 s, Shift ±1 s, Ctrl ±30 s) puis réaffiche la barre.
+- **Barre de lecture : secondes de cache explicites** (`demuxer-readahead-secs`
+  = 30 s, buffers 512/128 Mio) et affichage du cache sur la barre
+  (`cache_info=yes`), touches `8`/`9` (qualité max/min) et `0` (piste vidéo).
+- **Terminal silencieux en lecture** : plus de `[modernz] URL detected…`, plus
+  de `[osd/libass] fontselect…` ni de commande yt-dlp affichée au lancement.
+- Bouton « télécharger » du lecteur : les fichiers vont dans le dossier de
+  téléchargements FreeFlix (`download_path`), plus au Bureau.
+- Miniatures sur la barre de progression via **thumbfast**, police d'icônes
+  **modernz-icons.ttf** incluse (les boutons ne sont plus des carrés vides).
+
+## 2.7.25
+
+- **Contrôles de lecture modernes (ModernZ) intégrés à FreeFlix.** L'OSC par
+  défaut de mpv est remplacé par **ModernZ** (LGPL-2.1,
+  github.com/Samillion/ModernZ) : barre de contrôle moderne (progression,
+  vitesse, pistes audio/sous-titres, boutons), sans toucher à ton
+  `~/.config/mpv` — FreeFlix lance mpv avec **son propre** dossier de config.
+- **Installé au setup ET pour ceux qui mettent à jour** : `modernz.lua` et
+  `modernz.conf` sont récupérés depuis le dépôt puis placés dans
+  `scripts/` et `script-opts/` du dossier mpv de FreeFlix ; une migration
+  unique les ajoute au premier lancement après la mise à jour (sans
+  ré-télécharger ce qui est déjà là).
+- **Réversible** : `FREEFLIX_NO_MODERNZ=1` désactive l'installation, et
+  supprimer `scripts/modernz.lua` (un marqueur est déposé) empêche qu'il
+  revienne. Si le script ne peut pas être récupéré, `mpv.conf` repasse
+  automatiquement sur l'OSC intégré de mpv — jamais de lecteur sans contrôles.
+- Le fichier `config/mpv.conf` livré contient désormais `osc=no` (ModernZ
+  dessine les contrôles) et la licence de ModernZ est incluse
+  (`config/MODERNZ_LICENSE`).
+- **1012 tests**, ruff propre.
+
 ## Non publié
 
-- **Ubuntu : les affiches et les icônes réapparaissent (Ptyxis / GNOME
-  Terminal).** Deux réglages hérités rendaient l'interface muette sur les
-  terminaux VTE, le défaut d'Ubuntu :
-  - `poster_mode = "sixel"` : ces terminaux ne savent pas afficher le sixel,
-    chafa écrivait donc des séquences que le terminal jetait — aucune affiche
-    n'apparaissait. VTE est maintenant détecté (`VTE_VERSION` /
-    `TERM_PROGRAM`), un choix « sixel » y retombe proprement sur les blocs
-    Unicode, et un réglage `sixel` déjà enregistré repasse en `auto` au
-    lancement.
-  - `icon_style = "nerd"` : il était activé dès que la police Nerd Font était
-    *installée*, alors que le terminal continuait d'utiliser sa police
-    (Ubuntu Sans Mono) → glyphes invisibles. Le style n'est désormais activé
-    que si la police **du terminal** est une Nerd Font (celle de Ptyxis /
-    GNOME Terminal est lue via gsettings puis résolue par fc-match) ; sinon
-    retour aux emoji, avec la marche à suivre pour retrouver les icônes Nerd.
-    `--doctor` affiche la police du terminal et le vrai diagnostic.
-- **Affiches en blocs plus nettes, sixel/kitty à la taille réelle.** En mode
-  symboles, chafa reçoit le jeu le plus dense que la police du terminal sait
-  vraiment dessiner : sextant (2×3 sous-pixels par cellule) quand elle le
-  couvre, sinon quadrant, sinon demi-bloc. Le poster de détail occupe
-  maintenant la moitié de la largeur et presque toute la hauteur, et
-  `--optimize 9` réduit le flux d'échappement. En sixel/kitty, ce poster est
-  rastérisé à la taille réelle des cellules du terminal (au lieu du 10×20
-  supposé par chafa), donc plus net. `FREEFLIX_CHAFA_SYMBOLS` force un jeu.
 - **Icônes Nerd : la vraie cause du « certaines ne s'affichent pas ».**
   Arial et Verdana (msttcorefonts) revendiquent des points du Private Use
   Area avec des glyphes de largeur nulle ou sans rapport (U+F02D, U+F005…)
@@ -34,6 +74,23 @@
   désormais la police du terminal ; la correction est d'utiliser
   `CaskaydiaCove Nerd Font Mono` comme police du terminal (ce qui aligne
   aussi parfaitement les sextants).
+- **Icônes : le style « nerd » n'est activé que si le terminal peut le
+  dessiner.** Il était choisi dès que la police Nerd Font était *installée*,
+  alors que le terminal continuait d'utiliser sa police (Ubuntu Sans Mono) →
+  carrés invisibles. Le style n'est désormais activé que si la police **du
+  terminal** est une Nerd Font (Ptyxis / GNOME Terminal lue via gsettings puis
+  résolue par fc-match) ; sinon retour aux emoji, avec la marche à suivre.
+  Un choix explicite de l'utilisateur est respecté.
+- **Affiches en blocs plus nettes (repli chafa).** Quand sixel n'est pas
+  disponible, chafa reçoit le jeu de symboles le plus dense que la police du
+  terminal sait vraiment dessiner : sextant (2×3 sous-pixels par cellule)
+  quand elle le couvre, sinon quadrant, sinon demi-bloc. Le poster de détail
+  occupe la moitié de la largeur et presque toute la hauteur, et
+  `--optimize 9` réduit le flux d'échappement. `FREEFLIX_CHAFA_SYMBOLS`
+  force un jeu.
+- **Un `poster_mode="sixel"` forcé ne laisse plus un écran vide.** Si le
+  terminal ne confirme pas sixel (VTE, sixel désactivé…), le mode repasse en
+  `auto` au lancement : chafa prend le relais au lieu de ne rien afficher.
 - **Messages d'installation adaptés à la distribution.** Plus de
   `sudo dnf install …` servi à un utilisateur Ubuntu : `apt`, `dnf`, `pacman`,
   `zypper` et `apk` sont détectés (avec `libnotify-bin` côté Debian et
@@ -42,8 +99,8 @@
   LMDE…), ne bloque plus sur sudo en mode non interactif et sort en erreur si
   un paquet essentiel (mpv, ffmpeg, yt-dlp) n'a pas pu être installé. `doctor`
   n'envoie plus `apt install uv` (paquet inexistant sur Ubuntu) mais vers
-  l'installateur officiel. La version affichée par `scripts/install.py`
-  (restée en 2.6.1) est resynchronisée, avec un test qui l'empêche de dériver.
+  l'installateur officiel. La version affichée par `scripts/install.py` est resynchronisée avec
+  `pyproject.toml`, avec un test qui l'empêche de dériver.
 - **Match (football) : lecture live réparée.** Le repli de la playlist maître
   sélectionnait la ligne du tag au lieu de l'URL de la variante, et les
   segments relatifs étaient résolus contre la maître au lieu de la playlist
@@ -59,7 +116,7 @@
   Manager ; `_base_aria_cmd` ne met plus `None` comme argv[0] quand aria2c
   manque.
 
-- **1043 tests**, ruff propre.
+- **1066 tests**, ruff propre.
 
 - **Sixel : une sonde lancée hors terminal n'est plus mémorisée sous Windows
   non plus.** La protection de la 2.7.24 (pas de terminal ⇒ pas de mise en

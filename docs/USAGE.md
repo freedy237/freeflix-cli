@@ -11,7 +11,7 @@ freeflix --verbose  # DEBUG dans la console (toujours dans le log)
 ```
 
 Au premier lancement : langue des animes (VO/VF), langue de l'interface,
-puis installation des dépendances (mpv, ffmpeg, yt-dlp, aria2c, chafa,
+puis installation des dépendances (mpv, ffmpeg, yt-dlp, aria2c, ImageMagick,
 police Nerd) et des shaders Anime4K.
 
 ## Accueil

@@ -1201,7 +1201,7 @@ def toast(message: str, kind: str = "success", seconds: float = 1.1):
 # ─── Single-Esc Back navigation ─────────────────────────────────────
 # One Esc press goes back immediately. Stray bytes are handled upstream :
 # bracketed pastes are swallowed whole, terminal replies are swallowed,
-# escape sequences are drained with a 200 ms idle budget, and chafa runs
+# escape sequences are drained with a 200 ms idle budget, and the encode runs
 # with --probe off + stdin closed so it emits no late replies. (A double-Esc
 # gate existed briefly in 1.12-dev and was reverted per user request.)
 # A fast double-Esc can arrive in ONE read (`\x1b\x1b`) : the drains below
@@ -1449,7 +1449,7 @@ def _read_menu_key_raw(timeout: float = None):
         pending = _take_raw_carry()
         if pending.startswith(b"\x1b[<"):
             seq = pending
-            # A split report can be delayed when the UI is busy (chafa
+            # A split report can be delayed when the UI is busy (poster
             # render, network); wait long enough to finish it instead of
             # dropping the prefix and typing its tail.
             end = time.monotonic() + 0.6

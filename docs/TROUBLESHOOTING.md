@@ -52,13 +52,13 @@ un terminal 80 colonnes, un `cmd.exe` cp1252 et un commentaire GitHub.
 | `INSTALL` | binaire figé vs package, module réellement chargé, version code vs métadonnées, lanceurs en double |
 | `SYSTEM` | OS/distro/kernel/arch, terminal (`TERM`, dimensions, TTY), encodage, locale, Python (venv/figé), mode d'install, ordre du `PATH` + doublons, droits des dossiers FreeFlix, dossier temporaire |
 | `CONFIG & DISK` | chemins effectifs (données, cache, logs, téléchargements, mpv), intégrité de `progress.json`, réglages tracker (lecteur, langues, qualité, analyse, cache, thème), présence des jetons (jamais leur valeur), portails effectifs, espace disque |
-| `BINARIES` | versions minimales mpv/ffmpeg/vlc/yt-dlp/aria2c/chafa, copies managées, commande d'install **exacte** pour ton OS |
+| `BINARIES` | versions minimales mpv/ffmpeg/vlc/yt-dlp/aria2c/ImageMagick, copies managées, commande d'install **exacte** pour ton OS |
 | `PLAYERS (mpv / vlc)` | chemin réellement résolu par l'app + test de démarrage `mpv --version` / `vlc --version` |
 | `MPV CONFIG & SHADERS` | `mpv.conf`, `input.conf`, script de position, et **contenu GLSL** des 5 shaders Anime4K (pas seulement leur présence) |
 | `LOCAL PROXY` | bind 127.0.0.1, démarrage, `GET /player/heartbeat` local, arrêt propre, port libéré |
 | `NETWORK` | DNS + TCP + TLS + expiration du certificat pour chaque hôte (GitHub, config distante, AniList, portails), blocage DNS/ISP, proxy système, resolveurs, FlareSolverr |
 | `SOURCES & STREAMS` | par source : recherche live + (avec `--players`/`--sources`) résolution des lecteurs réels et sonde manifeste + premier segment HLS |
-| `TERMINAL & IMAGES` | taille, chafa, protocole image (kitty/iterm/sixel/blocs), Nerd Font, souris, alt-screen, couleurs |
+| `TERMINAL & IMAGES` | taille, ImageMagick, support sixel, Nerd Font, souris, alt-screen, couleurs |
 | `LOGS` | fichier de log, taille/rotation, dernières erreurs, motifs récurrents (403, 429, timeout…) |
 | `STATE & CACHE` | historique/follows/épisodes vus, téléchargements interrompus, tailles de cache, cache des sorties |
 | `WINDOWS` | binaires managés `.exe`, `%LOCALAPPDATA%`/`%APPDATA%` inscriptibles, VT console, page de code, chemins longs, Mark-of-the-Web, Defender, terminal hôte |
@@ -111,12 +111,12 @@ souris : `FREEFLIX_NO_MOUSE=1 freeflix`. Le rapport le signale dans
 
 ## Aucune affiche / pas de posters
 
-- `chafa` absent → `freeflix --doctor` le signale (`TERMINAL & IMAGES → chafa`)
+- ImageMagick absent → `freeflix --doctor` le signale (`TERMINAL & IMAGES → imagemagick`)
   avec la commande d'installation de ton OS.
 - Terminal sans support d'images : les posters s'affichent en blocs colorés
   (c'est normal). `image protocol` indique ce qui a été détecté
   (kitty/iterm/sixel/`auto` = blocs). Sixel/kitty est détecté automatiquement.
-- Poster lent : le rendu chafa tourne en arrière-plan ; il apparaît sans
+- Poster lent : le rendu sixel tourne en arrière-plan ; il apparaît sans
   appuyer sur une touche depuis 2.0.
 
 ## Une source ne répond plus
