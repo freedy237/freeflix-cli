@@ -119,9 +119,16 @@ def test_install_config_files_keeps_existing_and_counts_downloads(monkeypatch, t
     _fake_downloader(monkeypatch, written)
 
     assert sa.install_config_files(quiet=True) is True
+    # ModernZ is part of the same install now. This test fakes only the
+    # VERIFIED downloader (config files), so the ModernZ fetch goes through
+    # its own path — assert the outcome on disk instead.
     assert written == ["input.conf", "freeflix_position.lua"]
-    # A user-tuned mpv.conf is never overwritten.
-    assert (cfg / "mpv.conf").read_text(encoding="utf-8") == "hwdec=vaapi-copy\n"
+    assert (cfg / "scripts" / "modernz.lua").stat().st_size > 50_000
+    # A user-tuned mpv.conf is never rewritten: at most the two-line ModernZ
+    # marker is appended so both controllers cannot draw at once.
+    text = (cfg / "mpv.conf").read_text(encoding="utf-8")
+    assert text.startswith("hwdec=vaapi-copy\n")
+    assert text.count("hwdec=") == 1
 
 
 def test_install_anime4k_shaders_keeps_valid_and_repairs_corrupt(monkeypatch, tmp_path):

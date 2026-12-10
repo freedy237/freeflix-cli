@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "freeflix-cli"
-version = "2.7.24"
+version = "2.7.25"
 description = "Watch movies, series, and anime from your terminal — multi-language, multi-source, no browser required. A maintained fork of autoflix-cli."
 readme = "README.md"
 requires-python = ">=3.9.2"
@@ -51,6 +51,11 @@ freeflix = "freeflix_cli.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/freeflix_cli"]
+
+# The ModernZ OSC (modernz.lua / modernz.conf / licence) ships INSIDE the
+# package at src/freeflix_cli/config/, so the very first setup — and any
+# offline machine — installs it without a download. install_modernz() prefers
+# the repo copy and falls back to this bundled one.
 
 [tool.hatch.build.targets.wheel.shared-data]
 "data/source_portal.jsonc" = "share/freeflix-cli/data/source_portal.jsonc"

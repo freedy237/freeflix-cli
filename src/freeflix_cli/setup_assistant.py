@@ -1273,9 +1273,10 @@ def _ensure_match_data_async() -> None:
 # plancher de taille la protège, comme les builds ffmpeg nightly.
 _FILE_PINS: dict[str, dict] = {
     "mpv.conf": {
-        "sha256": "ed06928242aaae9ec2b888becb5516e0ed7ea2c2c962d4507e4ed75cc837675c",
+        "sha256": "3df7e713a2ff2853825d108c9985a78b7a44da84ca16d7a0493395049c09c2d5",
         "min_bytes": 2000,
         "repo": True,
+        "sha256_crlf": "9ce3b165ff65a3feb67b0f2db83d8dd62e9fe698ca22494f4d016dd612bcb96a",
     },
     "input.conf": {
         "sha256": "3cb7d4db0481232cfe6c74101e7c2f97bcfb6ba2ff20a1f1f51717a0d2560bf5",
@@ -1359,6 +1360,134 @@ def _safe_extract_zip(zf, dest_dir: str) -> None:
         zf.extract(m, dest_dir)
 
 
+# ─── ModernZ OSC (bundled) ──────────────────────────────────────────
+# A modern on-screen controller shipped INSIDE the app: mpv is launched with
+# --config-dir=<FreeFlix dir>, so its own ~/.config/mpv is never touched. The
+# files are downloaded from the repo (the same channel as mpv.conf) so an
+# existing installation picks them up on the next launch, and a user who
+# deleted the script keeps their choice (a marker records it).
+_MODERNZ_LUA = "modernz.lua"
+_MODERNZ_CONF = "modernz.conf"
+
+
+def _modernz_files() -> list:
+    cfg = get_mpv_config_dir()
+    return [
+        (f"{REPO_RAW}/config/{_MODERNZ_LUA}", cfg / "scripts" / _MODERNZ_LUA),
+        (f"{REPO_RAW}/config/{_MODERNZ_CONF}",
+         cfg / "script-opts" / _MODERNZ_CONF),
+    ]
+
+
+def _bundled_modernz(dest: Path) -> bool:
+    """Install ModernZ from the copy shipped INSIDE the package.
+
+    The files are vendored in ``config/`` and packaged as data, so a fresh
+    install and an offline machine both get them without any download. This is
+    also the fallback when the repo copy is not available yet (an unreleased
+    version, or a fork whose main branch does not have it).
+    """
+    try:
+        from importlib import resources
+    except Exception:
+        return False
+    for source in (f"config/{dest.name}", f"freeflix_cli/config/{dest.name}"):
+        try:
+            data = resources.files("freeflix_cli").joinpath(source).read_bytes()
+        except Exception:
+            continue
+        if len(data) < 200:
+            continue
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_suffix(dest.suffix + ".part")
+            tmp.write_bytes(data)
+            os.replace(tmp, dest)
+            return True
+        except OSError:
+            return False
+    return False
+
+
+def install_modernz(quiet: bool = False) -> bool:
+    """Install the ModernZ OSC into FreeFlix's OWN mpv config dir.
+
+    * `FREEFLIX_NO_MODERNZ=1` disables it (no download at all);
+    * a `.modernz-disabled` marker in the config dir means the user removed it:
+      it is never reinstalled behind their back;
+    * a valid file already on disk is kept (no pointless re-download);
+    * if the lua script cannot be obtained, `osc=no` in our mpv.conf would
+      leave mpv with NO controls — so mpv.conf is flipped back to `osc=yes`.
+    """
+    cfg = get_mpv_config_dir()
+    try:
+        cfg.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    if os.environ.get("FREEFLIX_NO_MODERNZ", "").lower() in ("1", "true", "yes"):
+        return True
+    if (cfg / ".modernz-disabled").exists():
+        return True
+
+    ok = True
+    for url, dest in _modernz_files():
+        if _text_file_ok(dest, min_bytes=200):
+            if not quiet:
+                print_info(f"  • {dest.name} {t('already installed — kept')}")
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if _download(url, dest, quiet=True) or _bundled_modernz(dest):
+            if not quiet:
+                print_success(f"  ✓ {dest.name}")
+        else:
+            ok = False
+    if not ok:
+        # No ModernZ → make sure mpv still has an OSC of its own.
+        _restore_builtin_osc()
+    else:
+        _ensure_modernz_osc_setting()
+    return ok
+
+
+def _ensure_modernz_osc_setting() -> bool:
+    """Make sure an EXISTING mpv.conf lets ModernZ drive the controls.
+
+    A user's mpv.conf is never overwritten (they tune hwdec/cache/HDR…), so an
+    old copy without any `osc=` line would leave ModernZ and mpv's built-in OSC
+    BOTH drawing. Append just the one line, once, clearly marked.
+    """
+    conf = get_mpv_config_dir() / "mpv.conf"
+    try:
+        text = conf.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if "modernz" in text.lower() or any(
+            line.strip().startswith("osc=") for line in text.splitlines()):
+        return False
+    try:
+        with open(conf, "a", encoding="utf-8") as fh:
+            fh.write("\n# ModernZ (FreeFlix) : contrôleur moderne, OSC intégré désactivé\n"
+                     "osc=no\n")
+        return True
+    except OSError:
+        return False
+
+
+def _restore_builtin_osc() -> None:
+    """Flip `osc=no` back to `osc=yes` when ModernZ is unavailable."""
+    conf = get_mpv_config_dir() / "mpv.conf"
+    try:
+        text = conf.read_text(encoding="utf-8")
+    except OSError:
+        return
+    if "osc=no" not in text:
+        return
+    try:
+        conf.write_text(text.replace("osc=no", "osc=yes"), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def install_config_files(quiet: bool = False) -> bool:
     """Pull mpv.conf, input.conf and the lua hook from the repo.
 
@@ -1382,6 +1511,7 @@ def install_config_files(quiet: bool = False) -> bool:
                 print_success(f"  ✓ {dest}")
         else:
             ok = False
+    install_modernz(quiet=quiet)
     return ok
 
 
@@ -2773,6 +2903,20 @@ def _migrate_sixel_posters() -> None:
                  "Settings → Show Posters to change it."))
 
 
+def _migrate_modernz_osc() -> None:
+    """Bring the ModernZ OSC to EXISTING installations (post-update launch).
+
+    A fresh setup installs it; this covers everyone else, including the users
+    whose mpv.conf predates `osc=no`. ModernZ is opt-out (`FREEFLIX_NO_MODERNZ=1`
+    or deleting the script leaves a marker), and mpv falls back to its built-in
+    OSC when the download fails.
+    """
+    try:
+        install_modernz(quiet=True)
+    except Exception:
+        pass
+
+
 def _migrations():
     return [
         ("1.5.7", "Anime posters need chafa", install_chafa),
@@ -2780,6 +2924,7 @@ def _migrations():
         ("2.2.1", "Disable Anime4K by default (user opt-in)", _fix_anime4k_input_conf),
         ("1.7.8", "Install Nerd Font for crisp icons", _migrate_install_nerd_font),
         ("2.7.22", "Sharper sixel preview", _migrate_sixel_posters),
+        ("2.7.25", "Modern player controls (ModernZ)", _migrate_modernz_osc),
     ]
 
 

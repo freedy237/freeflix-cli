@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.7.25
+
+- **Contrôles de lecture modernes (ModernZ) intégrés à FreeFlix.** L'OSC par
+  défaut de mpv est remplacé par **ModernZ** (LGPL-2.1,
+  github.com/Samillion/ModernZ) : barre de contrôle moderne (progression,
+  vitesse, pistes audio/sous-titres, boutons), sans toucher à ton
+  `~/.config/mpv` — FreeFlix lance mpv avec **son propre** dossier de config.
+- **Installé au setup ET pour ceux qui mettent à jour** : `modernz.lua` et
+  `modernz.conf` sont récupérés depuis le dépôt puis placés dans
+  `scripts/` et `script-opts/` du dossier mpv de FreeFlix ; une migration
+  unique les ajoute au premier lancement après la mise à jour (sans
+  ré-télécharger ce qui est déjà là).
+- **Réversible** : `FREEFLIX_NO_MODERNZ=1` désactive l'installation, et
+  supprimer `scripts/modernz.lua` (un marqueur est déposé) empêche qu'il
+  revienne. Si le script ne peut pas être récupéré, `mpv.conf` repasse
+  automatiquement sur l'OSC intégré de mpv — jamais de lecteur sans contrôles.
+- Le fichier `config/mpv.conf` livré contient désormais `osc=no` (ModernZ
+  dessine les contrôles) et la licence de ModernZ est incluse
+  (`config/MODERNZ_LICENSE`).
+- **1012 tests**, ruff propre.
+
 ## Non publié
 
 - **Sixel : une sonde lancée hors terminal n'est plus mémorisée sous Windows

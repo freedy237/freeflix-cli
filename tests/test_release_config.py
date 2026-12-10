@@ -157,7 +157,13 @@ def test_setup_never_overwrites_an_existing_config(monkeypatch, tmp_path):
         return True
 
     monkeypatch.setattr(sa, "_download_verified", fake_dl)
+    monkeypatch.setattr(sa, "_download", lambda *a, **k: False)
+    monkeypatch.setattr(sa, "_bundled_modernz", lambda dest: False)
     assert sa.install_config_files() is True
-    assert (tmp_path / "mpv.conf").read_text(encoding="utf-8") == "hwdec=vaapi-copy\n"
+    # The user's own line is never replaced. ModernZ may APPEND its two-line
+    # `osc=no` marker (so both controllers never draw at once), never rewrite.
+    text = (tmp_path / "mpv.conf").read_text(encoding="utf-8")
+    assert text.startswith("hwdec=vaapi-copy\n")
+    assert text.count("hwdec=") == 1
     assert "mpv.conf" not in downloaded
     assert "input.conf" in downloaded  # missing files are still pulled

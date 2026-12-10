@@ -11,6 +11,9 @@ Add a key here once and prefix every call site with t(...).
 
 _FR = {
     "Sharper sixel preview": "Aperçu sixel plus net",
+    "Modern player controls (ModernZ)":
+        "Contrôles de lecture modernes (ModernZ)",
+
     "Posters are now sharper (sixel) — switched back to automatic. "
     "Settings → Show Posters to change it.":
         "Les affiches sont plus nettes (sixel) — repassé en automatique. "
