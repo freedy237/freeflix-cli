@@ -2246,26 +2246,120 @@ def terminal_font_family() -> str:
     return ""
 
 
-def terminal_nerd_font_status():
-    """True/False/None: does the terminal's OWN font include Nerd Font glyphs?
+# FreeFlix-owned fontconfig rule: route the Nerd icon codepoints to the
+# installed Nerd Font so icons are LARGE even when the terminal keeps its own
+# text font. Arial/Verdana/Courier (msttcorefonts) and DejaVu claim private-use
+# codepoints with zero-width, unrelated or undersized glyphs and win the
+# fallback; removing the PUA range from THEIR charset leaves the Nerd Font.
+_ICON_FALLBACK_XML = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <!-- FreeFlix: large Nerd icons.
+       Arial/Verdana/Courier (msttcorefonts) and DejaVu claim private-use
+       codepoints with zero-width, unrelated or undersized glyphs and win the
+       fallback. Removing the PUA range from THEIR charset makes fontconfig
+       pick an installed Nerd Font (CaskaydiaCove Nerd Font) instead, whose
+       icons fill the cell. The terminal's own text font is untouched.
+       Delete this file and run `fc-cache -f` to undo. -->
+  <match target="font">
+    <test name="file" compare="contains"><string>msttcorefonts</string></test>
+    <edit name="charset" mode="assign">
+      <minus><name>charset</name><charset><range><int>0xe000</int><int>0xf8ff</int></range></charset></minus>
+    </edit>
+  </match>
+  <match target="font">
+    <test name="family" compare="contains"><string>DejaVu</string></test>
+    <edit name="charset" mode="assign">
+      <minus><name>charset</name><charset><range><int>0xe000</int><int>0xf8ff</int></range></charset></minus>
+    </edit>
+  </match>
+</fontconfig>
+"""
 
-    Returns None when it cannot be determined (non-VTE terminal, no gsettings,
-    no fc-match) so callers never downgrade on a guess.
+
+def _icon_fallback_path() -> str:
+    """Where FreeFlix stores its fontconfig icon rule (XDG-aware)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config")
+    return os.path.join(base, "fontconfig", "conf.d",
+                        "99-freeflix-nerd-icons.conf")
+
+
+def _icon_fallback_installed() -> bool:
+    try:
+        return os.path.isfile(_icon_fallback_path())
+    except Exception:
+        return False
+
+
+def ensure_icon_font_fallback() -> bool:
+    """Install the fontconfig rule that gives LARGE Nerd icons (Linux).
+
+    Only the private-use icon codepoints are routed to the installed Nerd
+    Font; the terminal's text font is unchanged. Idempotent and best-effort
+    (returns False instead of raising).
+    """
+    if detect_os() != "linux":
+        return False
+    try:
+        if not _nerd_font_installed():
+            return False
+    except Exception:
+        return False
+    try:
+        path = _icon_fallback_path()
+        if os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    if f.read() == _ICON_FALLBACK_XML:
+                        return True
+            except OSError:
+                pass
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(_ICON_FALLBACK_XML)
+        os.replace(tmp, path)
+        try:
+            subprocess.run(["fc-cache", "-f"], capture_output=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def terminal_nerd_font_status():
+    """True/False/None: can the terminal draw Nerd icons here?
+
+    The terminal's own font may be a Nerd Font; otherwise FreeFlix's
+    fontconfig fallback (see ``ensure_icon_font_fallback``) routes the icon
+    codepoints to one. Returns None when it cannot be determined (no
+    gsettings, no fc-match) so callers never downgrade on a guess.
     """
     if detect_os() != "linux":
         return None
     try:
+        fallback_ok = (_icon_fallback_installed()
+                       and _nerd_font_installed())
+    except Exception:
+        fallback_ok = False
+    try:
         from . import terminal_image
         if not terminal_image.is_vte_terminal():
-            return None
+            # Konsole/kitty/…: we cannot read their font, but the fallback
+            # rule makes the icons render whatever the text font is.
+            return True if fallback_ok else None
     except Exception:
         return None
     configured = terminal_font_family()
     if not configured:
-        return None
+        return True if fallback_ok else None
     resolved = _fc_match_family(configured) or _strip_font_size(configured)
-    return bool(_is_nerd_font_family(configured)
-                or _is_nerd_font_family(resolved))
+    if _is_nerd_font_family(configured) or _is_nerd_font_family(resolved):
+        return True
+    return True if fallback_ok else False
 
 
 def ensure_icons_renderable() -> None:

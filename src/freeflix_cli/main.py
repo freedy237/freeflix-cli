@@ -1452,6 +1452,11 @@ def _main():
     #    ahead with half the tools missing).
     setup_assistant.ensure_runtime_deps()
 
+    # Linux: route the Nerd icon codepoints to the installed Nerd Font so the
+    # icons are LARGE even when the terminal keeps its own text font (Arial/
+    # Verdana/DejaVu otherwise shadow the private-use glyphs).
+    setup_assistant.ensure_icon_font_fallback()
+
     # ── First launch only : default to nerd icons if a Nerd Font is present ──
     setup_assistant.maybe_default_nerd_icons()
     # Linux: make sure the icon style matches what the terminal can DRAW
@@ -1466,6 +1471,9 @@ def _main():
     # ── First-launch setup (only if user hasn't declined) ──────
     if setup_assistant.should_prompt_setup():
         setup_assistant.run_setup(force=False)
+    # The setup may have just installed the Nerd Font: install the large-icon
+    # fontconfig fallback immediately (idempotent).
+    setup_assistant.ensure_icon_font_fallback()
 
     # ── Resolve version (used for splash + post-upgrade migrations) ──
     try:

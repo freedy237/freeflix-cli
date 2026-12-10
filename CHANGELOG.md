@@ -86,9 +86,9 @@
   Area avec des glyphes de largeur nulle ou sans rapport (U+F02D, U+F005…)
   et gagnent le fallback fontconfig devant les Nerd Fonts — d'où des icônes
   qui disparaissent alors que d'autres s'affichent. `--doctor` nomme
-  désormais la police du terminal ; la correction est d'utiliser
-  `CaskaydiaCove Nerd Font Mono` comme police du terminal (ce qui aligne
-  aussi parfaitement les sextants).
+  désormais la police du terminal. FreeFlix installe maintenant une règle
+  fontconfig qui route ces points vers `CaskaydiaCove Nerd Font` sans changer
+  ta police de texte (voir ci-dessous).
 - **Icônes : le style « nerd » n'est activé que si le terminal peut le
   dessiner.** Il était choisi dès que la police Nerd Font était *installée*,
   alors que le terminal continuait d'utiliser sa police (Ubuntu Sans Mono) →
@@ -96,6 +96,15 @@
   terminal** est une Nerd Font (Ptyxis / GNOME Terminal lue via gsettings puis
   résolue par fc-match) ; sinon retour aux emoji, avec la marche à suivre.
   Un choix explicite de l'utilisateur est respecté.
+- **Icônes Nerd plus grandes, partout (Linux).** FreeFlix installe
+  automatiquement `~/.config/fontconfig/conf.d/99-freeflix-nerd-icons.conf` :
+  Arial/Verdana/Courier (msttcorefonts) et DejaVu ne revendiquent plus les
+  points privés Unicode, si bien que le fallback utilise `CaskaydiaCove Nerd
+  Font` — icônes plein-cadratin (~14 px au lieu de ~8 px, largeur d'une
+  cellule) — **sans changer la police de texte** du terminal. La règle est
+  idempotente, écrite à chaque lancement si besoin, et `--doctor` affiche une
+  ligne « icon fallback ». La supprimer (`rm` du fichier + `fc-cache -f`)
+  annule l'effet. Sous Windows/macOS, les icônes suivent la police du terminal.
 - **Affiches en blocs plus nettes (repli chafa).** Quand sixel n'est pas
   disponible, chafa reçoit le jeu de symboles le plus dense que la police du
   terminal sait vraiment dessiner : sextant (2×3 sous-pixels par cellule)
@@ -136,7 +145,7 @@
   Manager ; `_base_aria_cmd` ne met plus `None` comme argv[0] quand aria2c
   manque.
 
-- **1075 tests**, ruff propre.
+- **1081 tests**, ruff propre.
 
 - **Sixel : une sonde lancée hors terminal n'est plus mémorisée sous Windows
   non plus.** La protection de la 2.7.24 (pas de terminal ⇒ pas de mise en

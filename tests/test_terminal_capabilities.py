@@ -112,6 +112,7 @@ def test_terminal_font_status_rejects_non_nerd_font(monkeypatch):
     monkeypatch.setattr(ti, "is_vte_terminal", lambda: True)
     monkeypatch.setattr(sa, "terminal_font_family", lambda: "Ubuntu Sans Mono 11")
     monkeypatch.setattr(sa, "_fc_match_family", lambda _n: "Ubuntu Sans Mono")
+    monkeypatch.setattr(sa, "_icon_fallback_installed", lambda: False)
     assert sa.terminal_nerd_font_status() is False
 
 
@@ -128,7 +129,20 @@ def test_terminal_font_status_accepts_nerd_font(monkeypatch):
 def test_terminal_font_status_unknown_on_other_terminals(monkeypatch):
     monkeypatch.setattr(sa, "detect_os", lambda: "linux")
     monkeypatch.setattr(ti, "is_vte_terminal", lambda: False)
+    monkeypatch.setattr(sa, "_icon_fallback_installed", lambda: False)
     assert sa.terminal_nerd_font_status() is None
+
+
+def test_icon_fontconfig_fallback_counts_as_usable(monkeypatch):
+    """The terminal font may stay Ubuntu Sans Mono: FreeFlix's fontconfig
+    rule routes the icons to the installed Nerd Font."""
+    monkeypatch.setattr(sa, "detect_os", lambda: "linux")
+    monkeypatch.setattr(ti, "is_vte_terminal", lambda: True)
+    monkeypatch.setattr(sa, "terminal_font_family", lambda: "Ubuntu Sans Mono 11")
+    monkeypatch.setattr(sa, "_fc_match_family", lambda _n: "Ubuntu Sans Mono")
+    monkeypatch.setattr(sa, "_icon_fallback_installed", lambda: True)
+    monkeypatch.setattr(sa, "_nerd_font_installed", lambda: True)
+    assert sa.terminal_nerd_font_status() is True
 
 
 def test_icons_downgrade_to_emoji_when_font_cannot_draw_them(monkeypatch):
