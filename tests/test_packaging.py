@@ -1066,3 +1066,12 @@ def test_windows_config_uses_default_prog_to_start_the_engine():
     script = _read("build-windows-app.sh")
     assert "default_prog" in script
     assert "freeflix.exe" in script
+
+
+def test_checksums_never_block_a_release():
+    """The Windows job failed at 'Checksum the packages' (no sha256sum, no
+    shasum in Git Bash): a checksum helper must never fail the build."""
+    text = _workflow()
+    assert "no checksum tool" in text, "must fall back instead of failing"
+    for tool in ("sha256sum", "shasum", "openssl"):
+        assert tool in text
