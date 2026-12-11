@@ -263,9 +263,11 @@ def _legacy_order() -> list:
 
 # WezTerm shipped INSIDE our own package (rpm/deb/AppImage/dmg/exe bundle).
 _BUNDLED_WEZTERM_PATHS = (
-    "/usr/lib/freeflix/wezterm/AppRun",
+    # the real binary first: its name is what the argv dispatch recognises
     "/usr/lib/freeflix/wezterm/usr/bin/wezterm",
     "/usr/lib/freeflix/wezterm/wezterm",
+    "/usr/lib/freeflix/wezterm/AppRun",
+    "/usr/local/lib/freeflix/wezterm/usr/bin/wezterm",
     "/usr/local/lib/freeflix/wezterm/AppRun",
 )
 
@@ -324,6 +326,14 @@ def find_terminal(prefer: str | None = None) -> str | None:
     """
     if prefer:
         return prefer
+    # $TERMINAL is honoured only when it IS a WezTerm: the app shell has to be
+    # WezTerm, no other terminal can render it correctly.
+    env_terminal = (os.environ.get("TERMINAL") or "").strip()
+    if env_terminal and "wezterm" in env_terminal.lower():
+        found = shutil.which(env_terminal) or (
+            env_terminal if os.path.isfile(env_terminal) else None)
+        if found:
+            return found
     # 1) the WezTerm EMBEDDED in our package, 2) the downloaded copy,
     # 3) a system WezTerm installation. Nothing else: WezTerm is the app.
     return _bundled_wezterm() or _managed_wezterm() or shutil.which("wezterm")
@@ -336,7 +346,11 @@ def build_command(terminal: str | None = None) -> list:
     if not bin_path:
         return []
     name = os.path.basename(bin_path).lower()
-    if name.startswith("wezterm"):
+    try:
+        resolved = os.path.basename(os.path.realpath(bin_path)).lower()
+    except Exception:
+        resolved = name
+    if "wezterm" in name or "wezterm" in resolved:
         return _wezterm(bin_path, cmd)
     if name.startswith("konsole"):
         return _konsole(bin_path, cmd)
