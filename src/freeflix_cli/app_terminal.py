@@ -505,8 +505,12 @@ def launch(prefer: str | None = None) -> bool:
     kwargs: dict = {"stdin": subprocess.DEVNULL, "env": env}
     if sys.platform == "win32":
         kwargs["creationflags"] = 0x08000000 | 0x00000200
-        kwargs["stdout"] = subprocess.DEVNULL
-        kwargs["stderr"] = subprocess.DEVNULL
+        try:
+            _fh = open(log, "ab")
+        except OSError:
+            _fh = None
+        kwargs["stdout"] = _fh or subprocess.DEVNULL
+        kwargs["stderr"] = _fh or subprocess.DEVNULL
     else:
         kwargs["start_new_session"] = True
         # The terminal's own messages explain a failed window (missing display,
