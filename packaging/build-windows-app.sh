@@ -51,13 +51,20 @@ _is_windows() {
 }
 
 _winpath() {
-  # Convert a POSIX path to a Windows path for Inno Setup.
+  # Convert a POSIX path to an ABSOLUTE Windows path for Inno Setup/native
+  # tools. cygpath -w keeps relative paths relative, which made Inno resolve
+  # SourceDir under packaging/ instead of the build folder.
+  local p="$1"
+  case "$p" in
+    /*|[A-Za-z]:*) ;;
+    *) p="$PWD/$p" ;;
+  esac
   if command -v cygpath >/dev/null 2>&1; then
-    cygpath -w "$1"
+    cygpath -w "$p"
   elif command -v winepath >/dev/null 2>&1; then
-    winepath -w "$1"
+    winepath -w "$p"
   else
-    printf '%s' "$1"
+    printf '%s' "$p"
   fi
 }
 
