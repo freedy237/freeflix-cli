@@ -559,7 +559,7 @@ def _workflow() -> str:
 
 def test_ci_builds_every_supported_system():
     text = _workflow()
-    for os_name in ("ubuntu-latest", "windows-latest", "macos-latest"):
+    for os_name in ("ubuntu-22.04", "windows-latest", "macos-latest"):
         assert os_name in text, f"{os_name} missing from the build matrix"
 
 
@@ -569,7 +569,7 @@ def test_ci_builds_both_architectures_per_os():
                    "windows-arm64", "macos-arm64", "macos-x86_64"):
         assert target in text, f"{target} missing from the build matrix"
     # arm64 Linux must be a NATIVE runner, not a cross-build.
-    assert "ubuntu-24.04-arm" in text
+    assert "ubuntu-22.04-arm" in text
 
 
 def test_ci_packages_the_binaries():
@@ -795,3 +795,16 @@ def test_ci_builds_the_windows_app_bundle():
                  "macos-x86_64", "linux-x86_64", "linux-arm64"):
         assert name in text
     assert text.count("arch: ") >= 6
+
+
+def test_linux_is_built_on_an_old_glibc_runner():
+    """Reported: the .deb installed on Ubuntu but refused to start
+    ('GLIBC_ABI_GNU2_TLS not found') because it was frozen on a newer image."""
+    text = _workflow()
+    assert "runs-on: ${{ matrix.os }}" in text
+    assert "- os: ubuntu-22.04\n" in text, "build on the oldest supported runner"
+    assert "- os: ubuntu-22.04-arm\n" in text
+    # `ubuntu-latest` must not be a RUNNER label (it moves with time); it may
+    # only appear in the comment that explains WHY.
+    assert "          - os: ubuntu-latest" not in text
+    assert "GLIBC_ABI_GNU2_TLS" in text, "keep the reason documented"

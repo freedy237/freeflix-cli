@@ -26,14 +26,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # ubuntu-22.04 (glibc 2.35), NOT ubuntu-latest: the frozen binary
+          # links against the runner's glibc, so building on a newer image makes
+          # it unlaunchable on older distros ("GLIBC_ABI_GNU2_TLS not found").
+          - os: ubuntu-22.04
             name: linux-x86_64
             sep: ":"
             arch: x86_64
             pkg: "1"
           # Native arm64 runner (public repos): a cross-built aarch64 binary
           # would need a sysroot and would not run on old glibc.
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             name: linux-arm64
             sep: ":"
             arch: arm64
