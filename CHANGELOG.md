@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.8.0rc1 — release candidate
+
+**FreeFlix devient une application, sur tous les systèmes.**
+
+- **`freeflix --app` : FreeFlix s'ouvre dans son propre terminal** — WezTerm en
+  priorité (sixel, Nerd Font incluse), puis Konsole, foot, kitty, et en dernier
+  recours xdg-terminal-exec / gnome-terminal / xterm. Sans prompt shell, sans
+  onglets, sans menus. Le processus **devient** le terminal (`exec`) : les
+  lanceurs de bureau (service systemd transitoire) ne tuent plus la fenêtre au
+  bout de 0,4 s.
+- **Icônes FreeFlix partout** : icône du menu, barre des tâches et barre de
+  titre. WezTerm reçoit `--class=freeflix` (app_id Wayland / WM_CLASS X11), qui
+  correspond au `StartupWMClass` du `.desktop` ; 10 tailles hicolor (16 → 1024),
+  `.ico` Windows multi-résolutions et `.icns` macOS fournis.
+- **Wayland pur** : plus d'échec `XOpenDisplay` — le backend winit est choisi
+  selon `WAYLAND_DISPLAY` / `DISPLAY`. Toute panne de fenêtre est écrite dans
+  `~/.cache/freeflix-cli/app-launch.log`.
+- **Paquets natifs** : `.rpm`, `.deb`, `.AppImage`, `.dmg` et `.exe`, construits
+  en CI pour **chaque système et chaque architecture** (linux x86_64/arm64,
+  windows x86_64/arm64, macOS arm64/x86_64). Les paquets installent le `.desktop`
+  (icône → `freeflix --app`) et rafraîchissent les caches au post-install.
+- **Machine nue** : le binaire embarque Python (ni python ni uv requis). Le rpm
+  exige `mpv`, `ffmpeg`, `yt-dlp` ; si aucun terminal n'existe, un dialogue
+  explique la commande d'installation exacte.
+- Le `.exe` Windows reste **non signé** (pas de certificat payant) et le `.dmg`
+  est signé ad-hoc : README-install.txt donne les 2 clics SmartScreen/Gatekeeper.
+- `--app` nomme aussi la fenêtre « FreeFlix » (OSC 0/2) au lieu de « python3.x ».
+
+### Corrections depuis 2.7.26
+- Pochettes : Konsole/foot reconnus comme sixel d'office ; les lignes de
+  l'image sont réservées (le texte ne l'efface plus) ; chaque fiche repart d'une
+  page propre (plus d'affiches empilées).
+- Téléchargements : l'annulation tue tout l'arbre (yt-dlp → ffmpeg, aria2c) ;
+  annulation au clavier uniquement (Échap Échap).
+- Coflix : miroir en cache vérifié + auto-réparation quand le domaine change.
+
 ## 2.7.26
 
 - **Chaque sélection repart d'une page propre.** Choisir un autre résultat de

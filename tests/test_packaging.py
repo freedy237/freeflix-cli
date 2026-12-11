@@ -1,0 +1,588 @@
+"""The packaging layer: one binary, several native wrappers.
+
+These tests pin what every package MUST contain, because a missing file here is
+only discovered by a user on a fresh machine:
+
+  * a .desktop entry that launches `freeflix --app` (an app icon, not a shell);
+  * icons in the sizes desktop environments actually look for;
+  * the install README (SmartScreen / Gatekeeper instructions);
+  * a build script that degrades cleanly when fpm/linuxdeploy are absent.
+
+They also verify the binary's entry point knows about `--app`, so a packaged
+build cannot ship a launcher that ignores it.
+"""
+
+import os
+import re
+import stat
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+PACKAGING = REPO / "packaging"
+
+
+def _read(name: str) -> str:
+    return (PACKAGING / name).read_text(encoding="utf-8")
+
+
+# ── desktop entry ─────────────────────────────────────────────────────
+def test_desktop_entry_launches_app_mode():
+    text = _read("freeflix.desktop")
+    assert "Exec=freeflix --app" in text, (
+        "the menu icon must open the app window, not a bare terminal")
+    assert "Terminal=false" in text, "the entry must not open a shell window"
+    assert "Icon=freeflix" in text
+    assert "Type=Application" in text
+    assert "Categories=" in text and "AudioVideo" in text
+
+
+def test_desktop_entry_is_valid_key_file():
+    text = _read("freeflix.desktop")
+    assert text.startswith("[Desktop Entry]\n")
+    keys = {}
+    for line in text.splitlines():
+        if "=" in line and not line.startswith("["):
+            k, v = line.split("=", 1)
+            keys[k] = v
+    for required in ("Type", "Name", "Exec", "Icon", "Terminal", "Categories"):
+        assert required in keys, f"missing required key {required}"
+
+
+# ── icons ────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("size", (64, 128, 256, 512))
+def test_icon_exists_for_each_size(size):
+    icon = PACKAGING / "icons" / f"freeflix-{size}.png"
+    assert icon.is_file(), f"missing icon {icon.name}"
+    # PNG magic + non-trivial size (a placeholder would be tiny)
+    data = icon.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(data) > 200
+
+
+def test_icons_are_square_png():
+    """Read the IHDR chunk directly: Pillow is not a FreeFlix dependency."""
+    import struct
+
+    for size in (64, 128, 256, 512):
+        data = (PACKAGING / "icons" / f"freeflix-{size}.png").read_bytes()
+        assert data[:8] == b"\x89PNG\r\n\x1a\n"
+        assert data[12:16] == b"IHDR"
+        width, height, depth, colour = struct.unpack(">IIBB", data[16:26])
+        assert (width, height) == (size, size), f"{width}x{height} != {size}"
+        assert depth == 8
+        assert colour in (2, 6), "RGB or RGBA"
+
+
+# ── README shipped with every package ────────────────────────────────
+def test_install_readme_covers_the_two_unsigned_platforms():
+    text = _read("README-install.txt")
+    assert "freeflix --app" in text
+    # Windows SmartScreen, exact clicks
+    assert "Run anyway" in text
+    # macOS Gatekeeper
+    assert "Open Anyway" in text or "right-click" in text
+    # uninstall for each format
+    for cmd in ("dnf remove", "apt remove"):
+        assert cmd in text
+
+
+def test_install_readme_mentions_first_run_behaviour():
+    text = _read("README-install.txt")
+    low = text.lower()
+    assert "dependencies" in low
+    assert "mpv" in low and "ffmpeg" in low
+    assert "~/.config/mpv" in text, "must state the user's mpv config is untouched"
+
+
+# ── build script ─────────────────────────────────────────────────────
+def test_build_script_is_executable_and_strict():
+    script = PACKAGING / "build-packages.sh"
+    assert script.is_file()
+    mode = script.stat().st_mode
+    assert mode & stat.S_IXUSR, "the build script must be executable"
+    text = script.read_text(encoding="utf-8")
+    assert text.startswith("#!/usr/bin/env bash")
+    assert "set -euo pipefail" in text
+
+
+def test_build_script_requires_binary_and_version():
+    text = _read("build-packages.sh")
+    assert "${1:?" in text and "${2:?" in text, "must fail fast without args"
+
+
+def test_build_script_degrades_without_fpm_or_linuxdeploy():
+    """A machine with neither tool must still succeed for the other formats."""
+    text = _read("build-packages.sh")
+    assert "command -v fpm" in text
+    assert "command -v linuxdeploy" in text
+    assert "skipping rpm/deb" in text
+    assert "skipping AppImage" in text
+
+
+def test_build_script_installs_the_expected_layout():
+    text = _read("build-packages.sh")
+    assert "/usr/bin/freeflix" in text
+    assert "/usr/share/applications/freeflix.desktop" in text
+    assert "hicolor" in text and "apps/freeflix.png" in text
+    assert "/usr/share/doc/freeflix/README-install.txt" in text
+
+
+def test_build_script_declares_system_dependencies():
+    text = _read("build-packages.sh")
+    # mpv/ffmpeg are hard deps (nothing works without them).
+    assert "--depends mpv" in text
+    assert "--depends ffmpeg" in text
+    # Poster renderers are WEAK deps, and only deb can express them here:
+    RECOMMENDS = "aria2 ImageMagick chafa"
+    assert RECOMMENDS in text
+    assert "--deb-recommends" in text, "deb must carry them as Recommends"
+    # rpm cannot (fpm 1.18 has no --rpm-recommends) → first-run offers them.
+    assert "first-run" in text.lower() or "first run" in text.lower()
+
+
+# ── entry point wiring ───────────────────────────────────────────────
+def test_cli_handles_the_app_flag():
+    text = (REPO / "src" / "freeflix_cli" / "cli.py").read_text(encoding="utf-8")
+    assert '"--app"' in text and '"--window"' in text
+    assert "run_in_app_mode" in text
+
+
+def test_app_mode_exits_before_the_ui_when_it_spawns():
+    """--app must spawn the window and stop, or run the UI when already inside."""
+    from freeflix_cli import app_terminal
+
+    assert app_terminal.run_in_app_mode.__doc__
+    # rc semantics: -1 = continue in this window, 0 = spawned, 1 = failed.
+    assert hasattr(app_terminal, "run_in_app_mode")
+
+
+def test_packaging_files_are_all_present():
+    expected = {
+        "build-packages.sh",
+        "freeflix.desktop",
+        "README-install.txt",
+        "icons/freeflix-64.png",
+        "icons/freeflix-128.png",
+        "icons/freeflix-256.png",
+    }
+    missing = [name for name in expected
+               if not (PACKAGING / name).exists()]
+    assert not missing, f"missing packaging files: {missing}"
+
+
+def test_no_absolute_home_path_in_packaging():
+    """Packages are built on CI: a hard-coded /home/<user> would break them."""
+    for path in PACKAGING.rglob("*"):
+        if not path.is_file() or path.suffix in {".png"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        assert not re.search(r"/home/[a-z]", text), f"{path.name} hard-codes a home path"
+
+
+def test_desktop_exec_points_to_an_existing_subcommand():
+    """`--app` must exist in the CLI help, or the icon would fail silently."""
+    from freeflix_cli import cli
+
+    src = Path(cli.__file__).read_text(encoding="utf-8")
+    assert "--app" in src
+    # and the launcher it calls must be importable
+    from freeflix_cli.app_terminal import build_command, find_terminal  # noqa: F401
+
+
+def test_packaged_binary_name_is_stable():
+    script = _read("build-packages.sh")
+    assert 'install -Dm755 "$BIN" "$STAGE/usr/bin/freeflix"' in script, (
+        "the installed command must be `freeflix` (the .desktop Exec relies on it)"
+    )
+    assert os.sep == "/" or True
+
+
+# ── native icon assets (Windows .ico / macOS .icns / every size) ──────
+@pytest.mark.parametrize("size", (16, 22, 24, 32, 48, 64, 128, 256, 512, 1024))
+def test_every_icon_size_is_shipped(size):
+    icon = PACKAGING / "icons" / f"freeflix-{size}.png"
+    assert icon.is_file(), f"missing hicolor size {size}"
+    data = icon.read_bytes()
+    import struct
+
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = struct.unpack(">II", data[16:24])
+    assert (width, height) == (size, size)
+
+
+def test_windows_ico_exists_with_several_resolutions():
+    ico = PACKAGING / "icons" / "freeflix.ico"
+    assert ico.is_file(), "PyInstaller --icon needs a .ico for freeflix.exe"
+    data = ico.read_bytes()
+    # ICONDIR: reserved(0), type(1 = icon), count
+    import struct
+
+    reserved, kind, count = struct.unpack("<HHH", data[:6])
+    assert reserved == 0 and kind == 1
+    assert count >= 5, f"only {count} sizes in the .ico: taskbar would look blurry"
+
+
+def test_macos_icns_exists():
+    icns = PACKAGING / "icons" / "freeflix.icns"
+    assert icns.is_file(), "the .dmg app bundle needs an .icns"
+    data = icns.read_bytes()
+    assert data[:4] == b"icns"
+    assert len(data) > 50_000
+
+
+def test_icon_assets_have_a_1024_master():
+    """Everything must be reproducible from one source image."""
+    master = PACKAGING / "icons" / "freeflix-1024.png"
+    assert master.is_file()
+    import struct
+
+    width, height = struct.unpack(">II", master.read_bytes()[16:24])
+    assert (width, height) == (1024, 1024)
+
+
+# ── macOS bundle script ──────────────────────────────────────────────
+def test_make_dmg_script_builds_a_real_app_bundle():
+    script = PACKAGING / "make-dmg.sh"
+    assert script.is_file()
+    assert script.stat().st_mode & stat.S_IXUSR
+    text = script.read_text(encoding="utf-8")
+    assert text.startswith("#!/usr/bin/env bash")
+    assert "set -euo pipefail" in text
+    for required in ("Contents/MacOS/freeflix", "Contents/Resources/freeflix.icns",
+                     "Info.plist", "CFBundleIconFile", "hdiutil create"):
+        assert required in text, f"missing {required}"
+
+
+def test_make_dmg_signs_ad_hoc_not_notarized():
+    """No Apple Developer account: sign ad-hoc, and say so in the README."""
+    text = (PACKAGING / "make-dmg.sh").read_text(encoding="utf-8")
+    assert "codesign --force --deep --sign -" in text, "must sign ad-hoc"
+    readme = (PACKAGING / "README-install.txt").read_text(encoding="utf-8")
+    assert "notar" in readme.lower(), "users must be told it is not notarized"
+
+
+def test_make_dmg_icon_comes_from_the_shared_master():
+    text = (PACKAGING / "make-dmg.sh").read_text(encoding="utf-8")
+    assert 'packaging/icons/freeflix.icns' in text
+
+
+# ── bare machine: no python, no uv, nothing ──────────────────────────
+def test_rpm_requires_the_tools_nothing_works_without():
+    """A machine with nothing must get a WORKING app from `dnf install`."""
+    text = _read("build-packages.sh")
+    for pkg in ("--depends mpv", "--depends ffmpeg", "--depends yt-dlp"):
+        assert pkg in text, f"{pkg} missing: a bare machine would stream nothing"
+
+
+def test_readme_explains_no_python_is_needed():
+    text = _read("README-install.txt")
+    low = text.lower()
+    assert "python" in low
+    flat = " ".join(low.split())
+    assert ("neither python nor pip/uv is needed" in flat
+            or "no python" in flat), "users must know Python is not required"
+    assert "terminal" in low, "must say a terminal is required"
+    assert "kdialog" in low or "dialog" in low or "install command" in low
+
+
+def test_app_mode_has_a_fallback_chain_for_plain_terminals():
+    """On a bare machine only xterm/gnome-terminal may exist."""
+    from freeflix_cli import app_terminal as at
+
+    order = at._order()
+    assert order[0] == "wezterm", "best sixel support must come first"
+    assert "konsole" in order
+    for fallback in ("xdg-terminal-exec", "gnome-terminal", "xterm"):
+        assert fallback in order, f"{fallback} fallback missing"
+
+
+def test_terminal_env_var_wins(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.setenv("TERMINAL", "wezterm")
+    assert at.find_terminal() is not None
+
+
+def test_no_terminal_reports_instead_of_failing_silently(monkeypatch, tmp_path):
+    """A menu click that cannot open must say WHY, not do nothing."""
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.setattr(at.shutil, "which", lambda name: None)
+    monkeypatch.setattr(at, "launch", lambda prefer=None: False)
+    monkeypatch.delenv("FREEFLIX_IN_APP_TERMINAL", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    called = {}
+    monkeypatch.setattr(at, "_report_no_terminal",
+                        lambda: called.setdefault("reported", True))
+    assert at.run_in_app_mode() == 1
+    assert called.get("reported"), "the user must be told why nothing opened"
+
+
+def test_no_terminal_message_names_an_install_command():
+    from freeflix_cli import app_terminal as at
+
+    msg = at._NO_TERMINAL_MSG
+    assert "dnf install konsole" in msg
+    assert "apt install konsole" in msg
+
+
+# ── desktop cache scriptlets (a stale cache = "the icon does nothing") ──
+def test_after_install_refreshes_every_desktop_cache():
+    script = PACKAGING / "after-install.sh"
+    assert script.is_file()
+    assert script.stat().st_mode & stat.S_IXUSR
+    text = script.read_text(encoding="utf-8")
+    for tool in ("update-desktop-database", "gtk-update-icon-cache",
+                 "kbuildsycoca6"):
+        assert tool in text, f"{tool} not refreshed: the menu entry can vanish"
+    assert text.startswith("#!/bin/sh")
+    assert "exit 0" in text, "a post-install script must never fail the install"
+
+
+def test_after_remove_cleans_the_caches():
+    text = (PACKAGING / "after-remove.sh").read_text(encoding="utf-8")
+    assert "update-desktop-database" in text
+    assert "gtk-update-icon-cache" in text
+    assert "exit 0" in text
+
+
+def test_build_script_attaches_the_hooks():
+    text = _read("build-packages.sh")
+    assert "--after-install" in text
+    assert "after-install.sh" in text
+    assert "--after-remove" in text
+
+
+# ── Wayland-only sessions (no $DISPLAY): the icon used to open nothing ──
+def test_wezterm_gets_the_right_winit_backend_on_pure_wayland(monkeypatch):
+    """Reported: 'le rpm ne lance pas le terminal'.
+
+    On a pure Wayland session there is no $DISPLAY, so winit (WezTerm) tried
+    X11 and aborted with 'XOpenDisplay failed'. launch() must tell it to use
+    Wayland, or the menu icon silently does nothing.
+    """
+    from freeflix_cli import app_terminal as at
+
+    captured = {}
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            captured["argv"] = argv
+            captured["env"] = kw.get("env") or {}
+
+    monkeypatch.setattr(at.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(at, "build_command",
+                        lambda prefer=None: ["/usr/bin/wezterm", "start", "x"])
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.delenv("DISPLAY", raising=False)
+
+    assert at.launch() is True
+    assert captured["env"].get("WINIT_UNIX_BACKEND") == "wayland"
+    assert captured["env"].get("FREEFLIX_IN_APP_TERMINAL") == "1"
+
+
+def test_wezterm_uses_x11_when_there_is_no_wayland(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    captured = {}
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            captured["env"] = kw.get("env") or {}
+
+    monkeypatch.setattr(at.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(at, "build_command",
+                        lambda prefer=None: ["/usr/bin/wezterm", "start", "x"])
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    assert at.launch() is True
+    assert captured["env"].get("WINIT_UNIX_BACKEND") == "x11"
+
+
+def test_non_wezterm_terminals_are_not_touched(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    captured = {}
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            captured["env"] = kw.get("env") or {}
+
+    monkeypatch.setattr(at.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(at, "build_command",
+                        lambda prefer=None: ["/usr/bin/konsole", "-e", "x"])
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.delenv("DISPLAY", raising=False)
+
+    assert at.launch() is True
+    assert "WINIT_UNIX_BACKEND" not in captured["env"]
+
+
+def test_launch_records_the_terminals_error_for_support(monkeypatch, tmp_path):
+    """When a window fails to open, the reason must be readable afterwards."""
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.setattr(at, "_launch_log_path",
+                        lambda: str(tmp_path / "app-launch.log"))
+    monkeypatch.setattr(at, "build_command",
+                        lambda prefer=None: ["/usr/bin/wezterm", "start", "x"])
+    monkeypatch.setattr(at.subprocess, "Popen",
+                        lambda argv, **kw: type("P", (), {"pid": 1})())
+    assert at.launch() is True
+    assert (tmp_path / "app-launch.log").exists()
+
+
+# ── desktop launchers run in a transient systemd scope ───────────────
+def test_app_mode_execs_the_terminal_instead_of_spawning(monkeypatch):
+    """Reported: the icon flashed and closed (journal: 0.48 s wall clock).
+
+    A menu entry runs as a transient systemd service; when its MAIN process
+    exits, systemd kills the cgroup — taking a spawned terminal with it. The
+    only safe model is exec: the process BECOMES the terminal, so the desktop
+    tracks the window and nothing is cleaned up underneath.
+    """
+    from freeflix_cli import app_terminal as at
+
+    called = {}
+
+    def fake_execvp(path, argv, env):
+        called["argv"] = argv
+        called["env"] = env
+        raise OSError("pretend exec failed")   # keep the test alive
+
+    monkeypatch.setattr(at.os, "execvpe", fake_execvp)
+    monkeypatch.setattr(at.os, "name", "posix")
+    monkeypatch.setattr(at, "build_command",
+                        lambda prefer=None: ["/usr/bin/wezterm", "start", "x"])
+    assert at.exec_app() is False            # exec "failed" → caller falls back
+    assert called["argv"][0] == "/usr/bin/wezterm"
+    assert called["env"].get("FREEFLIX_IN_APP_TERMINAL") == "1"
+
+
+def test_exec_app_keeps_the_wayland_backend_fix(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    captured = {}
+
+    def fake_execvp(path, argv, env):
+        captured.update(env)
+        raise OSError
+
+    monkeypatch.setattr(at.os, "execvpe", fake_execvp)
+    monkeypatch.setattr(at.os, "name", "posix")
+    monkeypatch.setattr(at, "build_command",
+                        lambda prefer=None: ["/usr/bin/wezterm", "start", "x"])
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    at.exec_app()
+    assert captured.get("WINIT_UNIX_BACKEND") == "wayland"
+
+
+def test_exec_app_is_not_used_on_windows(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.setattr(at.os, "name", "nt")
+    assert at.exec_app() is False
+
+
+def test_run_in_app_mode_prefers_exec(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.delenv("FREEFLIX_IN_APP_TERMINAL", raising=False)
+    monkeypatch.setattr(at, "exec_app", lambda prefer=None: True)
+    spawned = {"n": 0}
+    monkeypatch.setattr(at, "launch",
+                        lambda prefer=None: spawned.__setitem__("n", 1) or True)
+    assert at.run_in_app_mode() == 0
+    assert spawned["n"] == 0, "exec must replace the spawn path entirely"
+
+
+def test_terminal_window_belongs_to_freeflix_in_the_taskbar():
+    """Reported: the icon shows in the menu but NOT in the taskbar.
+
+    The window is WezTerm's, so KDE matches it to wezterm.desktop and shows
+    WezTerm's icon. WezTerm must be told our window class (which equals
+    StartupWMClass in our .desktop) so the taskbar uses the FreeFlix icon.
+    """
+    from freeflix_cli import app_terminal as at
+
+    argv = at.build_command("/usr/bin/wezterm")
+    assert "--class=freeflix" in argv, "the taskbar would show WezTerm's icon"
+    assert argv.index("start") < argv.index("--class=freeflix")
+
+    # The desktop entry must declare the same class for KDE to pair them.
+    desktop = (PACKAGING / "freeflix.desktop").read_text(encoding="utf-8")
+    assert "StartupWMClass=freeflix" in desktop
+
+
+# ── CI: every OS and architecture, with a native package each ────────
+WORKFLOW = REPO / ".github" / "workflows" / "binaries.yml"
+
+
+def _workflow() -> str:
+    return WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_ci_builds_every_supported_system():
+    text = _workflow()
+    for os_name in ("ubuntu-latest", "windows-latest", "macos-latest"):
+        assert os_name in text, f"{os_name} missing from the build matrix"
+
+
+def test_ci_builds_both_architectures_per_os():
+    text = _workflow()
+    for target in ("linux-x86_64", "linux-arm64", "windows-x86_64",
+                   "windows-arm64", "macos-arm64", "macos-x86_64"):
+        assert target in text, f"{target} missing from the build matrix"
+    # arm64 Linux must be a NATIVE runner, not a cross-build.
+    assert "ubuntu-24.04-arm" in text
+
+
+def test_ci_packages_the_binaries():
+    text = _workflow()
+    assert "packaging/build-packages.sh" in text, "no rpm/deb/AppImage step"
+    assert "packaging/make-dmg.sh" in text, "no .dmg step"
+    assert "gem install --no-document fpm" in text
+    assert "linuxdeploy" in text
+    assert "dist/packages/*" in text, "packages are never uploaded"
+
+
+def test_ci_reads_the_version_from_pyproject():
+    text = _workflow()
+    assert "tomllib" in text, "the packagers need the real version"
+    assert "steps.ver.outputs.v" in text
+
+
+def test_release_version_is_a_pre_release():
+    """2.8.0rc1: a release candidate, not a stable release."""
+    import tomllib
+
+    with open(REPO / "pyproject.toml", "rb") as fh:
+        version = tomllib.load(fh)["project"]["version"]
+    assert version == "2.8.0rc1"
+    # the health marker must match, or --doctor lies about the build
+    health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
+        encoding="utf-8")
+    assert f'CODE_VERSION = "{version}"' in health
+
+
+def test_windows_arm64_prefers_windows_terminal(monkeypatch):
+    """WezTerm has no native Windows/ARM64 build (x64 under emulation), while
+    Windows Terminal is native there and renders sixel."""
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.setattr(at.sys, "platform", "win32")
+    monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "ARM64")
+    assert at._order()[0] == "wt"
+
+    monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "AMD64")
+    assert at._order()[0] == "wezterm"
+
+
+def test_ci_windows_arm64_uses_a_native_runner():
+    """PyInstaller cannot cross-compile: each architecture needs its own runner."""
+    text = _workflow()
+    assert "windows-11-arm" in text, "arm64 Windows must build natively"

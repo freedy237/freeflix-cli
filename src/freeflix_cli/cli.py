@@ -82,6 +82,12 @@ def main():
     """Entry point: fast flags first, then the real application."""
     _utf8_console()
     args = set(sys.argv[1:])
+    if args & {"--app", "--window"}:
+        # Name the window after the app, not after the interpreter: without
+        # this the title bar reads "python3.12" in WezTerm / "konsole" in KDE.
+        from .app_terminal import set_window_title
+
+        set_window_title("FreeFlix")
     if args & {"--version", "-V"}:
         print(_version())
         return 0
@@ -98,6 +104,16 @@ def main():
     if args & {"--help", "-h"}:
         print_help()
         return 0
+    if args & {"--app", "--window"}:
+        # Open FreeFlix in its OWN terminal window (WezTerm/Konsole/…), like a
+        # native application: no shell prompt, no tabs, best sixel support.
+        from .app_terminal import run_in_app_mode
+
+        rc = run_in_app_mode()
+        if rc >= 0:
+            return rc
+        # rc == -1 → we ARE the child window: fall through and run the UI.
+
     if "--scan-notifications" in args:
         # Frozen builds cannot run `freeflix.exe -m freeflix_cli.notifications`
         # (that started the TUI). The scheduler calls this flag instead.

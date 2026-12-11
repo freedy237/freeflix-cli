@@ -1,0 +1,413 @@
+"""Run FreeFlix inside its OWN terminal window — like an application.
+
+``freeflix --app`` opens a dedicated window whose only content is FreeFlix,
+locked to the terminal that gives the best experience (a real sixel terminal),
+instead of running inside whatever terminal happens to be open — GNOME
+Terminal / Ptyxis (VTE) has no working inline images, so posters degrade there.
+
+Terminal preference (first installed wins):
+
+    Linux    wezterm > konsole > foot > kitty > gnome-terminal / x-terminal-emulator
+    macOS    wezterm > kitty > Terminal.app
+    Windows  wezterm > Windows Terminal (wt.exe) > cmd
+
+Every profile is launched WITHOUT tabs, menus or a shell prompt: the window
+opens straight into FreeFlix, so it behaves like a native app. The user's own
+default terminal and config are never touched.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+
+# ─── launched by the terminal itself (guards against a launch loop) ───
+_SPAWN_MARK = "FREEFLIX_IN_APP_TERMINAL"
+
+
+def _marker_set() -> bool:
+    return os.environ.get(_SPAWN_MARK) == "1"
+
+
+def _freeflix_argv() -> list:
+    """How to start FreeFlix again in the child terminal.
+
+    Inside a frozen build (PyInstaller ``freeflix.exe``) the executable IS the
+    command; from a source/uv install we re-use the console script so the
+    child behaves exactly like the parent.
+    """
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    exe = shutil.which("freeflix")
+    if exe:
+        return [exe]
+    return [sys.executable, "-m", "freeflix_cli"]
+
+
+def _tty_command() -> list:
+    """The command the terminal must run: FreeFlix itself (no shell)."""
+    return _freeflix_argv()
+
+
+def _launch_log_path() -> str:
+    """Where the spawned terminal's output is kept (support/debugging)."""
+    try:
+        import platformdirs
+
+        base = platformdirs.user_cache_dir("freeflix-cli", "PaulExplorer")
+    except Exception:
+        import tempfile
+
+        base = tempfile.gettempdir()
+    try:
+        os.makedirs(base, exist_ok=True)
+    except OSError:
+        pass
+    return os.path.join(base, "app-launch.log")
+
+
+# ─── window title ─────────────────────────────────────────────────────
+def set_window_title(title: str = "FreeFlix") -> bool:
+    """Name the terminal window "FreeFlix" instead of "python3.x".
+
+    Terminals derive their title bar from the running command unless the
+    program sets it: WezTerm showed "python3.14", Konsole showed the shell's
+    default. OSC 0 (icon + title) and OSC 2 (title only) are understood by
+    WezTerm, Konsole, Windows Terminal, foot and kitty alike.
+    """
+    if not title:
+        return False
+    try:
+        stream = sys.stdout
+        if not stream.isatty():
+            return False
+        stream.write(f"\x1b]0;{title}\x07")
+        stream.write(f"\x1b]2;{title}\x07")
+        stream.flush()
+        return True
+    except Exception:
+        return False
+
+
+# ─── terminal profiles ────────────────────────────────────────────────
+# Each entry: (binary candidates, argv builder). The builder receives the
+# command to run and returns the full argv for that terminal.
+def _wezterm(bin_path: str, cmd: list) -> list:
+    """WezTerm argv.
+
+    GLOBAL options (``--config-file``) must come BEFORE the ``start``
+    subcommand, otherwise WezTerm rejects the whole command line; the program
+    to run goes after ``start``. ``--always-new-process`` avoids attaching to an
+    already-running multiplexer, so the window really is ours.
+    """
+    cfg = _write_wezterm_config()
+    argv = [bin_path]
+    if cfg:
+        argv.append(f"--config-file={cfg}")
+    # --class sets the Wayland app_id (and the X11 WM_CLASS): without it the
+    # window belongs to WezTerm, so the taskbar shows WezTerm's icon instead of
+    # FreeFlix's. It must match StartupWMClass in freeflix.desktop.
+    argv += ["start", "--always-new-process", "--class=freeflix", *cmd]
+    return argv
+
+
+def _konsole(bin_path: str, cmd: list) -> list:
+    # Konsole without menubar/tabbar: window == FreeFlix.
+    return [bin_path, "--hide-menubar", "--hide-tabbar", "-e", *cmd]
+
+
+def _foot(bin_path: str, cmd: list) -> list:
+    return [bin_path, "-a", "freeflix", *cmd]
+
+
+def _kitty(bin_path: str, cmd: list) -> list:
+    return [bin_path, "--class=freeflix", "--title=FreeFlix", *cmd]
+
+
+def _windows_terminal(bin_path: str, cmd: list) -> list:
+    # wt.exe takes the command after ';'
+    return [bin_path, "-w", "new", *cmd]
+
+
+def _macos_terminal(bin_path: str, cmd: list) -> list:
+    return [bin_path, *cmd]
+
+
+def _xdg_terminal_exec(bin_path: str, cmd: list) -> list:
+    # xdg-terminal-exec (the new cross-desktop standard)
+    return [bin_path, "--", *cmd]
+
+
+def _gnome_terminal(bin_path: str, cmd: list) -> list:
+    # gnome-terminal/ptyxis need "--" before the command
+    return [bin_path, "--", *cmd]
+
+
+def _xterm_like(bin_path: str, cmd: list) -> list:
+    return [bin_path, "-e", *cmd]
+
+
+_PROFILES = {
+    "wezterm": (("wezterm",), _wezterm),
+    "konsole": (("konsole",), _konsole),
+    "foot": (("foot",), _foot),
+    "kitty": (("kitty",), _kitty),
+    "gnome-terminal": (("gnome-terminal", "ptyxis", "kgx"), _gnome_terminal),
+    "xfce4-terminal": (("xfce4-terminal", "lxterminal", "mate-terminal"),
+                       _xterm_like),
+    "xterm": (("xterm", "urxvt", "alacritty", "st"), _xterm_like),
+    "xdg-terminal-exec": (("xdg-terminal-exec",), _xdg_terminal_exec),
+    "wt": (("wt.exe", "wt"), _windows_terminal),
+    "macos-terminal": (("open",), _macos_terminal),
+}
+
+
+def _order() -> list:
+    """Terminal preference for the current OS (best sixel first).
+
+    Windows ARM64 is special: WezTerm ships NO native arm64 build (the x64
+    binary runs under emulation), while Windows Terminal is native there and
+    supports sixel — so wt.exe wins on that architecture.
+    """
+    if sys.platform == "win32":
+        arch = (os.environ.get("PROCESSOR_ARCHITECTURE") or "").upper()
+        if arch in ("ARM64", "AARCH64"):
+            return ["wt", "wezterm"]
+        return ["wezterm", "wt"]
+    if sys.platform == "darwin":
+        return ["wezterm", "kitty", "macos-terminal"]
+    # Best sixel support first; the rest are last-resort so the app still
+    # opens on a machine that only has a plain terminal.
+    return ["wezterm", "konsole", "foot", "kitty", "xdg-terminal-exec",
+            "gnome-terminal", "xfce4-terminal", "xterm"]
+
+
+def find_terminal(prefer: str | None = None) -> str | None:
+    """Binary of the best dedicated terminal available, or None.
+
+    ``$TERMINAL`` wins over our preference order (the user said what they
+    want), then the profile order, then any of the last-resort terminals.
+    """
+    env_terminal = (os.environ.get("TERMINAL") or "").strip()
+    order = [prefer] if prefer else []
+    if env_terminal:
+        found = shutil.which(env_terminal)
+        if found:
+            order.append(env_terminal)
+    order += [name for name in _order() if name not in order]
+    for name in order:
+        profile = _PROFILES.get(name)
+        if not profile:
+            continue
+        for candidate in profile[0]:
+            found = shutil.which(candidate)
+            if found:
+                return found
+    return None
+
+
+def build_command(terminal: str | None = None) -> list:
+    """Full argv that opens FreeFlix in its own terminal window."""
+    cmd = _tty_command()
+    bin_path = terminal or find_terminal()
+    if not bin_path:
+        return []
+    name = os.path.basename(bin_path).lower()
+    if name.startswith("wezterm"):
+        return _wezterm(bin_path, cmd)
+    if name.startswith("konsole"):
+        return _konsole(bin_path, cmd)
+    if name.startswith("foot"):
+        return _foot(bin_path, cmd)
+    if name.startswith("kitty"):
+        return _kitty(bin_path, cmd)
+    if name.startswith("w"):
+        return _windows_terminal(bin_path, cmd)
+    return [bin_path, *cmd]
+
+
+def _write_wezterm_config() -> str:
+    """A minimal WezTerm config: no tabs/menus, big Nerd-friendly font fallback.
+
+    Written under FreeFlix's own data dir so the user's WezTerm config is never
+    modified. Returns '' when it cannot be written (WezTerm then uses defaults,
+    which still work — only the chrome differs).
+    """
+    try:
+        from .config_loader import get_data_dir  # type: ignore
+    except Exception:
+        get_data_dir = None
+    try:
+        base = None
+        if get_data_dir is not None:
+            base = str(get_data_dir())
+        else:
+            import platformdirs
+
+            base = platformdirs.user_data_dir("freeflix-cli", "PaulExplorer")
+        path = os.path.join(base, "wezterm-freeflix.lua")
+        os.makedirs(base, exist_ok=True)
+        lua = """-- FreeFlix: a single window that IS the app (no tabs, no menus).
+local wezterm = require 'wezterm'
+return {
+  hide_tab_bar_if_only_one_tab = true,
+  tab_bar_at_bottom = false,
+  enable_scroll_bar = false,
+  font_size = 12.0,
+  -- Nerd icons glyphs ship with WezTerm; keep the default fallback chain.
+  check_for_updates = false,
+}
+"""
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(lua)
+        return path
+    except Exception:
+        return ""
+
+
+def launch(prefer: str | None = None) -> bool:
+    """Open FreeFlix in its own terminal window. False if none is available."""
+    argv = build_command(prefer)
+    if not argv:
+        return False
+    env = dict(os.environ)
+    env[_SPAWN_MARK] = "1"
+    # WezTerm (winit) picks X11 by default and DIES with "XOpenDisplay failed"
+    # on a pure Wayland session (no $DISPLAY) — which is why clicking the menu
+    # icon appeared to do nothing. Tell it explicitly which display to use.
+    if "wezterm" in os.path.basename(argv[0]).lower():
+        if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+            env.setdefault("WINIT_UNIX_BACKEND", "wayland")
+        elif os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            env.setdefault("WINIT_UNIX_BACKEND", "x11")
+    log = _launch_log_path()
+    kwargs: dict = {"stdin": subprocess.DEVNULL, "env": env}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = 0x08000000 | 0x00000200
+        kwargs["stdout"] = subprocess.DEVNULL
+        kwargs["stderr"] = subprocess.DEVNULL
+    else:
+        kwargs["start_new_session"] = True
+        # The terminal's own messages explain a failed window (missing display,
+        # refused config…): keep them in a log instead of discarding them, or a
+        # menu click that opens nothing stays unexplainable.
+        try:
+            fh = open(log, "ab")
+        except OSError:
+            fh = None
+        kwargs["stdout"] = fh or subprocess.DEVNULL
+        kwargs["stderr"] = fh or subprocess.DEVNULL
+    try:
+        subprocess.Popen(argv, close_fds=True, **kwargs)
+        return True
+    except OSError:
+        return False
+
+
+_NO_TERMINAL_MSG = (
+    "FreeFlix needs a terminal to display its window.\n\n"
+    "Install one, for example:\n"
+    "  Fedora : sudo dnf install konsole      (recommended: sharp sixel posters)\n"
+    "  Ubuntu : sudo apt install konsole\n"
+    "  or install WezTerm for the best result.\n\n"
+    "Then launch FreeFlix again from the menu."
+)
+
+
+def _report_no_terminal() -> None:
+    """Tell the user WHY nothing opened (a bare machine has no dialog either)."""
+    msg = _NO_TERMINAL_MSG
+    # A desktop machine usually has kdialog (KDE) or zenity (GNOME): use it so
+    # a menu click that cannot work still explains itself. No terminal exists to
+    # print into.
+    for dialog, argv in (
+        ("kdialog", ["kdialog", "--error", msg]),
+        ("zenity", ["zenity", "--error", "--text", msg]),
+        ("xmessage", ["xmessage", "-center", msg]),
+    ):
+        exe = shutil.which(dialog)
+        if not exe:
+            continue
+        try:
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            continue
+    # Last resort: a log the user (or the next support message) can read.
+    try:
+        import platformdirs
+
+        base = platformdirs.user_cache_dir("freeflix-cli", "PaulExplorer")
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, "app-error.log"), "w",
+                  encoding="utf-8") as fh:
+            fh.write(msg + "\n")
+    except Exception:
+        pass
+
+
+def exec_app(prefer: str | None = None) -> bool:
+    """Become the terminal process (POSIX), instead of spawning a child.
+
+    This matters on desktop launchers: KDE/GNOME start a menu entry as a
+    transient systemd service, and when that service's main process exits,
+    systemd kills everything left in its cgroup — including a spawned terminal,
+    so the window flashed and vanished (0.4 s in the journal). ``exec`` replaces
+    OUR process with the terminal, so the desktop tracks the window itself and
+    nothing gets cleaned up underneath it.
+
+    Returns False when exec could not even be attempted (no terminal, or on
+    Windows where a new process is the normal model).
+    """
+    if os.name == "nt":
+        return False
+    argv = build_command(prefer)
+    if not argv:
+        return False
+    env = dict(os.environ)
+    env[_SPAWN_MARK] = "1"
+    if "wezterm" in os.path.basename(argv[0]).lower():
+        if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+            env.setdefault("WINIT_UNIX_BACKEND", "wayland")
+        elif os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            env.setdefault("WINIT_UNIX_BACKEND", "x11")
+    try:
+        os.execvpe(argv[0], argv, env)
+    except OSError:
+        return False
+    return True          # unreachable when exec succeeds
+
+
+def run_in_app_mode(prefer: str | None = None) -> int:
+    """Handle ``freeflix --app``.
+
+    * first invocation  → spawn the dedicated terminal, parent exits 0;
+    * inside that child → the spawn marker is set, so we simply continue and
+      the caller starts the normal UI in this window.
+    """
+    if _marker_set():
+        return -1          # already inside our window: run the app normally
+    # POSIX: REPLACE this process with the terminal (see exec_app) so a desktop
+    # launcher's transient systemd scope cannot kill the window it just opened.
+    if exec_app(prefer):
+        return 0           # only reached if exec failed
+    if not launch(prefer):
+        _report_no_terminal()
+        return 1
+    return 0
+
+
+def terminal_name(terminal: str | None = None) -> str:
+    """Human-readable name of the terminal that would be used."""
+    bin_path = terminal or find_terminal()
+    if not bin_path:
+        return ""
+    base = os.path.basename(bin_path)
+    for suffix in (".exe",):
+        if base.lower().endswith(suffix):
+            base = base[: -len(suffix)]
+    return base
