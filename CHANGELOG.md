@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.8.0rc5 — release candidate
+
+- **Windows n'ouvre plus son terminal.** Le `.exe` était une build *console* :
+  Windows affichait conhost/Windows Terminal avant que FreeFlix ne lance
+  WezTerm. La CI produit désormais **`FreeFlix.exe` en `--noconsole`** (double-clic
+  = fenêtre WezTerm sur FreeFlix, rien d'autre) **+ `freeflix.exe` console** pour
+  la ligne de commande. Les deux sont dans le `.zip`.
+- L'app supporte l'absence de `stdout` (build fenêtrée) sans planter.
+- Attestations PyPI désactivées : une panne sigstore/Rekor ne bloque plus un
+  release.
+
 ## 2.8.0rc4 — release candidate
 
 - **Le bundle Windows se construit** : `unzip`/`zip` n'existent pas dans Git

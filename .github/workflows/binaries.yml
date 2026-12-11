@@ -91,6 +91,26 @@ jobs:
           --add-data "data/selectors.jsonc${PYI_SEP}data"
           src/freeflix_cli/__main__.py
 
+      - name: Build the windowed app exe (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          PYI_SEP: ${{ matrix.sep }}
+        run: >
+          uv run --with . --with pyinstaller --with lxml
+          pyinstaller --onefile --noconsole --name FreeFlix
+          --icon "packaging/icons/freeflix.ico"
+          --collect-all curl_cffi
+          --collect-submodules freeflix_cli
+          --collect-data freeflix_cli
+          --hidden-import readchar
+          --copy-metadata readchar
+          --copy-metadata freeflix-cli
+          --copy-metadata curl_cffi
+          --add-data "data/source_portal.jsonc${PYI_SEP}data"
+          --add-data "data/selectors.jsonc${PYI_SEP}data"
+          src/freeflix_cli/__main__.py
+
       - name: Smoke-test the binary
         shell: bash
         run: |
@@ -156,7 +176,8 @@ jobs:
           # no Windows Terminal / conhost / Python involved.
           bash packaging/build-windows-app.sh \
             "dist/freeflix-${{ matrix.name }}.exe" \
-            "${{ steps.ver.outputs.v }}" "${{ matrix.arch }}" dist/packages
+            "${{ steps.ver.outputs.v }}" "${{ matrix.arch }}" dist/packages \
+            "dist/FreeFlix-${{ matrix.name }}.exe"
 
       - name: Build the .dmg (macOS)
         if: runner.os == 'macOS'
@@ -176,6 +197,13 @@ jobs:
             # macOS has shasum, not sha256sum
             shasum -a 256 freeflix-${{ matrix.name }}* > freeflix-${{ matrix.name }}.sha256
           fi
+
+      - name: Name the windowed exe
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cd dist && mv FreeFlix.exe "FreeFlix-${{ matrix.name }}.exe" 2>/dev/null || true
+          ls -la
 
       - name: Attach to the release
         uses: softprops/action-gh-release@v2

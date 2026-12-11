@@ -81,6 +81,16 @@ def print_help():
 def main():
     """Entry point: fast flags first, then the real application."""
     _utf8_console()
+    # When built with --noconsole (the Windows double-click target) there is no
+    # stdout at all: writing to it would raise instead of launching the app.
+    if sys.stdout is None:
+        try:
+            import io
+
+            sys.stdout = io.StringIO()
+            sys.stderr = io.StringIO()
+        except Exception:
+            pass
     args = set(sys.argv[1:])
     # Double-clicked (Finder/Explorer shortcut, .app, desktop icon): there is no
     # terminal attached, and the packaged app IS the WezTerm window. Treat that
