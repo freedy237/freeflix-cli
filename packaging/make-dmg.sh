@@ -40,6 +40,27 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# ── WezTerm: FreeFlix's own terminal, inside the .app ─────────────────
+# The .app IS the app: WezTerm ships in Resources and the launcher uses it, so
+# the user never depends on any terminal being installed.
+WEZ_VERSION="20240203-110809-5046fc22"
+TMP_WEZ="$(mktemp -d)"
+if curl -fsSL -o "$TMP_WEZ/wez.zip" \
+    "https://github.com/wezterm/wezterm/releases/download/${WEZ_VERSION}/WezTerm-macos-${WEZ_VERSION}.zip"; then
+  mkdir -p "$APP/Contents/Resources/wezterm"
+  ( cd "$TMP_WEZ" && unzip -q wez.zip )
+  # The zip contains WezTerm.app: keep its bundle structure (dylibs live inside).
+  if [ -d "$TMP_WEZ/WezTerm.app" ]; then
+    cp -a "$TMP_WEZ/WezTerm.app" "$APP/Contents/Resources/wezterm/WezTerm.app"
+    echo "    bundled WezTerm: $(du -sh "$APP/Contents/Resources/wezterm" | cut -f1)"
+  else
+    echo "!! WezTerm.app not found in the archive — the app will fetch it"
+  fi
+else
+  echo "!! WezTerm download failed — the app will fetch it on first launch"
+fi
+rm -rf "$TMP_WEZ"
+
 # Ad-hoc signature: enough for macOS to launch it; notarization needs Apple.
 codesign --force --deep --sign - "$APP" 2>/dev/null || true
 
