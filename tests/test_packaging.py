@@ -596,3 +596,31 @@ def test_ci_windows_arm64_uses_a_native_runner():
     """PyInstaller cannot cross-compile: each architecture needs its own runner."""
     text = _workflow()
     assert "windows-11-arm" in text, "arm64 Windows must build natively"
+
+
+# ── AppImage / package naming regressions from the rc1 release ─────────
+def test_appimage_apprun_launches_app_mode():
+    """The rc1 AppImage had AppRun as a symlink to the bare binary, so a
+    double-click started the TUI instead of the app window."""
+    text = _read("build-packages.sh")
+    assert 'cat > "$APPDIR/AppRun"' in text, "AppRun must be a script, not a symlink"
+    assert 'exec "$HERE/usr/bin/freeflix" --app' in text
+    assert "ln -sf usr/bin/freeflix" not in text
+
+
+def test_package_names_carry_the_architecture():
+    text = _read("build-packages.sh")
+    assert 'LABEL="$(uname -m)"' in text or 'LABEL="${4' in text
+    assert 'freeflix-$VERSION-1.$LABEL.rpm' in text
+    assert 'freeflix_${VERSION}_$DEB_ARCH.deb' in text
+    assert 'freeflix-$VERSION-$LABEL.AppImage' in text
+    # rpm wants aarch64, the release wants "arm64": both are handled.
+    assert 'RPM_ARCH="aarch64"' in text and 'DEB_ARCH="arm64"' in text
+
+
+def test_ci_installs_fpm_system_wide():
+    """`gem install` alone put fpm outside PATH → rpm/deb were silently skipped
+    and the rc1 release only had the AppImage."""
+    text = _workflow()
+    assert "sudo gem install --no-document fpm" in text
+    assert "fpm --version" in text, "the step must prove fpm is usable"

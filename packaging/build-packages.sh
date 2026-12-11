@@ -8,9 +8,19 @@
 # Usage: packaging/build-packages.sh <binary> <version> [outdir]
 set -euo pipefail
 
-BIN="${1:?usage: build-packages.sh <binary> <version> [outdir]}"
-VERSION="${2:?usage: build-packages.sh <binary> <version> [outdir]}"
+BIN="${1:?usage: build-packages.sh <binary> <version> [outdir] [arch-label]}"
+VERSION="${2:?usage: build-packages.sh <binary> <version> [outdir] [arch-label]}"
 OUT="${3:-dist/packages}"
+# Arch label used in the file names: x86_64 / arm64 (not rpm's aarch64), so all
+# the assets of one architecture sort together in the release.
+LABEL="${4:-$(uname -m)}"
+case "$LABEL" in
+  amd64) LABEL="x86_64" ;;
+  aarch64) LABEL="arm64" ;;
+esac
+RPM_ARCH="x86_64"
+DEB_ARCH="amd64"
+if [ "$LABEL" = "arm64" ]; then RPM_ARCH="aarch64"; DEB_ARCH="arm64"; fi
 ARCH="$(uname -m)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$OUT"
@@ -53,15 +63,15 @@ if command -v fpm >/dev/null 2>&1; then
   # NOTE: fpm 1.18 cannot emit rpm weak deps (no --rpm-recommends, and
   # rpmbuild has no "_recommends" macro), so the optional tools are offered by
   # FreeFlix's first-run check instead of being declared here.
-  fpm "${common[@]}" -t rpm -a "$ARCH" \
-    -p "$OUT/freeflix-$VERSION-1.$ARCH.rpm" .
+  fpm "${common[@]}" -t rpm -a "$RPM_ARCH" \
+    -p "$OUT/freeflix-$VERSION-1.$LABEL.rpm" .
   echo "==> deb"
   deb_args=()
   for dep in "${RECOMMENDS[@]}"; do
     deb_args+=(--deb-recommends "$dep")
   done
-  fpm "${common[@]}" "${deb_args[@]}" -t deb -a amd64 \
-    -p "$OUT/freeflix_${VERSION}_amd64.deb" .
+  fpm "${common[@]}" "${deb_args[@]}" -t deb -a "$DEB_ARCH" \
+    -p "$OUT/freeflix_${VERSION}_$DEB_ARCH.deb" .
 else
   echo "!! fpm not installed — skipping rpm/deb (gem install fpm)"
 fi
@@ -85,10 +95,16 @@ if command -v linuxdeploy >/dev/null 2>&1; then
     [ -f "$icon" ] && install -Dm644 "$icon" \
       "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/freeflix.png"
   done
-  ln -sf usr/bin/freeflix "$APPDIR/AppRun"
+  cat > "$APPDIR/AppRun" <<'APPRUN'
+#!/bin/sh
+# FreeFlix, as an application: open our own terminal running app mode.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/freeflix" --app "$@"
+APPRUN
+  chmod +x "$APPDIR/AppRun"
   ( cd "$OUT" && ARCH="$ARCH" linuxdeploy --appdir "$APPDIR" \
       --output appimage )
-  mv "$OUT"/FreeFlix*.AppImage "$OUT/freeflix-$VERSION-$ARCH.AppImage" 2>/dev/null || true
+  mv "$OUT"/FreeFlix*.AppImage "$OUT/freeflix-$VERSION-$LABEL.AppImage" 2>/dev/null || true
 else
   echo "!! linuxdeploy not installed — skipping AppImage"
 fi
