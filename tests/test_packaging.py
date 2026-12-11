@@ -602,7 +602,7 @@ def test_release_version_is_a_pre_release():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "2.8.0rc4"
+    assert version == "2.8.0rc5"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
@@ -855,3 +855,27 @@ def test_windows_bundle_needs_no_unzip_or_zip():
     assert "zipfile" in text
     assert "unzip -q" not in text, "unzip is not available in Git Bash"
     assert "tar -a -cf" not in text
+
+
+def test_windows_ships_a_windowed_exe():
+    """Reported: the .exe still opened the Windows terminal first.
+
+    A console build makes Windows open conhost/Windows Terminal before the app
+    can start WezTerm. The bundle must carry a --noconsole FreeFlix.exe (double
+    click) next to the console freeflix.exe (CLI)."""
+    wf = _workflow()
+    assert "--noconsole" in wf, "no windowed build: Windows opens its own terminal"
+    assert "--name FreeFlix" in wf
+    assert "dist/FreeFlix-${{ matrix.name }}.exe" in wf, "not passed to the bundle"
+
+    script = _read("build-windows-app.sh")
+    assert 'cp "$WINDOWED" "$APP/FreeFlix.exe"' in script
+    assert 'cp "$BIN" "$APP/freeflix.exe"' in script, "keep the CLI build too"
+
+
+def test_windowed_build_survives_a_missing_stdout():
+    """PyInstaller --noconsole sets sys.stdout to None: the app must not crash."""
+    import freeflix_cli.cli as cli
+
+    src = open(cli.__file__, encoding="utf-8").read()
+    assert "if sys.stdout is None" in src

@@ -9,10 +9,14 @@
 #   arch: x86_64 | arm64
 set -euo pipefail
 
-BIN="${1:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir]}"
-VERSION="${2:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir]}"
-ARCH="${3:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir]}"
+BIN="${1:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [windowed.exe]}"
+VERSION="${2:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [windowed.exe]}"
+ARCH="${3:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [windowed.exe]}"
 OUT="${4:-dist/packages}"
+# Optional WINDOWED build: the double-click target. A console build makes
+# Windows open its own terminal (conhost/Windows Terminal) before FreeFlix can
+# launch WezTerm — exactly what the app must avoid.
+WINDOWED="${5:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WEZ_VERSION="20240203-110809-5046fc22"
 
@@ -21,7 +25,12 @@ rm -rf "$APP"
 mkdir -p "$APP"
 
 echo "==> FreeFlix.exe"
-cp "$BIN" "$APP/FreeFlix.exe"
+if [ -n "$WINDOWED" ] && [ -f "$WINDOWED" ]; then
+  cp "$WINDOWED" "$APP/FreeFlix.exe"      # no console window
+  cp "$BIN" "$APP/freeflix.exe"           # console build, for the CLI
+else
+  cp "$BIN" "$APP/FreeFlix.exe"
+fi
 
 echo "==> WezTerm ($ARCH)"
 TMP="$(mktemp -d)"
