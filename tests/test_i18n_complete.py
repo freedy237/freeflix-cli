@@ -68,6 +68,8 @@ TECHNICAL = {
     "winget install Docker.DockerDesktop",
     "→ C:\\Program Files\\mpv\\mpv.exe (or mpv.net)",
     "✓ ImageMagick",
+    "✓ WezTerm",
+    "✗ WezTerm (",
     "✓ chafa",
     "🎴 Anime language  /  Langue des animes",
     "Choice / Choix:",
