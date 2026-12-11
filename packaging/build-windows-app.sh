@@ -121,6 +121,8 @@ if command -v cl.exe >/dev/null 2>&1 && [ -f "$ROOT/packaging/windows-launcher.c
 else
   echo "    !! cl.exe unavailable"
 fi
+# cl.exe leaves the intermediate object in the bundle folder; never ship it.
+rm -f "$APP/windows-launcher.obj"
 if [ ! -f "$APP/FreeFlix.exe" ] && [ "${FREEFLIX_REQUIRE_LAUNCHER:-0}" = "1" ]; then
   die "FreeFlix.exe (native launcher) was not built — CI needs MSVC"
 fi
