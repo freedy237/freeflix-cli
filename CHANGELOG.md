@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.0rc6 — release candidate
+
+- **Windows ouvre enfin WezTerm directement** : le bundle cherchait
+  `dist/FreeFlix-<arch>.exe` alors que le fichier s'appelle encore
+  `dist/FreeFlix.exe` à ce stade → il retombait sur la build console, et
+  Windows affichait son terminal. Chemin corrigé, vérifié dans le zip publié
+  (`FreeFlix/FreeFlix.exe` fenêtré + `wezterm/wezterm.exe`).
+- Rappel rc5 : `FreeFlix.exe` est désormais compilé `--noconsole`.
+
 ## 2.8.0rc5 — release candidate
 
 - **Windows n'ouvre plus son terminal.** Le `.exe` était une build *console* :
