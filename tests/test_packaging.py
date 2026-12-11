@@ -310,7 +310,21 @@ def test_terminal_env_var_wins(monkeypatch, tmp_path):
     monkeypatch.setenv("TERMINAL", "wezterm")
     monkeypatch.setattr(at.shutil, "which",
                         lambda name: str(fake) if name == "wezterm" else None)
+    # hermetic: the machine may have our package installed
+    monkeypatch.setattr(at, "_bundled_wezterm", lambda: None)
+    monkeypatch.setattr(at, "_managed_wezterm", lambda: None)
     assert at.find_terminal() == str(fake)
+
+
+def test_terminal_env_var_is_ignored_when_it_is_not_wezterm(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.setenv("TERMINAL", "konsole")
+    monkeypatch.setattr(at.shutil, "which",
+                        lambda name: "/usr/bin/konsole" if name == "konsole" else None)
+    monkeypatch.setattr(at, "_bundled_wezterm", lambda: None)
+    monkeypatch.setattr(at, "_managed_wezterm", lambda: None)
+    assert at.find_terminal() is None
 
 
 def test_no_terminal_reports_instead_of_failing_silently(monkeypatch, tmp_path):
@@ -678,3 +692,30 @@ def test_no_bundled_wezterm_falls_back_to_the_managed_copy(monkeypatch):
     monkeypatch.setattr(at, "_managed_wezterm", lambda: "/opt/managed/wezterm")
     monkeypatch.delenv("TERMINAL", raising=False)
     assert at.find_terminal() == "/opt/managed/wezterm"
+
+
+def test_bundled_wezterm_is_launched_with_its_subcommand(tmp_path, monkeypatch):
+    """Regression: the package bundles an AppRun symlink; dispatching on the
+    basename alone ran `AppRun /usr/bin/freeflix` (wezterm error: unknown
+    subcommand) instead of `… start <freeflix>`."""
+    from freeflix_cli import app_terminal as at
+
+    real = tmp_path / "wezterm"
+    real.write_text("#!/bin/sh\n", encoding="utf-8")
+    real.chmod(0o755)
+    link = tmp_path / "AppRun"
+    link.symlink_to(real)
+
+    argv = at.build_command(str(link))
+    assert "start" in argv, f"missing the start subcommand: {argv}"
+    assert "--class=freeflix" in argv
+    assert str(link) in argv and argv.index(str(link)) < argv.index("start")
+
+
+def test_bundled_binary_is_preferred_over_the_apprun_link():
+    """The real binary is found first, so the argv is unambiguous."""
+    from freeflix_cli import app_terminal as at
+
+    paths = at._BUNDLED_WEZTERM_PATHS
+    assert paths[0].endswith("usr/bin/wezterm")
+    assert any(p.endswith("AppRun") for p in paths), "AppRun still supported"

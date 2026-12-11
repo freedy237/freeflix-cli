@@ -72,6 +72,7 @@ def test_app_mode_prefers_the_managed_wezterm(monkeypatch, tmp_path):
     managed.write_text("#!/bin/sh\n", encoding="utf-8")
     managed.chmod(0o755)
     monkeypatch.delenv("TERMINAL", raising=False)
+    monkeypatch.setattr(at, "_bundled_wezterm", lambda: None)
     monkeypatch.setattr(at, "_managed_wezterm", lambda: str(managed))
     assert at.find_terminal() == str(managed)
 
