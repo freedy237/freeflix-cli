@@ -35,3 +35,6 @@ Thumbs.db
 .ruff_cache/
 .freebuff/
 .mypy_cache/
+
+# Local build caches (WezTerm downloads, logs, staged packages)
+.cache/

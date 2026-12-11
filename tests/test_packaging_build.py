@@ -6,6 +6,7 @@ entry that makes the menu icon work. Skipped when fpm is unavailable (CI images
 without Ruby gems), so the suite stays green everywhere.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,19 +17,37 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "packaging" / "build-packages.sh"
 
 FPM = shutil.which("fpm")
+RPM2CPIO = shutil.which("rpm2cpio")
+CPIO = shutil.which("cpio")
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     if FPM is None:
         pytest.skip("fpm not installed — cannot build rpm/deb here")
+    if RPM2CPIO is None or CPIO is None:
+        pytest.skip("rpm2cpio/cpio missing — cannot inspect the built rpm")
     out = tmp_path_factory.mktemp("packages")
     fake = out / "freeflix-binary"
     fake.write_bytes(b"#!/bin/sh\necho freeflix\n")
     fake.chmod(0o755)
+    # Offline, hermetic WezTerm: the real payload is downloaded and executed by
+    # the release build; here we only verify the packaging layout.
+    wez = out / "wezterm-bundle"
+    (wez / "usr" / "bin").mkdir(parents=True)
+    for name in ("wezterm", "wezterm-gui"):
+        exe = wez / "usr" / "bin" / name
+        exe.write_bytes(b"#!/bin/sh\necho fake-wezterm\n")
+        exe.chmod(0o755)
+    env = dict(os.environ)
+    env.update({
+        "WEZTERM_BUNDLE_DIR": str(wez),
+        "FREEFLIX_ALLOW_FAKE_WEZTERM": "1",
+        "WEZTERM_CACHE_DIR": str(out / "wezterm-cache"),
+    })
     res = subprocess.run(
         ["bash", str(SCRIPT), str(fake), "9.9.9", str(out)],
-        capture_output=True, text=True, timeout=600, cwd=str(REPO),
+        capture_output=True, text=True, timeout=600, cwd=str(REPO), env=env,
     )
     assert res.returncode == 0, (res.stdout[-2000:], res.stderr[-2000:])
     return out
@@ -53,6 +72,18 @@ def test_rpm_installs_the_app_command_and_menu_entry(built):
     assert "/usr/share/applications/freeflix.desktop" in files
     assert "icons/hicolor" in files, "no icon: the menu entry would be blank"
     assert "README-install.txt" in files
+
+
+def test_rpm_embeds_a_runnable_wezterm(built):
+    """The package IS the app: WezTerm ships inside it, with its config."""
+    rpm = _only(built, "*.rpm")
+    files = subprocess.run(["rpm", "-qlp", str(rpm)], capture_output=True,
+                           text=True, timeout=120).stdout
+    assert "/usr/lib/freeflix/wezterm/usr/bin/wezterm" in files
+    assert "/usr/lib/freeflix/wezterm/usr/bin/wezterm-gui" in files
+    assert "/usr/lib/freeflix/wezterm-freeflix.lua" in files
+    # WezTerm's own menu entry must NOT leak in.
+    assert "org.wezfurlong.wezterm.desktop" not in files
 
 
 def test_rpm_depends_on_the_player_and_ffmpeg(built):

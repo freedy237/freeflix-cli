@@ -1,157 +1,162 @@
 # FreeFlix — matrice plateformes / architectures
 
-Document de référence : comment FreeFlix se lance et s'affiche sur chaque
-système, avec le terminal retenu, le rendu des pochettes et les limites
-connues. Dernière vérification : 2026-12-11 (2.8.0rc1).
+Document de référence : ce que contient chaque paquet, comment l'application
+se lance, et ce qui est vérifié automatiquement avant publication.
+Dernière vérification : 2026-12-11 (2.8.0rc1).
 
-## 1. Principe général
+## 1. Principe : le terminal est embarqué
 
-FreeFlix est une application **terminal** : pas de navigateur, pas d'Electron.
-Il choisit lui-même le terminal qui donne les pochettes les plus nettes
-(`freeflix --app`) et **devient** ce terminal (`exec`), pour qu'un lanceur de
-bureau ne tue pas la fenêtre.
+FreeFlix est une application **terminal**, mais elle ne dépend plus du terminal
+de la machine : chaque paquet embarque **WezTerm**, le terminal qui rend les
+pochettes sixel, les icônes Nerd Font et le rendu GPU. La fenêtre que voit
+l'utilisateur est WezTerm ; FreeFlix tourne dedans.
 
-Rendu des pochettes, du meilleur au dernier recours :
-
-| Rendu | Condition | Qualité |
-|---|---|---|
-| SIXEL | terminal confirmé (Konsole, foot, WezTerm) | photo |
-| chafa blocs Unicode 24 bits | terminal sans sixel (VTE) | correcte |
-| rien | aucun moteur | affichage texte |
+- `freeflix --app` ou l'icône du menu lancent WezTerm avec la config FreeFlix.
+- Sur un lanceur de bureau, le processus **devient** WezTerm (`exec`) : systemd
+  ne tue plus la fenêtre avec le scope transitoire du menu.
+- Si le paquet est absent (installation `uv`/`pip` **x86_64**), FreeFlix
+  télécharge le WezTerm officiel dans son dossier utilisateur, sans root. Sur
+  Linux arm64, WezTerm ne publie pas d'AppImage : utilisez le `.rpm`/`.deb`.
 
 ## 2. Linux
 
-| Architecture | Runners CI | Terminal préféré | Notes |
+| Architecture | Paquets | WezTerm embarqué | Source WezTerm |
 |---|---|---|---|
-| x86_64 | `ubuntu-latest` | WezTerm → Konsole → foot → kitty → xterm | paquets `.rpm`, `.deb`, `.AppImage` |
-| arm64 | `ubuntu-24.04-arm` (runner natif) | idem | PyInstaller ne cross-compile pas : build natif obligatoire |
+| x86_64 | `.rpm`, `.deb`, `.AppImage` | oui | AppImage officielle Ubuntu 20.04, extraite |
+| arm64 | `.rpm`, `.deb` | oui | `.deb` officiel Ubuntu 22.04 arm64 (pas d'AppImage arm64) |
 
 Détails :
 
-- **Wayland pur** (Fedora KDE, GNOME récent) : `DISPLAY` absent → WezTerm
-  (winit) doit être forcé en `WINIT_UNIX_BACKEND=wayland`, sinon il meurt avec
-  `XOpenDisplay failed`. Géré par `exec_app()`.
-- **VTE** (GNOME Terminal, Ptyxis, Tilix…) : sixel **retiré** de la branche
-  stable VTE en février 2025 → repli chafa, puis chafa truecolor si `COLORTERM`
-  est présent.
-- **Konsole / foot** : sixel par défaut, non annoncé en DA1 → détectés via
-  `KONSOLE_VERSION ≥ 221200` et `TERM=foot`.
-- **glibc** : le binaire gelé dépend de la glibc du runner. Un build sur une
-  image récente échoue ailleurs avec
-  `GLIBC_ABI_GNU2_TLS not found (required by libpython3.12.so.1.0)` — c'est ce
-  qui a cassé le `.deb` de la rc2 sur Ubuntu. La CI compile donc sur
-  **ubuntu-22.04** (glibc 2.35), vérifié : le binaire tourne sur Ubuntu 22.04,
-  24.04, **26.04** et Debian 12.
+- **Taille** : ~82 Mo par paquet (le binaire FreeFlix ~34 Mo + WezTerm ~120 Mo
+  décompressé, compressé dans le paquet).
+- **Chemins** : `/usr/lib/freeflix/wezterm/` (binaires + libs éventuelles) et
+  `/usr/lib/freeflix/wezterm-freeflix.lua`.
+- **Menu** : `/usr/share/applications/freeflix.desktop` avec
+  `Exec=/usr/lib/freeflix/wezterm/usr/bin/wezterm --config-file=… start
+  --always-new-process --class=freeflix -- /usr/bin/freeflix`,
+  `Terminal=false`, `StartupWMClass=freeflix`.
+- **Pas de fuite** : l'entrée de menu propre à WezTerm n'est pas installée.
+- **Wayland pur** (`DISPLAY` absent) : `WINIT_UNIX_BACKEND=wayland` est posé,
+  sinon WezTerm meurt avec `XOpenDisplay failed`.
+- **glibc** : le binaire gelé est compilé sur **ubuntu-22.04** (glibc 2.35).
+- **Vérification du build** : `build-packages.sh` extrait chaque `.rpm`, `.deb`
+  et `.AppImage`, puis **exécute le WezTerm embarqué** (`--version`) et valide
+  la config et l'entrée de menu. Un paquet sans WezTerm fait échouer le build.
 
 ## 3. Windows
 
-| Architecture | Runner CI | Terminal préféré | Notes |
+| Architecture | Runner CI | Livrable | Terminal |
 |---|---|---|---|
-| x86_64 | `windows-latest` | WezTerm (sixel) → Windows Terminal | `.exe` unique PyInstaller |
-| arm64 | `windows-11-arm` (runner natif) | **Windows Terminal** (`wt.exe`) → WezTerm | voir ci-dessous |
+| x86_64 | `windows-latest` | **un seul** `freeflix-…-windows-x86_64-setup.exe` | WezTerm x64 |
+| arm64 | `windows-11-arm` | **un seul** `freeflix-…-windows-arm64-setup.exe` | WezTerm x64 sous émulation |
 
 Détails :
 
-- **WezTerm n'a pas de build ARM64 natif** (le x64 tourne sous émulation) ;
-  Windows Terminal, lui, est natif ARM64 et supporte sixel → l'ordre des
-  terminaux est inversé sur cette architecture.
-- **Windows Terminal** : sixel depuis la 1.22, mais **désactivé par défaut** et
-  selon les versions en *Preview* → `--doctor` le signale.
-- **`.exe` non signé** : pas de certificat Authenticode (payant) → SmartScreen
-  affiche un avertissement au premier lancement, expliqué dans
-  `README-install.txt` (2 clics). Le SHA256 est publié.
-- **PyInstaller arm64** : nécessite un interpréteur Python arm64 → runner natif.
+- L'installateur Inno Setup contient **WezTerm + le moteur FreeFlix + le
+  lanceur natif**. Il installe dans `%LOCALAPPDATA%\FreeFlix`, crée l'icône du
+  menu Démarrer (et du bureau si demandé), puis démarre l'application.
+- `FreeFlix.exe` est un **lanceur GUI natif** (`/SUBSYSTEM:WINDOWS`, `wWinMain`,
+  pas de console). Il démarre `wezterm\wezterm-gui.exe` avec la config et
+  `-- "<app>\freeflix-engine.exe"`.
+- Le moteur s'appelle **`freeflix-engine.exe`**, pas `freeflix.exe` : sous
+  Windows les noms de fichiers sont insensibles à la casse, donc
+  `freeflix.exe` et `FreeFlix.exe` sont **le même fichier**. L'ancien paquet
+  faisait s'écraser le lanceur par le moteur → une console s'ouvrait. C'est
+  corrigé et vérifié.
+- Le moteur est la build **console** (il s'attache au pseudo-console de
+  WezTerm). La build `--noconsole` onedir n'est qu'une assertion CI : elle n'est
+  pas expédiée.
+- WezTerm n'a **pas** de build arm64 natif : le binaire x64 tourne sous
+  émulation. Il fonctionne, mais ce n'est pas natif.
+- **Non signé** : SmartScreen affiche « Windows protected your PC » une fois
+  (`More info` → `Run anyway`). Le SHA-256 est publié.
+- **Vérification du build** : installation silencieuse réelle dans la CI,
+  contrôle de `FreeFlix.exe`, `freeflix-engine.exe`, `wezterm\wezterm-gui.exe`,
+  de la config et du raccourci du menu Démarrer ; le lanceur doit être un
+  binaire GUI (subsystem 2).
 
 ## 4. macOS
 
-| Architecture | Runner CI | Terminal préféré | Notes |
+| Architecture | Runner CI | Livrable | WezTerm |
 |---|---|---|---|
-| arm64 (Apple Silicon) | `macos-latest` | WezTerm → kitty → Terminal.app | `.dmg` + `.app` |
-| x86_64 (Intel) | `macos-13` | idem | build séparé (pas de cross-compile) |
+| arm64 (Apple Silicon) | `macos-latest` | `freeflix-…-arm64.dmg` | `WezTerm.app` universel |
+| x86_64 (Intel) | `macos-15-intel` | `freeflix-…-x86_64.dmg` | `WezTerm.app` universel |
 
 Détails :
 
-- **Sixel** : Terminal.app n'en a pas → WezTerm recommandé.
-- **Signature** : ad-hoc (`codesign -s -`) uniquement ; la notarisation exige
-  un compte Apple Developer (99 $/an). Gatekeeper demande « Ouvrir quand même »
-  au premier lancement.
-- **Universal2** : possible avec `--target-arch universal2` **si** toutes les
-  dépendances (curl_cffi…) ont des wheels universelles — ce n'est pas garanti,
-  d'où deux builds séparés (arm64 + x86_64).
+- `FreeFlix.app` contient le moteur (`Contents/MacOS/freeflix`), la config et
+  `Contents/Resources/wezterm/WezTerm.app` (bundle complet, dylibs incluses).
+- L'exécutable principal du `.app` est `Contents/MacOS/FreeFlix`, un script qui
+  `exec` le `wezterm` **dans** le bundle avec la config et le moteur.
+- L'archive officielle imbrique `WezTerm.app` dans un dossier : le build le
+  trouve récursivement (l'ancien script cherchait à la racine et n'embarquait
+  rien).
+- `WezTerm.app` est **universel** (x86_64 + arm64) : les deux `.dmg` embarquent
+  la même copie native. `lipo` le vérifie.
+- Signature **ad-hoc** (`codesign -s -`), pas de notarisation (compte Apple
+  payant). Gatekeeper demande « Ouvrir quand même » une fois.
+- **Vérification du build** : le script refuse un `.app` sans WezTerm exécutable
+  ou sans les deux architectures ; la CI monte le `.dmg` et contrôle le bundle.
 
 ## 5. Android / Termux
 
-- Pas de sixel standard → **chafa** (blocs) ; la lecture passe par un lecteur
-  externe (mpv-android) via `_play_android_external`.
-- `--test android` vérifie sur l'appareil : qualité, Match, lanceur, icônes.
+- Pas de sixel standard → **chafa** (blocs) ; lecture via mpv-android.
+- `--test android` vérifie qualité, Match, lanceur et icônes sur l'appareil.
 
 ## 6. Ce que le paquet garantit sur une machine nue
 
 | Besoin | Fourni par |
 |---|---|
 | Python + dépendances Python | **embarqués** (PyInstaller) |
-| mpv, ffmpeg, yt-dlp | `Requires` du paquet (dnf/apt les installent) |
+| Terminal (WezTerm) | **embarqué** dans le paquet |
+| mpv, ffmpeg, yt-dlp | `Requires`/`Depends` (dnf/apt) ou installateur |
 | aria2, ImageMagick, chafa | proposés au premier lancement (jamais silencieux) |
-| Terminal | détecté ; si absent, dialogue avec la commande exacte |
 | Icônes | 10 tailles hicolor + `.ico` + `.icns` |
-| Menu | `.desktop` avec `Exec=freeflix --app`, `StartupWMClass=freeflix` |
-| Fenêtre | `--class=freeflix` (app_id Wayland / WM_CLASS X11) → icône FreeFlix |
+| Menu | `.desktop` (Linux), raccourci Démarrer (Windows), `.app` (macOS) |
+| Fenêtre | WezTerm avec `--class=freeflix` (app_id Wayland / WM_CLASS X11) |
 
-## 7. Limites assumées (2.8.0rc1)
+## 7. Vérifier soi-même un paquet
 
-1. `.exe` non signé, `.dmg` non notarié (coût des certificats).
-2. Pas d'AppImage arm64 pour l'instant (`linuxdeploy` arm64 existe mais la CI
-   ne l'installe que sur x86_64).
-3. Compatibilité glibc limitée à la distribution du runner pour le binaire Linux.
-4. Sur Wayland, l'icône de la barre de titre dépend du couple
-   app_id ↔ `.desktop` ; certains thèmes KDE ignorent l'icône fournie par le
-   client et utilisent celle de l'application hôte.
+```bash
+# rpm / deb : WezTerm est-il dedans et s'exécute-t-il ?
+rpm -qlp freeflix-*.rpm | grep wezterm/usr/bin/wezterm
+dpkg-deb -c freeflix_*.deb | grep wezterm/usr/bin/wezterm
+# extraction + exécution
+rpm2cpio freeflix-*.rpm | cpio -idm && ./usr/lib/freeflix/wezterm/usr/bin/wezterm --version
 
-## 8. Machine avec AUCUNE dépendance : le parcours exact
+# AppImage : AppRun lance le WezTerm embarqué
+./freeflix-*.AppImage --appimage-extract
+./squashfs-root/AppRun --version
 
-FreeFlix ne suppose **rien** installé. Trois niveaux, dans l'ordre :
+# Windows : l'installateur contient les deux exe + wezterm
+freeflix-*-windows-*-setup.exe /VERYSILENT /DIR=C:\Temp\FreeFlixTest
+dir C:\Temp\FreeFlixTest\wezterm\wezterm-gui.exe
 
-### Niveau 1 — ce qui est déjà dans le binaire (aucun téléchargement)
-Python 3.12, `curl_cffi`, `lxml`, `bs4`, `rich`, `readchar`… tout est gelé
-(PyInstaller). Ni python, ni pip, ni uv, ni venv ne sont nécessaires.
+# macOS : monter le dmg et vérifier le bundle
+hdiutil attach freeflix-*.dmg
+lipo -info /Volumes/FreeFlix/FreeFlix.app/Contents/Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm
+```
 
-### Niveau 2 — binaires auto-installés par FreeFlix (sans sudo, sans dépôt)
+## 8. Limites assumées (2.8.0rc1)
 
-`_BINARY_SOURCES` télécharge des exécutables autonomes dans le dossier de
-l'utilisateur (`~/.local/share/freeflix-cli/bin`, `%LOCALAPPDATA%` sur Windows) :
+1. Exécutables non signés (Windows SmartScreen, macOS Gatekeeper) : certificats
+   payants.
+2. Pas d'AppImage arm64 (WezTerm ne publie pas d'AppImage arm64 ; le `.deb`
+   natif est utilisé).
+3. Windows arm64 exécute WezTerm x64 sous émulation (pas de build natif amont).
+4. L'AppImage Linux a besoin de FUSE (ou `--appimage-extract-and-run`) pour son
+   runtime ; le `.rpm`/`.deb` n'a pas cette contrainte.
+5. Sur Wayland, l'icône de la barre de titre dépend du couple
+   app_id ↔ `.desktop` ; certains thèmes KDE utilisent l'icône de l'hôte.
 
-| Outil | Linux | macOS | Windows |
-|---|---|---|---|
-| **yt-dlp** (HLS) | `yt-dlp_linux` / `_aarch64` | `yt-dlp_macos` (universal2) | `yt-dlp.exe` / `yt-dlp_arm64.exe` |
-| **ffmpeg** | BtbN (x86_64/arm64) | ffbinaries | BtbN win64/winarm64 |
-| **mpv** (lecteur) | ❌ dépôt système | zip officiel (Intel/arm64) | zip officiel (x64/arm64) |
-| **aria2c** | ❌ dépôt système | ❌ | zip officiel |
+## 9. Parcours « machine sans aucune dépendance »
 
-Chaque téléchargement passe un **contrôle d'intégrité** (sha256 quand la
-version est figée, plancher de taille sinon) : un fichier tronqué ou une page
-d'erreur HTML est rejeté, jamais exécuté.
-
-### Niveau 3 — gestionnaire de paquets (quand il existe)
-
-- **Linux** : `dnf` / `apt` / `pacman` / `zypper` / `apk` pour mpv + aria2 (+
-  ImageMagick/chafa), proposé avec la commande exacte.
-- **Windows** : `winget` en dernier recours (mpv, aria2, ImageMagick, chafa).
-- **macOS** : `brew` si présent, sinon niveau 2 uniquement.
-
-### Terminal : le seul point qui ne peut pas être téléchargé silencieusement
-
-Le terminal doit exister pour afficher quoi que ce soit. Ordre :
-WezTerm → Konsole → foot → kitty → xdg-terminal-exec → gnome-terminal →
-xfce4 → xterm. Si **aucun** n'existe, FreeFlix **ne peut pas se lancer** : il
-affiche un dialogue (`kdialog`/`zenity`/`xmessage`) avec la commande exacte
-(`sudo dnf install konsole`), et écrit la raison dans
-`~/.cache/freeflix-cli/app-error.log`. C'est le seul cas nécessitant une action
-humaine.
-
-### Ce qui reste bloquant sur une machine totalement vide
-
-| Situation | Résultat |
-|---|---|
-| Pas de terminal graphique du tout | dialogue + commande à installer (obligatoire) |
-| Pas d'accès Internet | rien à installer, l'app démarre puis échoue à contenu |
-| Windows sans winget ET sans réseau | yt-dlp non installable → lecture impossible |
+1. **Dans le paquet** : Python, dépendances Python, WezTerm, icônes, menu.
+2. **Au premier lancement** : FreeFlix vérifie mpv/ffmpeg/yt-dlp, puis propose
+   la commande exacte du gestionnaire de paquets ; aria2/ImageMagick/chafa sont
+   optionnels. Rien n'est installé silencieusement.
+3. **Si le terminal embarqué manque** (installation source seulement) :
+   téléchargement du WezTerm officiel dans le dossier utilisateur, sans root.
+4. **Si même cela échoue** : dialogue (`kdialog`/`zenity`/`xmessage`) avec la
+   commande d'installation, et raison écrite dans
+   `~/.cache/freeflix-cli/app-error.log`.

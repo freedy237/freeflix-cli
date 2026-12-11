@@ -188,7 +188,7 @@ Le rapport contient une section `WINDOWS` dédiée.
 ## Windows : antivirus (faux positif)
 
 Defender (ou un antivirus tiers) peut signaler `scripts/install.ps1` ou
-`freeflix-windows-x86_64.exe` comme :
+le `freeflix-…-windows-…-setup.exe` comme :
 
 - `Trojan:Win32/Commando.A!ml` / `Commando.C!ml`
 - `Trojan:Script/Wacatac.*!ml`
@@ -204,7 +204,7 @@ c'est aussi le cas classique des binaires PyInstaller.
 1. Le script est public et lisible en entier :
    <https://github.com/freedy237/freeflix-cli/blob/main/scripts/install.ps1>
 2. Compare le SHA-256 du binaire téléchargé avec `SHA256SUMS` de la release :
-   `Get-FileHash .\freeflix-windows-x86_64.exe -Algorithm SHA256`
+   `Get-FileHash .\freeflix-…-windows-…-setup.exe -Algorithm SHA256`
 3. Envoie le fichier sur <https://www.virustotal.com> : quelques détections
    heuristiques parmi 70 moteurs = faux positif probable.
 
@@ -213,7 +213,7 @@ c'est aussi le cas classique des binaires PyInstaller.
 ```powershell
 # Fichier téléchargé depuis Internet : retire la marque "Mark of the Web"
 Unblock-File .\install.ps1
-Unblock-File .\freeflix-windows-x86_64.exe
+Unblock-File .\freeflix-…-windows-…-setup.exe
 
 # Restaure depuis la quarantaine (Sécurité Windows → Protection contre les
 # virus → Historique des menaces → Autoriser sur l'appareil), puis ajoute une
@@ -267,15 +267,18 @@ freeflix
 Les téléchargements dans `~/Downloads/FreeFlix` ne sont jamais supprimés par
 ces commandes.
 
-### Les pochettes ne s'affichent plus (Konsole)
+### Les pochettes ne s'affichent plus (WezTerm embarqué)
 
-Konsole a sixel activé par défaut ; FreeFlix le reconnaît d'office. Si les
-images manquent quand même, vérifie le moteur choisi :
+FreeFlix ne dépend plus du terminal de la machine : la fenêtre est le WezTerm
+embarqué dans le paquet, qui gère sixel et le GPU. Si les images manquent :
 
 ```bash
-freeflix --doctor            # TERMINAL & IMAGES → imagemagick / image protocol
+# le WezTerm du paquet est-il là et exécutable ?
+/usr/lib/freeflix/wezterm/usr/bin/wezterm --version   # Linux
+freeflix --doctor            # TERMINAL & IMAGES → image protocol
 ```
 
-`image protocol = chafa` signifie que le terminal n'a pas sixel : les pochettes
-passent en blocs Unicode (repli). `none` = aucun moteur : installer ImageMagick
-ou chafa.
+`image protocol = chafa` signifie que sixel n'a pas été détecté (repli en blocs
+Unicode) ; `none` = aucun moteur : installer ImageMagick ou chafa. Sur Windows,
+le WezTerm est dans `%LOCALAPPDATA%\FreeFlix\wezterm\` ; sur macOS, dans
+`FreeFlix.app/Contents/Resources/wezterm/WezTerm.app`.

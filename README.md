@@ -196,15 +196,21 @@ Security model and reporting: [`SECURITY.md`](SECURITY.md).
 
 On Windows there are two distribution channels — pick **one**:
 
-- `uv tool` install → upgrade with `uv tool upgrade freeflix-cli`
-  (**close FreeFlix first**, locked files break the upgrade)
-- standalone `freeflix-windows-x86_64.exe` → re-download it from
-  [GitHub Releases](https://github.com/freedy237/freeflix-cli/releases)
-  (no package command can update the .exe)
+- **The app (recommended)** — download the single
+  `freeflix-<version>-windows-<arch>-setup.exe` from
+  [GitHub Releases](https://github.com/freedy237/freeflix-cli/releases) and run
+  it. It installs FreeFlix **and its embedded WezTerm** in
+  `%LOCALAPPDATA%\FreeFlix`, creates the FreeFlix icon and starts the app.
+  Run the newer setup.exe to upgrade; it replaces the previous install.
+- `uv tool` / `pipx` (CLI only) → upgrade with `uv tool upgrade freeflix-cli`
+  (**close FreeFlix first**, locked files break the upgrade).
 
 If the version looks new but players/search behave like the old one
 (mixed install — a second install shadowing PATH or a partial upgrade),
-run `freeflix --doctor` and check the INSTALL section, then clean up:
+run the packaged engine's `freeflix-engine.exe --doctor` (in the install
+folder) or `freeflix --doctor`, and check the INSTALL section:
+a uv/pip install shadowing the app is reported with the exact uninstall
+command. Then clean up:
 
 ```powershell
 where.exe freeflix
