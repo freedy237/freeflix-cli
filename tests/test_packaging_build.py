@@ -90,5 +90,5 @@ def test_packaged_desktop_entry_launches_app_mode(built):
     ).stdout
     # cheap check: the file is inside the payload and the source says --app
     assert text
-    assert "Exec=freeflix --app" in (
+    assert "Exec=/usr/bin/freeflix --app" in (
         REPO / "packaging" / "freeflix.desktop").read_text(encoding="utf-8")

@@ -30,8 +30,10 @@ def _read(name: str) -> str:
 # ── desktop entry ─────────────────────────────────────────────────────
 def test_desktop_entry_launches_app_mode():
     text = _read("freeflix.desktop")
-    assert "Exec=freeflix --app" in text, (
-        "the menu icon must open the app window, not a bare terminal")
+    # ABSOLUTE path: a uv/pip install earlier in $PATH used to shadow the
+    # packaged app (reported: "installed but does not launch").
+    assert "Exec=/usr/bin/freeflix --app" in text, (
+        "the menu icon must run the PACKAGED binary, not whatever is in $PATH")
     assert "Terminal=false" in text, "the entry must not open a shell window"
     assert "Icon=freeflix" in text
     assert "Type=Application" in text
@@ -813,3 +815,34 @@ def test_linux_is_built_on_an_old_glibc_runner():
     # only appear in the comment that explains WHY.
     assert "          - os: ubuntu-latest" not in text
     assert "GLIBC_ABI_GNU2_TLS" in text, "keep the reason documented"
+
+
+# ── an old uv/pip install must not shadow the app ────────────────────
+def test_legacy_install_is_detected(monkeypatch, tmp_path):
+    """Reported on Ubuntu: `freeflix` in $PATH was the uv install, so the app
+    "did not launch" — the packaged binary was never used."""
+    from freeflix_cli import app_terminal as at
+
+    packaged = tmp_path / "freeflix"
+    packaged.write_text("#!/bin/sh\n", encoding="utf-8")
+    old = tmp_path / "uv-tools" / "freeflix-cli" / "bin" / "freeflix"
+    old.parent.mkdir(parents=True)
+    old.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    monkeypatch.setattr(at.os.path, "realpath",
+                        lambda p: str(packaged) if "python" in str(p)
+                        else str(p))
+    monkeypatch.setattr(at.sys, "executable", str(packaged))
+    monkeypatch.setattr(at.shutil, "which", lambda name: str(old))
+    assert at.legacy_install_hint() == "uv tool uninstall freeflix-cli"
+
+
+def test_no_legacy_hint_when_path_points_to_the_app(monkeypatch, tmp_path):
+    from freeflix_cli import app_terminal as at
+
+    packaged = tmp_path / "freeflix"
+    packaged.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(at.sys, "executable", str(packaged))
+    monkeypatch.setattr(at.os.path, "realpath", lambda p: str(packaged))
+    monkeypatch.setattr(at.shutil, "which", lambda name: str(packaged))
+    assert at.legacy_install_hint() is None
