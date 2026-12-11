@@ -252,13 +252,23 @@ def test_sixel_payload_is_cached_so_repaint_is_instant(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ti, "get_download_path", lambda url: str(img))
     monkeypatch.setattr(ti, "_magick_sixel_ok", lambda: True)
-    monkeypatch.setattr(ti.subprocess, "run", fake_run)
+    # ImageMagick is not installed on every CI runner: stub the encoder that
+    # produces the payload (the cache behaviour is what this test pins) and
+    # count how many times it actually had to run.
+    renders = []
+    payload = b'\x1bP0;1;0q"1;1;390;560#0;2;0;0;0\x1b\\'
+
+    def fake_encode(path, w, h):
+        renders.append((path, w, h))
+        return payload
+
+    monkeypatch.setattr(ti, "_magick_sixel", fake_encode)
     ti._SIXEL_CACHE.clear()
 
     first = ti.sixel_bytes("u", 39, 35)
     second = ti.sixel_bytes("u", 39, 35)
     assert first == second and first
-    assert len(calls) == 1, "the second paint must come from the cache"
+    assert len(renders) == 1, "the second paint must come from the cache"
     ti._SIXEL_CACHE.clear()
 
 

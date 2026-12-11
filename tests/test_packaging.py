@@ -298,11 +298,17 @@ def test_app_mode_has_a_fallback_chain_for_plain_terminals():
         assert fallback in order, f"{fallback} fallback missing"
 
 
-def test_terminal_env_var_wins(monkeypatch):
+def test_terminal_env_var_wins(monkeypatch, tmp_path):
+    """$TERMINAL is honoured, whatever the machine has installed."""
     from freeflix_cli import app_terminal as at
 
+    fake = tmp_path / "wezterm"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake.chmod(0o755)
     monkeypatch.setenv("TERMINAL", "wezterm")
-    assert at.find_terminal() is not None
+    monkeypatch.setattr(at.shutil, "which",
+                        lambda name: str(fake) if name == "wezterm" else None)
+    assert at.find_terminal() == str(fake)
 
 
 def test_no_terminal_reports_instead_of_failing_silently(monkeypatch, tmp_path):
