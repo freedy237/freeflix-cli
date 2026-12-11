@@ -90,5 +90,7 @@ def test_packaged_desktop_entry_launches_app_mode(built):
     ).stdout
     # cheap check: the file is inside the payload and the source says --app
     assert text
-    assert "Exec=/usr/bin/freeflix --app" in (
-        REPO / "packaging" / "freeflix.desktop").read_text(encoding="utf-8")
+    # le lanceur est WezTerm natif (config qui démarre FreeFlix dedans)
+    desktop = (REPO / "packaging" / "freeflix.desktop").read_text(encoding="utf-8")
+    assert "wezterm/usr/bin/wezterm" in desktop
+    assert "-- /usr/bin/freeflix" in desktop

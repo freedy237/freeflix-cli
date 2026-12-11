@@ -4,8 +4,10 @@ Name=FreeFlix
 GenericName=Streaming
 Comment=Anime, films and series with sharp sixel posters
 Comment[fr]=Animes, films et séries avec pochettes sixel nettes
-Exec=/usr/bin/freeflix --app
-TryExec=freeflix
+# The window IS WezTerm: the desktop runs it directly (native), with the config
+# that starts FreeFlix inside it. No console, no interpreter wrapper.
+Exec=/usr/lib/freeflix/wezterm/usr/bin/wezterm --config-file=/usr/lib/freeflix/wezterm-freeflix.lua start --always-new-process --class=freeflix -- /usr/bin/freeflix
+TryExec=/usr/lib/freeflix/wezterm/usr/bin/wezterm
 Terminal=false
 Icon=freeflix
 Categories=AudioVideo;Video;Player;
