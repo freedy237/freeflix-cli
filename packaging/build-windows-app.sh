@@ -24,24 +24,18 @@ APP="$OUT/FreeFlix"
 rm -rf "$APP"
 mkdir -p "$APP"
 
-echo "==> FreeFlix.exe (onedir: no %TEMP% extraction)"
-# A onefile build unpacks itself into %TEMP%\_MEIxxxx; antivirus (or a second
-# instance) deletes that folder mid-run and the app dies with
-# "Failed to remove temporary directory". An onedir build has nothing to unpack.
-FOUND=""
-for cand in "$WINDOWED" "$(dirname "$BIN")/FreeFlix/FreeFlix.exe" \
-            "$(dirname "$BIN")/FreeFlix.exe" "$(dirname "$BIN")"/FreeFlix-*.exe; do
-  if [ -n "$cand" ] && [ -f "$cand" ]; then FOUND="$cand"; break; fi
-done
-if [ -n "$FOUND" ]; then
-  echo "    app build: $FOUND"
-  cp -a "$(dirname "$FOUND")"/. "$APP/"
-elif [ -d "$(dirname "$BIN")/FreeFlix" ]; then
-  cp -a "$(dirname "$BIN")/FreeFlix"/. "$APP/"
-else
-  echo "!! WARNING: no windowed build found — the menu would open a console."
-  cp "$BIN" "$APP/FreeFlix.exe"
+echo "==> FreeFlix.exe (onedir: no %TEMP% extraction, no console window)"
+# L'app Windows DOIT être l'arbre onedir fenêtré. Aucun repli vers la build
+# console : c'est exactement ce qui rouvrait le terminal Windows.
+APPDIR_BUILD="${WINDOWED:-}"
+[ -n "$APPDIR_BUILD" ] && [ -d "$APPDIR_BUILD" ] || APPDIR_BUILD="$(dirname "$BIN")/FreeFlix"
+if [ ! -f "$APPDIR_BUILD/FreeFlix.exe" ]; then
+  echo "!! dist/FreeFlix/FreeFlix.exe introuvable ($APPDIR_BUILD)"
+  echo "!! l'app Windows exige la build --onedir --noconsole"
+  exit 1
 fi
+cp -a "$APPDIR_BUILD"/. "$APP/"
+echo "    onedir: $(ls "$APPDIR_BUILD" | tr '\n' ' ')"
 # The console build always ships too: it is the CLI (freeflix --version …).
 cp "$BIN" "$APP/freeflix.exe"
 

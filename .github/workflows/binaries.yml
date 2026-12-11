@@ -53,7 +53,9 @@ jobs:
             name: macos-arm64
             sep: ":"
             arch: arm64
-          - os: macos-13
+          # Intel Macs: macos-13 was retired by GitHub (the job never started),
+          # macos-15-intel is the current Intel image.
+          - os: macos-15-intel
             name: macos-x86_64
             sep: ":"
             arch: x86_64
@@ -110,6 +112,24 @@ jobs:
           --add-data "data/source_portal.jsonc${PYI_SEP}data"
           --add-data "data/selectors.jsonc${PYI_SEP}data"
           src/freeflix_cli/__main__.py
+
+      - name: Assert the app exe is a GUI binary (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # subsystem 2 = GUI (no console window), 3 = CONSOLE (Windows opens its
+          # own terminal). This asserts the --noconsole build really happened.
+          uv run python - <<'PY'
+          import struct, sys, pathlib
+          exe = pathlib.Path("dist/FreeFlix/FreeFlix.exe")
+          if not exe.is_file():
+              sys.exit("dist/FreeFlix/FreeFlix.exe missing: onedir build failed")
+          data = exe.read_bytes()
+          pe = struct.unpack_from("<I", data, 0x3C)[0]
+          subsystem = struct.unpack_from("<H", data, pe + 24 + 68)[0]
+          print("subsystem:", subsystem)
+          sys.exit(0 if subsystem == 2 else "FreeFlix.exe is a CONSOLE build")
+          PY
 
       - name: Smoke-test the binary
         shell: bash
@@ -177,7 +197,7 @@ jobs:
           bash packaging/build-windows-app.sh \
             "dist/freeflix-${{ matrix.name }}.exe" \
             "${{ steps.ver.outputs.v }}" "${{ matrix.arch }}" dist/packages \
-            "dist/FreeFlix.exe"
+            "dist/FreeFlix"
 
       - name: Build the .dmg (macOS)
         if: runner.os == 'macOS'

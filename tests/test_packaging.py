@@ -564,7 +564,8 @@ def _workflow() -> str:
 
 def test_ci_builds_every_supported_system():
     text = _workflow()
-    for os_name in ("ubuntu-22.04", "windows-latest", "macos-latest"):
+    for os_name in ("ubuntu-22.04", "windows-latest", "macos-latest",
+                    "macos-15-intel"):
         assert os_name in text, f"{os_name} missing from the build matrix"
 
 
@@ -866,10 +867,10 @@ def test_windows_ships_a_windowed_exe():
     wf = _workflow()
     assert "--noconsole" in wf, "no windowed build: Windows opens its own terminal"
     assert "--name FreeFlix" in wf
-    assert '"dist/FreeFlix.exe"' in wf, "the windowed exe is not passed to the bundle"
+    assert '"dist/FreeFlix"' in wf, "the onedir folder is not passed to the bundle"
 
     script = _read("build-windows-app.sh")
-    assert 'cp -a "$(dirname "$FOUND")"/. "$APP/"' in script, "onedir tree copy"
+    assert 'cp -a "$APPDIR_BUILD"/. "$APP/"' in script, "onedir tree copy"
     assert 'cp "$BIN" "$APP/freeflix.exe"' in script, "keep the CLI build too"
 
 
@@ -886,7 +887,7 @@ def test_bundle_gets_the_windowed_exe_before_any_rename():
     is still dist/FreeFlix.exe at that point, so it silently fell back to the
     CONSOLE build — and Windows opened its own terminal again."""
     wf = _workflow()
-    assert '"dist/FreeFlix.exe"' in wf
+    assert '"dist/FreeFlix"' in wf
     assert "dist/FreeFlix-${{ matrix.name }}.exe" not in wf
     # ordering: the windowed build must happen before the bundle step
     assert wf.index("--name FreeFlix") < wf.index("build-windows-app.sh")
@@ -899,7 +900,7 @@ def test_windows_bundle_verifies_its_own_archive():
     assert "verify the folder" in text
     assert "for f in FreeFlix.exe freeflix.exe" in text
     assert "MISSING: $f" in text, "must fail when an exe is missing"
-    assert "no windowed build found" in text, "must warn when it falls back"
+    assert "l'app Windows exige la build" in text, "must refuse a console build"
 
 
 def test_windows_window_icon_is_stamped_into_wezterm():
@@ -937,3 +938,21 @@ def test_windows_bundle_verification_needs_no_python():
     assert "MISSING: $f" in text
     # the zip is still created with python (that part works), but the gate is shell
     assert 'for f in FreeFlix.exe freeflix.exe; do' in text
+
+
+def test_intel_macs_are_still_built():
+    """Users with an Intel Mac must get a .dmg too. github retired macos-13
+    (the job stayed queued forever) → macos-15-intel."""
+    text = _workflow()
+    assert "macos-15-intel" in text
+    assert "name: macos-x86_64" in text
+    assert "macos-13" not in text.replace("macos-13 was retired", "")
+
+
+def test_ci_asserts_the_windows_exe_is_gui():
+    """Published rc1 zip had subsystem=3 (CONSOLE): Windows opened its own
+    terminal. The build now proves the exe is a GUI binary before packaging."""
+    text = _workflow()
+    assert "Assert the app exe is a GUI binary" in text
+    assert "subsystem == 2" in text
+    assert "dist/FreeFlix/FreeFlix.exe" in text
