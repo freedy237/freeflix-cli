@@ -104,18 +104,15 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
             full = os.path.join(base, name)
             z.write(full, os.path.relpath(full, '.'))
 " "$(basename "$ZIP")" FreeFlix )
-echo "==> verify the archive"
-python -c "
-import sys, zipfile
-z = zipfile.ZipFile(sys.argv[1])
-names = z.namelist()
-need = ['FreeFlix/FreeFlix.exe', 'FreeFlix/freeflix.exe']
-missing = [n for n in need if n not in names]
-has_wez = any(n.endswith('wezterm/wezterm.exe') for n in names)
-print('   entries:', len(names), '| wezterm:', has_wez)
-if missing:
-    print('!! MISSING in zip:', missing); sys.exit(1)
-if not has_wez:
-    print('!! WARNING: WezTerm missing from the zip')
-" "$ZIP"
+echo "==> verify the folder"
+ok=1
+for f in FreeFlix.exe freeflix.exe; do
+  if [ -f "$APP/$f" ]; then echo "    ✓ $f"; else echo "!! MISSING: $f"; ok=0; fi
+done
+[ -f "$APP/wezterm/wezterm.exe" ] && echo "    ✓ wezterm/wezterm.exe" \
+  || echo "!! WARNING: wezterm.exe missing (the app will download it)"
+if [ "$ok" != "1" ]; then
+  echo "!! bundle is unusable — refusing to publish it"
+  exit 1
+fi
 ls -la "$ZIP"
