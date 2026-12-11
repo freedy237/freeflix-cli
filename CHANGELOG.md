@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.0rc4 — release candidate
+
+- **Le bundle Windows se construit** : `unzip`/`zip` n'existent pas dans Git
+  Bash sur les runners GitHub, l'étape échouait. L'archive et l'extraction de
+  WezTerm passent par Python (toujours présent).
+- Rafraîchit `2.8.0rc3` (déjà publiée sur PyPI) : `.desktop` en chemin absolu,
+  détection d'une ancienne installation uv/pip, paquets Linux compilés sur
+  glibc 2.35, WezTerm embarqué partout.
+
 ## 2.8.0rc3 — release candidate
 
 - **Le `.deb` / `.rpm` démarre enfin** : le binaire gelé était lié à la glibc

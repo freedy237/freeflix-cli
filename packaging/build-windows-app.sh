@@ -31,7 +31,7 @@ trap 'rm -rf "$TMP"' EXIT
 URL="https://github.com/wezterm/wezterm/releases/download/${WEZ_VERSION}/WezTerm-windows-${WEZ_VERSION}.zip"
 if curl -fsSL -o "$TMP/wez.zip" "$URL"; then
   mkdir -p "$APP/wezterm"
-  ( cd "$APP/wezterm" && unzip -q "$TMP/wez.zip" )
+  ( cd "$APP/wezterm" && python -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall('.')" "$TMP/wez.zip" )
   # Some archives nest a folder: flatten it so wezterm.exe sits directly here.
   if [ ! -f "$APP/wezterm/wezterm.exe" ]; then
     inner="$(find "$APP/wezterm" -name wezterm.exe -maxdepth 3 | head -1)"
@@ -50,10 +50,15 @@ cp "$ROOT/packaging/icons/freeflix.ico" "$APP/freeflix.ico" 2>/dev/null || true
 echo "==> zip"
 ZIP="$OUT/freeflix-$VERSION-windows-$ARCH.zip"
 rm -f "$ZIP"
-if command -v zip >/dev/null 2>&1; then
-  ( cd "$OUT" && zip -qr "$(basename "$ZIP")" FreeFlix )
-else
-  # GitHub's Windows runners have tar (bsdtar) but zip is unreliable.
-  ( cd "$OUT" && tar -a -cf "$(basename "$ZIP")" FreeFlix )
-fi
+# Python builds the archive: Git Bash on the Windows runners has neither
+# `zip` nor a reliable `unzip`, and the runner always has Python.
+( cd "$OUT" && python -c "
+import os, sys, zipfile
+out, root = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    for base, _dirs, files in os.walk(root):
+        for name in files:
+            full = os.path.join(base, name)
+            z.write(full, os.path.relpath(full, '.'))
+" "$(basename "$ZIP")" FreeFlix )
 ls -la "$ZIP"
