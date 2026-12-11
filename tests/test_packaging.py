@@ -597,7 +597,7 @@ def test_release_version_is_a_pre_release():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "2.8.0rc2"
+    assert version == "2.8.0rc3"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")

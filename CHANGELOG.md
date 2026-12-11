@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.8.0rc3 — release candidate
+
+- **Le `.deb` / `.rpm` démarre enfin** : le binaire gelé était lié à la glibc
+  d'`ubuntu-latest` et refusait de se lancer ailleurs
+  (`GLIBC_ABI_GNU2_TLS not found`). La CI compile désormais sur **ubuntu-22.04**
+  (glibc 2.35) : vérifié sur Ubuntu 22.04, 24.04, **26.04** et Debian 12.
+- **WezTerm est embarqué dans tous les paquets** (Linux, Windows, macOS) et le
+  lancement passe par son sous-commande `start` — l'AppRun du bundle ne pouvait
+  pas être lancé comme un terminal.
+- **Windows** : `freeflix-2.8.0rc3-windows-<arch>.zip` contient `FreeFlix.exe`
+  + `wezterm/`. Double-clic → fenêtre WezTerm sur FreeFlix, sans Windows
+  Terminal, sans conhost, sans Python.
+- **macOS** : le `.dmg` embarque `WezTerm.app` dans `Contents/Resources`.
+- Double-clic (Finder/Explorer) sans terminal attaché = mode app.
+
 ## 2.8.0rc2 — release candidate
 
 Corrections de la rc1 :
