@@ -13,7 +13,8 @@ REPO = Path(__file__).resolve().parents[1]
 def test_child_env_strips_the_bundle_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     base = {
-        "LD_LIBRARY_PATH": f"{tmp_path}:{tmp_path}/lib:/usr/lib64",
+        "LD_LIBRARY_PATH": os.pathsep.join(
+            [str(tmp_path), f"{tmp_path}/lib", "/usr/lib64"]),
         "PATH": "/usr/bin",
     }
     env = procenv.child_env(base)
@@ -45,7 +46,7 @@ sys.frozen = True
 sys._MEIPASS = {str(tmp_path)!r}
 from freeflix_cli.procenv import install_subprocess_env_guard
 assert install_subprocess_env_guard()
-os.environ["LD_LIBRARY_PATH"] = {str(tmp_path) + ":/usr/lib64"!r}
+os.environ["LD_LIBRARY_PATH"] = os.pathsep.join([{str(tmp_path)!r}, "/usr/lib64"])
 out = subprocess.run(
     [sys.executable, "-c",
      "import os;print(os.environ.get('LD_LIBRARY_PATH',''))"],
