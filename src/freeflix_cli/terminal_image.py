@@ -17,6 +17,7 @@ Everything degrades gracefully:
 
 from __future__ import annotations  # `str | None` annotations work on Python 3.9
 
+import base64
 import glob
 import os
 import re
@@ -300,6 +301,19 @@ def _running_in_wezterm() -> bool:
                 or "wezterm" in (env.get("TERM_PROGRAM") or "").lower())
 
 
+def _image_encoding() -> str:
+    """The raster protocol used for posters: "sixel" or "iterm".
+
+    WezTerm's Windows build advertises sixel but does not reliably RENDER it
+    (upstream issues #5222/#5758): the image area stayed black. WezTerm's
+    iTerm2 inline-image protocol works there, so use it on Windows+WezTerm.
+    Linux/macOS keep the sharper sixel path.
+    """
+    if sys.platform == "win32" and _running_in_wezterm():
+        return "iterm"
+    return "sixel"
+
+
 def _terminal_supports_sixel() -> bool:
     """Ask the terminal (Primary Device Attributes) whether sixel is ACTIVE.
 
@@ -436,12 +450,16 @@ def _terminal_has_sixel_by_default() -> bool:
 
 
 def _sixel_usable() -> bool:
-    """True when a sixel poster can be painted here.
+    """True when a raster poster can be painted here.
 
-    ImageMagick must be able to encode sixel, and the terminal must either be
-    a known sixel-by-default one (Konsole, foot) or confirm sixel via DA1.
+    ImageMagick must provide the active encoder (sixel, or PNG for iTerm2),
+    and the terminal must either be a known sixel-by-default one (Konsole,
+    foot, WezTerm) or confirm sixel via DA1.
     """
-    if not _magick_sixel_ok():
+    if _image_encoding() == "iterm":
+        if not magick_available():
+            return False
+    elif not _magick_sixel_ok():
         return False
     return _terminal_has_sixel_by_default() or _terminal_supports_sixel()
 
@@ -1253,6 +1271,40 @@ def _magick_sixel(path: str, px_w: int, px_h: int) -> bytes:
         return b""
 
 
+def _magick_png(path: str, px_w: int, px_h: int) -> bytes:
+    """Resize one image and return PNG bytes (for the iTerm2 protocol)."""
+    exe = _resolve_magick()
+    if not exe:
+        return b""
+    try:
+        res = _run_tool(
+            [exe, path, "-filter", "Lanczos", "-resize", f"{px_w}x{px_h}",
+             "png:-"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        return res.stdout or b""
+    except Exception:
+        return b""
+
+
+def _iterm_payload(path: str, px_w: int, px_h: int) -> bytes:
+    """WezTerm's reliable Windows raster protocol (iTerm2 inline images)."""
+    png = _magick_png(path, px_w, px_h)
+    if not png:
+        return b""
+    header = (
+        b"\x1b]1337;File=inline=1;width=%dpx;height=%dpx;"
+        b"preserveAspectRatio=1:" % (int(px_w), int(px_h))
+    )
+    return header + base64.b64encode(png) + b"\x07"
+
+
+def _image_payload(path: str, px_w: int, px_h: int) -> bytes:
+    """Encode one poster with the protocol that this terminal renders."""
+    if _image_encoding() == "iterm":
+        return _iterm_payload(path, px_w, px_h)
+    return _magick_sixel(path, px_w, px_h)
+
+
 def poster_pixels(path: str, cols: int, rows: int) -> tuple:
     """(px_w, px_h, real_cols, real_rows) for a poster in a cell region.
 
@@ -1343,7 +1395,7 @@ def render_sixel_positioned(url: str, cols: int, rows: int,
             # allows, and re-selecting an item costs no render at all.
             _write_sixel(out_fd, data)
         else:
-            raw = _magick_sixel(path, px_w, px_h)
+            raw = _image_payload(path, px_w, px_h)
             if raw:
                 _write_sixel(out_fd, raw)
         os.write(out_fd, b"\x1b8")
@@ -1375,7 +1427,12 @@ def sixel_bytes(url: str, cols: int, rows: int):
     """
     global _sixel_cache_size
     path = get_download_path(url)
-    if not path or not _magick_sixel_ok():
+    if not path:
+        return None
+    if _image_encoding() == "iterm":
+        if not magick_available():
+            return None
+    elif not _magick_sixel_ok():
         return None
     # cols/rows here are PIXEL dimensions (poster_pixels output).
     key = (url, int(cols), int(rows))
@@ -1384,7 +1441,7 @@ def sixel_bytes(url: str, cols: int, rows: int):
         if hit is not None:
             _SIXEL_CACHE.move_to_end(key)
             return hit
-    data = _magick_sixel(path, int(cols), int(rows))
+    data = _image_payload(path, int(cols), int(rows))
     if not data:
         return None
     with _sixel_lock:
