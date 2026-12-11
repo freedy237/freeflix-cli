@@ -595,7 +595,7 @@ def test_ci_reads_the_version_from_pyproject():
 
 
 def test_release_version_matches_the_health_marker():
-    """3.0.0: the forced-app major release.
+    """3.0.1: the app is offered, not imposed.
 
     Read the version with a regex: tomllib only exists on Python 3.11+, and
     this suite must pass on the 3.9 CI leg too.
@@ -604,7 +604,7 @@ def test_release_version_matches_the_health_marker():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "3.0.0"
+    assert version == "3.0.1"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
