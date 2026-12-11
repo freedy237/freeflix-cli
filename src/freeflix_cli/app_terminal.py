@@ -240,23 +240,50 @@ _PROFILES = {
 
 
 def _order() -> list:
-    """Terminal preference for the current OS (best sixel first).
+    """WezTerm ONLY.
+
+    FreeFlix's interface is built for WezTerm (sixel posters, bundled Nerd
+    Fonts, GPU rendering). Launching in anything else is what made the display
+    depend on the machine, so there is no fallback chain any more: the app
+    either brings its own WezTerm or sends the user to the download.
+    """
+    return ["wezterm"]
+
+
+def _legacy_order() -> list:
+    """Kept only to DETECT an old terminal (used for the migration notice).
 
     Windows ARM64 is special: WezTerm ships NO native arm64 build (the x64
     binary runs under emulation), while Windows Terminal is native there and
     supports sixel — so wt.exe wins on that architecture.
     """
-    if sys.platform == "win32":
-        arch = (os.environ.get("PROCESSOR_ARCHITECTURE") or "").upper()
-        if arch in ("ARM64", "AARCH64"):
-            return ["wt", "wezterm"]
-        return ["wezterm", "wt"]
-    if sys.platform == "darwin":
-        return ["wezterm", "kitty", "macos-terminal"]
-    # Best sixel support first; the rest are last-resort so the app still
-    # opens on a machine that only has a plain terminal.
-    return ["wezterm", "konsole", "foot", "kitty", "xdg-terminal-exec",
-            "gnome-terminal", "xfce4-terminal", "xterm"]
+    return ["konsole", "foot", "kitty", "xdg-terminal-exec",
+            "gnome-terminal", "xfce4-terminal", "xterm", "wt"]
+
+
+# WezTerm shipped INSIDE our own package (rpm/deb/AppImage/dmg/exe bundle).
+_BUNDLED_WEZTERM_PATHS = (
+    "/usr/lib/freeflix/wezterm/AppRun",
+    "/usr/lib/freeflix/wezterm/usr/bin/wezterm",
+    "/usr/lib/freeflix/wezterm/wezterm",
+    "/usr/local/lib/freeflix/wezterm/AppRun",
+)
+
+
+def _bundled_wezterm() -> str | None:
+    """The WezTerm that ships with the FreeFlix package, if any."""
+    for candidate in _BUNDLED_WEZTERM_PATHS:
+        if os.path.isfile(candidate):
+            return candidate
+    try:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for rel in ("../lib/freeflix/wezterm/AppRun", "wezterm/wezterm"):
+            cand = os.path.normpath(os.path.join(base, rel))
+            if os.path.isfile(cand):
+                return cand
+    except Exception:
+        pass
+    return None
 
 
 def _managed_wezterm() -> str | None:
@@ -295,26 +322,11 @@ def find_terminal(prefer: str | None = None) -> str | None:
     ``$TERMINAL`` wins over our preference order (the user said what they
     want), then the profile order, then any of the last-resort terminals.
     """
-    env_terminal = (os.environ.get("TERMINAL") or "").strip()
-    # Our OWN WezTerm comes first: it is the app's official shell.
-    managed = _managed_wezterm()
-    if managed and not env_terminal and not prefer:
-        return managed
-    order = [prefer] if prefer else []
-    if env_terminal:
-        found = shutil.which(env_terminal)
-        if found:
-            order.append(env_terminal)
-    order += [name for name in _order() if name not in order]
-    for name in order:
-        profile = _PROFILES.get(name)
-        if not profile:
-            continue
-        for candidate in profile[0]:
-            found = shutil.which(candidate)
-            if found:
-                return found
-    return None
+    if prefer:
+        return prefer
+    # 1) the WezTerm EMBEDDED in our package, 2) the downloaded copy,
+    # 3) a system WezTerm installation. Nothing else: WezTerm is the app.
+    return _bundled_wezterm() or _managed_wezterm() or shutil.which("wezterm")
 
 
 def build_command(terminal: str | None = None) -> list:
@@ -514,18 +526,16 @@ def run_in_app_mode(prefer: str | None = None) -> int:
         return -1          # already inside our window: run the app normally
     # POSIX: REPLACE this process with the terminal (see exec_app) so a desktop
     # launcher's transient systemd scope cannot kill the window it just opened.
-    found = find_terminal(prefer)
-    if not found:
-        # Nothing usable: bring our own WezTerm (the official shell).
+    if not find_terminal(prefer):
+        # No WezTerm: bring our own (the only shell we support).
         ensure_wezterm()
-    elif "wezterm" not in os.path.basename(found).lower() \
-            and not running_in_wezterm():
-        # Still on the old interface (konsole/foot/xterm…): tell the user once
-        # and send them to the download that matches their system.
+    if not find_terminal(prefer):
+        # Still nothing → tell the user once and open the system download.
         try:
-            announce_new_app(found)
+            announce_new_app()
         except Exception:
             pass
+        return 1
     if exec_app(prefer):
         return 0           # only reached if exec failed
     if not launch(prefer):

@@ -87,6 +87,7 @@ def test_app_mode_downloads_wezterm_when_nothing_exists(monkeypatch):
         state["installed"] = "/opt/ff/wezterm"
         return state["installed"]
 
+    monkeypatch.setattr(at, "_bundled_wezterm", lambda: None)
     monkeypatch.setattr(at, "_managed_wezterm", lambda: state["installed"])
     monkeypatch.setattr(at, "ensure_wezterm", fake_ensure)
     monkeypatch.setattr(at.shutil, "which", lambda name: None)
