@@ -1,16 +1,10 @@
-"""Offer the FreeFlix application to terminal users — without forcing it.
+"""The FreeFlix application is optional; the terminal remains the default.
 
-FreeFlix 3.0 has a native app window (its own WezTerm). Users still on a
-``uv``/``pip`` install see a **one-time** choice on their next launch:
+A terminal ``uv``/``pip`` install updates in place through PyPI (a small
+wheel), exactly as before. The native app window is opt-in: ``freeflix --app``
+(or the Download FreeFlix link) opens the choice screen only when the user
+explicitly asks for the app. The old terminal UI is never replaced silently.
 
-  1. open the app now,
-  2. download the native app for their system,
-  3. stay in their terminal.
-
-Staying is a first-class choice: the terminal UI keeps working exactly as
-before. The choice is remembered so the prompt never nags again.
-
-``freeflix --app`` remains an explicit request for the application;
 ``freeflix --cli`` remains the explicit terminal path (servers/SSH/Termux).
 """
 
@@ -102,8 +96,7 @@ def migration_status() -> str:
         return ""
     if is_android():
         return "Android/Termux: classic terminal UI (no WezTerm)"
-    return ("terminal install: the app is offered once; the terminal stays "
-            "available (`--cli`)")
+    return ("terminal install: updates in place via PyPI; the app is optional")
 
 
 def _download_url() -> str:

@@ -5,37 +5,33 @@
 <h1 align="center">FreeFlix 🍿</h1>
 
 <p align="center">
-  <em>Movies, series and anime in a real application window — powered by WezTerm.</em>
+  <em>Movies, series and anime in your terminal — or in their own WezTerm window.</em>
 </p>
 
 <p align="center">
-  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/v3.0.1"><img src="https://img.shields.io/github/v/release/freedy237/freeflix-cli?label=release" alt="Release"></a>
+  <a href="https://github.com/freedy237/freeflix-cli/releases/latest"><img src="https://img.shields.io/github/v/release/freedy237/freeflix-cli?label=release" alt="Release"></a>
   <a href="https://github.com/freedy237/freeflix-cli/actions/workflows/ci.yml"><img src="https://github.com/freedy237/freeflix-cli/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
 </p>
 
 ---
 
-## Download FreeFlix 3.0.1
+## Download FreeFlix
 
-FreeFlix is an application now: its own **WezTerm** window, sharp posters, a
-menu icon, and no terminal setup. The version below is the exact **3.0.1**
-release — previous 2.7 terminal installs migrate to it.
+**[Download FreeFlix](https://github.com/freedy237/freeflix-cli/releases/latest)** — always the latest version.
 
-| Platform | Download |
-|---|---|
-| **Windows 10/11 — x64** | [FreeFlix 3.0.1 installer](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix-3.0.1-windows-x86_64-setup.exe) |
-| **Windows 11 — ARM64** | [FreeFlix 3.0.1 installer](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix-3.0.1-windows-arm64-setup.exe) |
-| **Fedora / RHEL — x64** | [FreeFlix 3.0.1 RPM](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix-3.0.1-1.x86_64.rpm) |
-| **Debian / Ubuntu — x64** | [FreeFlix 3.0.1 DEB](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix_3.0.1_amd64.deb) |
-| **Linux — x64** | [FreeFlix 3.0.1 AppImage](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix-3.0.1-x86_64.AppImage) |
-| **Fedora / RHEL — ARM64** | [FreeFlix 3.0.1 RPM](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix-3.0.1-1.arm64.rpm) |
-| **Debian / Ubuntu — ARM64** | [FreeFlix 3.0.1 DEB](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix_3.0.1_arm64.deb) |
-| **macOS — Apple Silicon** | [FreeFlix 3.0.1 DMG](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix-3.0.1-arm64.dmg) |
-| **macOS — Intel** | [FreeFlix 3.0.1 DMG](https://github.com/freedy237/freeflix-cli/releases/download/v3.0.1/freeflix-3.0.1-x86_64.dmg) |
-| **Python package** | [freeflix-cli 3.0.1 on PyPI](https://pypi.org/project/freeflix-cli/3.0.1/) |
+The native app window is **optional**. A terminal install keeps updating in
+place through PyPI/uv/pip (a small wheel), with no application installer to
+download. Use this link only if you want the WezTerm window and the menu icon.
 
-[All 3.0.1 downloads and checksums](https://github.com/freedy237/freeflix-cli/releases/tag/v3.0.1)
+- **Windows 10/11** — `.exe` installer, x64 and ARM64
+- **Fedora / RHEL** — `.rpm`
+- **Debian / Ubuntu** — `.deb`
+- **Other Linux** — `.AppImage`
+- **macOS** — `.dmg`, Apple Silicon and Intel
+- **Python package** — [freeflix-cli on PyPI](https://pypi.org/project/freeflix-cli/)
+
+[Checksums and all releases](https://github.com/freedy237/freeflix-cli/releases)
 
 The installers are unsigned: Windows SmartScreen asks once for
 “More info → Run anyway”; macOS asks for “Open Anyway”. The SHA-256 files are
@@ -61,8 +57,8 @@ thanks to the WezTerm project and its contributors.
 
 - **Streaming in VF / VOSTFR / VO**: Anime-Sama, HiAnime, GoldenAnime,
   GoldenMS, Coflix, French-Stream, Papystreaming, YTS/EZTV and Nyaa.
-- **A real app**: WezTerm window, menu icon, sharp posters, Nerd icons,
-  keyboard and mouse navigation.
+- **Optional app window**: WezTerm, menu icon, sharp posters, Nerd icons,
+  keyboard and mouse navigation — the terminal UI remains the default.
 - **Movies, series and anime** with AniList sync, OpenSubtitles fallback and a
   weekly Anime-Sama planning.
 - **Live football** (Match) with HD/SD/Low/Auto and mpv or VLC.
@@ -76,25 +72,21 @@ thanks to the WezTerm project and its contributors.
 
 ## Moving from 2.7 to 3.0
 
-FreeFlix 3.0 keeps your settings, history, follows and downloads: the data
-folders are the same.
+FreeFlix keeps your settings, history, follows and downloads: the data folders
+are the same.
 
-On the first launch of a terminal install, you get a **one-time choice**:
+**Your terminal install keeps working exactly as before.** It updates in place
+through PyPI/uv/pip — a small wheel, not the application installer — so the
+version in the system changes without a large download. There is no migration
+screen and no app to install.
 
-1. **Open the app now** — FreeFlix runs in its own WezTerm window.
-2. **Download the app** — the exact 3.0.1 installer for your system.
-3. **Stay in this terminal** — the terminal UI keeps working exactly as
-   before, and the prompt never comes back.
-
-Nothing is forced. The installed application is recommended because it brings
-WezTerm, the engine, the menu icon and — on Windows — ImageMagick and chafa,
-with nothing else to install. If WezTerm is already present, opening the app is
-immediate; if it is missing, option 2 points to the right download.
+The native app window is optional: the **Download FreeFlix** link above opens
+the WezTerm app and the menu icon if you want them. Servers, SSH and Termux
+keep the terminal automatically.
 
 **Windows defaults to chafa** (Unicode-block posters, bundled) because
 WezTerm's Windows sixel output is not reliable; sixel/iTerm2 remains available
-as an explicit choice in the settings. Servers, SSH and Termux keep the
-terminal automatically.
+as an explicit choice in the settings.
 
 ---
 
