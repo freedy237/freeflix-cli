@@ -1,36 +1,82 @@
 #!/usr/bin/env bash
-# Build the Windows "app" bundle: FreeFlix.exe + WezTerm, in one folder.
+# Build the Windows "app": FreeFlix.exe + WezTerm + engine, then ONE installer.
 #
-# The user double-clicks FreeFlix.exe: it starts in app mode (no terminal
-# attached) and launches the WezTerm shipped next to it, which is the interface.
-# Nothing from the machine is used — no Windows Terminal, no conhost, no Python.
+# The user downloads a single .exe. Running it installs FreeFlix under
+# %LOCALAPPDATA%\FreeFlix, creates a Start-menu (and optional desktop) icon,
+# and starts the app. The window is the WezTerm shipped in the installer, which
+# runs the FreeFlix engine — no Windows Terminal, no conhost, no Python.
 #
-# Usage: packaging/build-windows-app.sh <freeflix.exe> <version> <arch> [outdir]
+# Usage: packaging/build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [engine-dir]
 #   arch: x86_64 | arm64
+#
+# Environment:
+#   WEZTERM_CACHE_DIR        where downloads are cached (default: .cache)
+#   FREEFLIX_REQUIRE_INSTALLER=1  fail if Inno Setup is unavailable
+#   FREEFLIX_REQUIRE_LAUNCHER=1   fail if MSVC cannot build FreeFlix.exe
+#   ISCC / ISCC_WINE         path to Inno Setup's compiler (native or via wine)
 set -euo pipefail
 
-BIN="${1:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [windowed.exe]}"
-VERSION="${2:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [windowed.exe]}"
-ARCH="${3:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [windowed.exe]}"
+BIN="${1:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [engine-dir]}"
+VERSION="${2:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [engine-dir]}"
+ARCH="${3:?usage: build-windows-app.sh <freeflix.exe> <version> <arch> [outdir] [engine-dir]}"
 OUT="${4:-dist/packages}"
-# Optional WINDOWED build: the double-click target. A console build makes
-# Windows open its own terminal (conhost/Windows Terminal) before FreeFlix can
-# launch WezTerm — exactly what the app must avoid.
-WINDOWED="${5:-}"
+# Optional onedir CONSOLE engine (FreeFlixEngine/FreeFlixEngine.exe +
+# _internal). It avoids the onefile %TEMP%\_MEI extraction at every launch.
+# When absent, the onefile console build passed as $BIN is used.
+ENGINE_DIR="${5:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WEZ_VERSION="20240203-110809-5046fc22"
+mkdir -p "$OUT"
 
-APP="$OUT/FreeFlix"
+die() { echo "!! $*" >&2; exit 1; }
+
+# Hidden staging dir: `dist/packages/*` must only contain installable files
+# (action-gh-release cannot upload a directory tree).
+APP="$OUT/.build/FreeFlix"
 rm -rf "$APP"
 mkdir -p "$APP"
 
-echo "==> WezTerm config + shortcut (native launcher)"
+_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+_is_windows() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+_winpath() {
+  # Convert a POSIX path to a Windows path for Inno Setup.
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$1"
+  elif command -v winepath >/dev/null 2>&1; then
+    winepath -w "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+_nativepath() {
+  # Path for a native Windows executable. On Windows that is a Windows path;
+  # on Linux (the wine-based local test) python3 is a POSIX program.
+  if _is_windows; then _winpath "$1"; else printf '%s' "$1"; fi
+}
+
+# ── WezTerm config: one window that IS the app ────────────────────────
+# default_prog is computed from the CONFIG FILE, not wezterm.executable_dir
+# (which is the `wezterm\` subfolder; the engine sits one level above it).
 cat > "$APP/wezterm-freeflix.lua" <<'LUACONF'
 -- FreeFlix : WezTerm SANS interface de terminal — la fenêtre EST l'application.
 local wezterm = require 'wezterm'
-local dir = wezterm.executable_dir
+local cfg = wezterm.config_file or ''
+local app_dir = cfg:match('^(.*)[/\\][^/\\]+$') or wezterm.executable_dir .. '\\..'
 return {
-  default_prog = { dir .. '\\freeflix.exe' },   -- FreeFlix démarre dedans
+  default_prog = { app_dir .. '\\freeflix-engine.exe' },
   hide_tab_bar_if_only_one_tab = true,
   enable_scroll_bar = false,
   check_for_updates = false,
@@ -39,85 +85,113 @@ return {
 }
 LUACONF
 
-echo "==> FreeFlix engine (runs INSIDE WezTerm)"
-# The Python binary is the ENGINE. The window the user sees is WezTerm's, so no
-# console is ever created — the app opens WezTerm directly (native).
-APPDIR_BUILD="${WINDOWED:-}"
-[ -n "$APPDIR_BUILD" ] && [ -d "$APPDIR_BUILD" ] || APPDIR_BUILD="$(dirname "$BIN")/FreeFlix"
-if [ -d "$APPDIR_BUILD" ]; then
-  mkdir -p "$APP/engine"
-  cp -a "$APPDIR_BUILD"/. "$APP/engine/"
-  # `freeflix.exe` at the root is what the WezTerm config starts.
-  cp "$APPDIR_BUILD/FreeFlix.exe" "$APP/freeflix.exe"
-  [ -d "$APPDIR_BUILD/_internal" ] && cp -a "$APPDIR_BUILD/_internal" "$APP/_internal"
-  echo "    engine: freeflix.exe + _internal"
+# ── Engine: the Python binary runs INSIDE WezTerm ─────────────────────
+# Console build (it attaches to WezTerm's pty), started by WezTerm itself.
+# Prefer the onedir build: no per-launch %TEMP%\_MEI extraction.
+echo "==> engine"
+if [ -n "$ENGINE_DIR" ] && [ -f "$ENGINE_DIR/FreeFlixEngine.exe" ]; then
+  cp "$ENGINE_DIR/FreeFlixEngine.exe" "$APP/freeflix-engine.exe"
+  cp -a "$ENGINE_DIR/_internal" "$APP/_internal"
+  [ -d "$APP/_internal" ] || die "_internal missing from the onedir engine"
+  echo "    engine: onedir (freeflix-engine.exe + _internal)"
 else
-  # onefile console build: fine, it runs inside WezTerm (no window of its own).
-  cp "$BIN" "$APP/freeflix.exe"
-  echo "    engine: freeflix.exe (onefile)"
+  cp "$BIN" "$APP/freeflix-engine.exe"
+  echo "    engine: freeflix-engine.exe (onefile fallback)"
 fi
 
-# 2) Lanceur NATIF .exe : petit binaire GUI (sans console) compilé avec MSVC.
-#    C'est lui que l'utilisateur double-clique ; la fenêtre reste WezTerm.
+# ── Native launcher: the double-click target, no console ──────────────
+# The installer's Start-menu icon points at FreeFlix.exe. If MSVC is missing
+# on this machine the build can still produce the portable fallback .lnk, but
+# CI MUST have a real launcher (FREEFLIX_REQUIRE_LAUNCHER=1).
 if command -v cl.exe >/dev/null 2>&1 && [ -f "$ROOT/packaging/windows-launcher.c" ]; then
-  ( cd "$APP" && cl.exe /nologo /O2 /MT /SUBSYSTEM:WINDOWS \
-      "$ROOT/packaging/windows-launcher.c" /link /OUT:FreeFlix.exe ) >/dev/null 2>&1 \
+  # MSYS2_ARG_CONV_EXCL: Git Bash would rewrite /nologo & co. as paths.
+  # The C source is passed as a WINDOWS path because cl.exe is a native tool.
+  ( cd "$APP" && MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /O2 /MT \
+      /SUBSYSTEM:WINDOWS "$(_winpath "$ROOT/packaging/windows-launcher.c")" \
+      /link /OUT:FreeFlix.exe ) >/dev/null 2>&1 \
     && echo "    launcher: FreeFlix.exe (native, GUI)" \
-    || echo "    !! MSVC build failed — the .lnk shortcut is still provided"
+    || echo "    !! MSVC build failed"
 else
-  echo "    !! cl.exe unavailable — the .lnk shortcut is provided instead"
+  echo "    !! cl.exe unavailable"
+fi
+if [ ! -f "$APP/FreeFlix.exe" ] && [ "${FREEFLIX_REQUIRE_LAUNCHER:-0}" = "1" ]; then
+  die "FreeFlix.exe (native launcher) was not built — CI needs MSVC"
 fi
 
-# 3) Raccourci de secours (même cible, sans compilation).
-#    WezTerm est le processus que Windows voit → fenêtre WezTerm, zéro console.
-if command -v powershell.exe >/dev/null 2>&1; then
+# Portable fallback: a shortcut to wezterm-gui.exe (the same window). Only
+# needed when MSVC could not build FreeFlix.exe (the installer always uses the
+# native launcher). Paths are passed to -f so PowerShell cannot mangle quotes.
+if [ ! -f "$APP/FreeFlix.exe" ] && command -v powershell.exe >/dev/null 2>&1; then
   powershell.exe -NoProfile -Command "
     \$ws = New-Object -ComObject WScript.Shell;
-    \$s = \$ws.CreateShortcut('$(cygpath -w "$APP")\\FreeFlix.lnk');
-    \$s.TargetPath = '$(cygpath -w "$APP")\\wezterm\\wezterm-gui.exe';
-    \$s.Arguments = '--config-file \"' + '$(cygpath -w "$APP")\\wezterm-freeflix.lua' + '\" start --always-new-process';
-    \$s.IconLocation = '$(cygpath -w "$APP")\\freeflix.ico';
-    \$s.WorkingDirectory = '$(cygpath -w "$APP")';
+    \$s = \$ws.CreateShortcut('$(_winpath "$APP")\\FreeFlix.lnk');
+    \$s.TargetPath = '$(_winpath "$APP")\\wezterm\\wezterm-gui.exe';
+    \$s.Arguments = '--config-file \"{0}\" start --always-new-process -- \"{1}\"' -f '$(_winpath "$APP")\\wezterm-freeflix.lua', '$(_winpath "$APP")\\freeflix-engine.exe';
+    \$s.IconLocation = '$(_winpath "$APP")\\freeflix.ico';
+    \$s.WorkingDirectory = '$(_winpath "$APP")';
     \$s.Save()" >/dev/null 2>&1 \
     && echo "    shortcut: FreeFlix.lnk -> wezterm-gui.exe" \
     || echo "    !! shortcut creation failed (powershell unavailable)"
-else
-  echo "    !! powershell unavailable: no .lnk (run wezterm\wezterm-gui.exe)"
+elif [ ! -f "$APP/FreeFlix.exe" ]; then
+  echo "    shortcut: skipped (no powershell)"
 fi
-# The console build always ships too: it is the CLI (freeflix --version …).
-cp "$BIN" "$APP/freeflix.exe"
 
+# ── WezTerm: the official portable build, pinned + SHA-256 ────────────
+# WezTerm publishes one Windows x64 build: arm64 Windows runs it under
+# emulation (there is no native arm64 release). It works, just not natively.
 echo "==> WezTerm ($ARCH)"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-# WezTerm publishes a portable zip for Windows x64; the arm64 build runs the
-# x64 binary under emulation (there is no native arm64 release).
-URL="https://github.com/wezterm/wezterm/releases/download/${WEZ_VERSION}/WezTerm-windows-${WEZ_VERSION}.zip"
-if curl -fsSL -o "$TMP/wez.zip" "$URL"; then
-  mkdir -p "$APP/wezterm"
-  ( cd "$APP/wezterm" && python -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall('.')" "$TMP/wez.zip" )
-  # Some archives nest a folder: flatten it so wezterm.exe sits directly here.
-  if [ ! -f "$APP/wezterm/wezterm.exe" ]; then
-    inner="$(find "$APP/wezterm" -name wezterm.exe -maxdepth 3 | head -1)"
-    if [ -n "$inner" ]; then
-      mv "$(dirname "$inner")"/* "$APP/wezterm/" 2>/dev/null || true
-    fi
-  fi
-  [ -f "$APP/wezterm/wezterm.exe" ] || echo "!! wezterm.exe missing after extract"
-else
-  echo "!! WezTerm download failed — the app will fetch it on first launch"
+WEZTERM_VERSION="20240203-110809-5046fc22"
+WEZTERM_SHA="57e5d03b585303d81e8b8e96d1230362852eb39aca92b3b29c7a42cfb82f9ac4"
+WEZTERM_CACHE="${WEZTERM_CACHE_DIR:-$ROOT/.cache/wezterm-build}"
+mkdir -p "$WEZTERM_CACHE"
+WEZ_ZIP="$WEZTERM_CACHE/WezTerm-windows-${WEZTERM_VERSION}.zip"
+if [ ! -f "$WEZ_ZIP" ] || [ "$(_sha256 "$WEZ_ZIP")" != "$WEZTERM_SHA" ]; then
+  rm -f "$WEZ_ZIP" "$WEZ_ZIP.part"
+  curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -o "$WEZ_ZIP.part" \
+    "https://github.com/wezterm/wezterm/releases/download/${WEZTERM_VERSION}/WezTerm-windows-${WEZTERM_VERSION}.zip" \
+    || { rm -f "$WEZ_ZIP.part"; die "WezTerm download failed"; }
+  got="$(_sha256 "$WEZ_ZIP.part")"
+  [ "$got" = "$WEZTERM_SHA" ] \
+    || { rm -f "$WEZ_ZIP.part"; die "WezTerm SHA-256 mismatch ($got)"; }
+  mv "$WEZ_ZIP.part" "$WEZ_ZIP"
+fi
+mkdir -p "$APP/wezterm"
+# Python extracts the archive: Git Bash on the Windows runners has no unzip.
+python -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+  "$(_nativepath "$WEZ_ZIP")" "$(_nativepath "$APP/wezterm")" 2>/dev/null \
+  || python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+       "$(_nativepath "$WEZ_ZIP")" "$(_nativepath "$APP/wezterm")"
+# Some archives nest a folder: flatten it so wezterm.exe sits directly here.
+inner="$(find "$APP/wezterm" -maxdepth 3 -type f -name wezterm.exe | head -1)"
+if [ -n "$inner" ] && [ "$(dirname "$inner")" != "$APP/wezterm" ]; then
+  src="$(dirname "$inner")"
+  shopt -s dotglob nullglob
+  mv "$src"/* "$APP/wezterm/" 2>/dev/null || true
+  shopt -u dotglob nullglob
+  rmdir "$src" 2>/dev/null || true
+fi
+# Debug symbols are 18 MB and useless to users.
+rm -f "$APP/wezterm/wezterm.pdb"
+[ -f "$APP/wezterm/wezterm.exe" ] || die "wezterm.exe missing after extraction"
+[ -f "$APP/wezterm/wezterm-gui.exe" ] || die "wezterm-gui.exe missing after extraction"
+if _is_windows; then
+  got="$("$APP/wezterm/wezterm.exe" --version 2>/dev/null | head -1)"
+  printf '%s' "$got" | grep -q "$WEZTERM_VERSION" \
+    || die "the bundled WezTerm does not run: ${got:-no output}"
+  echo "    wezterm: $got"
 fi
 
-# ── Icon: on Windows the window icon lives in the EXE's resources ─────
-# WezTerm's window belongs to wezterm.exe, so FreeFlix's icon must be written
-# into that binary (--class alone only works on X11/Wayland).
-if [ -f "$APP/wezterm/wezterm.exe" ] && [ -f "$ROOT/packaging/icons/freeflix.ico" ]; then
-  echo "==> stamping the FreeFlix icon into WezTerm"
-  if curl -fsSL -o "$TMP/rcedit.exe" \
-      https://github.com/electron/rcedit/releases/latest/download/rcedit-x64.exe; then
-    for exe in "$APP/wezterm/wezterm.exe" "$APP/wezterm/wezterm-gui.exe"; do
+# ── Icon: Windows takes the window icon from the EXE resources ────────
+if [ -f "$ROOT/packaging/icons/freeflix.ico" ] && _is_windows; then
+  echo "==> stamping the FreeFlix icon"
+  TMP_RC="$(mktemp -d)"
+  if curl -fsSL --retry 3 -o "$TMP_RC/rcedit.exe" \
+      "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"; then
+    for exe in "$APP/wezterm/wezterm.exe" "$APP/wezterm/wezterm-gui.exe" \
+               "$APP/FreeFlix.exe"; do
       [ -f "$exe" ] || continue
-      "$TMP/rcedit.exe" "$exe" --set-icon "$ROOT/packaging/icons/freeflix.ico" \
+      "$(_winpath "$TMP_RC/rcedit.exe")" "$(_winpath "$exe")" \
+        --set-icon "$(_winpath "$ROOT/packaging/icons/freeflix.ico")" \
         --set-version-string "ProductName" "FreeFlix" \
         --set-version-string "FileDescription" "FreeFlix" \
         --set-version-string "CompanyName" "FreeFlix" >/dev/null 2>&1 \
@@ -127,36 +201,88 @@ if [ -f "$APP/wezterm/wezterm.exe" ] && [ -f "$ROOT/packaging/icons/freeflix.ico
   else
     echo "!! rcedit download failed — WezTerm keeps its own icon"
   fi
+  rm -rf "$TMP_RC"
 fi
 
 cp "$ROOT/packaging/README-install.txt" "$APP/" 2>/dev/null || true
+cp "$ROOT/LICENSE" "$APP/LICENSE.txt" 2>/dev/null || true
 cp "$ROOT/packaging/icons/freeflix.ico" "$APP/freeflix.ico" 2>/dev/null || true
 
-echo "==> zip"
-ZIP="$OUT/freeflix-$VERSION-windows-$ARCH.zip"
-rm -f "$ZIP"
-# Python builds the archive: Git Bash on the Windows runners has neither
-# `zip` nor a reliable `unzip`, and the runner always has Python.
-( cd "$OUT" && python -c "
+# The installer needs a stable name; FreeFlix.lnk is the fallback when MSVC is
+# absent. Refuse a bundle that would install a dead icon.
+echo "==> verify the folder"
+ok=1
+for f in freeflix-engine.exe wezterm/wezterm.exe wezterm/wezterm-gui.exe \
+         wezterm-freeflix.lua freeflix.ico; do
+  if [ -f "$APP/$f" ]; then echo "    ✓ $f"; else echo "!! MISSING: $f"; ok=0; fi
+done
+if [ -d "$APP/_internal" ]; then echo "    ✓ _internal"; fi
+[ "$ok" = "1" ] || die "the Windows bundle is unusable — refusing to publish it"
+[ -f "$APP/FreeFlix.exe" ] || [ -f "$APP/FreeFlix.lnk" ] \
+  || die "neither FreeFlix.exe nor FreeFlix.lnk exists"
+[ -f "$APP/FreeFlix.exe" ] && echo "    ✓ FreeFlix.exe (native launcher)" \
+  || echo "    ✓ FreeFlix.lnk (shortcut fallback)"
+
+# ── ONE installer .exe (Inno Setup) ───────────────────────────────────
+echo "==> Windows installer"
+ISCC_CMD=()
+if [ -n "${ISCC:-}" ]; then
+  ISCC_CMD=("$ISCC")
+elif command -v ISCC.exe >/dev/null 2>&1; then
+  ISCC_CMD=(ISCC.exe)
+elif [ -n "${ISCC_WINE:-}" ] && command -v wine >/dev/null 2>&1; then
+  ISCC_CMD=(wine "$ISCC_WINE")
+fi
+if [ "${#ISCC_CMD[@]}" -gt 0 ]; then
+  # The Start-menu/desktop icons point at FreeFlix.exe: without the native
+  # launcher the installer would create a dead icon. Refuse to build it.
+  [ -f "$APP/FreeFlix.exe" ] \
+    || die "cannot build the single-.exe installer without FreeFlix.exe (MSVC)"
+  # Inno Setup needs a numeric VersionInfoVersion even for an rc tag.
+  VI="$(printf '%s' "$VERSION" | sed -E 's/^([0-9]+)\.([0-9]+)\.([0-9]+).*/\1.\2.\3.0/')"
+  case "$VI" in
+    *.*.*.*) ;;
+    *) VI="0.0.0.0" ;;
+  esac
+  "${ISCC_CMD[@]}" \
+    "/DMyVersion=$VERSION" "/DMyVersionInfo=$VI" "/DMyArch=$ARCH" \
+    "/DSourceDir=$(_winpath "$APP")" "/DOutputDir=$(_winpath "$OUT")" \
+    "$(_winpath "$ROOT/packaging/freeflix.iss")" \
+    || die "Inno Setup failed"
+  SETUP="$OUT/freeflix-$VERSION-windows-$ARCH-setup.exe"
+  [ -f "$SETUP" ] || die "the installer was not produced: $SETUP"
+  echo "    installer: $(basename "$SETUP") ($(du -h "$SETUP" | cut -f1))"
+else
+  if [ "${FREEFLIX_REQUIRE_INSTALLER:-0}" = "1" ]; then
+    die "Inno Setup (ISCC) not found — a single-.exe installer is required"
+  fi
+  echo "!! Inno Setup not found — falling back to a portable .zip"
+  ZIP="$OUT/freeflix-$VERSION-windows-$ARCH.zip"
+  rm -f "$ZIP"
+  python -c "
 import os, sys, zipfile
 out, root = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
     for base, _dirs, files in os.walk(root):
         for name in files:
             full = os.path.join(base, name)
-            z.write(full, os.path.relpath(full, '.'))
-" "$(basename "$ZIP")" FreeFlix )
-echo "==> verify the folder"
-ok=1
-for f in freeflix.exe wezterm/wezterm.exe wezterm/wezterm-gui.exe wezterm-freeflix.lua; do
-  if [ -f "$APP/$f" ]; then echo "    ✓ $f"; else echo "!! MISSING: $f"; ok=0; fi
-done
-[ -f "$APP/wezterm/wezterm.exe" ] && echo "    ✓ wezterm/wezterm.exe" \
-  || echo "!! WARNING: wezterm.exe missing (the app will download it)"
-[ -f FreeFlix.exe ] && echo "    ✓ FreeFlix.exe (native launcher)" \
-  || echo "    ✓ FreeFlix.lnk (shortcut)"
-if [ "$ok" != "1" ]; then
-  echo "!! bundle is unusable — refusing to publish it"
-  exit 1
+            z.write(full, os.path.join('FreeFlix', os.path.relpath(full, root)))
+" "$(_nativepath "$ZIP")" "$(_nativepath "$APP")" 2>/dev/null \
+    || python3 -c "
+import os, sys, zipfile
+out, root = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    for base, _dirs, files in os.walk(root):
+        for name in files:
+            full = os.path.join(base, name)
+            z.write(full, os.path.join('FreeFlix', os.path.relpath(full, root)))
+" "$(_nativepath "$ZIP")" "$(_nativepath "$APP")"
+  echo "    zip: $(basename "$ZIP")"
 fi
-ls -la "$ZIP"
+
+# `dist/packages` must only contain installable artifacts.
+rm -rf "$APP"
+rmdir "$OUT/.build" 2>/dev/null || true
+
+echo "==> built:"
+ls -la "$OUT"

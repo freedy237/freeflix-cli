@@ -356,8 +356,8 @@ def test_no_terminal_message_names_an_install_command():
     from freeflix_cli import app_terminal as at
 
     msg = at._NO_TERMINAL_MSG
-    assert "dnf install konsole" in msg
-    assert "apt install konsole" in msg
+    assert "dnf install wezterm" in msg
+    assert "apt install wezterm" in msg
 
 
 # ── desktop cache scriptlets (a stale cache = "the icon does nothing") ──
@@ -634,8 +634,10 @@ def test_appimage_apprun_launches_app_mode():
     """The rc1 AppImage had AppRun as a symlink to the bare binary, so a
     double-click started the TUI instead of the app window."""
     text = _read("build-packages.sh")
-    assert 'cat > "$APPDIR/AppRun"' in text, "AppRun must be a script, not a symlink"
-    assert 'exec "$HERE/usr/bin/freeflix" --app' in text
+    assert 'cat > "$APPRUN_SRC"' in text, "AppRun must be a script, not a symlink"
+    # AppRun runs the WezTerm embedded right there, on the embedded engine.
+    assert 'exec "$HERE/usr/lib/freeflix/wezterm/usr/bin/wezterm"' in text
+    assert '-- "$HERE/usr/bin/freeflix" "$@"' in text
     assert "ln -sf usr/bin/freeflix" not in text
 
 
@@ -672,10 +674,15 @@ def test_build_script_embeds_wezterm():
     """The rpm/deb/AppImage ship WezTerm themselves, so the user depends on no
     terminal being installed (and gets sixel + Nerd Fonts)."""
     text = _read("build-packages.sh")
-    assert "WEZTERM_APPIMAGE_URL" in text
+    assert "WEZTERM_VERSION" in text
+    assert "WEZTERM_SHA" in text, "the download must be checksumed"
     assert "--appimage-extract" in text, "extract it: no FUSE at runtime"
     assert "/usr/lib/freeflix/wezterm" in text
-    assert "package without it" in text, "must degrade cleanly if download fails"
+    # A package without WezTerm is no longer published: the build must stop.
+    assert "WezTerm binary missing" in text
+    assert "exit 1" in text or "die()" in text
+    # arm64 has no WezTerm AppImage: use the official native .deb.
+    assert "Ubuntu22.04.arm64.deb" in text
 
 
 def test_app_prefers_the_embedded_wezterm(monkeypatch, tmp_path):
@@ -771,7 +778,11 @@ def test_macos_app_embeds_wezterm():
     assert "WezTerm-macos-" in text, "the .dmg must ship WezTerm"
     assert "Contents/Resources/wezterm" in text
     assert "WezTerm.app" in text, "keep the bundle (its dylibs live inside)"
-    assert "will fetch it" in text, "must degrade if the download fails"
+    # The archive nests WezTerm.app: find it instead of looking at the root.
+    assert "-name WezTerm.app" in text
+    # A .dmg without WezTerm would open nothing: refuse to build it.
+    assert "the .app would not contain a runnable WezTerm" in text
+    assert "lipo -info" in text, "both Intel and Apple Silicon need a native slice"
 
 
 def test_windows_bundle_script_exists_and_embeds_wezterm():
@@ -786,6 +797,7 @@ def test_windows_bundle_script_exists_and_embeds_wezterm():
     # x64 build documented for arm64 (no native release)
     assert "emulation" in text
     assert "freeflix-$VERSION-windows-$ARCH.zip" in text
+    assert "freeflix-$VERSION-windows-$ARCH-setup.exe" in text
 
 
 def test_app_looks_for_wezterm_inside_a_macos_app_bundle():
@@ -859,20 +871,26 @@ def test_windows_bundle_needs_no_unzip_or_zip():
     assert "tar -a -cf" not in text
 
 
-def test_windows_ships_a_windowed_exe():
+def test_windows_ships_a_native_launcher_and_onedir_engine():
     """Reported: the .exe still opened the Windows terminal first.
 
-    A console build makes Windows open conhost/Windows Terminal before the app
-    can start WezTerm. The bundle must carry a --noconsole FreeFlix.exe (double
-    click) next to the console freeflix.exe (CLI)."""
+    The double-click target is a native GUI FreeFlix.exe; the engine that
+    WezTerm runs is a console onedir build (no per-launch %TEMP%/\_MEI
+    extraction). They must have DIFFERENT names: on Windows ``FreeFlix.exe``
+    and ``freeflix.exe`` are the same file (case-insensitive), so the old
+    ``freeflix.exe`` engine overwrote the launcher and a console opened."""
     wf = _workflow()
-    assert "--noconsole" in wf, "no windowed build: Windows opens its own terminal"
-    assert "--name FreeFlix" in wf, "the engine is still built windowed"
-    assert '"dist/FreeFlix"' in wf, "the onedir folder is not passed to the bundle"
+    assert "--onedir" in wf
+    assert "--name FreeFlixEngine" in wf, "the engine must be a onedir build"
+    assert '"dist/FreeFlixEngine"' in wf, "the onedir folder is not passed to the bundle"
+    assert "--noconsole" not in wf, "the engine must be console (WezTerm gives it a pty)"
 
     script = _read("build-windows-app.sh")
-    assert 'cp "$APPDIR_BUILD/FreeFlix.exe" "$APP/freeflix.exe"' in script
-    assert 'cp "$BIN" "$APP/freeflix.exe"' in script, "keep the CLI build too"
+    assert 'cp "$ENGINE_DIR/FreeFlixEngine.exe" "$APP/freeflix-engine.exe"' in script
+    assert 'cp "$BIN" "$APP/freeflix-engine.exe"' in script, "keep the onefile fallback"
+    assert "windows-launcher.c" in script
+    assert "FreeFlix.exe" in script
+    assert 'APP/freeflix.exe' not in script, "collides with FreeFlix.exe on Windows"
 
 
 def test_windowed_build_survives_a_missing_stdout():
@@ -883,15 +901,14 @@ def test_windowed_build_survives_a_missing_stdout():
     assert "if sys.stdout is None" in src
 
 
-def test_bundle_gets_the_windowed_exe_before_any_rename():
-    """Regression: the bundle looked for dist/FreeFlix-<name>.exe, but the file
-    is still dist/FreeFlix.exe at that point, so it silently fell back to the
-    CONSOLE build — and Windows opened its own terminal again."""
+def test_bundle_gets_the_onedir_engine_before_any_rename():
+    """The bundle must receive the REAL onedir engine folder, not a renamed
+    copy that does not exist yet (which silently fell back to a console exe)."""
     wf = _workflow()
-    assert '"dist/FreeFlix"' in wf
-    assert "dist/FreeFlix-${{ matrix.name }}.exe" not in wf
-    # ordering: the windowed build must happen before the bundle step
-    assert wf.index("--name FreeFlix") < wf.index("build-windows-app.sh")
+    assert '"dist/FreeFlixEngine"' in wf
+    assert "dist/FreeFlixEngine-${{ matrix.name }}.exe" not in wf
+    # ordering: the engine build must happen before the bundle step
+    assert wf.index("--name FreeFlixEngine") < wf.index("build-windows-app.sh")
 
 
 def test_windows_bundle_verifies_its_own_archive():
@@ -899,9 +916,11 @@ def test_windows_bundle_verifies_its_own_archive():
     script must check what it produced and fail loudly."""
     text = _read("build-windows-app.sh")
     assert "verify the folder" in text
-    assert "for f in freeflix.exe wezterm/wezterm.exe" in text
+    assert "for f in freeflix-engine.exe wezterm/wezterm.exe" in text
     assert "MISSING: $f" in text, "must fail when a piece is missing"
     assert "engine:" in text
+    assert "_internal" in text, "onedir engine needs its runtime folder"
+    assert "ISCC" in text and "-setup.exe" in text, "no single .exe installer"
 
 
 def test_windows_window_icon_is_stamped_into_wezterm():
@@ -938,7 +957,7 @@ def test_windows_bundle_verification_needs_no_python():
     assert "verify the folder" in text
     assert "MISSING: $f" in text
     # the zip is still created with python (that part works), but the gate is shell
-    assert "for f in freeflix.exe wezterm/wezterm.exe" in text
+    assert "for f in freeflix-engine.exe wezterm/wezterm.exe" in text
 
 
 def test_intel_macs_are_still_built():
@@ -950,13 +969,15 @@ def test_intel_macs_are_still_built():
     assert "macos-13" not in text.replace("macos-13 was retired", "")
 
 
-def test_ci_asserts_the_windows_exe_is_gui():
+def test_ci_asserts_the_installed_launcher_is_gui():
     """Published rc1 zip had subsystem=3 (CONSOLE): Windows opened its own
-    terminal. The build now proves the exe is a GUI binary before packaging."""
+    terminal. The smoke test now checks the INSTALLED FreeFlix.exe is a GUI
+    binary (subsystem 2) after a real silent install."""
     text = _workflow()
-    assert "Assert the app exe is a GUI binary" in text
-    assert "subsystem == 2" in text
-    assert "dist/FreeFlix/FreeFlix.exe" in text
+    assert "installed launcher subsystem" in text
+    assert "sub == 2" in text
+    assert '"$TARGET/FreeFlix.exe"' in text
+    assert "installed FreeFlix.exe is a CONSOLE build" in text
 
 
 # ── native launchers: WezTerm IS the window on every OS ───────────────
@@ -1047,7 +1068,10 @@ def test_config_file_comes_before_start_everywhere():
 
     script = _read("build-windows-app.sh")
     assert "'--config-file" in script, "the .lnk must pass it first"
-    assert "start --always-new-process'" in script
+    assert "start --always-new-process" in script
+    lnk = [ln for ln in script.splitlines() if "Arguments =" in ln][0]
+    assert lnk.index("--config-file") < lnk.index("start"), (
+        "the .lnk must pass --config-file before start")
 
     desktop = (PACKAGING / "freeflix.desktop").read_text(encoding="utf-8")
     exec_line = [ln for ln in desktop.splitlines() if ln.startswith("Exec=")][0]
@@ -1065,7 +1089,8 @@ def test_windows_config_uses_default_prog_to_start_the_engine():
     """documented mechanism: default_prog runs instead of the user's shell."""
     script = _read("build-windows-app.sh")
     assert "default_prog" in script
-    assert "freeflix.exe" in script
+    # The engine is NOT freeflix.exe: that name collides with FreeFlix.exe.
+    assert "freeflix-engine.exe" in script
 
 
 def test_checksums_never_block_a_release():

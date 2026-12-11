@@ -5,15 +5,15 @@ locked to the terminal that gives the best experience (a real sixel terminal),
 instead of running inside whatever terminal happens to be open — GNOME
 Terminal / Ptyxis (VTE) has no working inline images, so posters degrade there.
 
-Terminal preference (first installed wins):
+The shell is WezTerm — the copy EMBEDDED in the FreeFlix package (rpm/deb/
+AppImage/dmg/Windows installer). There is no fallback to "whatever terminal the
+machine has": that is what made posters and colours depend on the machine.
+``ensure_wezterm()`` downloads the official build only when the packaged copy is
+missing (source/uv installs).
 
-    Linux    wezterm > konsole > foot > kitty > gnome-terminal / x-terminal-emulator
-    macOS    wezterm > kitty > Terminal.app
-    Windows  wezterm > Windows Terminal (wt.exe) > cmd
-
-Every profile is launched WITHOUT tabs, menus or a shell prompt: the window
-opens straight into FreeFlix, so it behaves like a native app. The user's own
-default terminal and config are never touched.
+The window is launched WITHOUT tabs, menus or a shell prompt: it opens straight
+into FreeFlix, so it behaves like a native app. The user's own terminal and
+config are never touched.
 """
 
 from __future__ import annotations
@@ -59,12 +59,23 @@ def _tty_command() -> list:
 _RELEASE_BASE = "https://github.com/freedy237/freeflix-cli/releases/latest"
 
 
+def _app_version() -> str:
+    """The version whose release assets we link to (single source of truth)."""
+    try:
+        from .install_health import CODE_VERSION
+
+        return CODE_VERSION
+    except Exception:
+        return "2.8.0rc1"
+
+
 def _system_download_url() -> str:
     """The release asset that matches this machine (best effort).
 
     Asset names are stable: freeflix-<ver>-1.<arch>.rpm, _<arch>.deb,
-    freeflix-<name>.exe / .dmg / .AppImage. We only need the download page —
-    GitHub redirects /latest/download/<asset> and 404s fall back to the page.
+    freeflix-<ver>-<name>.AppImage / .dmg, and on Windows ONE installer:
+    freeflix-<ver>-windows-<arch>-setup.exe. GitHub redirects
+    /latest/download/<asset> and 404s fall back to the page.
     """
     try:
         machine = (os.uname().machine if hasattr(os, "uname")
@@ -72,11 +83,18 @@ def _system_download_url() -> str:
     except Exception:
         machine = ""
     arch = "arm64" if str(machine).lower() in ("aarch64", "arm64") else "x86_64"
+    version = _app_version()
     if sys.platform == "win32":
-        return f"{_RELEASE_BASE}/download/freeflix-windows-x86_64.exe"
+        # A single .exe: WezTerm + the engine + the FreeFlix icon, installed.
+        return (f"{_RELEASE_BASE}/download/"
+                f"freeflix-{version}-windows-{arch}-setup.exe")
     if sys.platform == "darwin":
-        return f"{_RELEASE_BASE}/download/freeflix-2.8.0rc2-{arch}.dmg"
-    return f"{_RELEASE_BASE}/download/freeflix-2.8.0rc2-{arch}.AppImage"
+        return f"{_RELEASE_BASE}/download/freeflix-{version}-{arch}.dmg"
+    if arch == "arm64":
+        # WezTerm publishes no arm64 AppImage, so the native .deb is the
+        # closest thing to "the package for this machine".
+        return f"{_RELEASE_BASE}/download/freeflix_{version}_arm64.deb"
+    return f"{_RELEASE_BASE}/download/freeflix-{version}-{arch}.AppImage"
 
 
 def announce_new_app(terminal: str | None = None) -> bool:
@@ -530,11 +548,11 @@ def launch(prefer: str | None = None) -> bool:
 
 
 _NO_TERMINAL_MSG = (
-    "FreeFlix needs a terminal to display its window.\n\n"
-    "Install one, for example:\n"
-    "  Fedora : sudo dnf install konsole      (recommended: sharp sixel posters)\n"
-    "  Ubuntu : sudo apt install konsole\n"
-    "  or install WezTerm for the best result.\n\n"
+    "FreeFlix needs its WezTerm terminal to display its window.\n\n"
+    "FreeFlix normally downloads WezTerm automatically on first launch.\n"
+    "If that did not work, install it:\n"
+    "  Fedora : sudo dnf install wezterm\n"
+    "  Ubuntu : sudo apt install wezterm\n\n"
     "Then launch FreeFlix again from the menu."
 )
 

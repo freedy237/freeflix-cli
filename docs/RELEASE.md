@@ -31,8 +31,8 @@ freeflix --doctor
 
 ```bash
 git add -A
-git commit -m "release 2.1.0: <one-line summary>"
-git tag -a v2.1.0 -m "FreeFlix 2.1.0"
+git commit -m "release 2.8.0rc1: <one-line summary>"
+git tag -a v2.8.0rc1 -m "FreeFlix 2.8.0rc1"
 git push origin main
 git push origin v2.1.0
 ```
@@ -74,10 +74,25 @@ freeflix
 `freeflix --doctor` shows the module path and confirms the code version matches
 the package metadata, which catches a stale mirror install.
 
-## Standalone binaries
+## Installable packages (no bare executables)
 
-`binaries.yml` builds with PyInstaller on Linux, Windows and macOS arm64. The
-JSONC data files are bundled with `--add-data` and read from `sys._MEIPASS`
-(see `scraping/config.py` and `scraping/resilient.py`). The smoke test runs
-`--version` **and** `--doctor`, so a bundle missing rich/curl_cffi fails in CI
-instead of at the user's first launch.
+`binaries.yml` builds with PyInstaller on Linux (x86_64 + arm64), Windows
+(x86_64 + arm64) and macOS (arm64 + Intel). Only installable packages are
+published:
+
+- Linux: `.rpm`, `.deb`, `.AppImage` (x86_64) / `.rpm` + `.deb` (arm64), each
+  embedding WezTerm.
+- Windows: **one** `freeflix-<ver>-windows-<arch>-setup.exe` (Inno Setup) with
+  WezTerm, the engine and the native `FreeFlix.exe` launcher.
+- macOS: `freeflix-<ver>-<arch>.dmg` with a universal `WezTerm.app`.
+
+Every job proves the result before upload: the Linux packager extracts the
+produced package and **runs** the embedded `wezterm --version`; Windows runs
+the setup silently and checks the installed files + Start-menu shortcut +
+GUI subsystem; macOS mounts the `.dmg` and checks the bundle + `lipo` slices.
+A package missing WezTerm fails the build instead of reaching users.
+
+The JSONC data files are bundled with `--add-data` and read from
+`sys._MEIPASS` (see `scraping/config.py` and `scraping/resilient.py`). The
+smoke test also runs `--version` **and** `--doctor`, so a bundle missing
+rich/curl_cffi fails in CI instead of at the user's first launch.

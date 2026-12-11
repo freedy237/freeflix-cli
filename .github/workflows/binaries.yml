@@ -10,8 +10,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build (e.g. v2.1.0)"
+        description: "Tag/branch to build (e.g. v2.1.0)"
         required: true
+      dry_run:
+        description: "Build and verify only — do not create/attach a release"
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -93,14 +97,14 @@ jobs:
           --add-data "data/selectors.jsonc${PYI_SEP}data"
           src/freeflix_cli/__main__.py
 
-      - name: Build the windowed app exe (Windows)
+      - name: Build the onedir engine (Windows)
         if: runner.os == 'Windows'
         shell: bash
         env:
           PYI_SEP: ${{ matrix.sep }}
         run: >
           uv run --with . --with pyinstaller --with lxml
-          pyinstaller --onedir --noconsole --name FreeFlix
+          pyinstaller --onedir --name FreeFlixEngine
           --icon "packaging/icons/freeflix.ico"
           --collect-all curl_cffi
           --collect-submodules freeflix_cli
@@ -112,24 +116,6 @@ jobs:
           --add-data "data/source_portal.jsonc${PYI_SEP}data"
           --add-data "data/selectors.jsonc${PYI_SEP}data"
           src/freeflix_cli/__main__.py
-
-      - name: Assert the app exe is a GUI binary (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          # subsystem 2 = GUI (no console window), 3 = CONSOLE (Windows opens its
-          # own terminal). This asserts the --noconsole build really happened.
-          uv run python - <<'PY'
-          import struct, sys, pathlib
-          exe = pathlib.Path("dist/FreeFlix/FreeFlix.exe")
-          if not exe.is_file():
-              sys.exit("dist/FreeFlix/FreeFlix.exe missing: onedir build failed")
-          data = exe.read_bytes()
-          pe = struct.unpack_from("<I", data, 0x3C)[0]
-          subsystem = struct.unpack_from("<H", data, pe + 24 + 68)[0]
-          print("subsystem:", subsystem)
-          sys.exit(0 if subsystem == 2 else "FreeFlix.exe is a CONSOLE build")
-          PY
 
       - name: Smoke-test the binary
         shell: bash
@@ -173,6 +159,10 @@ jobs:
           # fpm writes rpm+deb; linuxdeploy turns an AppDir into an AppImage.
           sudo gem install --no-document fpm
           fpm --version
+          # build-packages.sh inspects the produced rpm (rpm2cpio + cpio) and
+          # runs the embedded WezTerm: a package is only accepted if both work.
+          command -v rpm2cpio >/dev/null 2>&1 || sudo apt-get install -y -qq rpm
+          command -v cpio >/dev/null 2>&1 || sudo apt-get install -y -qq cpio
           # linuxdeploy is x86_64-only: on arm64 the AppImage is skipped and
           # only rpm/deb are produced.
           if [ "${{ matrix.arch }}" = "x86_64" ]; then
@@ -192,16 +182,67 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Build the Windows app bundle (WezTerm inside)
+      - name: Install Inno Setup (single .exe installer)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          # The double-click target is FreeFlix.exe, next to the WezTerm we ship:
-          # no Windows Terminal / conhost / Python involved.
+          if ! command -v ISCC.exe >/dev/null 2>&1; then
+            choco install innosetup --no-progress -y
+          fi
+          command -v ISCC.exe
+
+      - name: Build the Windows installer (WezTerm + engine inside)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          FREEFLIX_REQUIRE_INSTALLER: '1'
+          FREEFLIX_REQUIRE_LAUNCHER: '1'
+        run: |
+          # ONE .exe: the native FreeFlix.exe launcher, the engine, and the
+          # WezTerm we ship. No Windows Terminal / conhost / Python involved.
+          if [ -z "${ISCC:-}" ]; then
+            for p in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
+                     "/c/Program Files/Inno Setup 6/ISCC.exe" \
+                     "/c/Program Files (x86)/Inno Setup 7/ISCC.exe" \
+                     "/c/Program Files/Inno Setup 7/ISCC.exe"; do
+              if [ -f "$p" ]; then export ISCC="$p"; break; fi
+            done
+          fi
           bash packaging/build-windows-app.sh \
             "dist/freeflix-${{ matrix.name }}.exe" \
             "${{ steps.ver.outputs.v }}" "${{ matrix.arch }}" dist/packages \
-            "dist/FreeFlix"
+            "dist/FreeFlixEngine"
+
+      - name: Smoke-test the installed Windows app
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -eux
+          SETUP="$(ls dist/packages/freeflix-*-windows-*-setup.exe)"
+          TARGET="$RUNNER_TEMP/FreeFlixInstall"
+          rm -rf "$TARGET"
+          TARGETW="$(cygpath -w "$TARGET")"
+          # Real silent install, exactly like a user double-clicking it.
+          "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- \
+            "/DIR=$TARGETW" '/TASKS=""'
+          test -d "$TARGET/_internal" || { echo "MISSING _internal"; exit 1; }
+          for f in FreeFlix.exe freeflix-engine.exe wezterm/wezterm.exe \
+                   wezterm/wezterm-gui.exe wezterm-freeflix.lua freeflix.ico; do
+            test -f "$TARGET/$f" || { echo "MISSING: $f"; exit 1; }
+            echo "  OK $f"
+          done
+          START_MENU="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/FreeFlix/FreeFlix.lnk"
+          test -f "$START_MENU" || { echo "MISSING Start-menu shortcut: $START_MENU"; exit 1; }
+          # The installed launcher must be a GUI binary (no console window).
+          uv run python - "$(cygpath -w "$TARGET/FreeFlix.exe")" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], "rb").read()
+          pe = struct.unpack_from("<I", data, 0x3C)[0]
+          sub = struct.unpack_from("<H", data, pe + 24 + 68)[0]
+          print("installed launcher subsystem:", sub)
+          sys.exit(0 if sub == 2 else "installed FreeFlix.exe is a CONSOLE build")
+          PY
+          "$TARGET/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
       - name: Build the .dmg (macOS)
         if: runner.os == 'macOS'
@@ -211,6 +252,55 @@ jobs:
           bash packaging/make-dmg.sh \
             "dist/freeflix-${{ matrix.name }}" "${{ steps.ver.outputs.v }}" \
             dist/packages
+
+      - name: Verify the .dmg really contains WezTerm + the engine
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -eux
+          DMG="$(ls dist/packages/*.dmg)"
+          MNT="$(mktemp -d)"
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT"
+          APP="$MNT/FreeFlix.app"
+          test -x "$APP/Contents/MacOS/FreeFlix"
+          test -f "$APP/Contents/MacOS/freeflix"
+          test -x "$APP/Contents/Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm"
+          test -f "$APP/Contents/Resources/wezterm/wezterm-freeflix.lua"
+          lipo -info "$APP/Contents/Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm"
+          lipo -info "$APP/Contents/MacOS/freeflix"
+          codesign --verify --deep --strict "$APP" || true
+          hdiutil detach "$MNT"
+
+      - name: Verify the release folder (installable artifacts only)
+        shell: bash
+        run: |
+          set -eux
+          cd dist/packages
+          # A directory in the release folder cannot be uploaded and means a
+          # build artefact leaked (an unpacked .app/.exe bundle).
+          if find . -mindepth 1 -maxdepth 1 -type d | grep -q .; then
+            echo "!! a directory leaked into dist/packages"
+            find . -mindepth 1 -maxdepth 1 -type d
+            exit 1
+          fi
+          test -n "$(ls -A)" || { echo "!! no package built"; exit 1; }
+          case "$RUNNER_OS" in
+            Linux)
+              ls -1 ./*.rpm ./*.deb
+              if [ "${{ matrix.arch }}" = "x86_64" ]; then
+                ls -1 ./*.AppImage
+              else
+                ! ls -1 ./*.AppImage 2>/dev/null
+              fi
+              ;;
+            Windows)
+              ls -1 ./*-setup.exe
+              ! ls -1 ./*.zip 2>/dev/null
+              ;;
+            macOS)
+              ls -1 ./*.dmg
+              ;;
+          esac
 
       - name: Checksum the packages
         shell: bash
@@ -232,7 +322,18 @@ jobs:
           fi
           ls -la
 
+      - name: Upload the built packages (CI artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: freeflix-${{ matrix.name }}-packages
+          path: |
+            dist/packages/*
+            dist/SHA256SUMS-*
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Attach to the release
+        if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.event.release.tag_name }}
