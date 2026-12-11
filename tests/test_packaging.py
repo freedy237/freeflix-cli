@@ -896,9 +896,9 @@ def test_windows_bundle_verifies_its_own_archive():
     """The rc5/rc6 zips silently shipped a console build and no CLI exe: the
     script must check what it produced and fail loudly."""
     text = _read("build-windows-app.sh")
-    assert "verify the archive" in text
-    assert "FreeFlix/FreeFlix.exe" in text and "FreeFlix/freeflix.exe" in text
-    assert "MISSING in zip" in text, "must fail when an exe is missing"
+    assert "verify the folder" in text
+    assert "for f in FreeFlix.exe freeflix.exe" in text
+    assert "MISSING: $f" in text, "must fail when an exe is missing"
     assert "no windowed build found" in text, "must warn when it falls back"
 
 
@@ -927,3 +927,13 @@ def test_pypi_is_not_used_for_release_candidates():
     idx = text.index("pypa/gh-action-pypi-publish")
     window = text[max(0, idx - 600):idx]
     assert "contains(github.ref_name, 'rc')" in window
+
+
+def test_windows_bundle_verification_needs_no_python():
+    """The Windows runner's bash had no working `python` for the archive check,
+    which failed the whole job. Verify the FOLDER with plain shell tests."""
+    text = _read("build-windows-app.sh")
+    assert "verify the folder" in text
+    assert "MISSING: $f" in text
+    # the zip is still created with python (that part works), but the gate is shell
+    assert 'for f in FreeFlix.exe freeflix.exe; do' in text
