@@ -188,6 +188,58 @@ if _is_windows; then
   echo "    wezterm: $got"
 fi
 
+# ── ImageMagick: the SIXEL encoder, bundled on Windows ────────────────
+# WezTerm can DISPLAY sixel, but ImageMagick must ENCODE it. Waiting for a
+# winget install left users on a machine without it with chafa blocks; ship
+# the official portable static build (magick.exe + its XML config) instead.
+echo "==> ImageMagick ($ARCH)"
+IM_VERSION="7.1.2-37"
+IM_SHA="efe507dee40f77dda50187f3bcf9313ca0cd9f1414fa04aab24dcd09e63c81a8"
+IM_CACHE="${IMAGEMAGICK_CACHE_DIR:-$ROOT/.cache/imagemagick}"
+mkdir -p "$IM_CACHE"
+IM_ARCHIVE="$IM_CACHE/ImageMagick-${IM_VERSION}-portable-Q16-HDRI-x64.7z"
+if [ ! -f "$IM_ARCHIVE" ] || [ "$(_sha256 "$IM_ARCHIVE")" != "$IM_SHA" ]; then
+  rm -f "$IM_ARCHIVE" "$IM_ARCHIVE.part"
+  curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 \
+    -o "$IM_ARCHIVE.part" \
+    "https://github.com/ImageMagick/ImageMagick/releases/download/${IM_VERSION}/ImageMagick-${IM_VERSION}-portable-Q16-HDRI-x64.7z" \
+    || { rm -f "$IM_ARCHIVE.part"; die "ImageMagick download failed"; }
+  got="$(_sha256 "$IM_ARCHIVE.part")"
+  [ "$got" = "$IM_SHA" ] \
+    || { rm -f "$IM_ARCHIVE.part"; die "ImageMagick SHA-256 mismatch ($got)"; }
+  mv "$IM_ARCHIVE.part" "$IM_ARCHIVE"
+fi
+SEVEN_ZIP=""
+if command -v 7z >/dev/null 2>&1; then
+  SEVEN_ZIP=7z
+elif command -v 7z.exe >/dev/null 2>&1; then
+  SEVEN_ZIP=7z.exe
+elif [ -f "/c/Program Files/7-Zip/7z.exe" ]; then
+  SEVEN_ZIP="/c/Program Files/7-Zip/7z.exe"
+fi
+[ -n "$SEVEN_ZIP" ] || die "7-Zip is required to unpack ImageMagick"
+rm -rf "$APP/imagemagick"
+mkdir -p "$APP/imagemagick"
+# Only magick.exe + its XML/data files: the portable 7z also carries seven
+# identical 33 MB static exes (compare/composite/conjure/...) we never use.
+if _is_windows; then
+  MSYS2_ARG_CONV_EXCL='*' "$SEVEN_ZIP" x -y \
+    "-o$(_winpath "$APP/imagemagick")" "$(_winpath "$IM_ARCHIVE")" \
+    magick.exe "*.xml" sRGB.icc LICENSE.txt NOTICE.txt >/dev/null \
+    || die "ImageMagick extraction failed"
+else
+  "$SEVEN_ZIP" x -y -o"$APP/imagemagick" "$IM_ARCHIVE" \
+    magick.exe "*.xml" sRGB.icc LICENSE.txt NOTICE.txt >/dev/null \
+    || die "ImageMagick extraction failed"
+fi
+[ -f "$APP/imagemagick/magick.exe" ] || die "magick.exe missing after extraction"
+if _is_windows; then
+  "$APP/imagemagick/magick.exe" -list format 2>/dev/null | grep -qi 'SIXEL' \
+    || die "the bundled ImageMagick cannot encode SIXEL"
+  echo "    imagemagick: SIXEL OK"
+fi
+echo "    bundled: $(du -sh "$APP/imagemagick" | cut -f1)"
+
 # ── Icon: Windows takes the window icon from the EXE resources ────────
 if [ -f "$ROOT/packaging/icons/freeflix.ico" ] && _is_windows; then
   echo "==> stamping the FreeFlix icon"
@@ -220,7 +272,7 @@ cp "$ROOT/packaging/icons/freeflix.ico" "$APP/freeflix.ico" 2>/dev/null || true
 echo "==> verify the folder"
 ok=1
 for f in freeflix-engine.exe wezterm/wezterm.exe wezterm/wezterm-gui.exe \
-         wezterm-freeflix.lua freeflix.ico; do
+         wezterm-freeflix.lua freeflix.ico imagemagick/magick.exe; do
   if [ -f "$APP/$f" ]; then echo "    ✓ $f"; else echo "!! MISSING: $f"; ok=0; fi
 done
 if [ -d "$APP/_internal" ]; then echo "    ✓ _internal"; fi

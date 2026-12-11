@@ -18,7 +18,8 @@ from freeflix_cli import terminal_image as ti
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     for k in ("KITTY_WINDOW_ID", "TERM", "TERM_PROGRAM", "ITERM_SESSION_ID",
-              "WEZTERM_PANE", "KONSOLE_VERSION", "WT_SESSION",
+              "WEZTERM_PANE", "WEZTERM_EXECUTABLE", "KONSOLE_VERSION",
+              "WT_SESSION",
               "GHOSTTY_RESOURCES_DIR", "VTE_VERSION"):
         monkeypatch.delenv(k, raising=False)
     # Neutralise the real DA1 sixel probe by default so tests are deterministic
@@ -353,6 +354,31 @@ def test_sixel_poster_reserves_its_rows(monkeypatch):
     _, _, _cols, rows = ti.poster_pixels("/tmp/cover.jpg", 40, 20)
     assert tail.count(b"\n") == max(1, rows), (
         "the poster's rows must be reserved so the next text cannot erase it")
+
+
+def test_block_preview_text_is_cached(monkeypatch, tmp_path):
+    """Regression: after the sixel-only refactor the preview's block fallback
+    never produced a Rich Text, so a chafa terminal showed a spinner forever
+    (seen on Windows/auto before sixel was detected)."""
+    from rich.text import Text
+
+    from freeflix_cli import terminal_image as ti
+
+    ti._TEXT_CACHE.clear()
+    image = tmp_path / "cover.jpg"
+    image.write_bytes(b"not an image")
+    monkeypatch.setattr(ti, "get_download_path", lambda url: str(image))
+    monkeypatch.setattr(ti, "_chafa_text",
+                        lambda path, cols, rows: b"\x1b[31mAB\x1b[0m")
+    monkeypatch.setattr(
+        ti, "detect_image_protocol",
+        lambda: (_ for _ in ()).throw(AssertionError("no DA1 from a thread")))
+
+    txt = ti.render_to_text("http://x/cover.jpg", 2, 1)
+    assert isinstance(txt, Text)
+    assert ti.get_cached_text("http://x/cover.jpg", 2, 1) is txt
+    assert ti.poster_ready("http://x/cover.jpg", 2, 1) is True
+    ti._TEXT_CACHE.clear()
 
 
 def test_show_poster_starts_from_a_clean_page(monkeypatch):

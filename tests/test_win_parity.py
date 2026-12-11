@@ -597,6 +597,9 @@ def _pretend_interactive_terminal(monkeypatch, ti):
         def isatty(self):
             return True
 
+    # Hermetic: the CI shell itself may run inside WezTerm.
+    for var in ("WEZTERM_EXECUTABLE", "WEZTERM_PANE", "TERM_PROGRAM"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(ti.sys, "stdin", _TTY(), raising=False)
     monkeypatch.setattr(ti.sys, "stdout", _TTY(), raising=False)
 
@@ -632,6 +635,152 @@ def test_windows_sixel_probe_skips_legacy_console(monkeypatch):
 
     monkeypatch.setattr(ti, "_win_console_read_da1", boom)
     assert ti._terminal_supports_sixel() is False
+
+
+def test_wezterm_on_windows_is_sixel_capable_without_wt_session(monkeypatch):
+    """WezTerm (our own app shell) renders sixel itself and does not set
+    WT_SESSION. The old WT_SESSION-only gate disabled sixel on Windows, so the
+    preview stayed blank and the detail page fell back to chafa blocks."""
+    from freeflix_cli import terminal_image as ti
+
+    _pretend_interactive_terminal(monkeypatch, ti)
+    monkeypatch.setattr(ti.os, "name", "nt")
+    monkeypatch.setenv("WEZTERM_EXECUTABLE", r"C:\FreeFlix\wezterm\wezterm.exe")
+    monkeypatch.delenv("WT_SESSION", raising=False)
+    monkeypatch.setattr(ti, "_SIXEL_OK", None)
+
+    def boom(*a, **k):
+        raise AssertionError("WezTerm must not probe the legacy console")
+
+    monkeypatch.setattr(ti, "_win_console_read_da1", boom)
+    assert ti._terminal_supports_sixel() is True
+
+
+def test_sixel_writer_sets_binary_mode_on_windows(monkeypatch):
+    """The CRT fd is in TEXT mode on Windows: a \n inside sixel would become
+    \r\n and corrupt the image. _write_sixel must flip BINARY and restore."""
+    import sys
+    import types
+
+    from freeflix_cli import terminal_image as ti
+
+    calls = []
+
+    fake = types.SimpleNamespace(
+        setmode=lambda fd, mode: calls.append(("setmode", fd, mode)) or 0x4000)
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    monkeypatch.setattr(ti.os, "name", "nt")
+    monkeypatch.setattr(ti.os, "write",
+                        lambda fd, data: calls.append(("write", fd, data)))
+    ti._write_sixel(7, b"\x1bPqAB\nCD")
+    assert calls[0] == ("setmode", 7, 0x8000)
+    assert ("write", 7, b"\x1bPqAB\nCD") in calls
+    assert calls[-1] == ("setmode", 7, 0x4000)
+
+
+def test_image_tools_run_in_a_hidden_console(monkeypatch):
+    """ImageMagick must not inherit FreeFlix's console: its SetConsoleTitle()
+    replaced the window title with "magick". CREATE_NO_WINDOW gives it its own
+    hidden console (and no console flash)."""
+    from freeflix_cli import terminal_image as ti
+
+    seen = {}
+
+    class _R:
+        stdout = b""
+        returncode = 0
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return _R()
+
+    monkeypatch.setattr(ti.subprocess, "run", fake_run)
+    monkeypatch.setattr(ti, "_NO_WINDOW", 0x08000000)
+    ti._run_tool(["magick", "-list", "format"], capture_output=True)
+    assert seen.get("creationflags") == 0x08000000
+
+
+def test_windows_key_reader_honours_the_preview_timeout(monkeypatch):
+    """The preview picker's timed loop needs a non-blocking read on Windows;
+    msvcrt.getwch() alone would freeze it until a key arrives."""
+    import sys
+    import time
+    import types
+
+    from freeflix_cli import cli_utils as cu
+
+    fake = types.SimpleNamespace(kbhit=lambda: False, getwch=lambda: "")
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    monkeypatch.setattr(cu.os, "name", "nt")
+    started = time.monotonic()
+    assert cu._read_menu_key_raw(timeout=0.05) is None
+    assert time.monotonic() - started < 1.0
+
+
+def test_window_title_is_set_inside_wezterm_without_a_tty(monkeypatch):
+    """A Windows ConPTY can report non-tty to the CRT; inside WezTerm the OSC
+    title must still be written, otherwise the title bar shows "magick"."""
+    from freeflix_cli import app_terminal as at
+
+    class _Stream:
+        def __init__(self):
+            self.data = ""
+
+        def isatty(self):
+            return False
+
+        def write(self, text):
+            self.data += text
+
+        def flush(self):
+            pass
+
+    stream = _Stream()
+    monkeypatch.setattr(at.sys, "stdout", stream)
+    monkeypatch.setenv("WEZTERM_EXECUTABLE", "wezterm.exe")
+    assert at.set_window_title("FreeFlix") is True
+    assert "FreeFlix" in stream.data
+
+
+def test_window_title_is_not_written_into_a_pipe(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    class _Stream:
+        def __init__(self):
+            self.data = ""
+
+        def isatty(self):
+            return False
+
+        def write(self, text):
+            self.data += text
+
+        def flush(self):
+            pass
+
+    stream = _Stream()
+    monkeypatch.setattr(at.sys, "stdout", stream)
+    for var in ("WEZTERM_EXECUTABLE", "WEZTERM_PANE", "TERM_PROGRAM"):
+        monkeypatch.delenv(var, raising=False)
+    assert at.set_window_title("FreeFlix") is False
+    assert stream.data == ""
+
+
+def test_tui_sets_the_freeflix_window_title(monkeypatch):
+    """The Windows launcher runs the engine with NO arguments, so the title
+    must be set on the ordinary TUI path too (not only for --app)."""
+    import freeflix_cli.cli as cli
+
+    calls = []
+    monkeypatch.setattr(
+        "freeflix_cli.app_terminal.set_window_title",
+        lambda title="FreeFlix": calls.append(title) or True)
+    monkeypatch.setattr(cli.sys, "argv", ["freeflix"])
+    monkeypatch.setattr(cli, "_utf8_console", lambda: None)
+    monkeypatch.setattr(cli.sys, "frozen", False, raising=False)
+    monkeypatch.setattr("freeflix_cli.main.main", lambda: 0)
+    assert cli.main() == 0
+    assert calls == ["FreeFlix"]
 
 
 # ── durable VLC live playback on Windows (TS over localhost HTTP) ──────

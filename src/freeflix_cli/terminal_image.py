@@ -1,17 +1,18 @@
 """
-Render posters INSIDE the terminal — SIXEL only.
+Render posters INSIDE the terminal — SIXEL, with a chafa block fallback.
 
 FreeFlix paints posters and previews as real SIXEL pixels (sharp photo quality)
-on every platform: KDE Konsole, Windows Terminal, foot, WezTerm, xterm with
-sixel enabled… The terminal is ASKED whether sixel is active (Primary Device
-Attributes / DA1), and the ImageMagick `magick` binary does the rasterising.
-There is no Unicode-block engine any more: one renderer, the sharpest one.
+on every platform: KDE Konsole, WezTerm, foot, Windows Terminal, xterm with
+sixel enabled… WezTerm is our own app shell and is trusted directly; other
+terminals are ASKED whether sixel is active (Primary Device Attributes / DA1).
+The ImageMagick `magick` binary does the rasterising (bundled on Windows).
 
 Everything degrades gracefully:
-  * ImageMagick missing  → functions are no-ops (return False) ;
+  * ImageMagick missing but chafa present → Unicode blocks (the preview uses
+    the same fallback) ;
   * image download fails → no-op ;
   * poster mode "off"    → no-op ;
-  * terminal without sixel → nothing is painted (never escape garbage).
+  * terminal without sixel → chafa, or nothing (never escape garbage).
 """
 
 from __future__ import annotations  # `str | None` annotations work on Python 3.9
@@ -45,19 +46,39 @@ except Exception:  # pragma: no cover
 # erase, so clear_screen() must explicitly drop it (see clear_graphics).
 _pixel_image_visible = False
 
+# Windows: console helpers (ImageMagick, chafa) must NOT inherit FreeFlix's
+# console, or their SetConsoleTitle() replaces the window title with "magick".
+# A hidden console also prevents console flashes while the TUI runs.
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def _run_tool(cmd, **kwargs):
+    """subprocess.run for a rendering helper, without touching our console."""
+    kwargs.setdefault("creationflags", _NO_WINDOW)
+    return subprocess.run(cmd, **kwargs)
+
 
 # ─── ImageMagick (the only renderer) ────────────────────────────────
 _MAGICK_PATH = None
 
 
 def _windows_magick_candidates() -> list:
-    """Where winget / the classic installer put magick.exe on Windows.
+    """Where the bundled copy / winget / the installer put magick.exe.
 
-    winget installs into %LOCALAPPDATA%\\Microsoft\\WinGet\\Links and only
-    updates PATH for FUTURE processes, so a first run right after installing
-    would otherwise report "no ImageMagick" for the whole session.
+    The Windows installer EMBEDS a portable ImageMagick under the app folder:
+    WezTerm can display sixel, but something has to encode it. That copy is
+    checked first so the app never depends on winget/PATH. winget installs
+    into %LOCALAPPDATA%\\Microsoft\\WinGet\\Links and only updates PATH for
+    FUTURE processes, so the fallbacks avoid a false "no ImageMagick".
     """
     out = []
+    # 1) the copy shipped next to freeflix-engine.exe by the installer
+    try:
+        app_dir = os.path.dirname(os.path.abspath(sys.executable))
+        if app_dir:
+            out.append(os.path.join(app_dir, "imagemagick", "magick.exe"))
+    except Exception:
+        pass
     for base in (os.environ.get("LOCALAPPDATA"),
                  os.environ.get("ProgramFiles"),
                  os.environ.get("ProgramFiles(x86)")):
@@ -75,13 +96,17 @@ def _resolve_magick() -> str:
     """Path of `magick` (ImageMagick 7) or `convert` (6), cached."""
     global _MAGICK_PATH
     if _MAGICK_PATH is None:
-        found = (shutil.which("magick") or shutil.which("convert")
-                 or shutil.which("magick.exe"))
-        if not found and sys.platform == "win32":
+        found = ""
+        # Windows: prefer the bundled ImageMagick (reproducible sixel support)
+        # over a system/winget copy that may be absent or lack the coder.
+        if sys.platform == "win32":
             for cand in _windows_magick_candidates():
                 if os.path.isfile(cand):
                     found = cand
                     break
+        if not found:
+            found = (shutil.which("magick") or shutil.which("convert")
+                     or shutil.which("magick.exe"))
         _MAGICK_PATH = found or ""
     return _MAGICK_PATH or ""
 
@@ -120,7 +145,7 @@ def _magick_version() -> tuple:
         _MAGICK_VER = (0, 0)
         return _MAGICK_VER
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True,
+        out = _run_tool([exe, "--version"], capture_output=True, text=True,
                              timeout=10).stdout or ""
         # "ImageMagick 7.1.1-30 …" / "ImageMagick 6.9.11-60 …"
         m = re.search(r"ImageMagick\s+(\d+)\.(\d+)", out)
@@ -140,7 +165,7 @@ def _magick_sixel_ok() -> bool:
     if not exe:
         return False
     try:
-        out = subprocess.run([exe, "-list", "format"], capture_output=True,
+        out = _run_tool([exe, "-list", "format"], capture_output=True,
                              text=True, timeout=10).stdout or ""
         _MAGICK_OK = "six" in out.lower()
     except Exception:
@@ -261,6 +286,20 @@ def _win_console_read_da1(timeout: float = 0.4) -> bytes:
 
 
 
+def _running_in_wezterm() -> bool:
+    """True when this process runs inside WezTerm (our app shell).
+
+    WezTerm renders sixel itself and does NOT use the legacy Windows console
+    graphics layer, so it does not set WT_SESSION. That variable was the old
+    Windows gate, which is exactly why sixel never turned on in our own
+    Windows app (it fell back to chafa blocks).
+    """
+    env = os.environ
+    return bool(env.get("WEZTERM_EXECUTABLE")
+                or env.get("WEZTERM_PANE")
+                or "wezterm" in (env.get("TERM_PROGRAM") or "").lower())
+
+
 def _terminal_supports_sixel() -> bool:
     """Ask the terminal (Primary Device Attributes) whether sixel is ACTIVE.
 
@@ -293,12 +332,18 @@ def _terminal_supports_sixel() -> bool:
             return False
     except Exception:
         return False
+    # WezTerm (the shell FreeFlix ships) renders sixel itself on every OS,
+    # including Windows: no DA1/console probe needed, and no WT_SESSION
+    # (that variable belongs to Windows Terminal, not WezTerm).
+    if _running_in_wezterm():
+        _SIXEL_OK = True
+        return _SIXEL_OK
     _SIXEL_OK = False
     try:
         import sys
         if os.name == "nt":
-            # Only Windows Terminal can render sixel on Windows; skip the
-            # probe entirely on conhost/cmd.exe (no graphics layer).
+            # Windows Terminal may or may not have sixel enabled: ask DA1.
+            # conhost/cmd.exe cannot render sixel: never probe it.
             if not os.environ.get("WT_SESSION"):
                 return _SIXEL_OK
             _SIXEL_OK = _da1_has_sixel(_win_console_read_da1())
@@ -496,7 +541,7 @@ def _chafa_version() -> tuple:
     if not chafa_available():
         return _CHAFA_VER
     try:
-        out = subprocess.run([_CHAFA_PATH, "--version"], capture_output=True,
+        out = _run_tool([_CHAFA_PATH, "--version"], capture_output=True,
                              text=True, timeout=5,
                              encoding="utf-8", errors="replace").stdout or ""
         m = re.search(r"(\d+)\.(\d+)", out)
@@ -515,7 +560,7 @@ def _probe_args() -> list:
         _PROBE_OK = False
         if chafa_available():
             try:
-                r = subprocess.run([_CHAFA_PATH, "--probe", "off", "--version"],
+                r = _run_tool([_CHAFA_PATH, "--probe", "off", "--version"],
                                    capture_output=True, timeout=5,
                                    stdin=subprocess.DEVNULL)
                 _PROBE_OK = (r.returncode == 0)
@@ -557,7 +602,7 @@ def _chafa_help() -> str:
         _CHAFA_HELP = ""
         try:
             if chafa_available():
-                _CHAFA_HELP = _as_text(subprocess.run(
+                _CHAFA_HELP = _as_text(_run_tool(
                     [_CHAFA_PATH, "--help"], capture_output=True, text=True,
                     timeout=5, encoding="utf-8", errors="replace",
                     stdin=subprocess.DEVNULL).stdout)
@@ -569,7 +614,7 @@ def _chafa_help() -> str:
 def _fc_family_for_charset(family: str, cp: int) -> str:
     """Family fontconfig resolves for `family` when it must cover `cp`."""
     try:
-        out = _as_text(subprocess.run(
+        out = _as_text(_run_tool(
             ["fc-match", "-f", "%{family}", f"{family}:charset={cp:x}"],
             capture_output=True, text=True, timeout=3,
             encoding="utf-8", errors="replace",
@@ -588,7 +633,7 @@ def _poster_font_family() -> str:
         family = ""
     if not family:
         try:
-            family = _as_text(subprocess.run(
+            family = _as_text(_run_tool(
                 ["fc-match", "-f", "%{family}", "monospace"],
                 capture_output=True, text=True, timeout=3,
                 encoding="utf-8", errors="replace",
@@ -643,7 +688,7 @@ def _chafa_text(path: str, cols: int, rows: int) -> bytes:
            "--work", "9", *_optimize_args(), *_align_args(), *_symbol_args(),
            "--size", f"{int(cols)}x{int(rows)}", path]
     try:
-        res = subprocess.run(cmd, stdin=subprocess.DEVNULL,
+        res = _run_tool(cmd, stdin=subprocess.DEVNULL,
                              capture_output=True, timeout=15)
         return res.stdout or b""
     except Exception:
@@ -1177,7 +1222,7 @@ def _image_aspect(path: str):
         if not exe:
             continue
         try:
-            out = subprocess.run([exe, "identify", "-format", "%w %h", path],
+            out = _run_tool([exe, "identify", "-format", "%w %h", path],
                                  capture_output=True, text=True, timeout=6,
                                  stdin=subprocess.DEVNULL)
             if tool == "magick":
@@ -1199,7 +1244,7 @@ def _magick_sixel(path: str, px_w: int, px_h: int) -> bytes:
     if not exe or not _magick_sixel_ok():
         return b""
     try:
-        res = subprocess.run(
+        res = _run_tool(
             [exe, path, "-filter", "Lanczos", "-resize", f"{px_w}x{px_h}",
              "sixel:-"],
             stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
@@ -1230,6 +1275,49 @@ def poster_pixels(path: str, cols: int, rows: int) -> tuple:
     return px_w, px_h, real_cols, real_rows
 
 
+def _write_sixel(fd: int, data: bytes) -> None:
+    """Write sixel bytes to *fd* without Windows text-mode CRLF translation.
+
+    On Windows the CRT file descriptor is in TEXT mode by default: the ``\n``
+    bytes inside a sixel payload would become ``\r\n`` and corrupt the image.
+    Switch to BINARY for the write, then restore the previous mode so the Rich
+    text UI keeps its normal newline handling.
+    """
+    if os.name != "nt":
+        os.write(fd, data)
+        return
+    try:
+        import msvcrt
+    except Exception:
+        os.write(fd, data)
+        return
+    old = None
+    try:
+        old = msvcrt.setmode(fd, getattr(os, "O_BINARY", 0x8000))
+    except Exception:
+        old = None
+    try:
+        os.write(fd, data)
+    finally:
+        if old is not None:
+            try:
+                msvcrt.setmode(fd, old)
+            except Exception:
+                pass
+
+
+def _write_sixel_stdout(data: bytes) -> None:
+    """Write sixel to the current stdout (binary-safe; fakes may lack fileno)."""
+    try:
+        fd = sys.stdout.fileno()
+    except Exception:
+        fd = None
+    if fd is None:
+        sys.stdout.buffer.write(data)
+        return
+    _write_sixel(fd, data)
+
+
 def render_sixel_positioned(url: str, cols: int, rows: int,
                             row: int, col: int, out_fd: int) -> bool:
     """Paint `url`'s cover as SIXEL at screen cell (row, col), sized cols×rows,
@@ -1253,11 +1341,11 @@ def render_sixel_positioned(url: str, cols: int, rows: int,
         if data:
             # One write for the whole image: the fastest path the terminal
             # allows, and re-selecting an item costs no render at all.
-            os.write(out_fd, data)
+            _write_sixel(out_fd, data)
         else:
             raw = _magick_sixel(path, px_w, px_h)
             if raw:
-                os.write(out_fd, raw)
+                _write_sixel(out_fd, raw)
         os.write(out_fd, b"\x1b8")
         return True
     except Exception:
@@ -1353,9 +1441,12 @@ def render_url(url: str, width: int = None, height: int = None) -> bool:
             if pad:
                 out += f"\x1b[{pad}C".encode()
             out += data + b"\x1b8"
-            out += b"\n" * max(1, int(real_rows))
-            sys.stdout.buffer.write(out)
-            sys.stdout.buffer.flush()
+            sys.stdout.flush()
+            _write_sixel_stdout(out)
+            # Reserve the rows through the TEXT stream: Windows still needs
+            # CRLF there, and only the sixel payload must stay binary.
+            sys.stdout.write("\n" * max(1, int(real_rows)))
+            sys.stdout.flush()
             _pixel_image_visible = True
             return True
         except Exception:
@@ -1373,44 +1464,80 @@ def render_url(url: str, width: int = None, height: int = None) -> bool:
         return False
 
 
+# ─── poster caches used by the preview picker ───────────────────────
+# Two renderers coexist: SIXEL pixels (sharp, overlaid by the picker) and
+# chafa Unicode blocks (the fallback for terminals without sixel, and for a
+# machine without ImageMagick). The picker asks two questions:
+#   * get_cached_text(): is the BLOCK art ready, and here is its Rich Text?
+#   * poster_ready():    is the selected renderer ready (blocks OR sixel)?
+# Conflating them made the block preview spin forever after the sixel-only
+# refactor: get_cached_text only looked at the sixel cache.
+_TEXT_CACHE: "OrderedDict[tuple, object]" = OrderedDict()
+_TEXT_CACHE_MAX = 32
+_text_lock = threading.Lock()
+
+
 def render_to_text(url: str, cols: int = 30, rows: int = 16):
-    """Compatibility shim: sixel is painted directly, so there is no Text.
+    """Render (and cache) the Unicode-block poster used by the preview panel.
 
-    Callers that used a rendered Rich Text now get None; the preview
-    picker paints real pixels through render_sixel_positioned() instead.
-    """
-    return None
-
-
-# ─── Compatibility shims (preview picker) ───────────────────────────
-# The preview used to render a Rich Text through a block renderer. Sixel is painted
-# directly now, so these keep the picker's "is the poster ready?" logic
-# working without a block renderer: a cover is "ready" once it is on disk and
-# its sixel payload is cached (or producible).
-_TEXT_READY: set = set()
-
-
-def get_cached_text(url: str, cols: int = 30, rows: int = 16):
-    """Placeholder object when the poster's sixel is already prepared.
-
-    Returns None while there is nothing to paint, so the picker keeps showing
-    its spinner; a truthy marker once pixels are available.
+    Returns a Rich ``Text`` when ready, else None. Runs in the picker's render
+    pool; ``prefetch`` may download the cover on the first call.
     """
     try:
-        path = get_download_path(url)
+        from rich.text import Text
+    except Exception:  # pragma: no cover - rich is a hard dependency
+        return None
+    try:
+        path = get_download_path(url) or prefetch(url)
         if not path:
             return None
-        px_w, px_h, _rc, _rr = poster_pixels(path, cols, rows)
-        key = (url, int(px_w), int(px_h))
-        with _sixel_lock:
-            return True if key in _SIXEL_CACHE else None
+        data = _chafa_text(path, cols, rows)
+        if not data:
+            return None
+        txt = Text.from_ansi(data.decode("utf-8", "replace"))
+        with _text_lock:
+            _TEXT_CACHE[(url, int(cols), int(rows))] = txt
+            while len(_TEXT_CACHE) > _TEXT_CACHE_MAX:
+                _TEXT_CACHE.popitem(last=False)
+        return txt
     except Exception:
         return None
 
 
+def get_cached_text(url: str, cols: int = 30, rows: int = 16):
+    """The cached BLOCK poster (Rich Text) for this cover, or None."""
+    try:
+        with _text_lock:
+            return _TEXT_CACHE.get((url, int(cols), int(rows)))
+    except Exception:
+        return None
+
+
+def _sixel_ready(url: str, cols: int, rows: int) -> bool:
+    """True when the SIXEL payload for this cover is already encoded."""
+    try:
+        path = get_download_path(url)
+        if not path:
+            return False
+        px_w, px_h, _rc, _rr = poster_pixels(path, cols, rows)
+        key = (url, int(px_w), int(px_h))
+        with _sixel_lock:
+            return key in _SIXEL_CACHE
+    except Exception:
+        return False
+
+
 def poster_ready(url: str, cols: int, rows: int) -> bool:
-    """True when painting this cover needs no render work."""
-    return get_cached_text(url, cols, rows) is not None
+    """True when SOME renderer already has this cover ready to paint.
+
+    Deliberately does NOT call detect_image_protocol(): this runs from the
+    picker's render threads, and the DA1 probe must stay on the main thread.
+    In chafa mode the sixel cache is never filled (the overlay is off), and
+    in sixel mode the text cache is only filled by the non-raw fallback, so
+    checking both is unambiguous in practice.
+    """
+    return (get_cached_text(url, cols, rows) is not None
+            or _sixel_ready(url, cols, rows))
 
 
 def _clean_line(value) -> str:

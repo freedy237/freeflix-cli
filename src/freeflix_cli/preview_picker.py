@@ -142,7 +142,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
         if not cover:
             return
         # Already rendered successfully? never re-submit.
-        if terminal_image.get_cached_text(cover, cols, rows) is not None:
+        if terminal_image.poster_ready(cover, cols, rows):
             return
         if now - submitted.get(key, 0) < _RETRY_AFTER:
             return
@@ -575,7 +575,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
             return False
         if overlay[0]:
             return terminal_image.get_download_path(cover) is None
-        return terminal_image.get_cached_text(cover, pc, pr) is None
+        return not terminal_image.poster_ready(cover, pc, pr)
 
     def _paint_sixel():
         """Paint the selected cover as SHARP sixel over the reserved region
@@ -597,12 +597,20 @@ def select_with_preview(labels, prompt, previews, default_index=0):
 
     use_raw = False
     try:
-        import termios  # noqa: F401
-        import tty  # noqa: F401
-        import select as _sel  # noqa: F401
-        use_raw = sys.stdin.isatty()
+        use_raw = bool(sys.stdin.isatty() and sys.stdout.isatty())
     except Exception:
         use_raw = False
+    # POSIX needs termios to switch the tty to cbreak; Windows uses the
+    # msvcrt reader and its own console mode. The timed loop below is shared:
+    # it is what lets the SIXEL overlay repaint after each Live frame on
+    # Windows too (the old POSIX-only gate left Windows previews blank).
+    _termios = _tty = None
+    if use_raw and os.name != "nt":
+        try:
+            import termios as _termios  # type: ignore[no-redef]
+            import tty as _tty  # type: ignore[no-redef]
+        except Exception:
+            use_raw = False
 
     # Enable the photo-sharp SIXEL overlay when: we drive the raw POSIX loop
     # (so we control exactly when frames repaint). The overlay paints SIXEL
@@ -627,12 +635,11 @@ def select_with_preview(labels, prompt, previews, default_index=0):
 
     try:
         if use_raw:
-            import termios
-            import tty
             fd = sys.stdin.fileno()
-            old = termios.tcgetattr(fd)
+            old = _termios.tcgetattr(fd) if _termios is not None else None
             try:
-                tty.setcbreak(fd)
+                if old is not None:
+                    _tty.setcbreak(fd)
                 last_size = (console.size.width, console.size.height)
                 # auto_refresh OFF : rich would otherwise re-tokenize the poster
                 # ~20x/s forever (~30% CPU) and fight the UI thread. Instead we
@@ -755,8 +762,8 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                                     _, _, _, pc, pr = _dims()
                                     cc = (previews[visible[selected]].get("cover", "")
                                           if visible else "")
-                                    if (cc and terminal_image.get_cached_text(
-                                            cc, pc, pr) is not None):
+                                    if (cc and terminal_image.poster_ready(
+                                            cc, pc, pr)):
                                         painted[0] = (cc, pc, pr)
                         elif visible:
                             # No key/resize/loading tick, but the selected
@@ -786,12 +793,12 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                             elif cc:
                                 k = (cc, pc, pr)
                                 if (painted[0] != k
-                                        and terminal_image.get_cached_text(cc, pc, pr)
-                                        is not None):
+                                        and terminal_image.poster_ready(cc, pc, pr)):
                                     live.update(render(), refresh=True)
                                     painted[0] = k
             finally:
-                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+                if old is not None:
+                    _termios.tcsetattr(fd, _termios.TCSADRAIN, old)
         else:
             mp = {readchar.key.UP: "UP", readchar.key.DOWN: "DOWN",
                   readchar.key.ENTER: "ENTER", readchar.key.ESC: "ESC",

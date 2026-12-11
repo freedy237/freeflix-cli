@@ -38,3 +38,6 @@ Thumbs.db
 
 # Local build caches (WezTerm downloads, logs, staged packages)
 .cache/
+
+# Test scratch (download fixtures)
+.tmp/

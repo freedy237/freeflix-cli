@@ -1333,6 +1333,17 @@ def _read_menu_key_raw(timeout: float = None):
             import time as _t
         except Exception:
             return readchar.readkey()
+        # Timed poll (the preview picker repaints its SIXEL overlay after each
+        # Live frame). msvcrt.getwch() is blocking, so wait on kbhit() first.
+        if timeout is not None:
+            try:
+                deadline = _t.monotonic() + max(0.0, float(timeout))
+                while not msvcrt.kbhit():
+                    if _t.monotonic() >= deadline:
+                        return None
+                    _t.sleep(0.005)
+            except Exception:
+                pass
         try:
             ch = msvcrt.getwch()
         except Exception:

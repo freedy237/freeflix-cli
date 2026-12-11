@@ -20,7 +20,8 @@ from freeflix_cli import terminal_image as ti
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     for key in ("VTE_VERSION", "TERM_PROGRAM", "TERM", "KITTY_WINDOW_ID",
-                "KONSOLE_VERSION", "WT_SESSION", "WEZTERM_PANE"):
+                "KONSOLE_VERSION", "WT_SESSION", "WEZTERM_PANE",
+                "WEZTERM_EXECUTABLE"):
         monkeypatch.delenv(key, raising=False)
     # Defaults: "auto" on a terminal with chafa but no sixel.
     monkeypatch.setattr(ti, "_poster_mode", lambda: "auto")
