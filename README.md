@@ -112,29 +112,34 @@ FreeFlix is built on excellent open-source work. Thank you to all of it.
 **The window**
 - **[WezTerm](https://wezterm.org)** by [Wez Furlong](https://github.com/wez) —
   the terminal that IS the FreeFlix window, embedded in every package.
+  [GitHub](https://github.com/wezterm/wezterm)
 - **[autoflix-cli](https://github.com/PaulExplorer/autoflix-cli)** by
   [PaulExplorer](https://github.com/PaulExplorer) — the original project and
   the scraping foundation.
 
 **Playback and downloads**
-- **[mpv](https://mpv.io)** and **[VLC](https://www.videolan.org/vlc/)** — the
-  players.
-- **[FFmpeg](https://ffmpeg.org)**, **[yt-dlp](https://github.com/yt-dlp/yt-dlp)**
-  and **[aria2](https://aria2.github.io)** — HLS, extraction and downloads.
+- **[mpv](https://mpv.io)** ([GitHub](https://github.com/mpv-player/mpv)) and
+  **[VLC](https://www.videolan.org/vlc/)** ([GitHub mirror](https://github.com/videolan/vlc)) — the players.
+- **[FFmpeg](https://ffmpeg.org)** ([GitHub mirror](https://github.com/FFmpeg/FFmpeg)),
+  **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and
+  **[aria2](https://aria2.github.io)** ([GitHub](https://github.com/aria2/aria2)) —
+  HLS, extraction and downloads.
 - **[Anime4K](https://github.com/bloc97/Anime4K)** by bloc97 — GPU upscaling.
 - **[ModernZ](https://github.com/Samillion/ModernZ)** by Samillion and
   **[thumbfast](https://github.com/po5/thumbfast)** by po5 — mpv controls and
   thumbnails.
 
 **Posters and terminal UI**
-- **[ImageMagick](https://imagemagick.org)** — sixel/PNG poster encoding.
-- **[chafa](https://hpjansson.org/chafa/)** by Hans Petter Jansson — Unicode
-  block posters.
+- **[ImageMagick](https://imagemagick.org)**
+  ([GitHub](https://github.com/ImageMagick/ImageMagick)) — sixel/PNG poster
+  encoding.
+- **[chafa](https://hpjansson.org/chafa/)** by Hans Petter Jansson
+  ([GitHub](https://github.com/hpjansson/chafa)) — Unicode block posters.
 - **[Rich](https://github.com/Textualize/rich)** by
   [Will McGugan](https://github.com/willmcgugan) — the UI.
 - **[readchar](https://github.com/magmax/python-readchar)** — keyboard input.
-- **[Nerd Fonts](https://www.nerdfonts.com/)** and **CaskaydiaCove** — icons and
-  glyphs.
+- **[Nerd Fonts](https://www.nerdfonts.com/)** and **CaskaydiaCove**
+  ([GitHub](https://github.com/ryanoasis/nerd-fonts)) — icons and glyphs.
 
 **Scraping and data**
 - **[curl_cffi](https://github.com/lexiforest/curl_cffi)**,
@@ -144,18 +149,23 @@ FreeFlix is built on excellent open-source work. Thank you to all of it.
   **[PyCryptodome](https://www.pycryptodome.org)**,
   **[jsbeautifier](https://github.com/beautify-web/js-beautify)** and
   **[platformdirs](https://github.com/platformdirs/platformdirs)**.
-- **[AniList](https://anilist.co)** and **[OpenSubtitles](https://www.opensubtitles.com)**
-  APIs, **[Nyaa](https://nyaa.si)** for torrents, and the streaming sites the
-  app browses (Anime-Sama, HiAnime, GoldenAnime, GoldenMS, Coflix,
-  French-Stream, Papystreaming, YTS, EZTV, YacineTV). FreeFlix is not
-  affiliated with them.
+- **[AniList](https://anilist.co)** ([API docs](https://github.com/AniList/ApiV2-GraphQL-Docs))
+  and **[OpenSubtitles](https://www.opensubtitles.com)** APIs,
+  **[Nyaa](https://nyaa.si)** for torrents, and the streaming sites the app
+  browses (Anime-Sama, HiAnime, GoldenAnime, GoldenMS, Coflix, French-Stream,
+  Papystreaming, YTS, EZTV, YacineTV). FreeFlix is not affiliated with them.
 
 **Build and packaging**
-- **[Python](https://www.python.org)**, **[PyInstaller](https://pyinstaller.org)**,
-  **[Inno Setup](https://jrsoftware.org/isinfo.php)** by Jordan Russell,
+- **[Python](https://www.python.org)** ([GitHub](https://github.com/python/cpython)),
+  **[PyInstaller](https://pyinstaller.org)**
+  ([GitHub](https://github.com/pyinstaller/pyinstaller)),
+  **[Inno Setup](https://jrsoftware.org/isinfo.php)** by Jordan Russell
+  ([GitHub](https://github.com/jrsoftware/issrc)),
   **[linuxdeploy](https://github.com/linuxdeploy/linuxdeploy)**,
-  **[AppImage](https://appimage.org)**, **[uv](https://github.com/astral-sh/uv)**
-  and **[GitHub Actions](https://github.com/features/actions)**.
+  **[AppImage](https://appimage.org)**
+  ([GitHub](https://github.com/AppImage/AppImageKit)),
+  **[uv](https://github.com/astral-sh/uv)** and
+  **[GitHub Actions](https://github.com/features/actions)**.
 
 **Maintainer**
 - **[@freedy237](https://github.com/freedy237)** — FreeFlix.
