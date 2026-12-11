@@ -719,3 +719,79 @@ def test_bundled_binary_is_preferred_over_the_apprun_link():
     paths = at._BUNDLED_WEZTERM_PATHS
     assert paths[0].endswith("usr/bin/wezterm")
     assert any(p.endswith("AppRun") for p in paths), "AppRun still supported"
+
+
+# ── Windows / macOS: the bundle is the app ────────────────────────────
+def test_bundled_wezterm_found_next_to_the_executable(tmp_path, monkeypatch):
+    """Windows portable / macOS .app: WezTerm ships in a folder next to the
+    FreeFlix executable, and that copy must be used."""
+    from freeflix_cli import app_terminal as at
+
+    exe_dir = tmp_path / "FreeFlix"
+    wez = exe_dir / "wezterm" / ("wezterm.exe" if os.name == "nt" else "wezterm")
+    wez.parent.mkdir(parents=True)
+    wez.write_text("#!/bin/sh\n", encoding="utf-8")
+    wez.chmod(0o755)
+
+    monkeypatch.setattr(at, "_BUNDLED_WEZTERM_PATHS", ("/nonexistent",))
+    monkeypatch.setattr(at.sys, "executable", str(exe_dir / "freeflix.exe"))
+    assert at._bundled_wezterm() == str(wez)
+
+
+def test_double_click_enters_app_mode_without_a_terminal(monkeypatch):
+    """A .app / shortcut starts with no terminal: that must open the app, not
+    print 'not a terminal' and exit."""
+    import freeflix_cli.cli as cli
+
+    monkeypatch.setattr(cli.sys, "argv", ["FreeFlix"])
+    monkeypatch.setattr(cli.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(cli.sys, "stdin", type("S", (), {"isatty": lambda s: False})())
+    monkeypatch.setattr(cli.sys, "stdout", type("S", (), {"isatty": lambda s: False})())
+    seen = {}
+
+    def fake_app():
+        seen["app"] = True
+        return 0
+
+    monkeypatch.setattr("freeflix_cli.app_terminal.run_in_app_mode", fake_app)
+    monkeypatch.setattr(cli, "_utf8_console", lambda: None)
+    cli.main()
+    assert seen.get("app"), "double-click must run in app mode"
+
+
+def test_macos_app_embeds_wezterm():
+    text = _read("make-dmg.sh")
+    assert "WezTerm-macos-" in text, "the .dmg must ship WezTerm"
+    assert "Contents/Resources/wezterm" in text
+    assert "WezTerm.app" in text, "keep the bundle (its dylibs live inside)"
+    assert "will fetch it" in text, "must degrade if the download fails"
+
+
+def test_windows_bundle_script_exists_and_embeds_wezterm():
+    script = PACKAGING / "build-windows-app.sh"
+    assert script.is_file() and script.stat().st_mode & stat.S_IXUSR
+    text = script.read_text(encoding="utf-8")
+    assert text.startswith("#!/usr/bin/env bash")
+    assert "FreeFlix.exe" in text, "the double-click target is FreeFlix.exe"
+    assert "WezTerm-windows-" in text
+    # x64 build documented for arm64 (no native release)
+    assert "emulation" in text
+    assert "freeflix-$VERSION-windows-$ARCH.zip" in text
+
+
+def test_app_looks_for_wezterm_inside_a_macos_app_bundle():
+    src = (REPO / "src" / "freeflix_cli" / "app_terminal.py").read_text(
+        encoding="utf-8")
+    assert "WezTerm.app/Contents/MacOS/wezterm" in src
+    assert "wezterm/wezterm.exe" in src, "Windows portable layout"
+
+
+def test_ci_builds_the_windows_app_bundle():
+    text = _workflow()
+    assert "packaging/build-windows-app.sh" in text
+    assert "runner.os == 'Windows'" in text
+    # every matrix entry must carry an arch label (used by the packagers)
+    for name in ("windows-x86_64", "windows-arm64", "macos-arm64",
+                 "macos-x86_64", "linux-x86_64", "linux-arm64"):
+        assert name in text
+    assert text.count("arch: ") >= 6

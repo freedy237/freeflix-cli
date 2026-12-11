@@ -82,6 +82,16 @@ def main():
     """Entry point: fast flags first, then the real application."""
     _utf8_console()
     args = set(sys.argv[1:])
+    # Double-clicked (Finder/Explorer shortcut, .app, desktop icon): there is no
+    # terminal attached, and the packaged app IS the WezTerm window. Treat that
+    # as app mode instead of printing "not a terminal" and exiting.
+    if not sys.argv[1:] and getattr(sys, "frozen", False):
+        try:
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                args = {"--app"}
+        except Exception:
+            args = {"--app"}
+
     if args & {"--app", "--window"}:
         # Name the window after the app, not after the interpreter: without
         # this the title bar reads "python3.12" in WezTerm / "konsole" in KDE.
@@ -104,6 +114,16 @@ def main():
     if args & {"--help", "-h"}:
         print_help()
         return 0
+    # Double-clicked (Finder/Explorer shortcut, .app, desktop icon): there is no
+    # terminal attached, and the packaged app IS the WezTerm window. Treat that
+    # as app mode instead of printing "not a terminal" and exiting.
+    if not sys.argv[1:] and getattr(sys, "frozen", False):
+        try:
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                args = {"--app"}
+        except Exception:
+            args = {"--app"}
+
     if args & {"--app", "--window"}:
         # Open FreeFlix in its OWN terminal window (WezTerm/Konsole/…), like a
         # native application: no shell prompt, no tabs, best sixel support.

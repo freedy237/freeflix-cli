@@ -273,18 +273,42 @@ _BUNDLED_WEZTERM_PATHS = (
 
 
 def _bundled_wezterm() -> str | None:
-    """The WezTerm that ships with the FreeFlix package, if any."""
+    """The WezTerm that ships with the FreeFlix package, if any.
+
+    Layouts handled:
+      * Linux  /usr/lib/freeflix/wezterm/usr/bin/wezterm   (fixed paths)
+      * Windows  <FreeFlix dir>/wezterm/wezterm.exe         (portable bundle)
+      * macOS    FreeFlix.app/Contents/Resources/wezterm/…  (.app bundle)
+    """
     for candidate in _BUNDLED_WEZTERM_PATHS:
         if os.path.isfile(candidate):
             return candidate
+    roots = []
     try:
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for rel in ("../lib/freeflix/wezterm/AppRun", "wezterm/wezterm"):
-            cand = os.path.normpath(os.path.join(base, rel))
-            if os.path.isfile(cand):
-                return cand
+        # next to the frozen executable (Windows portable / macOS MacOS/)
+        roots.append(os.path.dirname(os.path.abspath(sys.executable)))
     except Exception:
         pass
+    try:
+        roots.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    except Exception:
+        pass
+    for root in roots:
+        for rel in (
+            "wezterm/wezterm.exe",
+            "wezterm/wezterm-gui.exe",
+            "wezterm/wezterm",
+            "wezterm/usr/bin/wezterm",
+            "../Resources/wezterm/wezterm",          # macOS .app
+            "../Resources/wezterm/usr/bin/wezterm",
+            "../Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm",
+            "../Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm-gui",
+            "../lib/freeflix/wezterm/usr/bin/wezterm",
+            "../lib/freeflix/wezterm/AppRun",
+        ):
+            cand = os.path.normpath(os.path.join(root, rel))
+            if os.path.isfile(cand):
+                return cand
     return None
 
 
