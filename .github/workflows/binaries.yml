@@ -29,12 +29,14 @@ jobs:
           - os: ubuntu-latest
             name: linux-x86_64
             sep: ":"
+            arch: x86_64
             pkg: "1"
           # Native arm64 runner (public repos): a cross-built aarch64 binary
           # would need a sysroot and would not run on old glibc.
           - os: ubuntu-24.04-arm
             name: linux-arm64
             sep: ":"
+            arch: arm64
             pkg: "1"
           - os: windows-latest
             name: windows-x86_64
@@ -122,7 +124,8 @@ jobs:
         shell: bash
         run: |
           # fpm writes rpm+deb; linuxdeploy turns an AppDir into an AppImage.
-          gem install --no-document fpm
+          sudo gem install --no-document fpm
+          fpm --version
           curl -fsSL -o /tmp/linuxdeploy.AppImage \
             https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x /tmp/linuxdeploy.AppImage
@@ -131,10 +134,8 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           bash packaging/build-packages.sh \
             "dist/freeflix-${{ matrix.name }}" "${{ steps.ver.outputs.v }}" \
-            dist/packages
-          # Rename so the architecture is obvious in the release assets.
-          cd dist/packages
-          for f in *; do mv "$f" "${f%.*}-${{ matrix.name }}.${f##*.}"; done
+            dist/packages "${{ matrix.arch }}"
+          ls -la dist/packages
 
       - name: Build the .dmg (macOS)
         if: runner.os == 'macOS'
