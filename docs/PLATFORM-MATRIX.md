@@ -2,7 +2,7 @@
 
 Document de référence : ce que contient chaque paquet, comment l'application
 se lance, et ce qui est vérifié automatiquement avant publication.
-Dernière vérification : 2026-12-11 (3.1.0).
+Dernière vérification : 2026-12-11 (3.1.1).
 
 ## 1. Principe : le terminal est embarqué
 
@@ -145,7 +145,7 @@ hdiutil attach freeflix-*.dmg
 lipo -info /Volumes/FreeFlix/FreeFlix.app/Contents/Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm
 ```
 
-## 8. Limites assumées (3.1.0)
+## 8. Limites assumées (3.1.1)
 
 1. Exécutables non signés (Windows SmartScreen, macOS Gatekeeper) : certificats
    payants.

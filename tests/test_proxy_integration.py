@@ -99,7 +99,9 @@ def test_hls_manifest_rewrite_and_segment(upstream, running_proxy):
     text = body.decode()
     assert status == 200
     # Segments must be rewritten back through the proxy's /ts endpoint.
-    ts_urls = re.findall(r"(http://[^\s]+/ts\?url=[^\s]+)", text)
+    # The generated URL ends in /seg.ts so ffmpeg's HLS demuxer accepts it;
+    # legacy /ts?url= links remain valid (tested elsewhere).
+    ts_urls = re.findall(r"(http://[^\s]+/ts(?:/seg\.ts)?\?url=[^\s]+)", text)
     assert len(ts_urls) == 2, text
     # Fetching a rewritten segment returns the exact upstream bytes.
     st, seg = _get(ts_urls[0])

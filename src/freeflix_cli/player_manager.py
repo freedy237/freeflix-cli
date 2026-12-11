@@ -258,7 +258,8 @@ def _gpu_offload_env(base_env=None) -> dict:
     if both are present), or 'on'. PRIME is Linux-only ; on macOS and
     Windows the OS picks the GPU automatically and we return env as-is.
     """
-    env = dict(base_env if base_env is not None else os.environ)
+    from .procenv import child_env
+    env = child_env(base_env)
     if not sys.platform.startswith("linux"):
         return env
 
@@ -1243,7 +1244,8 @@ def _run_with_data_meter(cmd, env=None, quiet=False):
 
     proxy.reset_bytes_counter()
     out = subprocess.DEVNULL if quiet else None
-    rc = subprocess.run(cmd, env=env, stdout=out, stderr=out,
+    from .procenv import child_env
+    rc = subprocess.run(cmd, env=child_env(env), stdout=out, stderr=out,
                         **_no_console_window()).returncode
     # mpv/vlc may leave terminal focus/mouse reporting enabled — reset it so the
     # next menu doesn't misread a focus event as a stray Esc. Then purge any
@@ -1523,13 +1525,35 @@ def _sanitize_filename(name: str, max_len: int = 200) -> str:
 
 
 def clean_season_title(series_title: str, season_title: str) -> str:
-    """
-    Remove *series_title* from the start of *season_title* when the season
-    title already embeds the series name (e.g. Coflix), avoiding duplicate
-    names like  ``"FROM - FROM - Saison 4"`` → ``"FROM - Saison 4"``.
-    """
-    cleaned = season_title.replace(series_title, "", 1).strip(" -")
+    """Remove the series name from the start of a season title."""
+    series_title = (series_title or "").strip()
+    season_title = (season_title or "").strip()
+    cleaned = season_title.replace(series_title, "", 1).strip(" -") if series_title else season_title
     return cleaned if cleaned else season_title
+
+
+def download_subfolder(series_title: str, season_title: str) -> str:
+    """Season folder name for batch downloads, never duplicating the series.
+
+    French-Stream passes the *season page title* ("FROM - Saison 1") as BOTH
+    ``series_title`` and ``season_title``. The old
+    ``f"{series_title} - {clean_season}"`` then built
+    ``"FROM - Saison 1 - FROM - Saison 1"``: ugly, long (Windows MAX_PATH) and
+    impossible to match again from the badges. This keeps a single copy:
+      * ("FROM", "FROM - Saison 1")      -> "FROM - Saison 1"
+      * ("FROM - Saison 1", same)        -> "FROM - Saison 1"
+      * ("FROM", "Saison 4")             -> "FROM - Saison 4"
+      * ("Blade Runner", "Movie")        -> "Blade Runner - Movie"
+    """
+    series = (series_title or "").strip()
+    season = (season_title or "").strip()
+    if not season:
+        return series
+    # The season title already carries the show name? Use it as-is instead of
+    # prefixing it a second time.
+    if not series or season.lower().startswith(series.lower()):
+        return season
+    return f"{series} - {season}"
 
 
 def clean_episode_title(series_title: str, season_title: str, episode_title: str) -> str:
@@ -1572,7 +1596,7 @@ def episode_badges(series_title, season_title, episode_title) -> str:
         tags.append(f"{int(dur // 60)}min")
     if is_already_downloaded(wt) or is_already_downloaded(
         clean_episode_title(series_title, season_title or "", episode_title or ""),
-        f"{series_title} - {clean_season_title(series_title, season_title or '')}",
+        download_subfolder(series_title, season_title or ""),
     ):
         tags.append("⬇")
     pos = tracker.get_episode_position(key)
@@ -2085,10 +2109,10 @@ def _keep_incomplete(path: str) -> None:
 def _purge_download_temp(temp_dir: str, keep_incomplete: bool = True) -> None:
     """Delete yt-dlp/aria2c state (`.part`, `.ytdl`, `-Frag*`, `.aria2`).
 
-    A retry must NEVER reuse a fragment that was half-written before a 404 or
-    a dropped connection: yt-dlp sees the existing file and may treat it as
-    complete, producing a video with a hole. The ``.incomplete`` copy is kept
-    for inspection, but it is not a resumable state.
+    Use this only when the downloaded DATA is known to be wrong (a truncated
+    file failed verification): resuming from it would reproduce the same gap.
+    For a transient network/process failure use ``_reset_partial_download``
+    instead — it keeps every COMPLETE fragment so the retry resumes.
     """
     try:
         names = os.listdir(temp_dir)
@@ -2105,6 +2129,93 @@ def _purge_download_temp(temp_dir: str, keep_incomplete: bool = True) -> None:
                 os.remove(p)
         except OSError:
             pass
+
+
+def _hls_resume_ready(temp_dir: str) -> bool:
+    """True when ``temp_dir`` holds a consistent yt-dlp HLS resume state.
+
+    yt-dlp needs BOTH the ``.ytdl`` fragment index AND the ``.part`` it
+    indexes. With only one of the two it either appends new fragments to an
+    old mux (duplicating the beginning) or treats a stale index as valid —
+    both yield a broken video. When the pair is incomplete the caller purges
+    and starts clean.
+    """
+    try:
+        names = os.listdir(temp_dir)
+    except OSError:
+        return False
+    has_ytdl = any(n.lower().endswith(".ytdl") for n in names)
+    has_part = any(
+        n.lower().endswith(".part") and "-frag" not in n.lower()
+        for n in names
+    )
+    return has_ytdl and has_part
+
+
+def _reset_partial_download(temp_dir: str) -> None:
+    """Drop only the UNFINISHED fragment state before a retry.
+
+    Complete fragments (``…-FragN``) and the ``.ytdl`` index are kept, so
+    yt-dlp resumes at the first missing fragment instead of re-downloading a
+    whole 1 GB episode after a single CDN reset. Incomplete fragments
+    (``…-FragN.part``) are removed because yt-dlp could otherwise mistake a
+    truncated file for a finished fragment; the mux ``.part`` stays (it is
+    opened in append mode).
+    """
+    try:
+        names = os.listdir(temp_dir)
+    except OSError:
+        return
+    for name in names:
+        low = name.lower()
+        if "-frag" in low and low.endswith(".part"):
+            try:
+                os.remove(os.path.join(temp_dir, name))
+            except OSError:
+                pass
+
+
+def _probe_direct_media(stream_url: str, headers: dict = None,
+                        timeout: int = 12):
+    """Announced size when the URL serves a DIRECT video file, else None.
+
+    Some resolvers (kokoflix/dood → cloudatacdn) return a plain MP4 with NO
+    extension. The old ``.m3u8``/extension test classified it as HLS and
+    yt-dlp then ran with fragment options against a single file, which can
+    fail or produce a file the verifier refuses. Only called when the HLS
+    probe found no VOD playlist, so a real manifest still takes the fast path.
+    """
+    if not stream_url or not str(stream_url).lower().startswith("http"):
+        return None
+    try:
+        host = (urllib.parse.urlparse(stream_url).hostname or "").lower()
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return None  # local proxy: its Content-Length is not the file size
+    except Exception:
+        return None
+    try:
+        r = shared_session().head(stream_url, headers=dict(headers or {}),
+                                  timeout=timeout)
+    except Exception:
+        return None
+    try:
+        if r.status_code not in (200, 206):
+            return None
+        ctype = (r.headers.get("Content-Type")
+                 or r.headers.get("content-type") or "").lower()
+        cl = (r.headers.get("Content-Length")
+              or r.headers.get("content-length") or "")
+        size = int(cl) if str(cl).isdigit() else 0
+        if size <= 1024 * 1024:
+            return None  # playlists/ads are tiny — never a real episode
+        if ctype.startswith("video/") or "octet-stream" in ctype or "mp4" in ctype:
+            return size
+    finally:
+        try:
+            r.close()
+        except Exception:
+            pass
+    return None
 
 
 def _proxy_download_url(stream_url: str, headers: dict, player_config: dict,
@@ -2239,13 +2350,33 @@ def _aria2c_download_cmd(aria: str, stream_url: str, safe_title: str,
 _ytdlp_meta: dict = {}
 
 
+def _remember_ytdlp_meta(stream_url: str, title: str, meta: dict) -> None:
+    """Remember how to retry this HLS stream sequentially (bounded cache).
+
+    The key is (URL, filename): two episodes/languages can legitimately share
+    one resolved URL, and a URL-only key made them overwrite each other's temp
+    dir — the retry then ran against the wrong file. Entries were also never
+    removed, so a later episode with the same title could pick a stale URL.
+    """
+    key = (stream_url, title)
+    if len(_ytdlp_meta) >= 64:
+        for old in list(_ytdlp_meta)[:16]:
+            _ytdlp_meta.pop(old, None)
+    _ytdlp_meta[key] = meta
+
+
 def _retry_hls_sequential(stream_url: str, attempts: int = 3,
-                          progress_cb=None, cancel_check=None) -> bool:
+                          progress_cb=None, cancel_check=None,
+                          batch_callback=None) -> bool:
     """Re-run a failed HLS download ONE fragment at a time.
 
     Parallel fragments (8) are fast, but uqload/fsvid CDNs sometimes reset
     several connections at once: the batch finishes episode 1-2 then every
     later episode fails instantly. Sequential retries are slow but reliable.
+
+    ``batch_callback`` must be passed by batch workers: it keeps the progress
+    in the shared BatchView instead of opening a SECOND full-screen rich
+    ``Live`` from a worker thread, which corrupted/froze the batch display.
     Returns True when the staged file was verified and published.
     """
     meta = _ytdlp_meta.get(stream_url)
@@ -2258,9 +2389,17 @@ def _retry_hls_sequential(stream_url: str, attempts: int = 3,
     frag_tmp = meta["dir"]
     dl_headers = meta.get("headers") or {}
     for n in range(max(1, attempts)):
+        if cancel_check is not None and cancel_check():
+            _ytdlp_meta.pop(stream_url, None)
+            return False
+        # Resume from the fragments the failed attempt already completed;
+        # only truncated fragment files are dropped. `--no-continue` on an
+        # existing .part makes yt-dlp APPEND a second copy of the beginning.
+        _reset_partial_download(frag_tmp)
         cmd = _ytdlp_download_cmd(
             ytdlp, meta["url"], title, frag_tmp, frag_tmp, dl_headers,
-            meta.get("format"), concurrent=1, resume=(n > 0),
+            meta.get("format"), concurrent=1,
+            resume=_hls_resume_ready(frag_tmp),
         )
         if progress_cb is not None:
             try:
@@ -2272,6 +2411,7 @@ def _retry_hls_sequential(stream_url: str, attempts: int = 3,
             code = _pg.run_download_with_bar(
                 cmd, f"{title} — {t('sequential retry')}",
                 cancel_check=cancel_check,
+                batch_callback=batch_callback,
             )
         except KeyboardInterrupt:
             return False  # user cancelled: stop the retry loop immediately
@@ -2303,6 +2443,7 @@ def _retry_hls_sequential(stream_url: str, attempts: int = 3,
             except OSError:
                 shutil.move(staged, dst)
             _invalidate_download_index()
+            _ytdlp_meta.pop(stream_url, None)
             return True
         except Exception:
             continue
@@ -2311,6 +2452,7 @@ def _retry_hls_sequential(stream_url: str, attempts: int = 3,
     last = _find_staged_output(frag_tmp, title)
     if last:
         _keep_incomplete(last)
+    _ytdlp_meta.pop(stream_url, None)
     return False
 
 
@@ -2397,7 +2539,29 @@ def _download_stream(
             print_error(t("This uqload stream is a short placeholder. "
                           "Choose another player."))
             return False
+        if not expected_duration:
+            # No VOD playlist behind a URL the shape test called HLS. Some
+            # resolvers (kokoflix/dood → cloudatacdn) return a DIRECT mp4
+            # with no extension; treating it as HLS ran yt-dlp with fragment
+            # options and could fail the download. Probe before deciding.
+            direct_size = _probe_direct_media(stream_url, dl_headers)
+            if direct_size:
+                is_hls = False
     expected_size = None if is_hls else _remote_size(stream_url, dl_headers)
+
+    # Several batch workers hammering the same CDN with 8 fragments each is
+    # what made FrenchStream/uqload reset connections after the first two
+    # episodes. Keep a global fragment budget: 8 alone, 6 for 2 workers,
+    # 4 for 3, 3 for 4.
+    parallel = 1
+    try:
+        parallel = max(1, int(getattr(batch_view, "parallel", 1) or 1))
+    except Exception:
+        parallel = 1
+    concurrent = 8 if parallel <= 1 else max(3, min(8, 12 // parallel))
+    backend_name = None
+    cmd = None
+    _builder = None   # attempt -> fresh command (resume/concurrency aware)
 
     if is_hls:
         ytdlp = _resolve_tool("yt-dlp")
@@ -2407,21 +2571,32 @@ def _download_stream(
                 f"{t('Install with:')} {_install_hint('yt-dlp')}"
             )
             return False
-        # HLS uses yt-dlp's NATIVE downloader with parallel fragments:
-        #   1. real-time progress ("[download] X% (frag a/b)");
-        #   2. abort-on-unavailable-fragments → no silent gaps.
-        # Fragments + .part live in a STABLE hidden temp dir so a re-launch
-        # finds the .ytdl state and resumes where it left off.
-        backend_name = "yt-dlp (8 fragments)"
-        cmd = _ytdlp_download_cmd(
-            ytdlp, stream_url, safe_title, frag_tmp, frag_tmp, dl_headers,
-            format_arg, concurrent=8,
-        )
-        _ytdlp_meta[stream_url] = {
+        # Only resume a CHECKED pair (.ytdl + .part). Anything else is stale
+        # state: yt-dlp would append new fragments to an old mux, producing a
+        # duplicated/broken video that the duration check cannot catch.
+        if not _hls_resume_ready(frag_tmp):
+            _purge_download_temp(frag_tmp)
+        resume_first = _hls_resume_ready(frag_tmp)
+
+        def _hls_builder(attempt):
+            return _ytdlp_download_cmd(
+                ytdlp, stream_url, safe_title, frag_tmp, frag_tmp, dl_headers,
+                format_arg,
+                concurrent=concurrent if attempt == 1 else max(2, concurrent // 2),
+                # Attempt 1 resumes only a consistent previous session; the
+                # retry ALWAYS resumes (completed fragments are kept), so a
+                # single CDN hiccup no longer throws away 90 % of an episode.
+                resume=resume_first if attempt == 1 else True,
+            )
+
+        _builder = _hls_builder
+        cmd = _hls_builder(1)
+        backend_name = f"yt-dlp ({concurrent} fragments)"
+        _remember_ytdlp_meta(stream_url, safe_title, {
             "url": stream_url, "title": safe_title, "dir": frag_tmp,
             "headers": dl_headers, "format": format_arg,
             "out_dir": out_dir, "subfolder": subfolder,
-        }
+        })
     else:
         aria = _resolve_tool("aria2c")
         if aria and _tool_works(aria):
@@ -2438,16 +2613,23 @@ def _download_stream(
                     f"{t('Install with:')} {_install_hint('aria2', 'yt-dlp')}"
                 )
                 return False
+
+            def _direct_builder(attempt):
+                return _ytdlp_download_cmd(
+                    ytdlp, stream_url, safe_title, frag_tmp, frag_tmp,
+                    dl_headers, format_arg,
+                    concurrent=concurrent if attempt == 1 else 4,
+                    resume=True,
+                )
+
+            _builder = _direct_builder
+            cmd = _direct_builder(1)
             backend_name = "yt-dlp"
-            cmd = _ytdlp_download_cmd(
-                ytdlp, stream_url, safe_title, frag_tmp, frag_tmp, dl_headers,
-                format_arg, concurrent=8,
-            )
-            _ytdlp_meta[stream_url] = {
+            _remember_ytdlp_meta(stream_url, safe_title, {
                 "url": stream_url, "title": safe_title, "dir": frag_tmp,
                 "headers": dl_headers, "format": format_arg,
                 "out_dir": out_dir, "subfolder": subfolder,
-            }
+            })
 
     # Remember how to resume this exact download if the connection drops.
     _write_resume_meta(
@@ -2480,7 +2662,8 @@ def _download_stream(
             return _progress.run_download_with_bar(
                 cmd_to_run, safe_title, batch_callback=cb, cancel_check=cancel
             )
-        return subprocess.run(cmd_to_run, env=None).returncode
+        from .procenv import child_env
+        return subprocess.run(cmd_to_run, env=child_env()).returncode
 
     def _conservative(cmd_to_run):
         """Second attempt: fewer parallel fragments (CDNs throttle bursts)."""
@@ -2493,11 +2676,21 @@ def _download_stream(
     dl_ok = False
     interrupted = False
     staged = None
+    data_bad = False      # True only when the produced file failed verification
     max_attempts = 2
+    # Attempt 2 resumes: completed HLS fragments are kept, so a single CDN
+    # reset does not restart a 1 GB episode from zero.
+    retry_cmd = None
     for attempt in range(1, max_attempts + 1):
+        if attempt > 1:
+            # Never resume an inconsistent pair (.part without .ytdl): yt-dlp
+            # would append the beginning a second time.
+            if is_hls and not _hls_resume_ready(frag_tmp):
+                _purge_download_temp(frag_tmp)
+            retry_cmd = _builder(2) if _builder else _conservative(cmd)
         rc = None
         try:
-            rc = _run(cmd if attempt == 1 else _conservative(cmd))
+            rc = _run(cmd if attempt == 1 else retry_cmd)
             dl_ok = rc == 0
             if not dl_ok and not output_suppressed:
                 print_error(f"{t('Download failed')} ({t('exit code')} {rc}).")
@@ -2528,14 +2721,14 @@ def _download_stream(
 
         if not dl_ok:
             if attempt < max_attempts:
-                # HLS native fragments are re-used by yt-dlp on the mere
-                # existence of a `.part-FragN` file, even when that fragment
-                # was truncated by a 404/drop. Purge them so the retry really
-                # re-fetches every segment (the proxy already resumes bytes
-                # inside a fragment, so this does not lose useful progress on
-                # normal network glitches).
+                # Keep every COMPLETE fragment and the .ytdl index: the retry
+                # resumes where the CDN dropped us. Only the truncated
+                # `*-FragN.part` files are removed (yt-dlp treats leftovers
+                # as finished fragments otherwise). The data was not verified
+                # as wrong, so purging the whole episode here was the bug that
+                # made FrenchStream downloads restart forever.
                 if is_hls:
-                    _purge_download_temp(frag_tmp)
+                    _reset_partial_download(frag_tmp)
                 if not output_suppressed:
                     print_info(t("Retrying download to fetch the missing parts…"))
                 time.sleep(2)
@@ -2583,6 +2776,7 @@ def _download_stream(
                 _purge_download_temp(frag_tmp)
                 return False
         # Keep it under a name yt-dlp/aria2c won't consider "already complete".
+        data_bad = True
         _keep_incomplete(staged)
         staged = None
         # Purge all resumable state: the downloaded fragment set is known to
@@ -2618,11 +2812,20 @@ def _download_stream(
             dl_ok = False
 
     # On success remove the staging dir; on user interrupt keep the partial
-    # for a manual resume; on a hard HLS failure purge known-bad fragments.
+    # for a manual resume. A file that failed verification is known-bad: purge
+    # all of it. A transient process failure keeps the completed fragments so
+    # a later retry (or "resume download") continues instead of restarting.
     if dl_ok:
+        _ytdlp_meta.pop((stream_url, safe_title), None)
         shutil.rmtree(frag_tmp, ignore_errors=True)
     elif is_hls and not interrupted:
-        _purge_download_temp(frag_tmp)
+        if data_bad:
+            _purge_download_temp(frag_tmp)
+        else:
+            _reset_partial_download(frag_tmp)
+    if interrupted:
+        # No sequential retry will follow a user cancel: drop the retry state.
+        _ytdlp_meta.pop((stream_url, safe_title), None)
 
     if not dl_ok:
         if interrupted and staged is None:
@@ -2932,7 +3135,7 @@ def _play_ffmpeg_pipe(player_executable, stream_url: str, headers: dict,
             pass
         ff_log = open(ff_log_path, "wb")
         try:
-            ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL,
+            ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
                                   stdout=subprocess.PIPE,
                                   stderr=ff_log,
                                   **_no_console_window())
@@ -3038,11 +3241,11 @@ def _play_vlc_pipe(player_executable, stream_url: str, headers: dict,
     vlc_cmd.append("-")
     ff = None
     try:
-        ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL,
+        ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
                               stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL,
                               **_no_console_window())
-        vlc = subprocess.Popen(vlc_cmd, stdin=ff.stdout,
+        vlc = subprocess.Popen(vlc_cmd, stdin=ff.stdout, env=_nvidia_env(),
                                stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL,
                                **_no_console_window())
@@ -3216,7 +3419,7 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
             "--file-logging", f"--logfile={vlc_log}", "--log-verbose=1",
             relay.url,
         ]
-        ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL,
+        ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
                               stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL,
                               **_no_console_window())
@@ -3240,7 +3443,7 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
         # fallback instead of showing a black window.
         if not relay.first_chunk_event.wait(4.0):
             return False
-        vlc = subprocess.Popen(vlc_cmd, stdin=subprocess.DEVNULL,
+        vlc = subprocess.Popen(vlc_cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
                                stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL,
                                **_no_console_window())
@@ -3418,6 +3621,7 @@ def match_stream_reachable(stream_url: str, headers: dict,
                                     stdout=subprocess.DEVNULL,
                                     stderr=subprocess.PIPE, text=True,
                                     encoding="utf-8", errors="replace",
+                                    env=_nvidia_env(),
                                     **_no_console_window())
         except Exception:
             proc = None
@@ -4085,8 +4289,18 @@ def play_video(
             # our curl_cffi proxy. Route the download through the SAME local
             # proxy endpoint, so yt-dlp talks to localhost while the proxy
             # fetches with the browser fingerprint and real headers/cookies.
+            #
+            # The provider passes its catalogue Referer (french-stream.net).
+            # The CDN needs the EMBED's Referer, exactly like playback (which
+            # overrides it in proxy_headers). Without this, voe/other hosts
+            # answered 403 to yt-dlp while mpv played fine.
+            dl_headers = dict(headers or {})
+            if referer:
+                dl_headers["Referer"] = referer
+            if player_config.get("origin") and domain:
+                dl_headers["Origin"] = f"https://{domain}"
             dl_url = _proxy_download_url(
-                stream_url, headers, player_config, bool(is_mp4))
+                stream_url, dl_headers, player_config, bool(is_mp4))
             success = _download_stream(
                 stream_url=dl_url,
                 referer=referer,
@@ -4099,7 +4313,7 @@ def play_video(
                 batch_view=batch_view,
                 subfolder=subfolder,
                 batch_label=batch_label,
-                headers=headers,
+                headers=dl_headers,
             )
             if success:
                 return True
@@ -4268,7 +4482,15 @@ def play_video(
                                f"&headers={encoded_headers}&k={proxy.PROXY_TOKEN}")
 
             try:
-                cmd = [player_executable, local_stream_url]
+                cmd = [player_executable]
+                if player_name == "vlc":
+                    # MANDATORY: a configured/leftover one-instance VLC would
+                    # forward the URL to an EXISTING window and exit(0). That
+                    # existing instance may be a --intf dummy one (live/pipe
+                    # fallback): the user then hears the audio but never sees
+                    # an interface. Same reason as the direct/live paths.
+                    cmd.append("--no-one-instance")
+                cmd.append(local_stream_url)
                 if player_name == "vlc":
                     # Quiet the libav/libva/codec flood, and cap the adaptive
                     # (HLS) ladder to the chosen resolution so VLC doesn't ramp

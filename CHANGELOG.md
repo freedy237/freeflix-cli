@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.1.1 — FrenchStream fs26.lol, recherche robuste, lecteurs et téléchargements
+
+**FrenchStream a changé de domaine et durcit son anti-robot ; la recherche, les lecteurs et les téléchargements suivent.**
+
+- FrenchStream passe à **`fs26.lol`** (`.net`/`.one` en secours). Le jeton
+  anti-robot `fsschal` est lu dans la page, mémorisé par domaine et rejoué ;
+  une session bloquée est recréée automatiquement.
+- Recherche : deux passes avec backoff, bascule de miroir, cache d'une heure et
+  débit limité. Un vrai blocage n'est plus présenté comme « 0 résultat » ;
+  une recherche réellement vide reste un simple « aucun résultat ».
+- Lecteurs : déballage de `fsprotect.link` (uqload, dood, voe, filmoon…),
+  ajout du miroir voe `johnfullwonder`, filtrage des hôtes morts
+  (trakx, multiup, filemoon).
+- Téléchargements : reprise des fragments complets au lieu de tout repurger,
+  concurrence adaptée au nombre de téléchargements simultanés, détection des
+  MP4 directs sans extension, proxy compatible ffmpeg (`/ts/seg.ts`).
+- Batch : une seule vue plein écran (plus de gel entre l'épisode 1 et les
+  téléchargements parallèles), chiens de garde anti-blocage et annulation
+  immédiate.
+- mpv/VLC : le binaire PyInstaller ne transmet plus son `libstdc++` embarqué
+  aux outils externes (fini `GLIBCXX_3.4.32 not found`), et VLC est relancé
+  avec `--no-one-instance` (plus d'audio sans fenêtre).
+- Noms : plus de dossier ni de titre « FROM - Saison 4 - FROM - Saison 4 ».
+
 ## 3.1.0 — l'app se met à jour sans re-télécharger l'app
 
 **Une seule installation, puis uniquement le moteur FreeFlix.**

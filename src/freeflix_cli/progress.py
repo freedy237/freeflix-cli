@@ -27,7 +27,7 @@ from rich.align import Align
 from rich.live import Live
 from rich.panel import Panel
 
-from .cli_utils import console
+from .cli_utils import console, _suppress_print
 from .themes import color
 from .icons import icon
 from .i18n import t
@@ -538,6 +538,16 @@ class BatchView:
                               "done": False, "ok": None, "stage": ""}
         self._items = list(labels)
         self._cancel = threading.Event()
+        # Number of parallel workers (read by _download_stream to cap the
+        # per-download fragment concurrency) and a liveness stamp so the UI
+        # can never spin forever on a worker that stopped reporting.
+        self.parallel = 1
+        self._last_activity = time.monotonic()
+
+    @property
+    def idle_seconds(self) -> float:
+        """Seconds since the last worker progress/stage/done event."""
+        return time.monotonic() - self._last_activity
 
     def cancel(self):
         """Signal all running download workers to abort (Esc Esc)."""
@@ -556,6 +566,7 @@ class BatchView:
                 v = info.get(k)
                 if v is not None:
                     ep[k] = v
+            self._last_activity = time.monotonic()
 
     def stage(self, label: str, text: str = ""):
         """Show what a worker is doing (e.g. sequential retry) in its row."""
@@ -563,6 +574,7 @@ class BatchView:
             ep = self._data.get(label)
             if ep is not None:
                 ep["stage"] = text or ""
+            self._last_activity = time.monotonic()
 
     def mark_done(self, label: str, ok: bool):
         """Called when a worker finishes (success or failure)."""
@@ -573,6 +585,7 @@ class BatchView:
             ep["done"] = True
             ep["ok"] = ok
             ep["stage"] = ""
+            self._last_activity = time.monotonic()
             if ok:
                 ep["frac"] = max(ep.get("frac") or 0, 0.999)
                 if not ep.get("downloaded"):
@@ -702,6 +715,58 @@ def _terminate(proc, grace: float = 5.0):
     _kill_tree(proc, grace=grace)
 
 
+# A download that produced NO measurable progress for 10 min is dead (stuck
+# CDN, half-open socket, DNS black hole). Before this, the batch Live loop
+# could spin forever on such a child and look completely frozen. 6 h is the
+# absolute ceiling (the same one the non-tty path has always used).
+_DOWNLOAD_STALL_SECONDS = 600.0
+_DOWNLOAD_MAX_SECONDS = 6 * 3600
+
+
+def _popen_group_kwargs() -> dict:
+    """Start a download in its own group/tree so cancel kills grandchildren."""
+    if os.name == "nt":
+        return {"creationflags": (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0))}
+    return {"start_new_session": True}
+
+
+def _run_download_quiet(cmd: list, env, cancel_check=None) -> int:
+    """Run a downloader with NO screen takeover (batch worker / non-tty).
+
+    Batch workers must never open a rich ``Live``: a second full-screen
+    display from a worker fights the batch view and freezes/corrupts it.
+    """
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=env, **_popen_group_kwargs(),
+        )
+    except Exception:
+        try:
+            return subprocess.run(cmd, env=env,
+                                  timeout=_DOWNLOAD_MAX_SECONDS).returncode
+        except subprocess.TimeoutExpired:
+            return 1
+    started = time.monotonic()
+    while True:
+        if cancel_check is not None and cancel_check():
+            _terminate(proc)
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            return proc.returncode if proc.returncode is not None else 1
+        try:
+            return proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() - started > _DOWNLOAD_MAX_SECONDS:
+            _terminate(proc)
+            return 1
+
+
 def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
                           batch_callback=None, cancel_check=None) -> int:
     """
@@ -715,19 +780,31 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
     the full‑screen ``Live(screen=True)`` display so only one themed progress
     bar is visible at a time.  The actual subprocess (yt-dlp / aria2c) is
     started *before* the lock is acquired, so all downloads run concurrently.
+    Batch workers pass ``batch_callback`` (and print suppression), which keeps
+    them out of the full-screen display entirely.
     """
-    env = None
+    from .procenv import child_env
+    # Never let the PyInstaller bundle's libstdc++ reach yt-dlp/aria2c.
+    base_env = dict(os.environ) if extra_env else None
     if extra_env:
-        env = dict(os.environ)
-        env.update(extra_env)
+        base_env.update(extra_env)
+    env = child_env(base_env)
 
-    if not console.is_terminal:
+    suppressed = bool(getattr(_suppress_print, "active", False))
+
+    if (not console.is_terminal and not suppressed and batch_callback is None
+            and cancel_check is None):
         # Hard ceiling: a frozen child (dead CDN, stuck DNS) must not hang the
         # whole batch forever. 6 h is far above any legitimate episode.
         try:
-            return subprocess.run(cmd, env=env, timeout=6 * 3600).returncode
+            return subprocess.run(cmd, env=env,
+                                  timeout=_DOWNLOAD_MAX_SECONDS).returncode
         except subprocess.TimeoutExpired:
             return 1
+
+    # A batch worker or any suppressed thread must NEVER own the terminal.
+    if batch_callback is None and (suppressed or not console.is_terminal):
+        return _run_download_quiet(cmd, env, cancel_check)
 
     state = {"line": "", "done": False}
 
@@ -746,12 +823,6 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
                     if not s:
                         continue
                     # Keep ONLY progress-bearing lines as the "current" line.
-                    # aria2c prints each "[#… (X%) … DL:…]" line inside a
-                    # multi-line summary block (… / FILE:/ ---- / blank), and
-                    # that trailing junk would otherwise overwrite the progress
-                    # line before the UI loop (polling at ~12 fps) ever reads
-                    # it — leaving the bar stuck on "starting". yt-dlp's
-                    # "[download] X%" lines stand alone, hence they worked.
                     if ("%" in s or "[download]" in s
                             or s.startswith("[#") or "DL:" in s):
                         state["line"] = s
@@ -760,20 +831,10 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
         finally:
             state["done"] = True
 
-    # Own process GROUP (POSIX) / tree (Windows): cancelling must stop the
-    # grandchildren too (yt-dlp → ffmpeg, aria2c workers), otherwise the file
-    # keeps downloading after "Cancel".
-    _pop_kwargs: dict = {}
-    if os.name == "nt":
-        _pop_kwargs["creationflags"] = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    else:
-        _pop_kwargs["start_new_session"] = True
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            bufsize=0, env=env, **_pop_kwargs,
+            bufsize=0, env=env, **_popen_group_kwargs(),
         )
     except Exception:
         return subprocess.run(cmd, env=env).returncode
@@ -794,51 +855,85 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
     last = {"frac": None, "speed": None, "downloaded": None,
             "total": None, "eta": None, "meta": False}
     seen_ytdlp = False
+    progress_sig = None
+    last_progress = time.monotonic()
+    started = time.monotonic()
+
+    def _consume():
+        """Fold the latest backend line into `last`; detect real progress."""
+        nonlocal seen_ytdlp, progress_sig, last_progress
+        line = state["line"]
+        if not line:
+            return
+        info = parse_progress(line)
+        # Speed/ETA are part of the signature: a direct file with no
+        # Content-Length reports downloaded/total as "0B/0B" forever while
+        # bytes are flowing, so a size-only signature looked stalled.
+        sig = (info.get("frac"), info.get("downloaded"), info.get("total"),
+               info.get("speed"), info.get("eta"))
+        if sig != progress_sig and any(v is not None for v in sig):
+            progress_sig = sig
+            last_progress = time.monotonic()
+        if "[download]" in line:
+            seen_ytdlp = True
+        use_for_frac = ("[download]" in line) if seen_ytdlp else True
+        if info["frac"] is not None and use_for_frac and info["frac"] > 0:
+            if last["frac"] is None or info["frac"] >= last["frac"]:
+                last["frac"] = info["frac"]
+        if info.get("meta"):
+            last["meta"] = True
+        if info.get("frac"):
+            last["meta"] = False
+        for k in ("speed", "eta", "downloaded", "total"):
+            v = info[k]
+            if v and not re.match(
+                r"^0(?:\.0+)?\s*(?:[KMGT]?i?)?B(?:/s)?$", v
+            ):
+                last[k] = v
+
+    def _watchdog_expired() -> bool:
+        now = time.monotonic()
+        return (now - last_progress > _DOWNLOAD_STALL_SECONDS
+                or now - started > _DOWNLOAD_MAX_SECONDS)
 
     # ── Batch mode (no display, report to callback) ──────────────────
     if batch_callback is not None:
+        stalled = False
         while not state["done"] or proc.poll() is None:
             if cancel_check is not None and cancel_check():
                 _terminate(proc)
                 break
             tick += 1
-            line = state["line"]
-            if line:
-                info = parse_progress(line)
-                if "[download]" in line:
-                    seen_ytdlp = True
-                use_for_frac = ("[download]" in line) if seen_ytdlp else True
-                if info["frac"] is not None and use_for_frac and info["frac"] > 0:
-                    if last["frac"] is None or info["frac"] >= last["frac"]:
-                        last["frac"] = info["frac"]
-                if info.get("meta"):
-                    last["meta"] = True
-                if info.get("frac"):
-                    last["meta"] = False
-                for k in ("speed", "eta", "downloaded", "total"):
-                    v = info[k]
-                    if v and not re.match(
-                        r"^0(?:\.0+)?\s*(?:[KMGT]?i?)?B(?:/s)?$", v
-                    ):
-                        last[k] = v
+            _consume()
             batch_callback(title, dict(last))
+            if _watchdog_expired():
+                stalled = True
+                _terminate(proc)
+                break
             time.sleep(0.08)
 
-        if last["frac"] is not None and last["frac"] > 0:
-            last["frac"] = max(last["frac"], 0.999)
-        elif last["frac"] is None:
-            last["frac"] = 1.0
-            last["downloaded"] = last.get("downloaded") or "✓"
-            last["speed"] = last.get("speed") or t("done")
-        batch_callback(title, dict(last))
-
-        proc.wait()
+        try:
+            rc = proc.wait(timeout=10)
+        except Exception:
+            rc = proc.returncode
         reader.join(timeout=0.5)
-        return proc.returncode
+        # Only claim completion on a real success: the old code set 99.9 % even
+        # when the attempt failed, so a retried row looked finished while it
+        # was still downloading.
+        if rc == 0 and not stalled:
+            if last["frac"] is not None and last["frac"] > 0:
+                last["frac"] = max(last["frac"], 0.999)
+            else:
+                last["frac"] = 1.0
+                last["downloaded"] = last.get("downloaded") or "✓"
+                last["speed"] = last.get("speed") or t("done")
+        batch_callback(title, dict(last))
+        return 1 if stalled else rc
 
     # ── Normal mode (Live display) ──────────────────────────────────
     # Only one thread at a time may use the full-screen Live display.
     # Subprocess was started above, so downloads run concurrently.
+    stalled = False
     with _download_screen_lock:
         try:
             with _EscCancel() as esc, Live(
@@ -852,27 +947,11 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
                         # for resume).
                         raise KeyboardInterrupt("cancelled (Esc Esc)")
                     tick += 1
-                    line = state["line"]
-                    if line:
-                        info = parse_progress(line)
-                        if "[download]" in line:
-                            seen_ytdlp = True
-                        use_for_frac = ("[download]" in line) if seen_ytdlp else True
-                        # Skip frac=0 so the bar stays indeterminate (bouncing
-                        # blocks) instead of appearing "stuck at 0%".
-                        if info["frac"] is not None and use_for_frac and info["frac"] > 0:
-                            if last["frac"] is None or info["frac"] >= last["frac"]:
-                                last["frac"] = info["frac"]
-                        if info.get("meta"):
-                            last["meta"] = True
-                        if info.get("frac"):
-                            last["meta"] = False
-                        for k in ("speed", "eta", "downloaded", "total"):
-                            v = info[k]
-                            if v and not re.match(
-                                r"^0(?:\.0+)?\s*(?:[KMGT]?i?)?B(?:/s)?$", v
-                            ):
-                                last[k] = v
+                    _consume()
+                    if _watchdog_expired():
+                        stalled = True
+                        _terminate(proc)
+                        break
                     live.update(_frame(last, tick, esc.hint()))
                     time.sleep(0.08)
             if last["frac"] is not None and last["frac"] > 0:
@@ -891,9 +970,9 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
         except Exception:
             pass
 
-    proc.wait()
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        pass
     reader.join(timeout=0.5)
-    return proc.returncode
-
-
-
+    return 1 if stalled else proc.returncode

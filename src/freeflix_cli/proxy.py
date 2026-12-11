@@ -833,7 +833,13 @@ def _rewrite_manifest(target_url, headers):
         encoded_url = urllib.parse.quote(absolute_url)
         token = _headers_token(headers)
         handle = f"&h={token}" if token else ""
-        return (f"http://{PROXY_HOST}:{PROXY_PORT}/{endpoint}"
+        # End the path with a REAL extension: ffmpeg's HLS demuxer refuses a
+        # segment URL that does not look like .ts/.m4s, which broke every
+        # ffmpeg-based download (yt-dlp --download-sections, fallbacks). The
+        # handlers route on the /ts and /stream PREFIX, so this stays
+        # backward-compatible with old ?url= links.
+        suffix = {"ts": "/seg.ts", "stream": "/master.m3u8"}.get(endpoint, "")
+        return (f"http://{PROXY_HOST}:{PROXY_PORT}/{endpoint}{suffix}"
                 f"?url={encoded_url}{handle}&k={PROXY_TOKEN}")
 
     if m3u8_obj.playlists:
@@ -857,7 +863,8 @@ def _rewrite_manifest(target_url, headers):
 
     def replace_map_uri(match):
         original_uri = match.group(1)
-        if str(PROXY_PORT) in original_uri and "/ts?url=" in original_uri:
+        if (str(PROXY_PORT) in original_uri
+                and ("/ts?url=" in original_uri or "/ts/" in original_uri)):
             return match.group(0)
         return f'#EXT-X-MAP:URI="{make_proxy_url("ts", original_uri)}"'
 
@@ -1085,24 +1092,30 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         global player_heartbeat_time
         path, args = self._args()
 
+        # /stream/... and /ts/... are the extension-suffixed forms ffmpeg
+        # needs; route on the prefix so both spellings work.
+        is_stream = path == "/stream" or path.startswith("/stream/")
+        is_ts = path == "/ts" or path.startswith("/ts/")
+
         # Local capability check: a loopback port is still reachable by every
         # process of the user, and /stream can fetch arbitrary public URLs with
         # arbitrary headers. Only URLs we generated carry the token.
-        if path in _PROTECTED_PATHS and args.get("k") != PROXY_TOKEN:
+        if ((path in _PROTECTED_PATHS or is_stream or is_ts)
+                and args.get("k") != PROXY_TOKEN):
             self._send_bytes(403, "Forbidden")
             return
 
         # SSRF guard for the endpoints that fetch an external URL.
-        if path in _FETCH_PATHS:
+        if path in _FETCH_PATHS or is_stream or is_ts:
             target = args.get("url")
             if target and _is_ssrf_blocked(target):
                 self._send_bytes(403, "Blocked target host")
                 return
 
         try:
-            if path == "/stream":
+            if is_stream:
                 self._h_stream(args)
-            elif path == "/ts":
+            elif is_ts:
                 self._h_ts(args)
             elif path == "/video":
                 self._h_video(args)

@@ -15,7 +15,7 @@ import binascii
 
 import threading as _threading
 
-from .utils import ANIME_SAMA_SIGNED_SENTINEL
+from .utils import ANIME_SAMA_SIGNED_SENTINEL, unwrap_protect_embed
 
 # Optional callback installed by the Anime-Sama handler: given the player
 # headers (which carry the episode slot), return a freshly signed /player/…
@@ -1077,7 +1077,7 @@ def is_known_offline(url: str) -> bool:
     stream that can never start. The user explicitly asked for them not to
     be shown again.
     """
-    host = _url_host(url)
+    host = _url_host(unwrap_protect_embed(url))
     if not host:
         return False
     return any(marker in host for marker in _OFFLINE_HOST_MARKERS)
@@ -1332,7 +1332,7 @@ def get_hls_link_kokoflix(url: str, headers: dict) -> str | None:
     kokoflix (or unknown hosts) → None.
     """
     h = dict(headers or {})
-    h.setdefault("Referer", "https://french-stream.net/")
+    h.setdefault("Referer", "https://fs26.lol/")
     try:
         resp = _get(url, headers=h, impersonate="chrome")
         resp.raise_for_status()
@@ -1712,6 +1712,9 @@ def get_hls_link(url: str, headers: dict = None) -> str | None:
         HLS/video stream URL if successful, None otherwise
     """
     headers = headers or {}
+    # French-Stream's fsprotect.link redirector hides the real embed host.
+    # Unwrap it BEFORE matching, otherwise every wrapped row is unsupported.
+    url = unwrap_protect_embed(url)
     # animes-sama.fr slots: the site mints the real URL on demand. When a
     # resolver is registered, use it now; otherwise there is nothing to fetch.
     if url == ANIME_SAMA_SIGNED_SENTINEL:
@@ -1747,43 +1750,48 @@ def get_hls_link(url: str, headers: dict = None) -> str | None:
             parse_type = config["type"]
 
             link = None
-            if parse_type == "default":
-                link = get_hls_link_default(url, headers)
-            elif parse_type == "sendvid":
-                link = get_hls_link_sendvid(url)
-            elif parse_type == "sibnet":
-                link = get_hls_link_sibnet(url, headers)
-            elif parse_type == "uqload":
-                link = get_hls_link_uqload(url, headers)
-            elif parse_type == "vidoza":
-                link = get_hls_link_vidoza(url, headers)
-            elif parse_type == "filemoon":
-                link = get_hls_link_filemoon(url, headers)
-            elif parse_type == "kakaflix":
-                link = get_hls_link_kakaflix(url, headers)
-            elif parse_type == "myvidplay":
-                link = get_hls_link_myvidplay(url, headers)
-            elif parse_type == "vidmoly":
-                link = get_hls_link_vidmoly(url, headers)
-            elif parse_type == "embed4me":
-                link = get_hls_link_embed4me(url)
-            elif parse_type == "veev":
-                link = get_hls_link_veev(url)
-            elif parse_type == "xtremestream":
-                link = get_hls_link_xtremestream(url, headers)
-            elif parse_type == "fsvid":
-                link = get_hls_link_fsvid(url, headers)
-            elif parse_type == "byse":
-                link = get_hls_link_byse(url, headers)
-            elif parse_type == "dood":
-                link = get_hls_link_dood(
-                    url, headers,
-                    player_host=(config.get("referrer") or "").split("//")[-1].strip("/"),
-                )
-            elif parse_type == "voe":
-                link = get_hls_link_voe(url, headers)
-            elif parse_type == "kokoflix":
-                link = get_hls_link_kokoflix(url, headers)
+            try:
+                if parse_type == "default":
+                    link = get_hls_link_default(url, headers)
+                elif parse_type == "sendvid":
+                    link = get_hls_link_sendvid(url)
+                elif parse_type == "sibnet":
+                    link = get_hls_link_sibnet(url, headers)
+                elif parse_type == "uqload":
+                    link = get_hls_link_uqload(url, headers)
+                elif parse_type == "vidoza":
+                    link = get_hls_link_vidoza(url, headers)
+                elif parse_type == "filemoon":
+                    link = get_hls_link_filemoon(url, headers)
+                elif parse_type == "kakaflix":
+                    link = get_hls_link_kakaflix(url, headers)
+                elif parse_type == "myvidplay":
+                    link = get_hls_link_myvidplay(url, headers)
+                elif parse_type == "vidmoly":
+                    link = get_hls_link_vidmoly(url, headers)
+                elif parse_type == "embed4me":
+                    link = get_hls_link_embed4me(url)
+                elif parse_type == "veev":
+                    link = get_hls_link_veev(url)
+                elif parse_type == "xtremestream":
+                    link = get_hls_link_xtremestream(url, headers)
+                elif parse_type == "fsvid":
+                    link = get_hls_link_fsvid(url, headers)
+                elif parse_type == "byse":
+                    link = get_hls_link_byse(url, headers)
+                elif parse_type == "dood":
+                    link = get_hls_link_dood(
+                        url, headers,
+                        player_host=(config.get("referrer") or "").split("//")[-1].strip("/"),
+                    )
+                elif parse_type == "voe":
+                    link = get_hls_link_voe(url, headers)
+                elif parse_type == "kokoflix":
+                    link = get_hls_link_kokoflix(url, headers)
+            except Exception:
+                # A dead/renamed host must be a clean "unavailable",
+                # not an exception that aborts the whole player menu.
+                link = None
 
             # Some hosts (e.g. french-stream's fsvid.lol) serve an anti-scraper
             # DECOY stream — a "troll" placeholder video — to non-browser
@@ -1794,7 +1802,10 @@ def get_hls_link(url: str, headers: dict = None) -> str | None:
     # Rotating Voe mirrors (Anime-Sama): not in `players` on purpose, since
     # their hostnames change daily. Recognised by shape + a live probe.
     if is_voe_url(url):
-        link = get_hls_link_voe(url, headers)
+        try:
+            link = get_hls_link_voe(url, headers)
+        except Exception:
+            link = None
         return None if _is_decoy_stream(link) else link
 
     _set_apc(None)
@@ -1815,6 +1826,10 @@ def is_supported(url: str) -> bool:
         # animes-sama.fr slots carry no host: supported as long as the
         # handler registered a resolver that can mint the real URL.
         return _signed_resolver is not None
+    # A wrapped French-Stream row points at fsprotect.link, which is not a
+    # video host: judge the REAL embed behind it (uqload/kokoflix/filemoon/…)
+    # instead of hiding the row as unsupported.
+    url = unwrap_protect_embed(url)
     host = _url_host(url)
     if not host:
         return False
@@ -1851,6 +1866,9 @@ _VOE_KNOWN = (
     "claireguessthousand", "derricknationtop", "jeremyparticipantanything",
     "megankiddifference", "teresapoliticallearn", "shannoncoldalready",
     "susanexpectcare", "ashleyhardat", "shanelocaldog",
+    # French-Stream's fsprotect "voe" row now lands here (2026-12 audit:
+    # resolves a real .urlset/master.m3u8 through the Voe extractor).
+    "johnfullwonder",
 )
 
 

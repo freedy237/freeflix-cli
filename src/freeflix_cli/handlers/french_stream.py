@@ -1,3 +1,5 @@
+import re
+
 from ..scraping import french_stream, player
 from ..scraping.objects import FrenchStreamMovie, FrenchStreamSeason
 from ..cli_utils import (
@@ -18,6 +20,21 @@ from ..icons import icon
 from ..i18n import t
 from .playback import play_episode_flow, download_episodes_batch, _pick_player_for_batch
 from ..player_manager import episode_badges
+
+
+def _series_from_season_page(title: str) -> str:
+    """Series name from a season page title ("FROM - Saison 1" -> "FROM").
+
+    French-Stream used to pass the season page title as BOTH the series and
+    the season, which built titles/folders like
+    "FROM - Saison 1 - FROM - Saison 1 - Episode 1" and made batch folder
+    names huge. Stripping the season suffix fixes both.
+    """
+    clean = re.sub(
+        r"\s*[-–]\s*(?:s[ée]rie|saison\s*\d+.*|season\s*\d+.*)$",
+        "", title or "", flags=re.I,
+    ).strip(" -")
+    return clean or (title or "")
 
 
 def resolve_url(url, base):
@@ -48,16 +65,24 @@ def handle_french_stream():
         last_query = query
         tracker.add_search_query(query)
 
-        with skeleton(f"{t('Searching for')} {query}…"):
-            results, has_more = french_stream.search_page(query, 1)
+        try:
+            with skeleton(f"{t('Searching for')} {query}…"):
+                results, has_more = french_stream.search_page(query, 1)
+        except french_stream.FrenchStreamUnavailable:
+            # The site answered its anti-robot page on every attempt: say so,
+            # instead of pretending the catalogue has no results.
+            print_warning(t(
+                "French-Stream may be unreachable or blocking the request."))
+            pause()
+            continue
         # Live counter: an empty/short list must never look like a silent
-        # failure (the site sometimes answers a blocking page with 0 cards).
+        # failure.
         print_info(f"{icon('search')} {len(results)} "
                    f"{t('result(s) found')}")
 
         if not results:
+            # A genuine empty search (the anti-robot block raises above).
             print_warning(t("No results found."))
-            print_info(t("French-Stream may be unreachable or blocking the request."))
             pause()
             continue
 
@@ -86,8 +111,14 @@ def handle_french_stream():
             )
             if has_more and choice_idx == len(results):
                 page += 1
-                with skeleton(f"{t('Loading')}…"):
-                    more, has_more = french_stream.search_page(query, page)
+                try:
+                    with skeleton(f"{t('Loading')}…"):
+                        more, has_more = french_stream.search_page(query, page)
+                except french_stream.FrenchStreamUnavailable:
+                    print_warning(t(
+                        "French-Stream may be unreachable or blocking the request."))
+                    pause()
+                    continue
                 if not more:
                     has_more = False
                     print_warning(t("No more results."))
@@ -144,6 +175,13 @@ def handle_french_stream():
                 pause()
                 continue
 
+            if getattr(content, "blocked", False):
+                print_warning(t(
+                    "French-Stream is blocking requests (anti-robot). "
+                    "Wait a few seconds and try again."))
+                pause()
+                continue
+
             terminal_image.show_poster(
                 getattr(content, "img", "") or season_poster,
                 info_lines=season_info,
@@ -171,7 +209,14 @@ def handle_french_stream():
                 continue  # Back from players → results
 
             # ── Series ──
-            saved_progress = tracker.get_series_progress("French-Stream", content.title)
+            # Clean split: series "FROM", season "FROM - Saison 1". The handler
+            # used to pass content.title as BOTH, duplicating every name.
+            series_name = _series_from_season_page(content.title)
+            season_name = content.title
+            saved_progress = (
+                tracker.get_series_progress("French-Stream", series_name)
+                or tracker.get_series_progress("French-Stream", content.title)
+            )
             if saved_progress:
                 choice = select_from_list(
                     [
@@ -191,6 +236,10 @@ def handle_french_stream():
             langs = list(content.episodes.keys())
             if not langs:
                 print_warning(t("No episodes found."))
+                # The API can return an empty object when the site is busy /
+                # blocking, or when every announced player is dead. Say so
+                # instead of letting the user think the season has no episodes.
+                print_info(t("French-Stream may be unreachable or blocking the request."))
                 pause()
                 continue
 
@@ -212,7 +261,7 @@ def handle_french_stream():
                 while True:  # ── Episodes level ──
                     with crumb(content.title), crumb(lang):
                         ep_labels = [
-                            e.title + episode_badges(content.title, content.title, e.title)
+                            e.title + episode_badges(series_name, season_name, e.title)
                             for e in episodes
                         ]
                         ep_idx = select_from_list(
@@ -229,8 +278,8 @@ def handle_french_stream():
                             continue
                         download_episodes_batch(
                             provider_name="French-Stream",
-                            series_title=content.title,
-                            season_title=content.title,
+                            series_title=series_name,
+                            season_title=season_name,
                             episodes=episodes,
                             series_url=content.url,
                             season_url=content.url,
@@ -244,8 +293,8 @@ def handle_french_stream():
 
                     play_episode_flow(
                         provider_name="French-Stream",
-                        series_title=content.title,
-                        season_title=content.title,
+                        series_title=series_name,
+                        season_title=season_name,
                         series_url=content.url,
                         season_url=content.url,
                         headers={"Referer": french_stream.website_origin},
@@ -269,7 +318,18 @@ def resume_french_stream(data):
         )
 
     # We load content from SERIES URL (or movie url)
-    content = french_stream.get_content(data["series_url"])
+    try:
+        content = french_stream.get_content(data["series_url"])
+    except Exception:
+        # Including the anti-robot challenge: report it instead of crashing.
+        print_warning(t("Failed to load (network/source issue)."))
+        return
+
+    if getattr(content, "blocked", False):
+        print_warning(t(
+            "French-Stream is blocking requests (anti-robot). "
+            "Wait a few seconds and try again."))
+        return
 
     if isinstance(content, FrenchStreamMovie):
         if not content.players:
@@ -309,6 +369,8 @@ def resume_french_stream(data):
             lang = langs[l_idx]
 
         episodes = content.episodes[lang]
+        series_name = _series_from_season_page(content.title)
+        season_name = content.title
 
         start_ep_idx = 0
         for i, ep in enumerate(episodes):
@@ -345,8 +407,8 @@ def resume_french_stream(data):
 
             success = play_episode_flow(
                 provider_name="French-Stream",
-                series_title=content.title,
-                season_title=content.title,
+                series_title=series_name,
+                season_title=season_name,
                 series_url=content.url,
                 season_url=content.url,
                 headers={"Referer": french_stream.website_origin},
