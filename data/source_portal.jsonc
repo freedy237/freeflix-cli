@@ -3,12 +3,12 @@
 //   anime-sama   : .pw (200) → btn-primary → anime-sama.si → 302 → .to  OK
 //   french-manga : w16.french-manga.net (200)                        OK
 //   coflix       : coflix.ac (200)                                   OK
-//   french-stream: french-stream.net (200)                           OK
+//   french-stream: fs26.lol (200) — current domain (2026-12)         OK
 // Origins are cached 24 h in ~/.cache/AutoFlixCLI/origins.json; delete it
 // to force a fresh mirror resolution.
 {
   "anime-sama":   "https://anime-sama.pw",
   "french-manga": "https://w16.french-manga.net",
   "coflix":       "https://coflix.ac",
-  "french-stream": "https://french-stream.net"
+  "french-stream": "https://fs26.lol"
 }

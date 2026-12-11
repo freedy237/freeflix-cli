@@ -103,7 +103,7 @@ def test_download_choice_opens_on_click_then_keeps_terminal(monkeypatch):
     monkeypatch.setattr(Prompt, "ask", lambda *a, **k: "2")
     assert mig.run_migration_prompt() is None
     assert remembered == ["terminal"]
-    assert opened and "/releases/download/v3.1.0/" in opened[0]
+    assert opened and "/releases/download/v3.1.1/" in opened[0]
 
 
 def test_failed_app_choice_falls_back_to_the_terminal(monkeypatch):
@@ -134,19 +134,19 @@ def test_versioned_download_url_uses_the_exact_tag(monkeypatch):
                         raising=False)
     monkeypatch.setattr(at, "_linux_package_family", lambda: "deb")
     url = at._system_download_url()
-    assert "/releases/download/v3.1.0/" in url
-    assert url.endswith("/freeflix_3.1.0_amd64.deb")
+    assert "/releases/download/v3.1.1/" in url
+    assert url.endswith("/freeflix_3.1.1_amd64.deb")
 
     monkeypatch.setattr(at, "_linux_package_family", lambda: "rpm")
     assert at._system_download_url().endswith(
-        "/freeflix-3.1.0-1.x86_64.rpm")
+        "/freeflix-3.1.1-1.x86_64.rpm")
 
     monkeypatch.setattr(at.sys, "platform", "win32")
     assert at._system_download_url().endswith(
-        "/freeflix-3.1.0-windows-x86_64-setup.exe")
+        "/freeflix-3.1.1-windows-x86_64-setup.exe")
     monkeypatch.setattr(at.sys, "platform", "darwin")
     assert at._system_download_url().endswith(
-        "/freeflix-3.1.0-x86_64.dmg")
+        "/freeflix-3.1.1-x86_64.dmg")
 
 
 def test_legacy_hint_never_accuses_a_uv_install(monkeypatch, tmp_path):

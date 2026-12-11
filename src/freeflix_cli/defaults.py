@@ -191,7 +191,9 @@ DEFAULT_KAKAFLIX_PLAYERS = {
 }
 
 DEFAULT_SOURCE_PORTAL = {
-    "french-stream": "https://french-stream.one",
+    # 2026-12: the site rotated to fs26.lol (the .one/.net mirrors now
+    # redirect there and answer the anti-robot challenge).
+    "french-stream": "https://fs26.lol",
     "french-manga": "https://w16.french-manga.net",
     "anime-sama": "https://anime-sama.pw",
     "coflix": "https://coflix.cymru",

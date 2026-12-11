@@ -170,6 +170,10 @@ _FR = {
     "Delete partial": "Supprimer le partiel",
     "Download completed.": "Téléchargement terminé.",
     "Batch complete": "Téléchargement terminé",
+    "No progress for 15 minutes — batch stopped. "
+    "Check your connection and retry.":
+        "Aucune progression pendant 15 minutes — lot arrêté. "
+        "Vérifie ta connexion et réessaie.",
     "Episode": "Épisode",
     "Status": "Statut",
     "Could not resume — the stream link may have expired; "
@@ -528,6 +532,10 @@ _FR = {
         "FlareSolverr démarré — il peut lui falloir un instant pour être prêt.",
     "French-Stream may be unreachable or blocking the request.":
         "French-Stream est peut-être injoignable ou bloque la requête.",
+    "French-Stream is blocking requests (anti-robot). "
+    "Wait a few seconds and try again.":
+        "French-Stream bloque les requêtes (anti-robot). "
+        "Attends quelques secondes puis réessaie.",
     "Homebrew not found — install it first: https://brew.sh":
         "Homebrew introuvable — installe-le d'abord : https://brew.sh",
     "Icons not showing as crisp glyphs on Windows?":

@@ -784,11 +784,13 @@ class TestSearchDiagnostics:
     def test_search_request_failure_logged(self):
         from freeflix_cli.scraping import french_stream
         orig = french_stream._post
+        orig_rec = french_stream._recover_session
 
         def boom(*a, **k):
             raise ConnectionError("dns fail")
 
         french_stream._post = boom
+        french_stream._recover_session = lambda *a, **k: None
         try:
             out = []
             msgs = self._logged(lambda: out.append(french_stream.search("matrix")))
@@ -796,17 +798,21 @@ class TestSearchDiagnostics:
             assert any("request failed" in m for m in msgs)
         finally:
             french_stream._post = orig
+            french_stream._recover_session = orig_rec
 
     def test_search_challenge_logged(self):
         from freeflix_cli.scraping import french_stream
         html = "<html><body>verification anti-robot in progress</body></html>"
         orig = french_stream._post
+        orig_rec = french_stream._recover_session
         french_stream._post = lambda *a, **k: _mock_response(html)
+        french_stream._recover_session = lambda *a, **k: None
         try:
             msgs = self._logged(lambda: french_stream.search("matrix"))
             assert any("anti-robot" in m for m in msgs)
         finally:
             french_stream._post = orig
+            french_stream._recover_session = orig_rec
 
     def test_search_empty_parse_logged(self):
         from freeflix_cli.scraping import french_stream

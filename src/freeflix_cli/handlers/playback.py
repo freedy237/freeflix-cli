@@ -721,21 +721,37 @@ def _download_one_episode(
         print_warning(f"{label} — {t('no supported players, skipping.')}")
         return False
 
-    # Move preferred player to the front so it is tried first.
-    # Comparaison insensible à la casse/espaces : les noms varient selon
-    # les épisodes ("Premium" vs "premium"), sinon le préféré est raté.
-    if preferred_player:
-        want = str(preferred_player).strip().lower()
-        preferred = [p for p in supported_players
-                     if str(getattr(p, "name", "")).strip().lower() == want]
-        if preferred:
-            rest = [p for p in supported_players
-                    if str(getattr(p, "name", "")).strip().lower() != want]
-            supported_players = preferred + rest
+    # Move the preferred player to the front so it is tried first. The
+    # comparison ignores case/spaces because names vary per episode
+    # ("Premium" vs "premium").
+    #
+    # Vidzy's embed gate takes 40-90 s to resolve (measured on French-Stream,
+    # 2026-12). When a batch falls back after a dead premium row, waiting on it
+    # first froze the whole batch. Keep it as the LAST fallback; a preferred
+    # vidzy (chosen by the quality analysis) still stays first.
+    want = str(preferred_player or "").strip().lower()
+    head = [p for p in supported_players
+            if want and str(getattr(p, "name", "")).strip().lower() == want]
+    tail = [p for p in supported_players
+            if not any(p is chosen for chosen in head)]
+
+    def _slow(p) -> bool:
+        # Vidzy's gate: 40-90 s. kokoflix's voe mirrors (rosewood/osaka):
+        # 58-85 s timeout. Both stay offered, but never before a fast host.
+        url = getattr(p, "url", "") or ""
+        return ("vidzy" in (_url_host(url) or "")
+                or "rosewood_go" in url or "osaka_go" in url)
+
+    tail.sort(key=_slow)
+    supported_players = head + tail
 
     print_info(f"{icon('download')} {label} — {t('starting download')}")
 
     for sp in supported_players:
+        # After Esc Esc, stop immediately instead of resolving/downloading the
+        # remaining players in a thread the user thinks is cancelled.
+        if batch_view is not None and batch_view.is_cancelled():
+            return False
         direct_media = bool((getattr(sp, "meta", None) or {})
                             .get("direct_media"))
         if _is_signed_slot(sp):
@@ -767,6 +783,8 @@ def _download_one_episode(
             )
             print_success(f"✓ {label} {t('done')}")
             return True
+        if batch_view is not None and batch_view.is_cancelled():
+            return False
         print_warning(f"   {t('server')} {sp.name} {t('failed, trying next…')}")
 
     # Last resort: uqload/fsvid CDNs often reset a burst of parallel
@@ -785,21 +803,31 @@ def _download_one_episode(
             except Exception:
                 pass
         def _cb(n, _label=label):
-            # A silent UI for minutes looks like a hang: show the attempt and
-            # a coarse progress estimate (sequential is slow by nature).
+            # A silent UI for minutes looks like a hang: show which sequential
+            # attempt is running (real progress arrives via _seq_cb).
             if batch_view is not None:
                 try:
-                    batch_view.update(_label, {
-                        "frac": 0.05 + 0.9 * (n / 10.0),
-                        "speed": f"{t('sequential retry')} {n + 1}/3",
-                    })
+                    batch_view.stage(
+                        _label, f"{t('sequential retry')} {n + 1}/3")
+                except Exception:
+                    pass
+
+        def _seq_cb(_title, info, _label=label):
+            # Report through the SHARED BatchView: never let this worker open
+            # its own rich Live (two full-screen Lives = frozen/corrupt view).
+            if batch_view is not None:
+                try:
+                    batch_view.update(_label, info)
                 except Exception:
                     pass
 
         for key in keys:
+            if batch_view is not None and batch_view.is_cancelled():
+                return False
             if _retry_hls_sequential(
                 key, progress_cb=_cb,
                 cancel_check=batch_view.is_cancelled if batch_view else None,
+                batch_callback=_seq_cb if batch_view is not None else None,
             ):
                 tracker.save_progress(
                     provider=provider_name,
@@ -873,13 +901,14 @@ def download_episodes_batch(
     from ..themes import color
     from ..cli_utils import select_multiple
     from ..player_manager import (
-        clean_season_title, clean_episode_title, is_already_downloaded,
+        download_subfolder, clean_episode_title, is_already_downloaded,
         is_download_usable,
     )
 
-    # One folder per season + clean per-episode filenames.
-    clean_season = clean_season_title(series_title, season_title)
-    subfolder = f"{series_title} - {clean_season}"
+    # One folder per season + clean per-episode filenames. `download_subfolder`
+    # never duplicates the series name (French-Stream passes the season page
+    # title as BOTH names: "FROM - Saison 1 - FROM - Saison 1" before).
+    subfolder = download_subfolder(series_title, season_title)
     file_titles = [
         clean_episode_title(series_title, season_title, ep.title) or ep.title
         for ep in episodes
@@ -920,8 +949,12 @@ def download_episodes_batch(
     from concurrent.futures import ThreadPoolExecutor
     parallel = tracker.get_parallel_downloads()
     workers = parallel if parallel > 1 else 1
+    # Read by _download_stream: keeps the TOTAL fragment count sane when N
+    # episodes run at once (N × 8 connections is what made the CDN reset).
+    batch.parallel = workers
 
     tick = 0
+    stalled = False
 
     executor = ThreadPoolExecutor(max_workers=workers)
     futures = []
@@ -956,26 +989,38 @@ def download_episodes_batch(
                 if esc.poll():
                     batch.cancel()  # Esc Esc / double-click / bottom bar
                     break
+                # A worker that stopped reporting for 15 min (dead CDN, stuck
+                # resolution with no timeout) must not freeze the batch view
+                # forever: abort it and show the summary instead.
+                if batch.idle_seconds > 900:
+                    stalled = True
+                    batch.cancel()
+                    break
                 tick += 1
                 live.update(_batch_frame(batch.render(tick, series_title)))
                 time.sleep(0.08)
 
+        aborted = batch.is_cancelled()
+        if stalled:
+            print_warning(t("No progress for 15 minutes — batch stopped. "
+                            "Check your connection and retry."))
+
         # Compté par LABEL unique ("[n/N] titre"), pas par titre : deux
         # épisodes homonymes n'écrasent plus leurs résultats mutuellement.
         ok_by_label: dict = {}
-        cancelled = batch.is_cancelled()
         for n, (fut, _episode) in enumerate(futures):
             try:
                 # After a cancel the subprocesses get SIGTERM (then SIGKILL);
                 # never block the UI forever on a worker that ignores it.
-                ok_by_label[labels[n]] = bool(fut.result(timeout=5 if cancelled else None))
+                ok_by_label[labels[n]] = bool(
+                    fut.result(timeout=5 if aborted else None))
             except Exception:
                 ok_by_label[labels[n]] = False
     finally:
         # On cancel, do not wait for stragglers: their subprocess is already
         # being terminated by cancel_check, and the menu must come back now.
-        cancelled = batch.is_cancelled()
-        executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
+        aborted = batch.is_cancelled() or stalled
+        executor.shutdown(wait=not aborted, cancel_futures=aborted)
 
     succeeded = sum(1 for v in ok_by_label.values() if v)
     for n, (_i, ep) in enumerate(sel):

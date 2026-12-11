@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from typing import List
 import re
 import urllib.parse
@@ -8,6 +9,51 @@ from .objects import Player, Episode
 # Marks a reader slot whose real URL is minted on demand by animes-sama.fr's
 # signed /api/player/sign endpoint (the site no longer exposes player URLs).
 ANIME_SAMA_SIGNED_SENTINEL = "anime-sama:signed"
+
+# French-Stream (since 2026) wraps most embeds in its own redirector:
+#   https://fsprotect.link/protect/embed.php?t=<base64("url:<base64(embed)>|c_…|exp|sig")>
+# Left as-is, every wrapped player is "unsupported" (fsprotect.link is not a
+# video host), so the app only ever offered fsvid/vidzy and downloads failed
+# with no fallback. Unwrapping restores the real uqload/kokoflix/filemoon/…
+# rows (and lets the dead trakx/multiup targets be filtered out).
+_PROTECT_HOSTS = ("fsprotect.link", "fsprotect.net", "fsprotect.xyz")
+
+
+def _b64url_decode(value: str) -> bytes:
+    """Decode base64 that may be URL-safe and/or missing its padding."""
+    value = (value or "").strip().replace("-", "+").replace("_", "/")
+    return base64.b64decode(value + "=" * (-len(value) % 4))
+
+
+def unwrap_protect_embed(url: str) -> str:
+    """Return the real embed URL behind a French-Stream ``fsprotect`` wrapper.
+
+    The original URL is returned unchanged when it is not a wrapper or when
+    the token cannot be decoded, so callers can always use the result safely
+    (an undecodable wrapper then simply stays "unsupported").
+    """
+    try:
+        parts = urllib.parse.urlsplit(url or "")
+    except Exception:
+        return url
+    host = (parts.hostname or "").lower()
+    if not any(host == h or host.endswith("." + h) for h in _PROTECT_HOSTS):
+        return url
+    try:
+        token = (urllib.parse.parse_qs(parts.query).get("t") or [""])[0]
+        if not token:
+            return url
+        outer = _b64url_decode(token).decode("utf-8", "replace")
+        # Format: url:<b64>|c_<host>|<expiry>|<signature>
+        payload = outer.split("|", 1)[0]
+        if payload.startswith("url:"):
+            payload = payload[4:]
+        inner = _b64url_decode(payload).decode("utf-8", "replace").strip()
+    except Exception:
+        return url
+    if not inner.lower().startswith(("http://", "https://")):
+        return url
+    return inner
 
 
 def parse_episodes_from_js(js_code: str, host_map: dict = None) -> List[Episode]:

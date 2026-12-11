@@ -1,5 +1,7 @@
 import json
 import re
+import time
+import urllib.parse
 
 from .objects import (
     SearchResult,
@@ -8,7 +10,9 @@ from .objects import (
     FrenchStreamSeason,
     Episode,
 )
-from .utils import cacheable_body, clean_text, parse_html
+from .utils import (
+    cacheable_body, clean_text, parse_html, unwrap_protect_embed,
+)
 
 from curl_cffi import requests as cffi_requests, CurlOpt
 from ..net_config import DNS_OPTIONS
@@ -18,6 +22,15 @@ from .config import portals
 website_origin = portals["french-stream"]
 if not website_origin.startswith("http"):
     website_origin = "https://" + website_origin
+
+# The site rotates its public domain (.one -> .net -> fs26.lol). Keep the
+# known mirrors so a stale config can still search/resume: the first one that
+# answers is adopted for the rest of the session.
+KNOWN_ORIGINS = (
+    "https://fs26.lol",
+    "https://french-stream.net",
+    "https://french-stream.one",
+)
 
 scraper = cffi_requests.Session(impersonate="chrome", curl_options=DNS_OPTIONS)
 
@@ -41,16 +54,133 @@ from .. import cloudflare  # noqa: E402 (deliberate late import — order matter
 from .. import httpcache  # noqa: E402 (persistent search cache)
 
 
+class FrenchStreamUnavailable(RuntimeError):
+    """The site answered its anti-robot/challenge page on every attempt.
+
+    Raised by ``search_page`` so the UI can say "the site is blocking" instead
+    of the misleading "0 results" (a real empty search is a short, valid page
+    and is NEVER turned into this exception).
+    """
+
+
+# Hosts whose fsschal cookie we already solved/pre-warmed in this process.
+_solved_hosts: set[str] = set()
+
+# The fsschal token is valid for a while: persist it so a NEW app launch does
+# not start with a cold (challenged) session. 6 h is short enough to survive
+# a token rotation (a rejected cookie is simply re-solved).
+_FSSCHAL_TTL = 6 * 3600
+_MIN_SEARCH_INTERVAL = 0.35   # avoid hammering the anti-bot
+_last_search_at = 0.0
+
+
+def _cookie_key(host: str) -> str:
+    return f"french-stream:fsschal:{host}"
+
+
+def _apply_cached_cookie(url: str) -> None:
+    """Reuse the last solved fsschal token for *url*'s host, if any."""
+    host = _host_of(url)
+    if not host:
+        return
+    try:
+        value = httpcache.get(_cookie_key(host), _FSSCHAL_TTL)
+        if not value:
+            return
+        for domain in (host, "." + host):
+            try:
+                scraper.cookies.set("fsschal", value, domain=domain, path="/")
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _recover_session(origin: str) -> None:
+    """Last resort before declaring the site blocked: fresh session + GET.
+
+    A half-broken cookie jar / stale cf_clearance can keep failing on every
+    POST even though the site is fine. A new session (no cookies) plus one
+    GET (which solves the challenge) resets that state.
+    """
+    global scraper
+    try:
+        scraper = cffi_requests.Session(impersonate="chrome",
+                                        curl_options=DNS_OPTIONS)
+    except Exception:
+        pass
+    try:
+        _get(origin.rstrip("/") + "/", timeout=10)
+    except Exception:
+        pass
+
+
+def _is_challenge_page(body: str) -> bool:
+    """True for the anti-robot interstitial (200 + spinner + cookie script)."""
+    low = (body or "").lower()
+    return (("anti-robot" in low and ("verification" in low or "fsschal" in low))
+            or "cf-browser-verification" in low
+            or "cf-chl" in low
+            or "just a moment" in low
+            or "checking your browser" in low
+            or "attention required" in low)
+
+
+def _host_of(url: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    except Exception:
+        return ""
+
+
+def _fsschal_value(body: str) -> str:
+    """The cookie value the anti-robot page sets, or the historical "1"."""
+    m = re.search(r"fsschal=([A-Za-z0-9_\-]{2,64})", body or "")
+    return m.group(1) if m else "1"
+
+
+def _solve_challenge(resp, url: str) -> bool:
+    """Set the fsschal cookie from a challenge page, for the REAL host(s).
+
+    The old code used ``website_origin`` first: while trying a mirror, the
+    cookie was set on the WRONG domain, so the retry stayed blocked. Use the
+    requested URL AND the post-redirect URL (.one → .net → fs26.lol).
+    """
+    try:
+        if cloudflare.is_blocked(resp):
+            return False
+        body = resp.text or ""
+        if not _is_challenge_page(body):
+            return False
+        value = _fsschal_value(body)
+        hosts = {h for h in (_host_of(url), _host_of(getattr(resp, "url", ""))) if h}
+        for host in hosts:
+            for domain in (host, "." + host):
+                try:
+                    scraper.cookies.set("fsschal", value, domain=domain, path="/")
+                except Exception:
+                    pass
+            try:
+                httpcache.store(_cookie_key(host), value)
+            except Exception:
+                pass
+            _solved_hosts.add(host)
+        return True
+    except Exception:
+        return False
+
+
 def _get(url, **kw):
     """Cloudflare-aware GET (cf_clearance + FlareSolverr cascade).
 
-    Also detects the french-stream.one JS challenge (status 200 with
+    Also detects the site JS challenge (status 200 with
     ``verification`` + ``anti-robot`` in the body) and retries with the
     ``fsschal=1`` cookie set, same as `_post`.
 
     Falls back to DNS-over-HTTPS (1.1.1.1) when the system DNS fails."""
     from time import sleep as _sl
 
+    _apply_cached_cookie(url)
     base_headers = kw.pop("headers", {})
 
     def _headers():
@@ -67,20 +197,7 @@ def _get(url, **kw):
     except Exception:
         resp = _fetch(_doh_session())
 
-    need_retry = False
-    try:
-        body = (resp.text or "").lower()
-        if not cloudflare.is_blocked(resp) and "verification" in body and "anti-robot" in body:
-            try:
-                import urllib.parse as _up
-                host = _up.urlparse(website_origin).hostname or _up.urlparse(url).hostname or ""
-            except Exception:
-                host = ""
-            scraper.cookies.set("fsschal", "1", domain=host, path="/")
-            need_retry = True
-    except Exception:
-        pass
-
+    need_retry = _solve_challenge(resp, url)
     if need_retry:
         _sl(0.5)
         resp = _fetch()
@@ -91,9 +208,10 @@ def _get(url, **kw):
 def _post(url, data=None, **kw):
     """Cloudflare-aware POST — handles both standard Cloudflare challenges
     (cf_clearance + FlareSolverr cascade) and the custom JS challenge used
-    by french-stream.one which sets a ``fsschal=1`` cookie.
+    by the site which sets a ``fsschal`` cookie.
 
     Falls back to DNS-over-HTTPS (1.1.1.1) when the system DNS fails."""
+    _apply_cached_cookie(url)
     base_headers = kw.pop("headers", {})
 
     def _headers():
@@ -111,20 +229,7 @@ def _post(url, data=None, **kw):
         resp = _fetch(_doh_session())
 
     # Detect challenge page (status 200 JS challenge with fsschal)
-    need_retry = False
-    try:
-        body = (resp.text or "").lower()
-        if not cloudflare.is_blocked(resp) and "verification" in body and "anti-robot" in body:
-            try:
-                import urllib.parse as _up
-                host = _up.urlparse(website_origin).hostname or _up.urlparse(url).hostname or ""
-            except Exception:
-                host = ""
-            scraper.cookies.set("fsschal", "1", domain=host, path="/")
-            need_retry = True
-    except Exception:
-        pass
-
+    need_retry = _solve_challenge(resp, url)
     if need_retry:
         resp = _fetch()
 
@@ -192,7 +297,6 @@ def search_page(query: str, page: int = 1):
     site — instead of dumping 191 rows (or, before 1.16.5, stopping at page 1).
     """
     page_search = "/engine/ajax/search.php"
-    headers = {"Referer": f"{website_origin}/"}
 
     def _diag(msg: str):
         try:
@@ -203,7 +307,9 @@ def search_page(query: str, page: int = 1):
 
     page = max(1, int(page or 1))
     ckey = f"french-stream:search-page-v4:{query.strip().lower()}:{page}"
-    cached = httpcache.get(ckey, 300)
+    # 1 h: the catalogue barely changes and a cached page is what makes a
+    # repeated search instant instead of hitting the anti-bot again.
+    cached = httpcache.get(ckey, 3600)
     if cached is not None:
         try:
             data = json.loads(cached)
@@ -217,17 +323,61 @@ def search_page(query: str, page: int = 1):
         except Exception:
             pass
 
-    try:
-        response = _post(
-            website_origin + page_search,
-            data={"query": query, "page": page},
-            headers=headers,
-            timeout=15,
-        )
-        response.raise_for_status()
-    except Exception as e:
-        _diag(f"request failed page={page} err={type(e).__name__}: {e}")
-        return [], False
+    global website_origin
+    origins = [website_origin] + [
+        o for o in KNOWN_ORIGINS
+        if o.rstrip("/") != website_origin.rstrip("/")
+    ]
+    response = None
+    last_error = ""
+    challenge_size = 0
+    # Two full passes: the first can hit a cold anti-robot challenge while
+    # the cookie is being minted; the second runs after a short backoff.
+    # A genuine empty result is a valid short page and is accepted (never
+    # turned into a "blocked" error).
+    global _last_search_at
+    for attempt in range(2):
+        for origin in origins:
+            try:
+                wait = _MIN_SEARCH_INTERVAL - (time.monotonic() - _last_search_at)
+                if wait > 0:
+                    time.sleep(wait)
+                _last_search_at = time.monotonic()
+                candidate = _post(
+                    origin + page_search,
+                    data={"query": query, "page": page},
+                    headers={"Referer": f"{origin}/"},
+                    timeout=15,
+                )
+                candidate.raise_for_status()
+                candidate_body = candidate.text or ""
+                if _is_challenge_page(candidate_body):
+                    last_error = f"blocked at {origin} ({len(candidate_body)} B)"
+                    challenge_size = len(candidate_body)
+                    continue
+                response = candidate
+                if origin.rstrip("/") != website_origin.rstrip("/"):
+                    _diag(f"mirror switched to {origin}")
+                    website_origin = origin.rstrip("/")
+                break
+            except Exception as e:
+                last_error = f"{type(e).__name__}: {e}"
+                continue
+        if response is not None:
+            break
+        if attempt == 0:
+            # Fresh session + challenge GET before the second full pass.
+            time.sleep(0.6)
+            _recover_session(origins[0])
+    if response is None:
+        _diag(f"request failed page={page} err={last_error}")
+        if challenge_size:
+            _diag(f"anti-robot challenge page (page {page}, "
+                  f"{challenge_size} bytes)")
+        # The UI must say "blocked/unreachable", NOT "0 results" — a block is
+        # not an empty catalogue. `search()` below keeps the old [] contract
+        # for compatibility; the interactive handler catches this exception.
+        raise FrenchStreamUnavailable(last_error or "blocked")
 
     body = response.text or ""
     low = body.lower()
@@ -254,8 +404,11 @@ def search_page(query: str, page: int = 1):
 
 
 def search(query: str) -> list[SearchResult]:
-    """Backward-compatible helper: the FIRST page (the UI paginates)."""
-    cards, _has_more = search_page(query, 1)
+    """Backward-compatible helper: the FIRST page, [] when blocked/dead."""
+    try:
+        cards, _has_more = search_page(query, 1)
+    except FrenchStreamUnavailable:
+        return []
     return cards
 
 
@@ -473,6 +626,9 @@ def get_movie(url: str, content: str) -> FrenchStreamMovie:
         if not isinstance(player_links, dict):
             continue
         for lang, link in player_links.items():
+            # Unwrap fsprotect.link first: the wrapper host hides the real
+            # embed, and the dead-host filter must see the real target.
+            link = unwrap_protect_embed(link)
             if not _is_usable_player_link(link) or link in seen:
                 continue  # dead host (trakx/netu) or non-URL code
             # dedup: most films expose the SAME embed under default/vostfr/vff,
@@ -542,9 +698,15 @@ def get_episodes_from_lang(lang: str, serie_info: dict):
         if not isinstance(players_raw, dict):
             continue
         players: list[Player] = []
+        seen_links: set[str] = set()
         for player_name, link in players_raw.items():
-            if not _is_usable_player_link(link):
-                continue  # dead host (trakx/netu) or non-URL code
+            # French-Stream wraps uqload/voe/netu/dood/filmoon in its
+            # fsprotect.link redirector; unwrapping restores a real host so
+            # the resolver (and the dead-host filter) can handle the row.
+            link = unwrap_protect_embed(link)
+            if not _is_usable_player_link(link) or link in seen_links:
+                continue  # dead host (trakx/netu), duplicate or non-URL code
+            seen_links.add(link)
             players.append(Player(player_name, link))
         # Do not list announced-but-empty episodes (no playable host).
         if players:
@@ -554,16 +716,47 @@ def get_episodes_from_lang(lang: str, serie_info: dict):
 
 
 def get_content(url: str):
+    # A saved/resumed URL may still use the previous domain. Season and movie
+    # pages are host-agnostic, so follow the mirror that actually answers.
+    try:
+        cur = urllib.parse.urlsplit(website_origin)
+        parts = urllib.parse.urlsplit(url)
+        known_hosts = {
+            (urllib.parse.urlsplit(o).hostname or "").lower()
+            for o in KNOWN_ORIGINS
+        }
+        if ((parts.hostname or "").lower() in known_hosts
+                and parts.netloc.lower() != cur.netloc.lower()):
+            url = urllib.parse.urlunsplit(
+                (cur.scheme, cur.netloc, parts.path, parts.query,
+                 parts.fragment))
+    except Exception:
+        pass
     ckey = f"french-stream:content:{url}"
     content = httpcache.get(ckey, 300)
     if content is None:
         response = _get(url)
         response.raise_for_status()
         content = response.text or ""
+        if _is_challenge_page(content):
+            # Never hand the spinner page to the parser: it lacks the
+            # "episodes-" marker, so the season used to be treated as a MOVIE
+            # with zero players ("no players found", no VF/VOSTFR). Return a
+            # FLAGGED (empty) season instead of raising, so every caller can
+            # show a precise "site is blocking" message without crashing.
+            slug = url.rstrip("/").split("/")[-1].rsplit(".", 1)[0]
+            blocked = FrenchStreamSeason(slug, url, {})
+            blocked.blocked = True
+            return blocked
         if cacheable_body(content):
             httpcache.store(ckey, content)
 
-    if '"episodes-' in content:
+    # The site's season pages carry an "episodes-" marker, but a skin change
+    # can remove it while the URL still says "-saison-N". Without this hint
+    # such a season was parsed as a MOVIE: zero players, no VF/VOSTFR, and
+    # the user saw "no players found" instead of the episode list.
+    if ('"episodes-' in content
+            or re.search(r"[-/](?:saison|season)[-_]?\d+", url, re.I)):
         return get_series_season(url, content)
     return get_movie(url, content)
 
@@ -571,6 +764,6 @@ def get_content(url: str):
 if __name__ == "__main__":
     print(
         get_series_season(
-            "https://french-stream.one/s-tv/15112935-mercredi-saison-1.html"
+            "https://fs26.lol/s-tv/15112935-mercredi-saison-1.html"
         )
     )
