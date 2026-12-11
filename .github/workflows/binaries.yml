@@ -314,7 +314,10 @@ jobs:
               ;;
             Windows)
               ls -1 ./*-setup.exe
-              ! ls -1 ./*.zip 2>/dev/null
+              # The engine-only update zip is intentional; reject any other
+              # bare archive in the release folder.
+              ls -1 ./freeflix-engine-*.zip
+              ! ls -1 ./*.zip 2>/dev/null | grep -v 'freeflix-engine-' | grep -q .
               ;;
             macOS)
               ls -1 ./*.dmg

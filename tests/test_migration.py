@@ -130,7 +130,8 @@ def test_versioned_download_url_uses_the_exact_tag(monkeypatch):
 
     monkeypatch.setattr(at.sys, "platform", "linux")
     monkeypatch.setattr(at.os, "uname",
-                        lambda: types.SimpleNamespace(machine="x86_64"))
+                        lambda: types.SimpleNamespace(machine="x86_64"),
+                        raising=False)
     monkeypatch.setattr(at, "_linux_package_family", lambda: "deb")
     url = at._system_download_url()
     assert "/releases/download/v3.1.0/" in url

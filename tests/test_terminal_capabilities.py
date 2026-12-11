@@ -66,6 +66,7 @@ def test_forced_sixel_without_support_draws_nothing(monkeypatch):
 
 
 def test_sixel_is_used_when_the_terminal_confirms_it(monkeypatch):
+    monkeypatch.setattr(ti, "_poster_mode", lambda: "sixel")
     monkeypatch.setattr(ti, "_sixel_usable", lambda: True)
     assert ti.detect_image_protocol() == "sixel"
 
