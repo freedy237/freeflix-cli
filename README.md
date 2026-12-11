@@ -107,14 +107,58 @@ never installed silently.
 
 ## Credits
 
+FreeFlix is built on excellent open-source work. Thank you to all of it.
+
+**The window**
 - **[WezTerm](https://wezterm.org)** by [Wez Furlong](https://github.com/wez) —
-  the terminal that IS the FreeFlix window. Thank you.
+  the terminal that IS the FreeFlix window, embedded in every package.
 - **[autoflix-cli](https://github.com/PaulExplorer/autoflix-cli)** by
   [PaulExplorer](https://github.com/PaulExplorer) — the original project and
   the scraping foundation.
-- **[Anime4K](https://github.com/bloc97/Anime4K)** — GPU upscaling shaders.
-- **mpv / VLC** — playback engines and their authors.
-- **[@freedy237](https://github.com/freedy237)** — FreeFlix maintainer.
+
+**Playback and downloads**
+- **[mpv](https://mpv.io)** and **[VLC](https://www.videolan.org/vlc/)** — the
+  players.
+- **[FFmpeg](https://ffmpeg.org)**, **[yt-dlp](https://github.com/yt-dlp/yt-dlp)**
+  and **[aria2](https://aria2.github.io)** — HLS, extraction and downloads.
+- **[Anime4K](https://github.com/bloc97/Anime4K)** by bloc97 — GPU upscaling.
+- **[ModernZ](https://github.com/Samillion/ModernZ)** by Samillion and
+  **[thumbfast](https://github.com/po5/thumbfast)** by po5 — mpv controls and
+  thumbnails.
+
+**Posters and terminal UI**
+- **[ImageMagick](https://imagemagick.org)** — sixel/PNG poster encoding.
+- **[chafa](https://hpjansson.org/chafa/)** by Hans Petter Jansson — Unicode
+  block posters.
+- **[Rich](https://github.com/Textualize/rich)** by
+  [Will McGugan](https://github.com/willmcgugan) — the UI.
+- **[readchar](https://github.com/magmax/python-readchar)** — keyboard input.
+- **[Nerd Fonts](https://www.nerdfonts.com/)** and **CaskaydiaCove** — icons and
+  glyphs.
+
+**Scraping and data**
+- **[curl_cffi](https://github.com/lexiforest/curl_cffi)**,
+  **[Beautiful Soup](https://www.crummy.com/software/BeautifulSoup/)**,
+  **[lxml](https://lxml.de)**, **[html5lib](https://github.com/html5lib/html5lib-python)**,
+  **[m3u8](https://github.com/globocom/m3u8)**,
+  **[PyCryptodome](https://www.pycryptodome.org)**,
+  **[jsbeautifier](https://github.com/beautify-web/js-beautify)** and
+  **[platformdirs](https://github.com/platformdirs/platformdirs)**.
+- **[AniList](https://anilist.co)** and **[OpenSubtitles](https://www.opensubtitles.com)**
+  APIs, **[Nyaa](https://nyaa.si)** for torrents, and the streaming sites the
+  app browses (Anime-Sama, HiAnime, GoldenAnime, GoldenMS, Coflix,
+  French-Stream, Papystreaming, YTS, EZTV, YacineTV). FreeFlix is not
+  affiliated with them.
+
+**Build and packaging**
+- **[Python](https://www.python.org)**, **[PyInstaller](https://pyinstaller.org)**,
+  **[Inno Setup](https://jrsoftware.org/isinfo.php)** by Jordan Russell,
+  **[linuxdeploy](https://github.com/linuxdeploy/linuxdeploy)**,
+  **[AppImage](https://appimage.org)**, **[uv](https://github.com/astral-sh/uv)**
+  and **[GitHub Actions](https://github.com/features/actions)**.
+
+**Maintainer**
+- **[@freedy237](https://github.com/freedy237)** — FreeFlix.
 
 ---
 
