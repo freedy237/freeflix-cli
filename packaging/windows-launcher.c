@@ -57,7 +57,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         _snwprintf(exe, MAX_PATH, L"%ls\\wezterm\\wezterm.exe", dir);
     }
     _snwprintf(cfg, MAX_PATH, L"%ls\\wezterm-freeflix.lua", dir);
-    _snwprintf(engine, MAX_PATH, L"%ls\\freeflix-engine.exe", dir);
+    /* Prefer an engine-only update (installed by the app, per-user) over the
+     * engine bundled by the installer. */
+    _snwprintf(engine, MAX_PATH, L"%ls\\engine\\freeflix-engine.exe", dir);
+    if (GetFileAttributesW(engine) == INVALID_FILE_ATTRIBUTES) {
+        _snwprintf(engine, MAX_PATH, L"%ls\\freeflix-engine.exe", dir);
+    }
 
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
         MessageBoxW(NULL,

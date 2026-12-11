@@ -321,6 +321,21 @@ jobs:
               ;;
           esac
 
+      - name: Verify the engine-only update artifact
+        shell: bash
+        run: |
+          set -eux
+          ZIP="$(ls dist/packages/freeflix-engine-*.zip)"
+          python - "$ZIP" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = [n for n in z.namelist()
+                       if n.rsplit("/", 1)[-1].startswith("freeflix")]
+          assert names, "engine binary missing from the archive"
+          print("engine-only artifact OK:", names)
+          PY
+          echo "engine-only artifact: $ZIP"
+
       - name: Checksum the packages
         shell: bash
         run: |

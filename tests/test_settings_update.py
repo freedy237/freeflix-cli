@@ -121,3 +121,16 @@ def test_offline_live_lookup_returns_none(monkeypatch):
     monkeypatch.setattr(uc.tracker, "data", {}, raising=False)
     monkeypatch.setattr(uc, "_fetch_latest", lambda pkg, timeout=3: None)
     assert uc.latest_version_live() is None
+
+
+def test_manual_update_engine_path(monkeypatch):
+    from freeflix_cli import engine_update
+
+    _setup(monkeypatch, ("1.0.0", "1.1.0"), kind="exe", confirm=0)
+    monkeypatch.setattr(engine_update, "supported", lambda: True)
+    monkeypatch.setattr(engine_update, "available", lambda version: True)
+    ran = []
+    monkeypatch.setattr(uc, "run_update",
+                        lambda pkg="x": ran.append(pkg) or True)
+    assert uc.manual_update_flow() is True
+    assert ran == ["freeflix-cli"]

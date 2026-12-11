@@ -106,6 +106,19 @@ else
   echo "    engine: freeflix-engine.exe (onefile fallback)"
 fi
 
+# Engine-only artifact: app updates replace just this binary, never WezTerm /
+# ImageMagick / chafa. Uploaded next to the installer and its SHA256SUMS.
+ENGINE_ZIP="$OUT/freeflix-engine-${VERSION}-windows-${ARCH}.zip"
+rm -f "$ENGINE_ZIP"
+python - "$(_winpath "$BIN")" "$(_winpath "$ENGINE_ZIP")" <<'PY'
+import sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    z.write(src, "freeflix-engine.exe")
+PY
+[ -f "$ENGINE_ZIP" ] || die "engine-only zip missing"
+echo "    engine-only: $(basename "$ENGINE_ZIP")"
+
 # ── Native launcher: the double-click target, no console ──────────────
 # The installer's Start-menu icon points at FreeFlix.exe. If MSVC is missing
 # on this machine the build can still produce the portable fallback .lnk, but

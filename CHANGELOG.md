@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.1.0 — l'app se met à jour sans re-télécharger l'app
+
+**Une seule installation, puis uniquement le moteur FreeFlix.**
+
+- Application native (Windows, Linux, macOS) : après la première installation,
+  la mise à jour télécharge seulement l'**engine FreeFlix** (archive réduite,
+  sans WezTerm/ImageMagick/chafa), vérifie son SHA-256, l'installe en
+  surcouche utilisateur et redémarre. L'app, WezTerm et les outils restent en
+  place.
+- Windows : le lanceur natif préfère `<app>\engine\freeflix-engine.exe` ; le
+  numéro de version de l'app dans le système est mis à jour.
+- Linux/macOS : engine utilisateur dans le dossier de données ; le moteur
+  embarqué (AppImage/rpm/deb/.app) le relance au démarrage, sans root et sans
+  toucher au paquet ni à la signature.
+- Si l'archive engine n'est pas encore publiée, l'écran de mise à jour retombe
+  sur l'installateur complet.
+- Les installations terminal `uv`/`pip` ne changent pas : mise à jour en place
+  via PyPI (petite roue), sans écran de migration.
+
 ## 3.0.2 — le terminal reste le défaut, l'app est optionnelle
 
 **Mise à jour en place, sans installer l'app et sans gros téléchargement.**

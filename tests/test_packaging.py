@@ -595,7 +595,7 @@ def test_ci_reads_the_version_from_pyproject():
 
 
 def test_release_version_matches_the_health_marker():
-    """3.0.2: platform-aware updates.
+    """3.1.0: engine-only app updates.
 
     Read the version with a regex: tomllib only exists on Python 3.11+, and
     this suite must pass on the 3.9 CI leg too.
@@ -604,7 +604,7 @@ def test_release_version_matches_the_health_marker():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "3.0.2"
+    assert version == "3.1.0"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
@@ -1102,3 +1102,18 @@ def test_checksums_never_block_a_release():
     assert "no checksum tool" in text, "must fall back instead of failing"
     for tool in ("sha256sum", "shasum", "openssl"):
         assert tool in text
+
+
+def test_engine_only_updates_are_published():
+    """The app can update only its engine, without re-downloading WezTerm."""
+    for name in ("build-windows-app.sh", "build-packages.sh",
+                 "make-dmg.sh"):
+        text = (REPO / "packaging" / name).read_text(encoding="utf-8")
+        assert "freeflix-engine-${VERSION}" in text, name
+        assert "zipfile" in text, name
+    launcher = (REPO / "packaging" / "windows-launcher.c").read_text(
+        encoding="utf-8")
+    assert r"\\engine\\freeflix-engine.exe" in launcher
+    # ... and the bundled engine is still the fallback.
+    assert r"%ls\\freeflix-engine.exe" in launcher
+    assert "freeflix-engine" in _workflow()
