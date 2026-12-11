@@ -602,7 +602,7 @@ def test_release_version_is_a_pre_release():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "2.8.0rc3"
+    assert version == "2.8.0rc4"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
@@ -846,3 +846,12 @@ def test_no_legacy_hint_when_path_points_to_the_app(monkeypatch, tmp_path):
     monkeypatch.setattr(at.os.path, "realpath", lambda p: str(packaged))
     monkeypatch.setattr(at.shutil, "which", lambda name: str(packaged))
     assert at.legacy_install_hint() is None
+
+
+def test_windows_bundle_needs_no_unzip_or_zip():
+    """Git Bash on the GitHub Windows runners has neither: the step failed on
+    the rc3 run. Python (always present) must do the extraction and the zip."""
+    text = _read("build-windows-app.sh")
+    assert "zipfile" in text
+    assert "unzip -q" not in text, "unzip is not available in Git Bash"
+    assert "tar -a -cf" not in text
