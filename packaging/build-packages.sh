@@ -77,7 +77,9 @@ else
 fi
 
 # ── AppImage (linuxdeploy: appdir + squashfs + runtime) ───────────────
-if command -v linuxdeploy >/dev/null 2>&1; then
+if [ "$(uname -m)" != "x86_64" ]; then
+  echo "!! AppImage needs linuxdeploy (x86_64 only) — skipping it on $(uname -m)"
+elif command -v linuxdeploy >/dev/null 2>&1; then
   echo "==> AppImage"
   APPDIR="$STAGE/FreeFlix.AppDir"
   rm -rf "$APPDIR"

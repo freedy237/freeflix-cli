@@ -1,4 +1,5 @@
 """A machine with NOTHING: can FreeFlix still bootstrap itself?"""
+import os
 import sys
 sys.path.insert(0, "src")
 
@@ -42,4 +43,5 @@ def test_raw_download_is_copied_and_made_executable(tmp_path, monkeypatch):
     assert sa._download_and_install_binary("yt-dlp", info) is True
     target = tmp_path / "yt-dlp"
     assert target.is_file()
-    assert target.stat().st_mode & 0o100, "must be executable"
+    if os.name != "nt":       # Windows has no execute bit
+        assert target.stat().st_mode & 0o100, "must be executable"

@@ -572,7 +572,7 @@ def test_release_version_is_a_pre_release():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "2.8.0rc1"
+    assert version == "2.8.0rc2"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
@@ -624,3 +624,13 @@ def test_ci_installs_fpm_system_wide():
     text = _workflow()
     assert "sudo gem install --no-document fpm" in text
     assert "fpm --version" in text, "the step must prove fpm is usable"
+
+
+def test_appimage_is_skipped_on_non_x86_64():
+    """linuxdeploy only ships an x86_64 AppImage: on arm64 the job must not
+    fail, it builds rpm/deb and skips the AppImage with a message."""
+    text = _read("build-packages.sh")
+    assert 'if [ "$(uname -m)" != "x86_64" ]' in text
+    assert "AppImage needs linuxdeploy (x86_64 only)" in text
+    wf = _workflow()
+    assert 'if [ "${{ matrix.arch }}" = "x86_64" ]' in wf

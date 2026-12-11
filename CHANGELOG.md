@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.8.0rc2 — release candidate
+
+Corrections de la rc1 :
+
+- **L'AppImage lance enfin l'application** : `AppRun` était un lien direct vers
+  le binaire, donc un double-clic démarrait l'interface dans le terminal
+  appelant. C'est maintenant un script qui exécute `freeflix --app`.
+- **Les `.rpm` et `.deb` sont réellement produits** : `gem install fpm`
+  installait fpm hors du `PATH` du runner, et le script sautait rpm/deb en
+  silence — la release rc1 ne contenait que l'AppImage. Installation système
+  (`sudo gem install`) et `fpm --version` comme preuve ; une absence de fpm
+  fait désormais échouer le job au lieu de livrer un paquet incomplet.
+- **Noms de fichiers par architecture** : `freeflix-2.8.0rc2-1.x86_64.rpm`,
+  `freeflix_2.8.0rc2_amd64.deb`, `freeflix-2.8.0rc2-arm64.rpm`,
+  `freeflix_2.8.0rc2-x86_64.AppImage` (plus de renommage après coup).
+- **Build arm64 sans AppImage** : `linuxdeploy` n'existe qu'en x86_64 ; sur
+  arm64 la CI produit rpm + deb et saute l'AppImage au lieu d'échouer.
+- Tests de régression pour les trois points ci-dessus.
+
 ## 2.8.0rc1 — release candidate
 
 **FreeFlix devient une application, sur tous les systèmes.**
