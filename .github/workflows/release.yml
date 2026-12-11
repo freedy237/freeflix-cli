@@ -81,6 +81,9 @@ jobs:
         with:
           # No `password:` — OIDC handles auth automatically
           packages-dir: dist/
+          # Attestations need sigstore/Rekor; a 500 there used to abort the
+          # whole release (PyPI accepts the upload without them).
+          attestations: false
 
       # AFTER PyPI: the publish action uploads every file in dist/, and a
       # SHA256SUMS file there is rejected as an unknown distribution format.
