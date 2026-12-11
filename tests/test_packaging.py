@@ -563,11 +563,15 @@ def test_ci_reads_the_version_from_pyproject():
 
 
 def test_release_version_is_a_pre_release():
-    """2.8.0rc1: a release candidate, not a stable release."""
-    import tomllib
+    """2.8.0rc1: a release candidate, not a stable release.
 
-    with open(REPO / "pyproject.toml", "rb") as fh:
-        version = tomllib.load(fh)["project"]["version"]
+    Read the version with a regex: tomllib only exists on Python 3.11+, and
+    this suite must pass on the 3.9 CI leg too.
+    """
+    text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version = "([^"]+)"', text, re.M)
+    assert match, "no version in pyproject.toml"
+    version = match.group(1)
     assert version == "2.8.0rc1"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
