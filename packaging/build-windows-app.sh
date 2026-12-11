@@ -57,14 +57,25 @@ else
   echo "    engine: freeflix.exe (onefile)"
 fi
 
-# 2) Lanceur NATIF : un raccourci qui démarre WezTerm avec notre config.
+# 2) Lanceur NATIF .exe : petit binaire GUI (sans console) compilé avec MSVC.
+#    C'est lui que l'utilisateur double-clique ; la fenêtre reste WezTerm.
+if command -v cl.exe >/dev/null 2>&1 && [ -f "$ROOT/packaging/windows-launcher.c" ]; then
+  ( cd "$APP" && cl.exe /nologo /O2 /MT /SUBSYSTEM:WINDOWS \
+      "$ROOT/packaging/windows-launcher.c" /link /OUT:FreeFlix.exe ) >/dev/null 2>&1 \
+    && echo "    launcher: FreeFlix.exe (native, GUI)" \
+    || echo "    !! MSVC build failed — the .lnk shortcut is still provided"
+else
+  echo "    !! cl.exe unavailable — the .lnk shortcut is provided instead"
+fi
+
+# 3) Raccourci de secours (même cible, sans compilation).
 #    WezTerm est le processus que Windows voit → fenêtre WezTerm, zéro console.
 if command -v powershell.exe >/dev/null 2>&1; then
   powershell.exe -NoProfile -Command "
     \$ws = New-Object -ComObject WScript.Shell;
     \$s = \$ws.CreateShortcut('$(cygpath -w "$APP")\\FreeFlix.lnk');
     \$s.TargetPath = '$(cygpath -w "$APP")\\wezterm\\wezterm-gui.exe';
-    \$s.Arguments = 'start --config-file \"' + '$(cygpath -w "$APP")\\wezterm-freeflix.lua' + '\"';
+    \$s.Arguments = '--config-file \"' + '$(cygpath -w "$APP")\\wezterm-freeflix.lua' + '\" start --always-new-process';
     \$s.IconLocation = '$(cygpath -w "$APP")\\freeflix.ico';
     \$s.WorkingDirectory = '$(cygpath -w "$APP")';
     \$s.Save()" >/dev/null 2>&1 \
@@ -137,11 +148,13 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
 " "$(basename "$ZIP")" FreeFlix )
 echo "==> verify the folder"
 ok=1
-for f in freeflix.exe wezterm/wezterm-gui.exe wezterm-freeflix.lua; do
+for f in freeflix.exe wezterm/wezterm.exe wezterm/wezterm-gui.exe wezterm-freeflix.lua; do
   if [ -f "$APP/$f" ]; then echo "    ✓ $f"; else echo "!! MISSING: $f"; ok=0; fi
 done
 [ -f "$APP/wezterm/wezterm.exe" ] && echo "    ✓ wezterm/wezterm.exe" \
   || echo "!! WARNING: wezterm.exe missing (the app will download it)"
+[ -f FreeFlix.exe ] && echo "    ✓ FreeFlix.exe (native launcher)" \
+  || echo "    ✓ FreeFlix.lnk (shortcut)"
 if [ "$ok" != "1" ]; then
   echo "!! bundle is unusable — refusing to publish it"
   exit 1

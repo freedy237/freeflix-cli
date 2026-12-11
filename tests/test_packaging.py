@@ -899,7 +899,7 @@ def test_windows_bundle_verifies_its_own_archive():
     script must check what it produced and fail loudly."""
     text = _read("build-windows-app.sh")
     assert "verify the folder" in text
-    assert "for f in freeflix.exe wezterm/wezterm-gui.exe" in text
+    assert "for f in freeflix.exe wezterm/wezterm.exe" in text
     assert "MISSING: $f" in text, "must fail when a piece is missing"
     assert "engine:" in text
 
@@ -938,7 +938,7 @@ def test_windows_bundle_verification_needs_no_python():
     assert "verify the folder" in text
     assert "MISSING: $f" in text
     # the zip is still created with python (that part works), but the gate is shell
-    assert 'for f in freeflix.exe wezterm/wezterm-gui.exe wezterm-freeflix.lua' in text
+    assert "for f in freeflix.exe wezterm/wezterm.exe" in text
 
 
 def test_intel_macs_are_still_built():
@@ -1004,3 +1004,65 @@ def test_only_packages_are_published():
     assert "SHA256SUMS-${{ matrix.name }}" in attach
     # and the checksums cover the packages
     assert "sha256sum * > ../SHA256SUMS" in wf or "shasum -a 256 * " in wf
+
+
+# ── native .exe launcher (no console, no Python in front) ─────────────
+def test_native_windows_launcher_source_exists():
+    """User asked for a real .exe that works: a tiny GUI-subsystem launcher that
+    starts the bundled WezTerm (the window stays WezTerm)."""
+    src = PACKAGING / "windows-launcher.c"
+    assert src.is_file()
+    text = src.read_text(encoding="utf-8")
+    assert "SUBSYSTEM:WINDOWS" in text or "wmain" in text
+    assert "wezterm-gui.exe" in text
+    assert "wezterm-freeflix.lua" in text
+    assert "CREATE_NO_WINDOW" in text, "must never flash a console"
+
+
+def test_windows_bundle_compiles_the_launcher():
+    text = _read("build-windows-app.sh")
+    assert "windows-launcher.c" in text
+    assert "FreeFlix.exe" in text
+    assert "/SUBSYSTEM:WINDOWS" in text
+    assert ".lnk" in text, "keep the shortcut fallback if MSVC is unavailable"
+
+
+def test_ci_enables_msvc_for_the_launcher():
+    text = _workflow()
+    assert "ilammy/msvc-dev-cmd" in text
+
+
+# ── WezTerm option order (verified against the real binary) ───────────
+def test_config_file_comes_before_start_everywhere():
+    """`wezterm start --config-file x` FAILS ("unexpected argument"): the global
+    option must precede the subcommand. Verified with the real wezterm binary."""
+    launcher = (PACKAGING / "windows-launcher.c").read_text(encoding="utf-8")
+    # the C format string must be: "<exe>" --config-file "<cfg>" start
+    assert '"%ls\\" --config-file \\"%ls\\" start' in launcher
+    # the invalid form must not appear as an actual command (a comment quoting
+    # it is fine)
+    code = "\n".join(ln for ln in launcher.splitlines()
+                      if not ln.lstrip().startswith(("*", "/*", "//")))
+    assert "start --config-file" not in code
+
+    script = _read("build-windows-app.sh")
+    assert "'--config-file" in script, "the .lnk must pass it first"
+    assert "start --always-new-process'" in script
+
+    desktop = (PACKAGING / "freeflix.desktop").read_text(encoding="utf-8")
+    exec_line = [ln for ln in desktop.splitlines() if ln.startswith("Exec=")][0]
+    assert exec_line.index("--config-file") < exec_line.index("start"), (
+        "the desktop entry must pass --config-file before start")
+
+    dmg = (PACKAGING / "make-dmg.sh").read_text(encoding="utf-8")
+    # macOS: --config-file before start as well
+    for line in dmg.splitlines():
+        if "--config-file" in line and "start" in line:
+            assert line.index("--config-file") < line.index("start")
+
+
+def test_windows_config_uses_default_prog_to_start_the_engine():
+    """documented mechanism: default_prog runs instead of the user's shell."""
+    script = _read("build-windows-app.sh")
+    assert "default_prog" in script
+    assert "freeflix.exe" in script
