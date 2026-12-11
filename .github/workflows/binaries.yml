@@ -188,6 +188,10 @@ jobs:
             dist/packages "${{ matrix.arch }}"
           ls -la dist/packages
 
+      - name: Set up MSVC (native launcher)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Build the Windows app bundle (WezTerm inside)
         if: runner.os == 'Windows'
         shell: bash
