@@ -1,15 +1,17 @@
-"""Forced migration from the terminal install to the FreeFlix 3.0 application.
+"""Offer the FreeFlix application to terminal users — without forcing it.
 
-FreeFlix 3.0 is an application whose shell is WezTerm. Users still on the 2.7
-terminal series must not keep getting the old UI when they upgrade: a bare
-``freeflix`` on a non-packaged install now shows a **blocking installation
-screen**. The only ways out are installing the native app (the screen opens the
-download for the current OS) or quitting; there is no "continue in terminal"
-choice.
+FreeFlix 3.0 has a native app window (its own WezTerm). Users still on a
+``uv``/``pip`` install see a **one-time** choice on their next launch:
 
-``freeflix --cli`` remains the explicit escape hatch for servers, SSH and
-Termux. The screen only mentions it when no graphical session exists, so a
-desktop user is never offered the old interface.
+  1. open the app now,
+  2. download the native app for their system,
+  3. stay in their terminal.
+
+Staying is a first-class choice: the terminal UI keeps working exactly as
+before. The choice is remembered so the prompt never nags again.
+
+``freeflix --app`` remains an explicit request for the application;
+``freeflix --cli`` remains the explicit terminal path (servers/SSH/Termux).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from . import app_terminal
 from . import install_health
 
 _MARK = app_terminal._SPAWN_MARK
+_CHOICE_KEY = "app_migration_choice"
 
 
 def is_packaged() -> bool:
@@ -54,8 +57,27 @@ def _interactive() -> bool:
         return False
 
 
-def migration_required(args, cli_mode: bool = False) -> bool:
-    """True when a bare ``freeflix`` must be sent to the installation screen."""
+def _remember(value: str) -> None:
+    try:
+        from .tracker import tracker
+
+        tracker.data[_CHOICE_KEY] = value
+        tracker._save_data()
+    except Exception:
+        pass
+
+
+def _already_answered() -> bool:
+    try:
+        from .tracker import tracker
+
+        return bool(tracker.data.get(_CHOICE_KEY))
+    except Exception:
+        return False
+
+
+def prompt_required(args, cli_mode: bool = False) -> bool:
+    """True when the one-time app/terminal choice should be shown."""
     if cli_mode or is_packaged():
         return False
     if os.environ.get(_MARK) == "1":
@@ -63,11 +85,15 @@ def migration_required(args, cli_mode: bool = False) -> bool:
     if app_terminal.running_in_wezterm():
         # Already inside the app shell: the TUI is the app content.
         return False
-    if is_android():
+    if is_android() or not has_gui():
+        # No app window possible here: keep the terminal, no blocking prompt.
         return False
-    if args & {"--test", "--migrate", "--cli", "--classic"}:
+    if args & {"--app", "--window", "--test", "--migrate", "--cli",
+               "--classic", "--setup", "--verbose"}:
         return False
-    return _interactive()
+    if not _interactive() or _already_answered():
+        return False
+    return True
 
 
 def migration_status() -> str:
@@ -76,8 +102,8 @@ def migration_status() -> str:
         return ""
     if is_android():
         return "Android/Termux: classic terminal UI (no WezTerm)"
-    return ("terminal install: install the FreeFlix 3.0 app; "
-            "`freeflix --cli` keeps the old UI (servers/SSH)")
+    return ("terminal install: the app is offered once; the terminal stays "
+            "available (`--cli`)")
 
 
 def _download_url() -> str:
@@ -102,94 +128,80 @@ def _install_command(url: str) -> str:
     return ""
 
 
-def _print_banner(console) -> None:
+def _print_choices(console) -> None:
     from rich.panel import Panel
     from rich.text import Text
 
     body = Text()
-    body.append("FreeFlix 3.0 est une application.\n", style="bold")
-    body.append("FreeFlix 3.0 is an application.\n\n", style="bold")
-    body.append("L'ancienne interface terminal 2.7 est terminée.\n",
-                style="yellow")
-    body.append("Sa propre fenêtre WezTerm, des pochettes nettes, une icône "
-                "dans le menu.\n")
-    body.append("Tes réglages, ton historique et tes téléchargements sont "
-                "conservés.\n\n", style="dim")
-    body.append("1  Installer l'application FreeFlix pour mon système\n",
-                style="bold green")
-    body.append("2  Quitter\n", style="bold")
-    console.print(Panel(body, title="FreeFlix", border_style="cyan"))
+    body.append("FreeFlix 3.0 has a new application window.\n", style="bold")
+    body.append("FreeFlix 3.0 a une nouvelle fenêtre d'application.\n\n",
+                style="bold")
+    body.append("Its own WezTerm window, sharp posters, a menu icon.\n")
+    body.append("Your settings, history and downloads are kept — and you can "
+                "stay right here.\n\n", style="dim")
+    body.append("1  Open the app now\n", style="bold green")
+    body.append("2  Download the app for my system\n", style="bold cyan")
+    body.append("3  Stay in this terminal\n", style="bold")
+    console.print(Panel(body, title="FreeFlix 3.0", border_style="cyan"))
 
 
-def _install_screen() -> int:
-    """Blocking screen: install the app, or quit. No terminal fallback."""
+def _show_download(console) -> None:
+    url = _download_url()
+    page = app_terminal.release_page_url()
+    command = _install_command(url)
+    opened = False
+    if has_gui():
+        try:
+            opened = bool(webbrowser.open(url))
+        except Exception:
+            opened = False
+    console.print()
+    if opened:
+        console.print("[green]Le téléchargement est ouvert dans ton "
+                      "navigateur.[/]")
+    console.print("[bold]Téléchargement :[/]")
+    console.print(f"  {url}")
+    if command:
+        console.print("[bold]Puis :[/]")
+        console.print(f"  {command}")
+    console.print("[dim]Toutes les versions :[/]")
+    console.print(f"  {page}")
+
+
+def run_migration_prompt() -> int | None:
+    """Show the one-time choice.
+
+    Returns 0 when the application was opened, or None when the caller should
+    start the terminal UI (choice 2 or 3, or the app failed).
+    """
     from rich.console import Console
     from rich.prompt import Prompt
 
     console = Console()
-    url = _download_url()
-    page = app_terminal.release_page_url()
-    command = _install_command(url)
-    _print_banner(console)
-    if not has_gui():
-        console.print("[yellow]Aucune session graphique détectée.[/] "
-                      "[dim]Serveurs/SSH/Termux : freeflix --cli[/]")
+    _print_choices(console)
     while True:
         try:
-            choice = Prompt.ask("Choix / Choice", choices=["1", "2"],
-                                default="1")
+            choice = Prompt.ask("Choix / Choice", choices=["1", "2", "3"],
+                                default="3")
         except (EOFError, KeyboardInterrupt):
-            return 1
+            _remember("terminal")
+            return None
         if choice == "1":
-            opened = False
-            if has_gui():
-                try:
-                    opened = bool(webbrowser.open(url))
-                except Exception:
-                    opened = False
-            console.print()
-            if opened:
-                console.print("[green]Le téléchargement est ouvert dans ton "
-                              "navigateur.[/]")
-            console.print("[bold]Téléchargement :[/]")
-            console.print(f"  {url}")
-            if command:
-                console.print("[bold]Puis :[/]")
-                console.print(f"  {command}")
-            console.print("[dim]Toutes les versions :[/]")
-            console.print(f"  {page}")
-            console.print()
-            console.print("Après l'installation, lance FreeFlix depuis "
-                          "l'icône du menu Démarrer / Applications.")
-            if not has_gui():
-                console.print("[dim]Serveurs/SSH : freeflix --cli[/]")
-            return 1
-        return 1
-
-
-def run_forced_migration() -> int:
-    """Open WezTerm when it exists; otherwise propose installing the app.
-
-    The migration screen is only a fallback: a user who already has WezTerm
-    (system, managed, or the packaged app) simply gets the app window.
-    """
-    if not _interactive():
-        sys.stderr.write(
-            "FreeFlix 3.0 is an application. Install it for your system:\n"
-            f"  {_download_url()}\n"
-            f"  {app_terminal.release_page_url()}\n"
-            "Servers/SSH: freeflix --cli\n")
-        return 1
-    if has_gui():
-        try:
-            found = app_terminal.find_terminal()
-        except Exception:
-            found = None
-        if found:
             rc = app_terminal.run_in_app_mode(announce=False)
             if rc == 0:
+                _remember("app")
                 return 0
-    return _install_screen()
+            console.print("[red]Impossible d'ouvrir WezTerm pour "
+                          "l'instant.[/]")
+            _show_download(console)
+            _remember("terminal")
+            return None
+        if choice == "2":
+            _show_download(console)
+            _remember("terminal")
+            return None
+        _remember("terminal")
+        return None
 
 
 def run_migration_command() -> int:
@@ -202,12 +214,13 @@ def run_migration_command() -> int:
                       "packagée.[/]")
         return 0
     url = _download_url()
-    console.print("[bold]FreeFlix 3.0 — migration vers l'application[/]")
+    console.print("[bold]FreeFlix 3.0 — l'application est optionnelle[/]")
     console.print(f"  installation   : {migration_status()}")
     console.print(f"  téléchargement : {url}")
     console.print(f"  toutes versions: {app_terminal.release_page_url()}")
     command = _install_command(url)
     if command:
         console.print(f"  commande       : {command}")
-    console.print("  serveurs/SSH   : freeflix --cli")
+    console.print("  ouvrir l'app   : freeflix --app")
+    console.print("  rester en CLI  : freeflix --cli")
     return 0

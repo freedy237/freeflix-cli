@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.1 — l'application est proposée, pas imposée
+
+**La migration 2.7 → 3.0 respecte le choix de l'utilisateur.**
+
+- Au premier lancement d'une installation terminal, un écran **unique** propose :
+  ouvrir l'app maintenant, télécharger l'app pour son système, ou **rester dans
+  le terminal**. Ce choix est mémorisé : plus de relance intempestive.
+- Le mode forcé de la 3.0.0 est supprimé. Rester dans le terminal est une
+  option de premier rang ; l'ancienne interface reste entièrement utilisable.
+- L'app reste recommandée (WezTerm/icône/ImageMagick/chafa embarqués) ; si
+  WezTerm est déjà présent, « ouvrir l'app » est immédiat.
+- Windows : chafa par défaut et embarqué, sixel/iTerm2 sur choix explicite.
+
 ## 3.0.0 — migration forcée des installs terminal (2.7 → 3.0)
 
 **Les utilisateurs 2.7.x qui passent en 3.0 doivent installer l'application : l'ancienne interface n'est plus proposée.**

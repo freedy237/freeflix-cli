@@ -145,12 +145,6 @@ def main():
             args -= {"--app", "--window"}
             sys.argv = [a for a in sys.argv if a not in ("--app", "--window")]
         else:
-            from .migration import migration_required, run_forced_migration
-
-            # A terminal install must INSTALL the 3.0 app, not use a managed
-            # WezTerm as a bypass.
-            if migration_required(set()):
-                return run_forced_migration()
             # Already inside WezTerm (the app shell): run the TUI here rather
             # than nesting a second WezTerm window.
             try:
@@ -166,6 +160,13 @@ def main():
                 rc = run_in_app_mode()
                 if rc >= 0:
                     return rc
+                # --app explicitly asked for the app: offer the choice
+                # (open/download/stay) instead of dropping into the TUI.
+                from .migration import run_migration_prompt
+
+                rc = run_migration_prompt()
+                if rc is not None:
+                    return rc
             # fall through to the UI
 
     if "--scan-notifications" in args:
@@ -174,13 +175,14 @@ def main():
         from .notifications import main as scan_notifications
         return scan_notifications()
 
-    # A terminal install is FORCED to install the 3.0 application: a bare
-    # `freeflix` shows a blocking install screen. `--cli` (above) is the only
-    # way back to the old terminal UI (servers/SSH/Termux).
-    from .migration import migration_required, run_forced_migration
+    # A terminal install gets a ONE-TIME choice: open the app, download it,
+    # or stay in the terminal. The terminal is never taken away.
+    from .migration import prompt_required, run_migration_prompt
 
-    if migration_required(args, cli_mode):
-        return run_forced_migration()
+    if prompt_required(args, cli_mode):
+        rc = run_migration_prompt()
+        if rc is not None:
+            return rc
 
     # The packaged app may coexist with a stale uv/pip `freeflix` on PATH:
     # warn once (and never for a uv/pip install itself).
