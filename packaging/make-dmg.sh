@@ -43,6 +43,18 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/wezterm"
 
 install -m755 "$BIN" "$APP/Contents/MacOS/freeflix"   # moteur
+
+# Engine-only artifact for in-app updates (WezTerm/.app stay untouched).
+ENGINE_ZIP="$OUT/freeflix-engine-${VERSION}-macos-${ARCH}.zip"
+rm -f "$ENGINE_ZIP"
+python3 - "$BIN" "$ENGINE_ZIP" <<'PY'
+import sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    z.write(src, "freeflix")
+PY
+[ -f "$ENGINE_ZIP" ] || die "engine-only zip missing"
+echo "==> engine-only: $(basename "$ENGINE_ZIP")"
 # Lanceur natif : l'exécutable du .app est WezTerm lui-même.
 cat > "$APP/Contents/MacOS/FreeFlix" <<'APPRUN'
 #!/bin/sh

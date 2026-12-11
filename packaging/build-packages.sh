@@ -167,6 +167,19 @@ _verify_wezterm_tree() {
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 install -Dm755 "$BIN" "$STAGE/usr/bin/freeflix"
+
+# Engine-only artifact: the installed app can replace just FreeFlix (not
+# WezTerm), so a new release does not re-download the whole package.
+ENGINE_ZIP="$OUT/freeflix-engine-${VERSION}-linux-${LABEL}.zip"
+rm -f "$ENGINE_ZIP"
+python3 - "$BIN" "$ENGINE_ZIP" <<'PY'
+import sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    z.write(src, "freeflix")
+PY
+[ -f "$ENGINE_ZIP" ] || die "engine-only zip missing"
+echo "    engine-only: $(basename "$ENGINE_ZIP")"
 install -Dm644 "$ROOT/packaging/freeflix.desktop" \
   "$STAGE/usr/share/applications/freeflix.desktop"
 # Every size hicolor consumers actually ask for (16 for tray/pager, 512 for

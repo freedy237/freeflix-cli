@@ -83,6 +83,15 @@ def print_help():
 def main():
     """Entry point: fast flags first, then the real application."""
     _utf8_console()
+    # Packaged app: if an engine-only update was installed, run it instead of
+    # the bundled engine (Linux/macOS; Windows uses the native launcher).
+    if getattr(sys, "frozen", False):
+        try:
+            from .engine_update import maybe_reexec_user_engine
+
+            maybe_reexec_user_engine()
+        except Exception:
+            pass
     # When built with --noconsole (the Windows double-click target) there is no
     # stdout at all: writing to it would raise instead of launching the app.
     if sys.stdout is None:

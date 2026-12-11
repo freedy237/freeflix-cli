@@ -547,6 +547,21 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
                     latest = plan[1]
             except Exception:
                 pass
+            # App users update ONLY the engine inside the installed app; the
+            # full installer is the fallback when the engine asset is absent.
+            try:
+                from . import engine_update
+
+                if engine_update.supported() and engine_update.available(latest):
+                    print_info(f"{t('Updating FreeFlix…')} {latest}")
+                    target = engine_update.download_and_install(latest)
+                    if target is not None:
+                        print_success(
+                            f"{t('Update installed:')} {package_name} {latest}")
+                        engine_update.restart(target)
+                        return True
+            except Exception as exc:  # noqa: BLE001
+                print_warning(f"{t('Update failed:')} {exc}")
             print_warning(_standalone_message(kind))
             print_info(_standalone_download_text(kind) + " "
                        + _standalone_asset_url(latest, kind)
@@ -757,14 +772,29 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
     latest = plan[1] if plan else current
 
     if kind in _STANDALONE_KINDS:
-        # A frozen build cannot replace itself while running, and silently
-        # downloading a new binary is not something to do behind the user's
-        # back: point at the exact asset for the platform.
+        # The app stays; only the engine inside is replaced (engine-only zip).
+        # The full installer remains the fallback if that asset is missing.
         if not plan:
             print_success(f"{t('FreeFlix is up to date:')} {current}")
             pause()
             return False
         print_info(f"{t('Latest')}: [bold green]{latest}[/bold green]")
+        try:
+            from . import engine_update
+
+            can_engine = (engine_update.supported()
+                          and engine_update.available(latest))
+        except Exception:
+            can_engine = False
+        if can_engine:
+            if select_from_list([t("Update now"), t("← Back")],
+                                f"{t('Update')} {current} → {latest} ?",
+                                clear_on_back=False, inline=True) != 0:
+                return False
+            if run_update(package_name):
+                return True
+            pause()
+            return False
         print_warning(_standalone_message(kind))
         print_info(_standalone_download_text(kind) + " "
                    + _standalone_asset_url(latest, kind)
@@ -809,6 +839,13 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
     # actually works (the package for this platform) instead.
     kind = installer_kind()
     if kind in _STANDALONE_KINDS:
+        try:
+            from . import engine_update
+
+            can_engine = (engine_update.supported()
+                          and engine_update.available(latest))
+        except Exception:
+            can_engine = False
         body = Text()
         body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix is available!')}\n\n",
                     style="bold yellow")
@@ -816,13 +853,17 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
         body.append(f"{current}\n", style="bold red")
         body.append(f"     {t('Latest')}:     ", style="white")
         body.append(f"{latest}\n\n", style="bold green")
-        body.append("  " + _standalone_message(kind) + "\n",
-                    style="bold white")
-        body.append("  " + _standalone_download_text(kind) + "\n\n",
-                    style="white")
-        body.append(f"     {_standalone_asset_url(latest, kind)}\n",
-                    style="cyan")
-        body.append(f"     {RELEASES_URL}\n", style="cyan")
+        if can_engine:
+            # The app shell stays; the engine-only asset updates it in place.
+            body.append("  " + t("Update now") + " ?\n\n", style="bold white")
+        else:
+            body.append("  " + _standalone_message(kind) + "\n",
+                        style="bold white")
+            body.append("  " + _standalone_download_text(kind) + "\n\n",
+                        style="white")
+            body.append(f"     {_standalone_asset_url(latest, kind)}\n",
+                        style="cyan")
+            body.append(f"     {RELEASES_URL}\n", style="cyan")
         console.print(Panel(
             body,
             title=f"[bold yellow]{icon('party')} {t('Update available')}[/bold yellow]",
@@ -830,7 +871,11 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
             border_style="yellow",
             expand=False,
         ))
-        return False
+        if not can_engine:
+            return False
+        from .cli_utils import ask_yes_no
+
+        return bool(ask_yes_no(t("Update now")))
 
     body = Text()
     body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix is available!')}\n\n",

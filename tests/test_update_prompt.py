@@ -287,3 +287,48 @@ def test_standalone_text_is_platform_aware():
         "freeflix-3.0.1-1.x86_64.rpm")
     assert uc._standalone_asset_url("3.0.1", "exe").endswith(
         "freeflix-3.0.1-windows-x86_64-setup.exe")
+
+
+def test_ask_update_engine_available_asks_yes_no(monkeypatch):
+    """App users get an in-app engine update, not the full installer."""
+    from freeflix_cli import engine_update
+    import freeflix_cli.cli_utils as cu
+
+    monkeypatch.setattr(uc, "installer_kind", lambda: "exe")
+    _fake_plan(monkeypatch, "1.0.0", "1.1.0")
+    monkeypatch.setattr(engine_update, "supported", lambda: True)
+    monkeypatch.setattr(engine_update, "available", lambda version: True)
+    asked = []
+    monkeypatch.setattr(cu, "ask_yes_no",
+                        lambda prompt, **k: asked.append(prompt) or True)
+    shown = []
+
+    def _print(_self, obj=None, **k):
+        shown.append(str(getattr(obj, "renderable", obj)))
+
+    monkeypatch.setattr(uc, "console", type("C", (), {"print": _print})())
+    assert uc.ask_update() is True
+    assert asked
+
+
+def test_run_update_engine_installs_then_restarts(monkeypatch):
+    from pathlib import Path
+
+    from freeflix_cli import engine_update
+
+    monkeypatch.setattr(uc, "installer_kind", lambda: "exe")
+    _fake_plan(monkeypatch, "1.0.0", "1.1.0")
+    monkeypatch.setattr(engine_update, "supported", lambda: True)
+    monkeypatch.setattr(engine_update, "available", lambda version: True)
+    installed, restarted = [], []
+    target = Path("/tmp/freeflix-engine")
+    monkeypatch.setattr(engine_update, "download_and_install",
+                        lambda version: installed.append(version) or target)
+    monkeypatch.setattr(engine_update, "restart",
+                        lambda path=None: restarted.append(path))
+    monkeypatch.setattr(uc, "print_info", lambda *a, **k: None)
+    monkeypatch.setattr(uc, "print_warning", lambda *a, **k: None)
+    monkeypatch.setattr(uc, "print_success", lambda *a, **k: None)
+    assert uc.run_update() is True
+    assert installed == ["1.1.0"]
+    assert restarted == [target]

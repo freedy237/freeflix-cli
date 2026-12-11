@@ -70,6 +70,18 @@ thanks to the WezTerm project and its contributors.
 
 ---
 
+## Updates
+
+- **Terminal install** (`uv`/`pip`): updates in place through PyPI — a small
+  wheel, no app installer and no migration screen.
+- **Native app**: the first install is the full app. After that, FreeFlix
+  downloads only the **engine** for the new version, verifies its SHA-256 and
+  restarts inside the same app. WezTerm, ImageMagick and chafa are never
+  re-downloaded.
+- New users download the app once; the download link never changes.
+
+---
+
 ## Moving from 2.7 to 3.0
 
 FreeFlix keeps your settings, history, follows and downloads: the data folders
