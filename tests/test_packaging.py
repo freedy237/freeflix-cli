@@ -287,15 +287,17 @@ def test_readme_explains_no_python_is_needed():
     assert "kdialog" in low or "dialog" in low or "install command" in low
 
 
-def test_app_mode_has_a_fallback_chain_for_plain_terminals():
-    """On a bare machine only xterm/gnome-terminal may exist."""
+def test_wezterm_is_the_only_supported_shell():
+    """WezTerm is the app: no konsole/foot/xterm fallback any more.
+
+    Anything else is only DETECTED to tell the user to migrate.
+    """
     from freeflix_cli import app_terminal as at
 
-    order = at._order()
-    assert order[0] == "wezterm", "best sixel support must come first"
-    assert "konsole" in order
-    for fallback in ("xdg-terminal-exec", "gnome-terminal", "xterm"):
-        assert fallback in order, f"{fallback} fallback missing"
+    assert at._order() == ["wezterm"]
+    legacy = at._legacy_order()
+    for other in ("konsole", "foot", "kitty", "xterm"):
+        assert other in legacy, f"{other} must still be detected for the notice"
 
 
 def test_terminal_env_var_wins(monkeypatch, tmp_path):
@@ -319,12 +321,14 @@ def test_no_terminal_reports_instead_of_failing_silently(monkeypatch, tmp_path):
     # run_in_app_mode now tries to DOWNLOAD our WezTerm when no terminal exists:
     # never do that in a unit test (50 MB + network).
     monkeypatch.setattr(at, "ensure_wezterm", lambda quiet=False: None)
+    monkeypatch.setattr(at, "_bundled_wezterm", lambda: None)
+    monkeypatch.setattr(at, "_managed_wezterm", lambda: None)
     monkeypatch.setattr(at, "launch", lambda prefer=None: False)
     monkeypatch.delenv("FREEFLIX_IN_APP_TERMINAL", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     called = {}
-    monkeypatch.setattr(at, "_report_no_terminal",
-                        lambda: called.setdefault("reported", True))
+    monkeypatch.setattr(at, "announce_new_app",
+                        lambda terminal=None: called.setdefault("reported", True))
     assert at.run_in_app_mode() == 1
     assert called.get("reported"), "the user must be told why nothing opened"
 
@@ -411,23 +415,27 @@ def test_wezterm_uses_x11_when_there_is_no_wayland(monkeypatch):
     assert captured["env"].get("WINIT_UNIX_BACKEND") == "x11"
 
 
-def test_non_wezterm_terminals_are_not_touched(monkeypatch):
+def test_non_wezterm_terminals_are_never_launched(monkeypatch):
+    """Only WezTerm can be the app shell: a konsole on the machine is detected
+    for the migration notice, never used to display FreeFlix."""
     from freeflix_cli import app_terminal as at
 
-    captured = {}
+    monkeypatch.setattr(at, "_bundled_wezterm", lambda: None)
+    monkeypatch.setattr(at, "_managed_wezterm", lambda: None)
+    monkeypatch.setattr(at.shutil, "which",
+                        lambda name: "/usr/bin/konsole"
+                        if name == "konsole" else None)
+    assert at.find_terminal() is None, "no WezTerm → no app launch"
 
-    class FakePopen:
-        def __init__(self, argv, **kw):
-            captured["env"] = kw.get("env") or {}
 
-    monkeypatch.setattr(at.subprocess, "Popen", FakePopen)
-    monkeypatch.setattr(at, "build_command",
-                        lambda prefer=None: ["/usr/bin/konsole", "-e", "x"])
+def test_non_wezterm_binaries_get_no_winit_backend_hack(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    env = {}
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
     monkeypatch.delenv("DISPLAY", raising=False)
-
-    assert at.launch() is True
-    assert "WINIT_UNIX_BACKEND" not in captured["env"]
+    at._appimage_env("/usr/bin/konsole", env)
+    assert "WINIT_UNIX_BACKEND" not in env
 
 
 def test_launch_records_the_terminals_error_for_support(monkeypatch, tmp_path):
@@ -582,17 +590,16 @@ def test_release_version_is_a_pre_release():
     assert f'CODE_VERSION = "{version}"' in health
 
 
-def test_windows_arm64_prefers_windows_terminal(monkeypatch):
-    """WezTerm has no native Windows/ARM64 build (x64 under emulation), while
-    Windows Terminal is native there and renders sixel."""
+def test_windows_uses_wezterm_too(monkeypatch):
+    """WezTerm is the app on every OS, including Windows (also on ARM64, where
+    it runs under emulation) — Windows Terminal without sixel is not used."""
     from freeflix_cli import app_terminal as at
 
     monkeypatch.setattr(at.sys, "platform", "win32")
     monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "ARM64")
-    assert at._order()[0] == "wt"
-
+    assert at._order() == ["wezterm"]
     monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "AMD64")
-    assert at._order()[0] == "wezterm"
+    assert at._order() == ["wezterm"]
 
 
 def test_ci_windows_arm64_uses_a_native_runner():
@@ -637,3 +644,37 @@ def test_appimage_is_skipped_on_non_x86_64():
     assert "AppImage needs linuxdeploy (x86_64 only)" in text
     wf = _workflow()
     assert 'if [ "${{ matrix.arch }}" = "x86_64" ]' in wf
+
+
+# ── the package IS the app: WezTerm is embedded ──────────────────────
+def test_build_script_embeds_wezterm():
+    """The rpm/deb/AppImage ship WezTerm themselves, so the user depends on no
+    terminal being installed (and gets sixel + Nerd Fonts)."""
+    text = _read("build-packages.sh")
+    assert "WEZTERM_APPIMAGE_URL" in text
+    assert "--appimage-extract" in text, "extract it: no FUSE at runtime"
+    assert "/usr/lib/freeflix/wezterm" in text
+    assert "package without it" in text, "must degrade cleanly if download fails"
+
+
+def test_app_prefers_the_embedded_wezterm(monkeypatch, tmp_path):
+    from freeflix_cli import app_terminal as at
+
+    bundled = tmp_path / "AppRun"
+    bundled.write_text("#!/bin/sh\n", encoding="utf-8")
+    bundled.chmod(0o755)
+    monkeypatch.setattr(at, "_BUNDLED_WEZTERM_PATHS", (str(bundled),))
+    monkeypatch.setattr(at, "_managed_wezterm", lambda: "/opt/managed/wezterm")
+    monkeypatch.setattr(at.shutil, "which", lambda name: "/usr/bin/konsole")
+    monkeypatch.delenv("TERMINAL", raising=False)
+    assert at.find_terminal() == str(bundled), (
+        "the copy shipped in the package must win over everything else")
+
+
+def test_no_bundled_wezterm_falls_back_to_the_managed_copy(monkeypatch):
+    from freeflix_cli import app_terminal as at
+
+    monkeypatch.setattr(at, "_BUNDLED_WEZTERM_PATHS", ("/nonexistent/AppRun",))
+    monkeypatch.setattr(at, "_managed_wezterm", lambda: "/opt/managed/wezterm")
+    monkeypatch.delenv("TERMINAL", raising=False)
+    assert at.find_terminal() == "/opt/managed/wezterm"

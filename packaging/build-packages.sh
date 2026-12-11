@@ -44,6 +44,32 @@ done
 install -Dm644 "$ROOT/packaging/README-install.txt" \
   "$STAGE/usr/share/doc/freeflix/README-install.txt"
 
+# ── WezTerm: FreeFlix's own terminal, embedded in the package ─────────
+# The .rpm/.deb/.AppImage ARE the app: WezTerm ships inside, so the user does
+# not depend on any terminal being installed (and gets sixel + Nerd Fonts).
+WEZ_APPIMAGE="${WEZTERM_APPIMAGE_URL:-}"
+if [ -n "$WEZ_APPIMAGE" ]; then
+  echo "==> embedding WezTerm ($WEZ_APPIMAGE)"
+  TMP_WEZ="$(mktemp -d)"
+  if curl -fsSL -o "$TMP_WEZ/wez.appimage" "$WEZ_APPIMAGE"; then
+    chmod +x "$TMP_WEZ/wez.appimage"
+    ( cd "$TMP_WEZ" && ./wez.appimage --appimage-extract >/dev/null 2>&1 )
+    if [ -d "$TMP_WEZ/squashfs-root" ]; then
+      install -d "$STAGE/usr/lib/freeflix"
+      cp -a "$TMP_WEZ/squashfs-root" "$STAGE/usr/lib/freeflix/wezterm"
+      # One launcher path for the app to find, whatever the AppImage layout.
+      [ -e "$STAGE/usr/lib/freeflix/wezterm/AppRun" ] || \
+        ln -sf usr/bin/wezterm "$STAGE/usr/lib/freeflix/wezterm/AppRun"
+      echo "    bundled: $(du -sh "$STAGE/usr/lib/freeflix/wezterm" | cut -f1)"
+    else
+      echo "!! WezTerm AppImage could not be extracted — package without it"
+    fi
+  else
+    echo "!! WezTerm download failed — package without it (first run will fetch)"
+  fi
+  rm -rf "$TMP_WEZ"
+fi
+
 # ── rpm + deb (fpm) ───────────────────────────────────────────────────
 if command -v fpm >/dev/null 2>&1; then
   common=(
