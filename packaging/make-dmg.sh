@@ -18,7 +18,27 @@ mkdir -p "$OUT"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-install -m755 "$BIN" "$APP/Contents/MacOS/freeflix"
+install -m755 "$BIN" "$APP/Contents/MacOS/freeflix"   # moteur
+# Lanceur natif : l'exécutable du .app est WezTerm lui-même.
+cat > "$APP/Contents/MacOS/FreeFlix" <<'APPRUN'
+#!/bin/sh
+# FreeFlix : la fenêtre est WezTerm (natif), qui démarre FreeFlix dedans.
+HERE="$(cd "$(dirname "$0")/../Resources/wezterm" && pwd)"
+exec "$HERE/WezTerm.app/Contents/MacOS/wezterm" \
+  --config-file="$HERE/wezterm-freeflix.lua" start --always-new-process \
+  -- "$(cd "$(dirname "$0")" && pwd)/freeflix"
+APPRUN
+chmod +x "$APP/Contents/MacOS/FreeFlix"
+cat > "$APP/Contents/Resources/wezterm/wezterm-freeflix.lua" <<'LUACONF'
+local wezterm = require 'wezterm'
+return {
+  hide_tab_bar_if_only_one_tab = true,
+  enable_scroll_bar = false,
+  check_for_updates = false,
+  window_decorations = 'NONE',
+  font_size = 12.0,
+}
+LUACONF
 cp "$ROOT/packaging/icons/freeflix.icns" "$APP/Contents/Resources/freeflix.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -31,7 +51,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.freedy237.freeflix</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundleExecutable</key><string>freeflix</string>
+  <key>CFBundleExecutable</key><string>FreeFlix</string>
   <key>CFBundleIconFile</key><string>freeflix</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>

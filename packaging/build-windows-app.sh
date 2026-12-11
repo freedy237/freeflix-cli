@@ -24,18 +24,55 @@ APP="$OUT/FreeFlix"
 rm -rf "$APP"
 mkdir -p "$APP"
 
-echo "==> FreeFlix.exe (onedir: no %TEMP% extraction, no console window)"
-# L'app Windows DOIT être l'arbre onedir fenêtré. Aucun repli vers la build
-# console : c'est exactement ce qui rouvrait le terminal Windows.
+echo "==> WezTerm config + shortcut (native launcher)"
+cat > "$APP/wezterm-freeflix.lua" <<'LUACONF'
+-- FreeFlix : WezTerm SANS interface de terminal — la fenêtre EST l'application.
+local wezterm = require 'wezterm'
+local dir = wezterm.executable_dir
+return {
+  default_prog = { dir .. '\\freeflix.exe' },   -- FreeFlix démarre dedans
+  hide_tab_bar_if_only_one_tab = true,
+  enable_scroll_bar = false,
+  check_for_updates = false,
+  window_close_confirmation = 'NeverPrompt',
+  font_size = 12.0,
+}
+LUACONF
+
+echo "==> FreeFlix engine (runs INSIDE WezTerm)"
+# The Python binary is the ENGINE. The window the user sees is WezTerm's, so no
+# console is ever created — the app opens WezTerm directly (native).
 APPDIR_BUILD="${WINDOWED:-}"
 [ -n "$APPDIR_BUILD" ] && [ -d "$APPDIR_BUILD" ] || APPDIR_BUILD="$(dirname "$BIN")/FreeFlix"
-if [ ! -f "$APPDIR_BUILD/FreeFlix.exe" ]; then
-  echo "!! dist/FreeFlix/FreeFlix.exe introuvable ($APPDIR_BUILD)"
-  echo "!! l'app Windows exige la build --onedir --noconsole"
-  exit 1
+if [ -d "$APPDIR_BUILD" ]; then
+  mkdir -p "$APP/engine"
+  cp -a "$APPDIR_BUILD"/. "$APP/engine/"
+  # `freeflix.exe` at the root is what the WezTerm config starts.
+  cp "$APPDIR_BUILD/FreeFlix.exe" "$APP/freeflix.exe"
+  [ -d "$APPDIR_BUILD/_internal" ] && cp -a "$APPDIR_BUILD/_internal" "$APP/_internal"
+  echo "    engine: freeflix.exe + _internal"
+else
+  # onefile console build: fine, it runs inside WezTerm (no window of its own).
+  cp "$BIN" "$APP/freeflix.exe"
+  echo "    engine: freeflix.exe (onefile)"
 fi
-cp -a "$APPDIR_BUILD"/. "$APP/"
-echo "    onedir: $(ls "$APPDIR_BUILD" | tr '\n' ' ')"
+
+# 2) Lanceur NATIF : un raccourci qui démarre WezTerm avec notre config.
+#    WezTerm est le processus que Windows voit → fenêtre WezTerm, zéro console.
+if command -v powershell.exe >/dev/null 2>&1; then
+  powershell.exe -NoProfile -Command "
+    \$ws = New-Object -ComObject WScript.Shell;
+    \$s = \$ws.CreateShortcut('$(cygpath -w "$APP")\\FreeFlix.lnk');
+    \$s.TargetPath = '$(cygpath -w "$APP")\\wezterm\\wezterm-gui.exe';
+    \$s.Arguments = 'start --config-file \"' + '$(cygpath -w "$APP")\\wezterm-freeflix.lua' + '\"';
+    \$s.IconLocation = '$(cygpath -w "$APP")\\freeflix.ico';
+    \$s.WorkingDirectory = '$(cygpath -w "$APP")';
+    \$s.Save()" >/dev/null 2>&1 \
+    && echo "    shortcut: FreeFlix.lnk -> wezterm-gui.exe" \
+    || echo "    !! shortcut creation failed (powershell unavailable)"
+else
+  echo "    !! powershell unavailable: no .lnk (run wezterm\wezterm-gui.exe)"
+fi
 # The console build always ships too: it is the CLI (freeflix --version …).
 cp "$BIN" "$APP/freeflix.exe"
 
@@ -100,7 +137,7 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
 " "$(basename "$ZIP")" FreeFlix )
 echo "==> verify the folder"
 ok=1
-for f in FreeFlix.exe freeflix.exe; do
+for f in freeflix.exe wezterm/wezterm-gui.exe wezterm-freeflix.lua; do
   if [ -f "$APP/$f" ]; then echo "    ✓ $f"; else echo "!! MISSING: $f"; ok=0; fi
 done
 [ -f "$APP/wezterm/wezterm.exe" ] && echo "    ✓ wezterm/wezterm.exe" \

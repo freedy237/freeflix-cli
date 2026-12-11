@@ -70,6 +70,21 @@ if [ -n "$WEZ_APPIMAGE" ]; then
   rm -rf "$TMP_WEZ"
 fi
 
+# Config WezTerm qui démarre FreeFlix dans la fenêtre (lanceur natif).
+install -d "$STAGE/usr/lib/freeflix"
+cat > "$STAGE/usr/lib/freeflix/wezterm-freeflix.lua" <<'LUACONF'
+-- FreeFlix : WezTerm est la fenêtre de l'application.
+local wezterm = require 'wezterm'
+return {
+  default_prog = { '/usr/bin/freeflix' },
+  hide_tab_bar_if_only_one_tab = true,
+  enable_scroll_bar = false,
+  check_for_updates = false,
+  font_size = 12.0,
+  window_decorations = 'NONE',
+}
+LUACONF
+
 # ── rpm + deb (fpm) ───────────────────────────────────────────────────
 if command -v fpm >/dev/null 2>&1; then
   common=(

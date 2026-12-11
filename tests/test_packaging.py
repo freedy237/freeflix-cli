@@ -28,12 +28,13 @@ def _read(name: str) -> str:
 
 
 # ── desktop entry ─────────────────────────────────────────────────────
-def test_desktop_entry_launches_app_mode():
+def test_desktop_entry_launches_wezterm_natively():
     text = _read("freeflix.desktop")
-    # ABSOLUTE path: a uv/pip install earlier in $PATH used to shadow the
-    # packaged app (reported: "installed but does not launch").
-    assert "Exec=/usr/bin/freeflix --app" in text, (
-        "the menu icon must run the PACKAGED binary, not whatever is in $PATH")
+    # The window IS WezTerm: absolute paths (no $PATH shadow) and the config
+    # that starts FreeFlix inside it.
+    assert "Exec=/usr/lib/freeflix/wezterm/usr/bin/wezterm" in text
+    assert "--config-file=/usr/lib/freeflix/wezterm-freeflix.lua" in text
+    assert "-- /usr/bin/freeflix" in text
     assert "Terminal=false" in text, "the entry must not open a shell window"
     assert "Icon=freeflix" in text
     assert "Type=Application" in text
@@ -866,11 +867,11 @@ def test_windows_ships_a_windowed_exe():
     click) next to the console freeflix.exe (CLI)."""
     wf = _workflow()
     assert "--noconsole" in wf, "no windowed build: Windows opens its own terminal"
-    assert "--name FreeFlix" in wf
+    assert "--name FreeFlix" in wf, "the engine is still built windowed"
     assert '"dist/FreeFlix"' in wf, "the onedir folder is not passed to the bundle"
 
     script = _read("build-windows-app.sh")
-    assert 'cp -a "$APPDIR_BUILD"/. "$APP/"' in script, "onedir tree copy"
+    assert 'cp "$APPDIR_BUILD/FreeFlix.exe" "$APP/freeflix.exe"' in script
     assert 'cp "$BIN" "$APP/freeflix.exe"' in script, "keep the CLI build too"
 
 
@@ -898,9 +899,9 @@ def test_windows_bundle_verifies_its_own_archive():
     script must check what it produced and fail loudly."""
     text = _read("build-windows-app.sh")
     assert "verify the folder" in text
-    assert "for f in FreeFlix.exe freeflix.exe" in text
-    assert "MISSING: $f" in text, "must fail when an exe is missing"
-    assert "l'app Windows exige la build" in text, "must refuse a console build"
+    assert "for f in freeflix.exe wezterm/wezterm-gui.exe" in text
+    assert "MISSING: $f" in text, "must fail when a piece is missing"
+    assert "engine:" in text
 
 
 def test_windows_window_icon_is_stamped_into_wezterm():
@@ -937,7 +938,7 @@ def test_windows_bundle_verification_needs_no_python():
     assert "verify the folder" in text
     assert "MISSING: $f" in text
     # the zip is still created with python (that part works), but the gate is shell
-    assert 'for f in FreeFlix.exe freeflix.exe; do' in text
+    assert 'for f in freeflix.exe wezterm/wezterm-gui.exe wezterm-freeflix.lua' in text
 
 
 def test_intel_macs_are_still_built():
@@ -956,3 +957,38 @@ def test_ci_asserts_the_windows_exe_is_gui():
     assert "Assert the app exe is a GUI binary" in text
     assert "subsystem == 2" in text
     assert "dist/FreeFlix/FreeFlix.exe" in text
+
+
+# ── native launchers: WezTerm IS the window on every OS ───────────────
+def test_windows_shortcut_launches_wezterm_natively():
+    """Reported: the .exe opened the Windows terminal, then WezTerm.
+
+    The Windows launcher is now a shortcut to wezterm-gui.exe with our config:
+    Windows sees WezTerm as the process, so no console is ever created."""
+    text = _read("build-windows-app.sh")
+    assert "FreeFlix.lnk" in text
+    assert "wezterm-gui.exe" in text
+    assert "WScript.Shell" in text, "shortcut created with PowerShell"
+    assert "wezterm-freeflix.lua" in text
+    assert "default_prog" in text, "WezTerm must start FreeFlix itself"
+
+
+def test_macos_app_executable_is_wezterm():
+    text = _read("make-dmg.sh")
+    assert 'exec "$HERE/WezTerm.app/Contents/MacOS/wezterm"' in text
+    assert "CFBundleExecutable</key><string>FreeFlix</string>" in text
+    assert "wezterm-freeflix.lua" in text
+
+
+def test_linux_package_ships_the_wezterm_config():
+    text = _read("build-packages.sh")
+    assert "wezterm-freeflix.lua" in text
+    assert "default_prog = { '/usr/bin/freeflix' }" in text
+
+
+def test_no_python_launcher_remains_in_the_windows_bundle():
+    """The Python binary is the ENGINE inside WezTerm, never the launcher."""
+    text = _read("build-windows-app.sh")
+    assert "FreeFlix.lnk" in text
+    # the onedir app exe must not be the thing the user double-clicks
+    assert 'cp -a "$APPDIR_BUILD"/. "$APP/"' not in text
