@@ -76,7 +76,10 @@ jobs:
       - name: Check the metadata
         run: uvx twine check dist/*
 
+      # A release candidate is a TEST build: keep PyPI for stable versions only
+      # (PyPI versions are immutable, so an rc would squat the number forever).
       - name: Publish to PyPI (Trusted Publisher OIDC)
+        if: ${{ !contains(github.ref_name, 'rc') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'dev') }}
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           # No `password:` — OIDC handles auth automatically

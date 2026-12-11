@@ -98,7 +98,7 @@ jobs:
           PYI_SEP: ${{ matrix.sep }}
         run: >
           uv run --with . --with pyinstaller --with lxml
-          pyinstaller --onefile --noconsole --name FreeFlix
+          pyinstaller --onedir --noconsole --name FreeFlix
           --icon "packaging/icons/freeflix.ico"
           --collect-all curl_cffi
           --collect-submodules freeflix_cli
