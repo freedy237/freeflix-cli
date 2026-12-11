@@ -190,6 +190,11 @@ jobs:
             choco install innosetup --no-progress -y
           fi
           command -v ISCC.exe
+          # ImageMagick's portable archive is .7z; the runner usually ships
+          # 7-Zip, but do not depend on it.
+          if ! command -v 7z.exe >/dev/null 2>&1 && ! command -v 7z >/dev/null 2>&1; then
+            choco install 7zip --no-progress -y
+          fi
 
       - name: Build the Windows installer (WezTerm + engine inside)
         if: runner.os == 'Windows'
@@ -229,10 +234,15 @@ jobs:
             "/DIR=$TARGETW" '/TASKS=""'
           test -d "$TARGET/_internal" || { echo "MISSING _internal"; exit 1; }
           for f in FreeFlix.exe freeflix-engine.exe wezterm/wezterm.exe \
-                   wezterm/wezterm-gui.exe wezterm-freeflix.lua freeflix.ico; do
+                   wezterm/wezterm-gui.exe wezterm-freeflix.lua freeflix.ico \
+                   imagemagick/magick.exe; do
             test -f "$TARGET/$f" || { echo "MISSING: $f"; exit 1; }
             echo "  OK $f"
           done
+          # The bundled ImageMagick must be able to ENCODE sixel: WezTerm can
+          # display it, but it does not provide an encoder.
+          "$TARGET/imagemagick/magick.exe" -list format 2>/dev/null | grep -qi SIXEL \
+            || { echo "BUNDLED IMAGEMAGICK HAS NO SIXEL CODER"; exit 1; }
           START_MENU="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/FreeFlix/FreeFlix.lnk"
           test -f "$START_MENU" || { echo "MISSING Start-menu shortcut: $START_MENU"; exit 1; }
           # The installed launcher must be a GUI binary (no console window).

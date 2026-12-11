@@ -2757,10 +2757,16 @@ def collect_windows() -> list:
                           f"{type(exc).__name__}: {exc}"))
 
     try:
-        if os.environ.get("WT_SESSION"):
+        _env = os.environ
+        _wez = bool(_env.get("WEZTERM_EXECUTABLE") or _env.get("WEZTERM_PANE")
+                    or "wezterm" in (_env.get("TERM_PROGRAM") or "").lower())
+        if _wez:
+            out.append(_entry("windows", "terminal host", PASS,
+                              "WezTerm (embedded, sixel)"))
+        elif _env.get("WT_SESSION"):
             out.append(_entry("windows", "terminal host", PASS,
                               "Windows Terminal"))
-        elif os.environ.get("ConEmuANSI"):
+        elif _env.get("ConEmuANSI"):
             out.append(_entry("windows", "terminal host", INFO, "ConEmu"))
         else:
             out.append(_entry("windows", "terminal host", INFO,

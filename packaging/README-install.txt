@@ -33,8 +33,9 @@ Windows (one installer .exe)
 ----------------------------
 Download the single freeflix-<version>-windows-<arch>-setup.exe and run it.
 It installs FreeFlix for the current user in %LOCALAPPDATA%\FreeFlix, creates a
-Start-menu (and optional desktop) FreeFlix icon, and starts the app. WezTerm and
-the FreeFlix engine are inside that installer: nothing else to download.
+Start-menu (and optional desktop) FreeFlix icon, and starts the app. WezTerm,
+the FreeFlix engine AND ImageMagick (the sixel poster encoder) are inside that
+installer: nothing else to download, no winget, no terminal setup.
 
 The installer is NOT code-signed (a certificate costs money), so Windows may
 show "Windows protected your PC" the first time:

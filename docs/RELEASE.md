@@ -31,8 +31,8 @@ freeflix --doctor
 
 ```bash
 git add -A
-git commit -m "release 2.8.0rc1: <one-line summary>"
-git tag -a v2.8.0rc1 -m "FreeFlix 2.8.0rc1"
+git commit -m "release 2.8.0rc2: <one-line summary>"
+git tag -a v2.8.0rc2 -m "FreeFlix 2.8.0rc2"
 git push origin main
 git push origin v2.1.0
 ```

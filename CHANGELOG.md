@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.8.0rc2 — correctif Windows sixel
+
+**Les pochettes redeviennent du vrai sixel dans l'application Windows.**
+
+- **Détection** : WezTerm n'exporte pas `WT_SESSION` (c'est Windows Terminal).
+  L'ancien test ne croyait au sixel que sous Windows Terminal, donc dans notre
+  propre fenêtre WezTerm `auto` choisissait chafa — et l'aperçu restait vide.
+  WezTerm est maintenant reconnu comme terminal sixel natif sur toutes les
+  plateformes.
+- **Aperçu** : la boucle de l'écran d'aperçu était réservée à POSIX (`termios`),
+  donc Windows ne peignait jamais l'overlay sixel. Elle utilise désormais le
+  même lecteur de touches temporisé (`msvcrt`) sur Windows, avec repaint après
+  chaque frame ; l'aperçu affiche les pixels comme sur Linux/macOS.
+- **Écriture binaire** : sous Windows le descripteur CRT est en mode TEXTE ;
+  les `\n` du payload sixel devenaient `\r\n` et corrompaient l'image.
+  L'écriture bascule en BINARY puis restaure le mode.
+- **ImageMagick embarqué** : l'installateur Windows contient le build portable
+  officiel (magick.exe + ses XML) et l'application le préfère. Plus besoin de
+  winget ni d'une installation séparée pour encoder le sixel.
+- **Titre de fenêtre** : le moteur nomme la fenêtre « FreeFlix » même lancé
+  sans argument (le lanceur Windows ne passe pas `--app`), et les outils
+  (ImageMagick/chafa) tournent dans une console cachée : leur
+  `SetConsoleTitle()` ne remplace plus le titre par « magick ».
+- **Aperçu chafa** : le cache de texte du repli blocs était cassé depuis le
+  passage « sixel only » ; il est réparé (utile si ImageMagick manque).
+
 ## 2.8.0rc1 — release candidate (unique)
 
 **FreeFlix devient une application : son terminal est WezTerm, embarqué.**

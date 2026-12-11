@@ -66,7 +66,7 @@ def _app_version() -> str:
 
         return CODE_VERSION
     except Exception:
-        return "2.8.0rc1"
+        return "2.8.0rc2"
 
 
 def _system_download_url() -> str:
@@ -234,7 +234,15 @@ def set_window_title(title: str = "FreeFlix") -> bool:
     try:
         stream = sys.stdout
         if not stream.isatty():
-            return False
+            # A Windows ConPTY can report non-tty to the CRT while OSC titles
+            # still work. Only relax the check inside WezTerm; never write an
+            # escape sequence into a pipe used by another program.
+            env = os.environ
+            in_wezterm = bool(env.get("WEZTERM_EXECUTABLE")
+                              or env.get("WEZTERM_PANE")
+                              or "wezterm" in (env.get("TERM_PROGRAM") or "").lower())
+            if not in_wezterm:
+                return False
         stream.write(f"\x1b]0;{title}\x07")
         stream.write(f"\x1b]2;{title}\x07")
         stream.flush()

@@ -102,12 +102,6 @@ def main():
         except Exception:
             args = {"--app"}
 
-    if args & {"--app", "--window"}:
-        # Name the window after the app, not after the interpreter: without
-        # this the title bar reads "python3.12" in WezTerm / "konsole" in KDE.
-        from .app_terminal import set_window_title
-
-        set_window_title("FreeFlix")
     if args & {"--version", "-V"}:
         print(_version())
         return 0
@@ -149,6 +143,17 @@ def main():
         # (that started the TUI). The scheduler calls this flag instead.
         from .notifications import main as scan_notifications
         return scan_notifications()
+
+    # We are the process that owns the window now: name it after the app, not
+    # after the last subprocess. On Windows the installer starts the engine
+    # with NO arguments, so this must not depend on --app; otherwise the
+    # ImageMagick encoder left the title bar reading "magick".
+    try:
+        from .app_terminal import set_window_title
+
+        set_window_title("FreeFlix")
+    except Exception:
+        pass
 
     # Everything else needs the app (TUI, setup, verbose logging…).
     from .main import main as run
