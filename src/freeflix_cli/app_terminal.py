@@ -51,6 +51,81 @@ def _tty_command() -> list:
     return _freeflix_argv()
 
 
+# ─── migration to the app (WezTerm-based) ─────────────────────────────
+# 2.8 is the "application" release: its shell is WezTerm (sixel + bundled Nerd
+# Fonts). Users still running FreeFlix inside ANOTHER terminal are told once
+# that a new interface exists, and sent to the download that matches their
+# system — an in-place pip/uv update would NOT give them the app.
+_RELEASE_BASE = "https://github.com/freedy237/freeflix-cli/releases/latest"
+
+
+def _system_download_url() -> str:
+    """The release asset that matches this machine (best effort).
+
+    Asset names are stable: freeflix-<ver>-1.<arch>.rpm, _<arch>.deb,
+    freeflix-<name>.exe / .dmg / .AppImage. We only need the download page —
+    GitHub redirects /latest/download/<asset> and 404s fall back to the page.
+    """
+    arch = "arm64" if os.uname().machine in ("aarch64", "arm64") \
+        else "x86_64" if os.name != "nt" else "x86_64"
+    if sys.platform == "win32":
+        return f"{_RELEASE_BASE}/download/freeflix-windows-x86_64.exe"
+    if sys.platform == "darwin":
+        return f"{_RELEASE_BASE}/download/freeflix-2.8.0rc2-{arch}.dmg"
+    return f"{_RELEASE_BASE}/download/freeflix-2.8.0rc2-{arch}.AppImage"
+
+
+def announce_new_app(terminal: str | None = None) -> bool:
+    """Warn (ONCE) that the app is now WezTerm-based, and open the download.
+
+    Returns True when the browser was opened.
+    """
+    from .i18n import t
+
+    try:
+        from .tracker import tracker
+
+        if tracker.data.get("app_migration_notified"):
+            return False
+    except Exception:
+        tracker = None
+
+    url = _system_download_url()
+    try:
+        from .cli_utils import console, print_info, print_warning
+
+        console.print()
+        print_warning(t("FreeFlix now runs as its own application "
+                        "(WezTerm-based): sharper posters, real icons, "
+                        "no terminal setup needed."))
+        print_info(t("Opening the download for your system…"))
+        print_info(url)
+    except Exception:
+        pass
+
+    opened = False
+    try:
+        import webbrowser
+
+        opened = bool(webbrowser.open(url))
+    except Exception:
+        opened = False
+    if tracker is not None:
+        try:
+            tracker.data["app_migration_notified"] = True
+            tracker._save_data()
+        except Exception:
+            pass
+    return opened
+
+
+def running_in_wezterm() -> bool:
+    """True when this process already runs inside WezTerm."""
+    env = os.environ
+    return bool(env.get("WEZTERM_EXECUTABLE")
+                or "wezterm" in (env.get("TERM_PROGRAM") or "").lower())
+
+
 def _launch_log_path() -> str:
     """Where the spawned terminal's output is kept (support/debugging)."""
     try:
@@ -184,6 +259,36 @@ def _order() -> list:
             "gnome-terminal", "xfce4-terminal", "xterm"]
 
 
+def _managed_wezterm() -> str | None:
+    """The WezTerm FreeFlix downloaded itself (our official app shell)."""
+    try:
+        from .setup_assistant import managed_wezterm
+
+        return managed_wezterm()
+    except Exception:
+        return None
+
+
+def ensure_wezterm(quiet: bool = False) -> str | None:
+    """Guarantee a WezTerm: managed copy, else download it, else system one.
+
+    FreeFlix is an application whose shell IS WezTerm (sixel, bundled Nerd
+    Fonts, GPU). Relying on "whatever terminal the user has" is exactly what
+    made posters/couleurs depend on the machine — so the app brings its own.
+    """
+    managed = _managed_wezterm()
+    if managed:
+        return managed
+    try:
+        from .setup_assistant import install_managed_wezterm
+
+        if install_managed_wezterm(quiet=quiet):
+            return _managed_wezterm()
+    except Exception:
+        return None
+    return None
+
+
 def find_terminal(prefer: str | None = None) -> str | None:
     """Binary of the best dedicated terminal available, or None.
 
@@ -191,6 +296,10 @@ def find_terminal(prefer: str | None = None) -> str | None:
     want), then the profile order, then any of the last-resort terminals.
     """
     env_terminal = (os.environ.get("TERMINAL") or "").strip()
+    # Our OWN WezTerm comes first: it is the app's official shell.
+    managed = _managed_wezterm()
+    if managed and not env_terminal and not prefer:
+        return managed
     order = [prefer] if prefer else []
     if env_terminal:
         found = shutil.which(env_terminal)
@@ -282,6 +391,7 @@ def launch(prefer: str | None = None) -> bool:
             env.setdefault("WINIT_UNIX_BACKEND", "wayland")
         elif os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
             env.setdefault("WINIT_UNIX_BACKEND", "x11")
+    _appimage_env(argv[0], env)
     log = _launch_log_path()
     kwargs: dict = {"stdin": subprocess.DEVNULL, "env": env}
     if sys.platform == "win32":
@@ -350,6 +460,16 @@ def _report_no_terminal() -> None:
         pass
 
 
+def _appimage_env(bin_path: str, env: dict) -> None:
+    """Make a downloaded AppImage runnable without FUSE (no root, no fuse).
+    APPIMAGE_EXTRACT_AND_RUN makes the runtime extract itself first."""
+    try:
+        if bin_path.lower().endswith(".appimage"):
+            env.setdefault("APPIMAGE_EXTRACT_AND_RUN", "1")
+    except Exception:
+        pass
+
+
 def exec_app(prefer: str | None = None) -> bool:
     """Become the terminal process (POSIX), instead of spawning a child.
 
@@ -375,6 +495,7 @@ def exec_app(prefer: str | None = None) -> bool:
             env.setdefault("WINIT_UNIX_BACKEND", "wayland")
         elif os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
             env.setdefault("WINIT_UNIX_BACKEND", "x11")
+    _appimage_env(argv[0], env)
     try:
         os.execvpe(argv[0], argv, env)
     except OSError:
@@ -393,6 +514,18 @@ def run_in_app_mode(prefer: str | None = None) -> int:
         return -1          # already inside our window: run the app normally
     # POSIX: REPLACE this process with the terminal (see exec_app) so a desktop
     # launcher's transient systemd scope cannot kill the window it just opened.
+    found = find_terminal(prefer)
+    if not found:
+        # Nothing usable: bring our own WezTerm (the official shell).
+        ensure_wezterm()
+    elif "wezterm" not in os.path.basename(found).lower() \
+            and not running_in_wezterm():
+        # Still on the old interface (konsole/foot/xterm…): tell the user once
+        # and send them to the download that matches their system.
+        try:
+            announce_new_app(found)
+        except Exception:
+            pass
     if exec_app(prefer):
         return 0           # only reached if exec failed
     if not launch(prefer):

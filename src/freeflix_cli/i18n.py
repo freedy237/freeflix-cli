@@ -686,6 +686,14 @@ _FR = {
     'This uqload stream is a short placeholder. Choose another player.':
         'Ce flux uqload est un extrait de 30 s. Choisis un autre lecteur.',
     'again to cancel': 'encore pour annuler',
+    "FreeFlix now runs as its own application (WezTerm-based): sharper posters, real icons, no terminal setup needed.":
+        "FreeFlix est maintenant une application à part entière (basée sur "
+        "WezTerm) : pochettes plus nettes, vraies icônes, aucun réglage de "
+        "terminal à faire.",
+    "Opening the download for your system…":
+        "Ouverture du téléchargement pour ton système…",
+    "Downloading WezTerm (the terminal FreeFlix uses)…":
+        "Téléchargement de WezTerm (le terminal utilisé par FreeFlix)…",
     'Anime posters (ImageMagick + chafa)…':
         "Pochettes d'anime (ImageMagick + chafa)…",
     'Could not find a package manager for chafa. Install it manually to enable posters on terminals without sixel':

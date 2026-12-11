@@ -316,6 +316,9 @@ def test_no_terminal_reports_instead_of_failing_silently(monkeypatch, tmp_path):
     from freeflix_cli import app_terminal as at
 
     monkeypatch.setattr(at.shutil, "which", lambda name: None)
+    # run_in_app_mode now tries to DOWNLOAD our WezTerm when no terminal exists:
+    # never do that in a unit test (50 MB + network).
+    monkeypatch.setattr(at, "ensure_wezterm", lambda quiet=False: None)
     monkeypatch.setattr(at, "launch", lambda prefer=None: False)
     monkeypatch.delenv("FREEFLIX_IN_APP_TERMINAL", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))

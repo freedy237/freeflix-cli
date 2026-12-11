@@ -783,6 +783,70 @@ def _download_and_install_binary(label: str, info: dict) -> bool:
         return _managed_bin(bin_target).is_file()
 
 
+
+# ─── WezTerm, the terminal FreeFlix ships with ─────────────────────────
+# FreeFlix's app mode IS WezTerm running FreeFlix: sixel posters, bundled Nerd
+# Font fallback, GPU rendering, and identical behaviour on Linux/macOS/Windows.
+# It is downloaded on demand (no root, no package manager), so a machine with
+# nothing still gets the official app. Pinned for reproducibility; the size
+# floor guards a truncated download.
+_WEZTERM_VERSION = "20240203-110809-5046fc22"
+_WEZTERM_BASE = ("https://github.com/wezterm/wezterm/releases/download/"
+                 + _WEZTERM_VERSION)
+
+_WEZTERM_SOURCES = {
+    "linux": {
+        "url": f"{_WEZTERM_BASE}/WezTerm-{_WEZTERM_VERSION}-Ubuntu20.04.AppImage",
+        "type": "raw", "binary": "wezterm", "extras": [],
+        "min_bytes": 30_000_000,
+    },
+    "windows": {
+        "url": f"{_WEZTERM_BASE}/WezTerm-windows-{_WEZTERM_VERSION}.zip",
+        "type": "zip", "binary": "wezterm.exe", "extras": ["wezterm-gui.exe"],
+        "min_bytes": 20_000_000,
+    },
+    "macos": {
+        "url": f"{_WEZTERM_BASE}/WezTerm-macos-{_WEZTERM_VERSION}.zip",
+        "type": "zip", "binary": "wezterm", "extras": [],
+        "min_bytes": 20_000_000,
+    },
+}
+
+
+def managed_wezterm() -> str | None:
+    """Path of the WezTerm FreeFlix downloaded, or None."""
+    try:
+        exe = _managed_bin("wezterm.exe" if os.name == "nt" else "wezterm")
+    except Exception:
+        return None
+    return str(exe) if exe.is_file() else None
+
+
+def install_managed_wezterm(quiet: bool = False) -> bool:
+    """Download WezTerm into FreeFlix's own bin dir (no root needed).
+
+    This is what makes FreeFlix "an application" on a machine with nothing:
+    the app brings its own terminal instead of depending on whatever the user
+    happens to have (Windows Terminal without sixel, GNOME's VTE without sixel…).
+    """
+    from .setup_assistant import detect_os  # self-reference keeps imports lazy
+
+    if managed_wezterm():
+        return True
+    os_name = detect_os()
+    info = _WEZTERM_SOURCES.get(os_name)
+    if not info:
+        return False
+    if not quiet:
+        print_info(f"  {t('Downloading WezTerm (the terminal FreeFlix uses)…')}")
+    ok = _download_and_install_binary("wezterm", info)
+    if ok and not quiet:
+        print_success("  ✓ WezTerm")
+    elif not ok and not quiet:
+        print_warning(f"  ✗ WezTerm ({t('download failed')})")
+    return bool(ok and managed_wezterm())
+
+
 _LABEL_TO_SOURCE = {
     "player": "mpv",
     "ffmpeg": "ffmpeg",
