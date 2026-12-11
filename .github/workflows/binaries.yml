@@ -177,7 +177,7 @@ jobs:
           bash packaging/build-windows-app.sh \
             "dist/freeflix-${{ matrix.name }}.exe" \
             "${{ steps.ver.outputs.v }}" "${{ matrix.arch }}" dist/packages \
-            "dist/FreeFlix-${{ matrix.name }}.exe"
+            "dist/FreeFlix.exe"
 
       - name: Build the .dmg (macOS)
         if: runner.os == 'macOS'
@@ -197,13 +197,6 @@ jobs:
             # macOS has shasum, not sha256sum
             shasum -a 256 freeflix-${{ matrix.name }}* > freeflix-${{ matrix.name }}.sha256
           fi
-
-      - name: Name the windowed exe
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cd dist && mv FreeFlix.exe "FreeFlix-${{ matrix.name }}.exe" 2>/dev/null || true
-          ls -la
 
       - name: Attach to the release
         uses: softprops/action-gh-release@v2
