@@ -223,7 +223,9 @@ jobs:
           rm -rf "$TARGET"
           TARGETW="$(cygpath -w "$TARGET")"
           # Real silent install, exactly like a user double-clicking it.
-          "$SETUP" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- \
+          # Git Bash rewrites /VERYSILENT into a path; keep it verbatim.
+          MSYS2_ARG_CONV_EXCL='*' timeout 600 "$SETUP" \
+            /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- \
             "/DIR=$TARGETW" '/TASKS=""'
           test -d "$TARGET/_internal" || { echo "MISSING _internal"; exit 1; }
           for f in FreeFlix.exe freeflix-engine.exe wezterm/wezterm.exe \
@@ -242,7 +244,8 @@ jobs:
           print("installed launcher subsystem:", sub)
           sys.exit(0 if sub == 2 else "installed FreeFlix.exe is a CONSOLE build")
           PY
-          "$TARGET/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          MSYS2_ARG_CONV_EXCL='*' timeout 300 "$TARGET/unins000.exe" \
+            /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
       - name: Build the .dmg (macOS)
         if: runner.os == 'macOS'
