@@ -66,8 +66,12 @@ def _system_download_url() -> str:
     freeflix-<name>.exe / .dmg / .AppImage. We only need the download page —
     GitHub redirects /latest/download/<asset> and 404s fall back to the page.
     """
-    arch = "arm64" if os.uname().machine in ("aarch64", "arm64") \
-        else "x86_64" if os.name != "nt" else "x86_64"
+    try:
+        machine = (os.uname().machine if hasattr(os, "uname")
+                   else os.environ.get("PROCESSOR_ARCHITECTURE", ""))
+    except Exception:
+        machine = ""
+    arch = "arm64" if str(machine).lower() in ("aarch64", "arm64") else "x86_64"
     if sys.platform == "win32":
         return f"{_RELEASE_BASE}/download/freeflix-windows-x86_64.exe"
     if sys.platform == "darwin":
