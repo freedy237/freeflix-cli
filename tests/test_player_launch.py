@@ -1,5 +1,6 @@
 """Player launch: fresh VLC instance + no PyInstaller libs in child env."""
 
+import os
 import sys
 
 import freeflix_cli.player_manager as pm
@@ -36,7 +37,8 @@ def test_vlc_proxy_command_forces_a_new_instance(monkeypatch):
 
 def test_gpu_env_strips_the_pyinstaller_bundle(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
-    monkeypatch.setenv("LD_LIBRARY_PATH", f"{tmp_path}:/usr/lib64")
+    monkeypatch.setenv("LD_LIBRARY_PATH",
+                       os.pathsep.join([str(tmp_path), "/usr/lib64"]))
     monkeypatch.setattr(pm.tracker, "get_nvidia_offload", lambda: "off")
     env = pm._gpu_offload_env()
     # mpv/ffmpeg/VLC must see the distro libstdc++ (GLIBCXX_3.4.32), not the
