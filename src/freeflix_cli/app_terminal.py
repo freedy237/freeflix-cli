@@ -123,6 +123,61 @@ def announce_new_app(terminal: str | None = None) -> bool:
     return opened
 
 
+def legacy_install_hint() -> str | None:
+    """Return an uninstall command when an OLD uv/pip install shadows the app.
+
+    Report from Ubuntu: the icon/command started the uv-installed copy (old
+    version, no bundled WezTerm) instead of the packaged app, so it "did not
+    launch". We cannot remove pip installs for the user, but we can name the
+    exact command.
+    """
+    try:
+        import sys as _sys
+
+        me = os.path.realpath(_sys.executable)
+        # only useful when we ARE the packaged app
+        if not (me.startswith("/usr/bin/") or "freeflix" in me):
+            return None
+        import shutil as _sh
+
+        other = _sh.which("freeflix")
+        if not other:
+            return None
+        other_real = os.path.realpath(other)
+        if other_real == me:
+            return None
+        low = other_real.lower()
+        if "uv" in low and "tools" in low:
+            return "uv tool uninstall freeflix-cli"
+        if "site-packages" in low or "dist-packages" in low:
+            return f"{_sys.executable} -m pip uninstall -y freeflix-cli"
+    except Exception:
+        return None
+    return None
+
+
+def warn_about_legacy_install() -> bool:
+    """Tell the user ONCE when an old install shadows the packaged app."""
+    command = legacy_install_hint()
+    if not command:
+        return False
+    try:
+        from .tracker import tracker
+
+        if tracker.data.get("legacy_install_notified"):
+            return False
+        from .cli_utils import print_info, print_warning
+        from .i18n import t
+
+        print_warning(t("An older FreeFlix installation shadows the app."))
+        print_info(t("Remove it with:") + f" {command}")
+        tracker.data["legacy_install_notified"] = True
+        tracker._save_data()
+    except Exception:
+        return False
+    return True
+
+
 def running_in_wezterm() -> bool:
     """True when this process already runs inside WezTerm."""
     env = os.environ
@@ -566,6 +621,10 @@ def run_in_app_mode(prefer: str | None = None) -> int:
     """
     if _marker_set():
         return -1          # already inside our window: run the app normally
+    try:
+        warn_about_legacy_install()
+    except Exception:
+        pass
     # POSIX: REPLACE this process with the terminal (see exec_app) so a desktop
     # launcher's transient systemd scope cannot kill the window it just opened.
     if not find_terminal(prefer):

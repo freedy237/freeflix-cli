@@ -686,6 +686,9 @@ _FR = {
     'This uqload stream is a short placeholder. Choose another player.':
         'Ce flux uqload est un extrait de 30 s. Choisis un autre lecteur.',
     'again to cancel': 'encore pour annuler',
+    "An older FreeFlix installation shadows the app.":
+        "Une ancienne installation de FreeFlix masque l’application.",
+    "Remove it with:": "Supprime-la avec :",
     "FreeFlix now runs as its own application (WezTerm-based): sharper posters, real icons, no terminal setup needed.":
         "FreeFlix est maintenant une application à part entière (basée sur "
         "WezTerm) : pochettes plus nettes, vraies icônes, aucun réglage de "
