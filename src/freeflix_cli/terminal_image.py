@@ -482,6 +482,12 @@ def detect_image_protocol() -> str:
     if mode == "chafa":
         return "chafa" if _chafa_version_ok() else "none"
     # auto
+    # Windows: chafa blocks are the DEFAULT (WezTerm's Windows sixel is
+    # unreliable). If chafa is not installed, fall back to the raster path
+    # (iTerm2 in WezTerm, sixel where the terminal confirms it) rather than
+    # painting nothing.
+    if sys.platform == "win32" and _chafa_version_ok():
+        return "chafa"
     if _sixel_usable():
         return "sixel"
     if _chafa_version_ok():
@@ -514,7 +520,14 @@ _PROBE_OK = None
 
 
 def _resolve_chafa() -> str:
-    """Locate chafa on PATH, then in winget's Links/package folders."""
+    """Locate chafa: bundled copy first, then PATH/winget."""
+    try:
+        app_dir = os.path.dirname(os.path.abspath(sys.executable))
+        bundled = os.path.join(app_dir, "chafa", "chafa.exe")
+        if os.path.isfile(bundled):
+            return bundled
+    except Exception:
+        pass
     found = shutil.which("chafa")
     if found:
         return found

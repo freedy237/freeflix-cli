@@ -56,7 +56,7 @@ def _tty_command() -> list:
 # Fonts). Users still running FreeFlix inside ANOTHER terminal are told once
 # that a new interface exists, and sent to the download that matches their
 # system — an in-place pip/uv update would NOT give them the app.
-_RELEASE_BASE = "https://github.com/freedy237/freeflix-cli/releases/latest"
+_REPO_URL = "https://github.com/freedy237/freeflix-cli"
 
 
 def _app_version() -> str:
@@ -66,16 +66,45 @@ def _app_version() -> str:
 
         return CODE_VERSION
     except Exception:
-        return "2.8.0rc3"
+        return "3.0.0"
+
+
+def _release_tag() -> str:
+    """The exact tag for this build (prereleases are not GitHub 'latest')."""
+    return f"v{_app_version()}"
+
+
+def release_page_url() -> str:
+    return f"{_REPO_URL}/releases/tag/{_release_tag()}"
+
+
+def _linux_package_family() -> str:
+    """'deb', 'rpm' or '' for the running distro (best effort)."""
+    try:
+        with open("/etc/os-release", encoding="utf-8", errors="replace") as fh:
+            text = fh.read().lower()
+    except OSError:
+        return ""
+    ident = " ".join(
+        line.split("=", 1)[1].strip().strip('"')
+        for line in text.splitlines()
+        if line.startswith(("ID=", "ID_LIKE="))
+    )
+    if any(x in ident for x in ("debian", "ubuntu", "linuxmint", "pop")):
+        return "deb"
+    if any(x in ident for x in ("fedora", "rhel", "centos", "rocky",
+                                "alma", "suse", "opensuse")):
+        return "rpm"
+    return ""
 
 
 def _system_download_url() -> str:
     """The release asset that matches this machine (best effort).
 
     Asset names are stable: freeflix-<ver>-1.<arch>.rpm, _<arch>.deb,
-    freeflix-<ver>-<name>.AppImage / .dmg, and on Windows ONE installer:
-    freeflix-<ver>-windows-<arch>-setup.exe. GitHub redirects
-    /latest/download/<asset> and 404s fall back to the page.
+    freeflix-<ver>-<arch>.AppImage / .dmg, and on Windows ONE installer:
+    freeflix-<ver>-windows-<arch>-setup.exe. The URL uses the EXACT tag:
+    `/releases/latest` skips prereleases (rc/beta), so it would 404.
     """
     try:
         machine = (os.uname().machine if hasattr(os, "uname")
@@ -84,17 +113,22 @@ def _system_download_url() -> str:
         machine = ""
     arch = "arm64" if str(machine).lower() in ("aarch64", "arm64") else "x86_64"
     version = _app_version()
+    base = f"{_REPO_URL}/releases/download/{_release_tag()}"
     if sys.platform == "win32":
-        # A single .exe: WezTerm + the engine + the FreeFlix icon, installed.
-        return (f"{_RELEASE_BASE}/download/"
-                f"freeflix-{version}-windows-{arch}-setup.exe")
+        # A single .exe: WezTerm + the engine + ImageMagick + FreeFlix's icon.
+        return f"{base}/freeflix-{version}-windows-{arch}-setup.exe"
     if sys.platform == "darwin":
-        return f"{_RELEASE_BASE}/download/freeflix-{version}-{arch}.dmg"
+        return f"{base}/freeflix-{version}-{arch}.dmg"
+    family = _linux_package_family()
+    if family == "deb":
+        deb_arch = "arm64" if arch == "arm64" else "amd64"
+        return f"{base}/freeflix_{version}_{deb_arch}.deb"
+    if family == "rpm":
+        return f"{base}/freeflix-{version}-1.{arch}.rpm"
     if arch == "arm64":
-        # WezTerm publishes no arm64 AppImage, so the native .deb is the
-        # closest thing to "the package for this machine".
-        return f"{_RELEASE_BASE}/download/freeflix_{version}_arm64.deb"
-    return f"{_RELEASE_BASE}/download/freeflix-{version}-{arch}.AppImage"
+        # No arm64 AppImage upstream: the native .deb is the safest asset.
+        return f"{base}/freeflix_{version}_arm64.deb"
+    return f"{base}/freeflix-{version}-{arch}.AppImage"
 
 
 def announce_new_app(terminal: str | None = None) -> bool:
@@ -152,6 +186,10 @@ def legacy_install_hint() -> str | None:
     try:
         import sys as _sys
 
+        # A uv/pip install is NOT the packaged app: do not tell the user to
+        # uninstall the very install they are running.
+        if not getattr(_sys, "frozen", False):
+            return None
         me = os.path.realpath(_sys.executable)
         # only useful when we ARE the packaged app
         if not (me.startswith("/usr/bin/") or "freeflix" in me):
@@ -651,7 +689,7 @@ def exec_app(prefer: str | None = None) -> bool:
     return True          # unreachable when exec succeeds
 
 
-def run_in_app_mode(prefer: str | None = None) -> int:
+def run_in_app_mode(prefer: str | None = None, announce: bool = True) -> int:
     """Handle ``freeflix --app``.
 
     * first invocation  → spawn the dedicated terminal, parent exits 0;
@@ -671,10 +709,12 @@ def run_in_app_mode(prefer: str | None = None) -> int:
         ensure_wezterm()
     if not find_terminal(prefer):
         # Still nothing → tell the user once and open the system download.
-        try:
-            announce_new_app()
-        except Exception:
-            pass
+        # The forced migration screen passes announce=False (click-only download).
+        if announce:
+            try:
+                announce_new_app()
+            except Exception:
+                pass
         return 1
     if exec_app(prefer):
         return 0           # only reached if exec failed

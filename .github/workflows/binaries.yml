@@ -235,7 +235,7 @@ jobs:
           test -d "$TARGET/_internal" || { echo "MISSING _internal"; exit 1; }
           for f in FreeFlix.exe freeflix-engine.exe wezterm/wezterm.exe \
                    wezterm/wezterm-gui.exe wezterm-freeflix.lua freeflix.ico \
-                   imagemagick/magick.exe; do
+                   imagemagick/magick.exe chafa/chafa.exe; do
             test -f "$TARGET/$f" || { echo "MISSING: $f"; exit 1; }
             echo "  OK $f"
           done
@@ -243,6 +243,8 @@ jobs:
           # display it, but it does not provide an encoder.
           "$TARGET/imagemagick/magick.exe" -list format 2>/dev/null | grep -qi SIXEL \
             || { echo "BUNDLED IMAGEMAGICK HAS NO SIXEL CODER"; exit 1; }
+          "$TARGET/chafa/chafa.exe" --version 2>/dev/null | grep -qi chafa \
+            || { echo "BUNDLED CHAFA DOES NOT RUN"; exit 1; }
           START_MENU="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/FreeFlix/FreeFlix.lnk"
           test -f "$START_MENU" || { echo "MISSING Start-menu shortcut: $START_MENU"; exit 1; }
           # The installed launcher must be a GUI binary (no console window).

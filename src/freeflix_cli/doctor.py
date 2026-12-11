@@ -829,6 +829,15 @@ def collect_install() -> list:
     bundle_entry = _bundle_data_entry(state)
     if bundle_entry is not None:
         out.append(bundle_entry)
+    try:
+        from .migration import migration_status
+
+        status = migration_status()
+        if status:
+            out.append(_entry("install", "app migration", INFO, status,
+                              "freeflix --migrate"))
+    except Exception:
+        pass
     return out
 
 
