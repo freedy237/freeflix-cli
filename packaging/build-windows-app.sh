@@ -242,6 +242,52 @@ if _is_windows; then
 fi
 echo "    bundled: $(du -sh "$APP/imagemagick" | cut -f1)"
 
+# ── chafa: the Windows DEFAULT poster renderer (Unicode blocks) ───────
+# Windows auto mode uses chafa because WezTerm's Windows sixel is unreliable.
+# Bundle the official static build so a clean machine has it out of the box.
+echo "==> chafa ($ARCH)"
+CHAFA_VERSION="1.18.3"
+CHAFA_SHA="3d7b43cab1c9d9116024ab48664db8910e3eabf0912720828d5e7ad1b80194fa"
+CHAFA_CACHE="${CHAFA_CACHE_DIR:-$ROOT/.cache/chafa}"
+mkdir -p "$CHAFA_CACHE"
+CHAFA_ZIP="$CHAFA_CACHE/chafa-${CHAFA_VERSION}-1-x86_64-windows.zip"
+if [ ! -f "$CHAFA_ZIP" ] || [ "$(_sha256 "$CHAFA_ZIP")" != "$CHAFA_SHA" ]; then
+  rm -f "$CHAFA_ZIP" "$CHAFA_ZIP.part"
+  curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 \
+    -o "$CHAFA_ZIP.part" \
+    "https://hpjansson.org/chafa/releases/static/chafa-${CHAFA_VERSION}-1-x86_64-windows.zip" \
+    || { rm -f "$CHAFA_ZIP.part"; die "chafa download failed"; }
+  got="$(_sha256 "$CHAFA_ZIP.part")"
+  [ "$got" = "$CHAFA_SHA" ] \
+    || { rm -f "$CHAFA_ZIP.part"; die "chafa SHA-256 mismatch ($got)"; }
+  mv "$CHAFA_ZIP.part" "$CHAFA_ZIP"
+fi
+rm -rf "$APP/chafa"
+mkdir -p "$APP/chafa"
+python -c "
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(src) as z:
+    name = next(n for n in z.namelist() if n.lower().endswith('chafa.exe'))
+    with z.open(name) as f, open(os.path.join(dst, 'chafa.exe'), 'wb') as out:
+        out.write(f.read())
+" "$(_nativepath "$CHAFA_ZIP")" "$(_nativepath "$APP/chafa")" 2>/dev/null \
+  || python3 -c "
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(src) as z:
+    name = next(n for n in z.namelist() if n.lower().endswith('chafa.exe'))
+    with z.open(name) as f, open(os.path.join(dst, 'chafa.exe'), 'wb') as out:
+        out.write(f.read())
+" "$(_nativepath "$CHAFA_ZIP")" "$(_nativepath "$APP/chafa")"
+[ -f "$APP/chafa/chafa.exe" ] || die "chafa.exe missing after extraction"
+if _is_windows; then
+  "$APP/chafa/chafa.exe" --version 2>/dev/null | grep -qi chafa \
+    || die "the bundled chafa does not run"
+  echo "    chafa: $("$APP/chafa/chafa.exe" --version 2>/dev/null | head -1)"
+fi
+echo "    bundled: $(du -sh "$APP/chafa" | cut -f1)"
+
 # ── Icon: Windows takes the window icon from the EXE resources ────────
 if [ -f "$ROOT/packaging/icons/freeflix.ico" ] && _is_windows; then
   echo "==> stamping the FreeFlix icon"
@@ -274,7 +320,8 @@ cp "$ROOT/packaging/icons/freeflix.ico" "$APP/freeflix.ico" 2>/dev/null || true
 echo "==> verify the folder"
 ok=1
 for f in freeflix-engine.exe wezterm/wezterm.exe wezterm/wezterm-gui.exe \
-         wezterm-freeflix.lua freeflix.ico imagemagick/magick.exe; do
+         wezterm-freeflix.lua freeflix.ico imagemagick/magick.exe \
+         chafa/chafa.exe; do
   if [ -f "$APP/$f" ]; then echo "    ✓ $f"; else echo "!! MISSING: $f"; ok=0; fi
 done
 if [ -d "$APP/_internal" ]; then echo "    ✓ _internal"; fi

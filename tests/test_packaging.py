@@ -594,8 +594,8 @@ def test_ci_reads_the_version_from_pyproject():
     assert "steps.ver.outputs.v" in text
 
 
-def test_release_version_is_a_pre_release():
-    """2.8.0rc3: a release candidate, not a stable release.
+def test_release_version_matches_the_health_marker():
+    """3.0.0: the forced-app major release.
 
     Read the version with a regex: tomllib only exists on Python 3.11+, and
     this suite must pass on the 3.9 CI leg too.
@@ -604,7 +604,7 @@ def test_release_version_is_a_pre_release():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "2.8.0rc3"
+    assert version == "3.0.0"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
@@ -847,6 +847,7 @@ def test_legacy_install_is_detected(monkeypatch, tmp_path):
                         lambda p: str(packaged) if "python" in str(p)
                         else str(p))
     monkeypatch.setattr(at.sys, "executable", str(packaged))
+    monkeypatch.setattr(at.sys, "frozen", True, raising=False)
     monkeypatch.setattr(at.shutil, "which", lambda name: str(old))
     assert at.legacy_install_hint() == "uv tool uninstall freeflix-cli"
 
@@ -857,6 +858,7 @@ def test_no_legacy_hint_when_path_points_to_the_app(monkeypatch, tmp_path):
     packaged = tmp_path / "freeflix"
     packaged.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setattr(at.sys, "executable", str(packaged))
+    monkeypatch.setattr(at.sys, "frozen", True, raising=False)
     monkeypatch.setattr(at.os.path, "realpath", lambda p: str(packaged))
     monkeypatch.setattr(at.shutil, "which", lambda name: str(packaged))
     assert at.legacy_install_hint() is None

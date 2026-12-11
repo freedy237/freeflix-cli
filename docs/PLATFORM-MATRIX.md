@@ -2,7 +2,7 @@
 
 Document de référence : ce que contient chaque paquet, comment l'application
 se lance, et ce qui est vérifié automatiquement avant publication.
-Dernière vérification : 2026-12-11 (2.8.0rc3).
+Dernière vérification : 2026-12-11 (3.0.0).
 
 ## 1. Principe : le terminal est embarqué
 
@@ -14,9 +14,12 @@ l'utilisateur est WezTerm ; FreeFlix tourne dedans.
 - `freeflix --app` ou l'icône du menu lancent WezTerm avec la config FreeFlix.
 - Sur un lanceur de bureau, le processus **devient** WezTerm (`exec`) : systemd
   ne tue plus la fenêtre avec le scope transitoire du menu.
-- Si le paquet est absent (installation `uv`/`pip` **x86_64**), FreeFlix
-  télécharge le WezTerm officiel dans son dossier utilisateur, sans root. Sur
-  Linux arm64, WezTerm ne publie pas d'AppImage : utilisez le `.rpm`/`.deb`.
+- **Migration 2.7 → 3.0** : une installation `uv`/`pip` qui lance `freeflix`
+  ouvre WezTerm s'il est présent ; sinon elle affiche un écran bloquant qui ne
+  propose que l'installation de l'app (ou quitter). `freeflix --cli` reste
+  l'échappatoire serveurs/SSH/Termux.
+- Le téléchargement de secours d'un WezTerm managé n'est plus proposé depuis
+  l'écran de migration : l'utilisateur installe le paquet natif.
 
 ## 2. Linux
 
@@ -53,8 +56,13 @@ Détails :
 Détails :
 
 - L'installateur Inno Setup contient **WezTerm + le moteur FreeFlix + le
-  lanceur natif**. Il installe dans `%LOCALAPPDATA%\FreeFlix`, crée l'icône du
-  menu Démarrer (et du bureau si demandé), puis démarre l'application.
+  lanceur natif + ImageMagick + chafa**. Il installe dans
+  `%LOCALAPPDATA%\FreeFlix`, crée l'icône du menu Démarrer (et du bureau si
+  demandé), puis démarre l'application.
+- **Pochettes : chafa par défaut** (blocs Unicode, embarqué). WezTerm Windows
+  ne rend pas le sixel de façon fiable (issues upstream #5222/#5758) ; le
+  sixel/iTerm2 n'est utilisé que si l'utilisateur choisit explicitement
+  « sixel ».
 - `FreeFlix.exe` est un **lanceur GUI natif** (`/SUBSYSTEM:WINDOWS`, `wWinMain`,
   pas de console). Il démarre `wezterm\wezterm-gui.exe` avec la config et
   `-- "<app>\freeflix-engine.exe"`.
@@ -137,7 +145,7 @@ hdiutil attach freeflix-*.dmg
 lipo -info /Volumes/FreeFlix/FreeFlix.app/Contents/Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm
 ```
 
-## 8. Limites assumées (2.8.0rc3)
+## 8. Limites assumées (3.0.0)
 
 1. Exécutables non signés (Windows SmartScreen, macOS Gatekeeper) : certificats
    payants.

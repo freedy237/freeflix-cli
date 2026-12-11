@@ -356,6 +356,21 @@ def test_sixel_poster_reserves_its_rows(monkeypatch):
         "the poster's rows must be reserved so the next text cannot erase it")
 
 
+def test_windows_auto_defaults_to_chafa(monkeypatch):
+    """Windows auto = chafa blocks (WezTerm's Windows sixel is unreliable);
+    an explicit sixel choice still uses the raster renderer."""
+    from freeflix_cli import terminal_image as ti
+    from freeflix_cli.tracker import tracker
+
+    monkeypatch.setattr(ti.sys, "platform", "win32")
+    monkeypatch.setattr(tracker, "get_poster_mode", lambda: "auto")
+    monkeypatch.setattr(ti, "_sixel_usable", lambda: True)
+    monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
+    assert ti.detect_image_protocol() == "chafa"
+    monkeypatch.setattr(tracker, "get_poster_mode", lambda: "sixel")
+    assert ti.detect_image_protocol() == "sixel"
+
+
 def test_iterm_payload_for_wezterm_on_windows(monkeypatch):
     """WezTerm's Windows sixel output is not rendered (black posters); the
     iTerm2 inline-image protocol is the reliable raster path there."""

@@ -1,5 +1,32 @@
 # Changelog
 
+## 3.0.0 — migration forcée des installs terminal (2.7 → 3.0)
+
+**Les utilisateurs 2.7.x qui passent en 3.0 doivent installer l'application : l'ancienne interface n'est plus proposée.**
+
+- Un `freeflix` nu (sans argument) sur une installation **non packagée**
+  ouvre **WezTerm s'il est disponible** (système, managé ou packagé).
+- Si WezTerm est **absent** (ou pas de bureau graphique), un écran bloquant
+  propose uniquement : installer l'application pour l'OS, ou quitter. Pas de
+  « continuer dans le terminal », et pas de téléchargement automatique d'un
+  WezTerm de secours.
+- `freeflix --cli` (ou `--classic`) reste l'échappatoire explicite pour les
+  serveurs, SSH et Termux ; Android/Termux garde automatiquement la TUI.
+- `freeflix --migrate` affiche l'état, l'URL versionnée et la commande
+  d'installation ; `--doctor` ajoute une ligne `app migration`.
+- Les URL de téléchargement utilisent le **tag exact** (les pré-releases ne
+  sont pas `latest` sur GitHub) et choisissent `.rpm`/`.deb`/.AppImage selon
+  la distribution.
+- L'avertissement « ancienne installation qui masque l'app » ne s'applique
+  plus qu'au binaire packagé : une install `uv` n'est plus accusée d'être sa
+  propre ombre. Il s'affiche aussi quand l'icône lance la TUI.
+- **Windows : chafa par défaut.** L'installateur embarque le binaire chafa
+  officiel ; `auto` rend les pochettes en blocs Unicode (WezTerm Windows ne
+  rend pas le sixel de façon fiable). Le sixel/iTerm2 reste disponible si
+  l'utilisateur le choisit explicitement.
+- Le paquet natif reste inchangé : son icône lance WezTerm, la migration ne
+  s'applique qu'aux installations terminal.
+
 ## 2.8.0rc3 — Windows : rendu iTerm2 (plus d'écran noir)
 
 **Le sixel de WezTerm sous Windows est un problème upstream (issues #5222 et
