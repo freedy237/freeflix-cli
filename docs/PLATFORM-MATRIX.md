@@ -36,9 +36,12 @@ Détails :
   est présent.
 - **Konsole / foot** : sixel par défaut, non annoncé en DA1 → détectés via
   `KONSOLE_VERSION ≥ 221200` et `TERM=foot`.
-- **glibc** : le binaire gelé dépend de la glibc du runner ; un build sur
-  Ubuntu récent ne tourne pas sur une distribution plus ancienne. Pour une
-  compatibilité large il faudrait un build dans un conteneur `manylinux`.
+- **glibc** : le binaire gelé dépend de la glibc du runner. Un build sur une
+  image récente échoue ailleurs avec
+  `GLIBC_ABI_GNU2_TLS not found (required by libpython3.12.so.1.0)` — c'est ce
+  qui a cassé le `.deb` de la rc2 sur Ubuntu. La CI compile donc sur
+  **ubuntu-22.04** (glibc 2.35), vérifié : le binaire tourne sur Ubuntu 22.04,
+  24.04, **26.04** et Debian 12.
 
 ## 3. Windows
 
