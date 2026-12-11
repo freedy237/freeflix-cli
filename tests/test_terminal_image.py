@@ -221,6 +221,8 @@ def test_chafa_is_used_when_sixel_is_unavailable(monkeypatch):
 
 
 def test_sixel_wins_over_chafa(monkeypatch):
+    # Linux/Mac auto order. Windows auto deliberately prefers chafa.
+    monkeypatch.setattr(ti.sys, "platform", "linux")
     _sixel(monkeypatch, True)
     _mode(monkeypatch, "auto")
     monkeypatch.setattr(ti, "_chafa_version_ok", lambda: True)
