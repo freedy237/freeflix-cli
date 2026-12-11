@@ -992,3 +992,15 @@ def test_no_python_launcher_remains_in_the_windows_bundle():
     assert "FreeFlix.lnk" in text
     # the onedir app exe must not be the thing the user double-clicks
     assert 'cp -a "$APPDIR_BUILD"/. "$APP/"' not in text
+
+
+def test_only_packages_are_published():
+    """A bare .exe next to the packaged app made users download the wrong file
+    (and Windows opened its own terminal). Publish installable packages only."""
+    wf = _workflow()
+    attach = wf[wf.index("Attach to the release"):]
+    assert "dist/packages/*" in attach
+    assert "dist/freeflix-${{ matrix.name }}*" not in attach
+    assert "SHA256SUMS-${{ matrix.name }}" in attach
+    # and the checksums cover the packages
+    assert "sha256sum * > ../SHA256SUMS" in wf or "shasum -a 256 * " in wf
