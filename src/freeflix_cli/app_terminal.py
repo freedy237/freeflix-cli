@@ -66,7 +66,7 @@ def _app_version() -> str:
 
         return CODE_VERSION
     except Exception:
-        return "2.8.0rc2"
+        return "2.8.0rc3"
 
 
 def _system_download_url() -> str:
@@ -246,6 +246,15 @@ def set_window_title(title: str = "FreeFlix") -> bool:
         stream.write(f"\x1b]0;{title}\x07")
         stream.write(f"\x1b]2;{title}\x07")
         stream.flush()
+        # The native console title as well: Windows Terminal tabs and the
+        # ConPTY title WezTerm reflects use SetConsoleTitle, not only OSC.
+        if os.name == "nt":
+            try:
+                import ctypes
+
+                ctypes.windll.kernel32.SetConsoleTitleW(str(title))
+            except Exception:
+                pass
         return True
     except Exception:
         return False

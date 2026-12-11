@@ -46,6 +46,10 @@ SolidCompression=yes
 WizardStyle=modern
 ; No admin rights: installs in %LOCALAPPDATA%, like a modern app.
 PrivilegesRequired=lowest
+; An older FreeFlix may still hold freeflix-engine.exe locked: close it so
+; the upgrade really replaces rc1/rc2 (otherwise the old sixel code survives).
+CloseApplications=force
+RestartApplications=no
 #if MyArch == "arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64

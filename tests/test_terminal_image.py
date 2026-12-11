@@ -356,6 +356,49 @@ def test_sixel_poster_reserves_its_rows(monkeypatch):
         "the poster's rows must be reserved so the next text cannot erase it")
 
 
+def test_iterm_payload_for_wezterm_on_windows(monkeypatch):
+    """WezTerm's Windows sixel output is not rendered (black posters); the
+    iTerm2 inline-image protocol is the reliable raster path there."""
+    import base64
+
+    from freeflix_cli import terminal_image as ti
+
+    monkeypatch.setattr(ti.sys, "platform", "win32")
+    monkeypatch.setenv("WEZTERM_EXECUTABLE", "wezterm.exe")
+    png = b"\x89PNG\r\n\x1a\nABC"
+    monkeypatch.setattr(ti, "_magick_png", lambda p, w, h: png)
+
+    payload = ti._iterm_payload("x.jpg", 100, 150)
+    assert payload.startswith(
+        b"\x1b]1337;File=inline=1;width=100px;height=150px;"
+        b"preserveAspectRatio=1:")
+    assert payload.endswith(b"\x07")
+    assert base64.b64encode(png) in payload
+    assert ti._image_encoding() == "iterm"
+
+    # Windows Terminal / conhost / Linux keep the sixel path.
+    monkeypatch.delenv("WEZTERM_EXECUTABLE", raising=False)
+    assert ti._image_encoding() == "sixel"
+    monkeypatch.setattr(ti.sys, "platform", "linux")
+    monkeypatch.setenv("WEZTERM_EXECUTABLE", "wezterm")
+    assert ti._image_encoding() == "sixel"
+
+
+def test_sixel_bytes_dispatches_to_iterm_on_windows_wezterm(monkeypatch):
+    from freeflix_cli import terminal_image as ti
+
+    monkeypatch.setattr(ti.sys, "platform", "win32")
+    monkeypatch.setenv("WEZTERM_EXECUTABLE", "wezterm.exe")
+    monkeypatch.setattr(ti, "get_download_path", lambda url: "/x.jpg")
+    monkeypatch.setattr(ti, "magick_available", lambda: True)
+    monkeypatch.setattr(ti, "_image_payload", lambda p, w, h: b"PAYLOAD")
+    ti._SIXEL_CACHE.clear()
+    try:
+        assert ti.sixel_bytes("u", 10, 10) == b"PAYLOAD"
+    finally:
+        ti._SIXEL_CACHE.clear()
+
+
 def test_block_preview_text_is_cached(monkeypatch, tmp_path):
     """Regression: after the sixel-only refactor the preview's block fallback
     never produced a Rich Text, so a chafa terminal showed a spinner forever

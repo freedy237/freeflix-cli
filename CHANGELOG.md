@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.8.0rc3 — Windows : rendu iTerm2 (plus d'écran noir)
+
+**Le sixel de WezTerm sous Windows est un problème upstream (issues #5222 et
+#5758) : le terminal accepte les octets mais ne les rend pas.** La zone
+d'aperçu restait donc noire, et la page détail n'affichait plus rien.
+
+- Sous **Windows + WezTerm**, les pochettes passent par le protocole
+  **iTerm2 inline-image**, que WezTerm rend de façon fiable. Le sixel reste
+  utilisé sous Linux/macOS (et Windows Terminal s'il le confirme).
+- L'aperçu et la page détail utilisent le même payload ; l'aperçu reste net
+  et se repositionne comme avant.
+- Le titre natif de la console est aussi posé (`SetConsoleTitleW`) en plus de
+  l'OSC : la barre de titre affiche FreeFlix, pas le dernier outil lancé.
+- L'installateur ferme une ancienne instance (rc1/rc2) avant de remplacer le
+  moteur : sinon Windows garde l'ancien `freeflix-engine.exe` verrouillé et
+  l'ancien code continue de tourner.
+- ImageMagick reste embarqué (magick.exe + SIXEL, et PNG pour iTerm2) ; la
+  version rc2 corrigeait déjà la détection, l'aperçu, le mode binaire et le
+  titre.
+
 ## 2.8.0rc2 — correctif Windows sixel
 
 **Les pochettes redeviennent du vrai sixel dans l'application Windows.**
