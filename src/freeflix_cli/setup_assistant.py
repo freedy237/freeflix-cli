@@ -376,8 +376,33 @@ def install_flatpak_shims() -> bool:
 # Only ffmpeg + aria2c + mpv are self-managed.
 # Entries below are the x86_64 defaults ; _binary_sources_for() swaps in the
 # arm64 ffmpeg build on aarch64 (see detect_arch / _FFMPEG_ARM64_URL).
+_YTDLP_SOURCES = {
+    "windows": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
+        "type": "raw", "binary": "yt-dlp.exe", "extras": [],
+        "min_bytes": 3_000_000,
+    },
+    "macos": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
+        "type": "raw", "binary": "yt-dlp", "extras": [],
+        "min_bytes": 3_000_000,
+    },
+    "linux": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
+        "type": "raw", "binary": "yt-dlp", "extras": [],
+        "min_bytes": 3_000_000,
+    },
+}
+
+_YTDLP_ARM64 = {
+    "linux": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64",
+    "windows": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_arm64.exe",
+    "macos": None,          # yt-dlp_macos is universal2
+}
+
 _BINARY_SOURCES: dict[str, dict[str, dict]] = {
     "linux": {
+        "yt-dlp": _YTDLP_SOURCES["linux"],
         "ffmpeg": {
             "url": "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz",  # noqa: E501
             # `latest` build → hash changes with every nightly, so we can't pin
@@ -392,6 +417,7 @@ _BINARY_SOURCES: dict[str, dict[str, dict]] = {
         # Only ffmpeg (BtbN, still maintained) stays self-managed.
     },
     "macos": {
+        "yt-dlp": _YTDLP_SOURCES["macos"],
         "ffmpeg": {
             "url": "https://github.com/ffbinaries/ffbinaries-prebuilt/releases/download/v6.1/ffmpeg-6.1-macos-64.zip",
             "type": "zip", "binary": "ffmpeg", "extras": [],
@@ -410,6 +436,7 @@ _BINARY_SOURCES: dict[str, dict[str, dict]] = {
         },
     },
     "windows": {
+        "yt-dlp": _YTDLP_SOURCES["windows"],
         "ffmpeg": {
             "url": "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip",
             # `latest` build → unpinnable hash; size floor is the guard.
@@ -706,7 +733,8 @@ def _download_and_install_binary(label: str, info: dict) -> bool:
 
     with tempfile.TemporaryDirectory(prefix="freeflix-") as _td:
         tmp = Path(_td)
-        arc_path = tmp / f"archive.{arc_type}"
+        arc_path = tmp / ("download.bin" if arc_type == "raw"
+                          else f"archive.{arc_type}")
 
         _download(url, arc_path)
         if not arc_path.is_file():
@@ -715,6 +743,16 @@ def _download_and_install_binary(label: str, info: dict) -> bool:
         # Integrity gate: never extract/run an archive that fails size or hash.
         if not _verify_archive(arc_path, info, label):
             return False
+
+        if arc_type == "raw":
+            _ensure_bin_dir()
+            target = _managed_bin(bin_target)
+            shutil.copy2(arc_path, target)
+            try:
+                target.chmod(0o755)
+            except OSError:
+                pass
+            return target.is_file()
 
         if info.get("bundle"):
             extracted = _find_payload(arc_path, bin_target, arc_type, tmp / "bundle")
@@ -749,7 +787,13 @@ _LABEL_TO_SOURCE = {
     "player": "mpv",
     "ffmpeg": "ffmpeg",
     "aria2": "aria2c",
+    "yt-dlp": "yt-dlp",
 }
+
+# yt-dlp publishes standalone executables (no Python needed to RUN them), which
+# is what makes a dependency-free machine work: Windows without winget and
+# macOS without Homebrew have no other way to get it. `type: "raw"` copies the
+# download straight into FreeFlix's bin dir (no archive to extract).
 
 # ffmpeg (BtbN) ships arch-specific builds ; swap the URL on arm64 so aarch64
 # machines get a runnable binary instead of an x86_64 one.
@@ -792,6 +836,9 @@ def _binary_sources_for(os_name: str) -> dict:
         arm_mpv = _MPV_ARM64.get(os_name)
         if arm_mpv and "mpv" in sources:
             sources["mpv"].update(arm_mpv)
+        arm_ytdlp = _YTDLP_ARM64.get(os_name)
+        if arm_ytdlp and "yt-dlp" in sources:
+            sources["yt-dlp"]["url"] = arm_ytdlp
     return sources
 
 

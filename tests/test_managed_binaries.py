@@ -127,7 +127,8 @@ class TestBinarySources:
                 assert "url" in info, f"{os_name}/{label} missing url"
                 assert "type" in info, f"{os_name}/{label} missing type"
                 assert "binary" in info, f"{os_name}/{label} missing binary"
-                assert info["type"] in ("tar.xz", "tar.gz", "zip"), (
+                # "raw" = a single executable downloaded as-is (yt-dlp ships one).
+            assert info["type"] in ("tar.xz", "tar.gz", "zip", "raw"), (
                     f"{os_name}/{label} bad type {info['type']!r}"
                 )
 

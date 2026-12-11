@@ -29,11 +29,24 @@ jobs:
           - os: ubuntu-latest
             name: linux-x86_64
             sep: ":"
+            pkg: "1"
+          # Native arm64 runner (public repos): a cross-built aarch64 binary
+          # would need a sysroot and would not run on old glibc.
+          - os: ubuntu-24.04-arm
+            name: linux-arm64
+            sep: ":"
+            pkg: "1"
           - os: windows-latest
             name: windows-x86_64
             sep: ";"
+          - os: windows-11-arm
+            name: windows-arm64
+            sep: ";"
           - os: macos-latest
             name: macos-arm64
+            sep: ":"
+          - os: macos-13
+            name: macos-x86_64
             sep: ":"
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +70,7 @@ jobs:
         run: >
           uv run --with . --with pyinstaller --with lxml
           pyinstaller --onefile --name freeflix
+          --icon "packaging/icons/freeflix.ico"
           --collect-all curl_cffi
           --collect-submodules freeflix_cli
           --collect-data freeflix_cli
@@ -88,6 +102,11 @@ jobs:
           # data (or the portal JSONC files) is missing.
           bash scripts/check-binary-data.sh "$BIN"
 
+      - name: Read the version
+        id: ver
+        shell: bash
+        run: echo "v=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")" >> "$GITHUB_OUTPUT"
+
       - name: Name the artifact
         shell: bash
         run: |
@@ -97,6 +116,33 @@ jobs:
           else
             mv freeflix "freeflix-${{ matrix.name }}"
           fi
+
+      - name: Build native packages (rpm/deb/AppImage)
+        if: matrix.pkg == '1'
+        shell: bash
+        run: |
+          # fpm writes rpm+deb; linuxdeploy turns an AppDir into an AppImage.
+          gem install --no-document fpm
+          curl -fsSL -o /tmp/linuxdeploy.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x /tmp/linuxdeploy.AppImage
+          mkdir -p "$HOME/.local/bin"
+          mv /tmp/linuxdeploy.AppImage "$HOME/.local/bin/linuxdeploy"
+          export PATH="$HOME/.local/bin:$PATH"
+          bash packaging/build-packages.sh \
+            "dist/freeflix-${{ matrix.name }}" "${{ steps.ver.outputs.v }}" \
+            dist/packages
+          # Rename so the architecture is obvious in the release assets.
+          cd dist/packages
+          for f in *; do mv "$f" "${f%.*}-${{ matrix.name }}.${f##*.}"; done
+
+      - name: Build the .dmg (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bash packaging/make-dmg.sh \
+            "dist/freeflix-${{ matrix.name }}" "${{ steps.ver.outputs.v }}" \
+            dist/packages
 
       - name: Checksum the executable
         shell: bash
@@ -113,4 +159,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.event.release.tag_name }}
-          files: dist/freeflix-${{ matrix.name }}*
+          files: |
+            dist/freeflix-${{ matrix.name }}*
+            dist/packages/*

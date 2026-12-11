@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=FreeFlix
+GenericName=Streaming
+Comment=Anime, films and series with sharp sixel posters
+Comment[fr]=Animes, films et séries avec pochettes sixel nettes
+Exec=freeflix --app
+TryExec=freeflix
+Terminal=false
+Icon=freeflix
+Categories=AudioVideo;Video;Player;
+Keywords=anime;manga;film;serie;streaming;
+StartupNotify=true
+StartupWMClass=freeflix
