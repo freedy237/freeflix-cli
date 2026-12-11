@@ -602,7 +602,7 @@ def test_release_version_is_a_pre_release():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "2.8.0rc6"
+    assert version == "2.8.0rc1"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
@@ -869,7 +869,7 @@ def test_windows_ships_a_windowed_exe():
     assert '"dist/FreeFlix.exe"' in wf, "the windowed exe is not passed to the bundle"
 
     script = _read("build-windows-app.sh")
-    assert 'cp "$WINDOWED" "$APP/FreeFlix.exe"' in script
+    assert 'cp -a "$(dirname "$FOUND")"/. "$APP/"' in script, "onedir tree copy"
     assert 'cp "$BIN" "$APP/freeflix.exe"' in script, "keep the CLI build too"
 
 
@@ -890,3 +890,40 @@ def test_bundle_gets_the_windowed_exe_before_any_rename():
     assert "dist/FreeFlix-${{ matrix.name }}.exe" not in wf
     # ordering: the windowed build must happen before the bundle step
     assert wf.index("--name FreeFlix") < wf.index("build-windows-app.sh")
+
+
+def test_windows_bundle_verifies_its_own_archive():
+    """The rc5/rc6 zips silently shipped a console build and no CLI exe: the
+    script must check what it produced and fail loudly."""
+    text = _read("build-windows-app.sh")
+    assert "verify the archive" in text
+    assert "FreeFlix/FreeFlix.exe" in text and "FreeFlix/freeflix.exe" in text
+    assert "MISSING in zip" in text, "must fail when an exe is missing"
+    assert "no windowed build found" in text, "must warn when it falls back"
+
+
+def test_windows_window_icon_is_stamped_into_wezterm():
+    """Reported: the WezTerm window shows WezTerm's icon, not FreeFlix's.
+
+    On Windows the window icon comes from the EXE resources (the --class trick is
+    X11/Wayland only), so the build stamps our .ico into wezterm.exe."""
+    text = _read("build-windows-app.sh")
+    assert "rcedit" in text
+    assert "--set-icon" in text
+    assert "packaging/icons/freeflix.ico" in text
+    assert "wezterm.exe" in text and "wezterm-gui.exe" in text
+    assert "keeps its own icon" in text, "must degrade if rcedit is unavailable"
+
+
+def test_pypi_is_not_used_for_release_candidates():
+    """An RC is a test build: PyPI versions are immutable, so publishing one
+    squats the number and blocks re-tagging the same rc."""
+    text = (REPO / ".github" / "workflows" / "release.yml").read_text(
+        encoding="utf-8")
+    publish = [ln for ln in text.splitlines()
+               if "pypa/gh-action-pypi-publish" in ln]
+    assert publish, "no PyPI publish step found"
+    # the step must be gated on the tag not being a pre-release
+    idx = text.index("pypa/gh-action-pypi-publish")
+    window = text[max(0, idx - 600):idx]
+    assert "contains(github.ref_name, 'rc')" in window
