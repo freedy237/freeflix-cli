@@ -266,8 +266,12 @@ jobs:
           test -f "$APP/Contents/MacOS/freeflix"
           test -x "$APP/Contents/Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm"
           test -f "$APP/Contents/Resources/wezterm/wezterm-freeflix.lua"
+          # WezTerm MUST be universal (both dmgs run the same native copy).
           lipo -info "$APP/Contents/Resources/wezterm/WezTerm.app/Contents/MacOS/wezterm"
-          lipo -info "$APP/Contents/MacOS/freeflix"
+          # The PyInstaller engine is thin (built by the matching runner); lipo
+          # cannot parse its appended archive, so report it with `file` instead
+          # of failing a good build.
+          file "$APP/Contents/MacOS/freeflix"
           codesign --verify --deep --strict "$APP" || true
           hdiutil detach "$MNT"
 

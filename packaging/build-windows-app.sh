@@ -244,7 +244,9 @@ if [ "${#ISCC_CMD[@]}" -gt 0 ]; then
     *.*.*.*) ;;
     *) VI="0.0.0.0" ;;
   esac
-  "${ISCC_CMD[@]}" \
+  # MSYS2_ARG_CONV_EXCL: Git Bash rewrites /DMyVersion=... into a path, so
+  # ISCC sees a second "script filename" and refuses to compile.
+  MSYS2_ARG_CONV_EXCL='*' "${ISCC_CMD[@]}" \
     "/DMyVersion=$VERSION" "/DMyVersionInfo=$VI" "/DMyArch=$ARCH" \
     "/DSourceDir=$(_winpath "$APP")" "/DOutputDir=$(_winpath "$OUT")" \
     "$(_winpath "$ROOT/packaging/freeflix.iss")" \
