@@ -101,7 +101,8 @@ def test_build_script_is_executable_and_strict():
     script = PACKAGING / "build-packages.sh"
     assert script.is_file()
     mode = script.stat().st_mode
-    assert mode & stat.S_IXUSR, "the build script must be executable"
+    if os.name != "nt":       # Windows checkouts have no execute bit
+        assert mode & stat.S_IXUSR, "the build script must be executable"
     text = script.read_text(encoding="utf-8")
     assert text.startswith("#!/usr/bin/env bash")
     assert "set -euo pipefail" in text
@@ -246,7 +247,8 @@ def test_icon_assets_have_a_1024_master():
 def test_make_dmg_script_builds_a_real_app_bundle():
     script = PACKAGING / "make-dmg.sh"
     assert script.is_file()
-    assert script.stat().st_mode & stat.S_IXUSR
+    if os.name != "nt":
+        assert script.stat().st_mode & stat.S_IXUSR
     text = script.read_text(encoding="utf-8")
     assert text.startswith("#!/usr/bin/env bash")
     assert "set -euo pipefail" in text
@@ -359,7 +361,8 @@ def test_no_terminal_message_names_an_install_command():
 def test_after_install_refreshes_every_desktop_cache():
     script = PACKAGING / "after-install.sh"
     assert script.is_file()
-    assert script.stat().st_mode & stat.S_IXUSR
+    if os.name != "nt":
+        assert script.stat().st_mode & stat.S_IXUSR
     text = script.read_text(encoding="utf-8")
     for tool in ("update-desktop-database", "gtk-update-icon-cache",
                  "kbuildsycoca6"):
@@ -769,7 +772,9 @@ def test_macos_app_embeds_wezterm():
 
 def test_windows_bundle_script_exists_and_embeds_wezterm():
     script = PACKAGING / "build-windows-app.sh"
-    assert script.is_file() and script.stat().st_mode & stat.S_IXUSR
+    assert script.is_file()
+    if os.name != "nt":
+        assert script.stat().st_mode & stat.S_IXUSR
     text = script.read_text(encoding="utf-8")
     assert text.startswith("#!/usr/bin/env bash")
     assert "FreeFlix.exe" in text, "the double-click target is FreeFlix.exe"
