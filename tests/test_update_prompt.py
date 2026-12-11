@@ -244,3 +244,46 @@ def test_reload_process_windows_spawns_and_exits(monkeypatch):
         raise AssertionError("reload_process must exit on Windows")
     assert seen == [[r"C:\Python\python.exe", "-m", "freeflix_cli",
                      "--doctor"]]
+
+
+def test_frozen_kind_is_platform_specific(monkeypatch):
+    """Linux must never be labelled as a Windows standalone .exe."""
+    from freeflix_cli import app_terminal
+
+    monkeypatch.setattr(uc.sys, "frozen", True, raising=False)
+
+    monkeypatch.setattr(uc.sys, "platform", "win32")
+    assert uc.installer_kind() == "exe"
+
+    monkeypatch.setattr(uc.sys, "platform", "darwin")
+    assert uc.installer_kind() == "dmg"
+
+    monkeypatch.setattr(uc.sys, "platform", "linux")
+    monkeypatch.setattr(uc.sys, "executable", "/usr/bin/freeflix")
+    monkeypatch.setattr(app_terminal, "_linux_package_family", lambda: "rpm")
+    assert uc.installer_kind() == "rpm"
+    monkeypatch.setattr(app_terminal, "_linux_package_family", lambda: "deb")
+    assert uc.installer_kind() == "deb"
+
+    monkeypatch.setenv("APPIMAGE", "/tmp/FreeFlix.AppImage")
+    assert uc.installer_kind() == "appimage"
+    monkeypatch.delenv("APPIMAGE", raising=False)
+
+    monkeypatch.setattr(uc.sys, "executable", "/opt/freeflix")
+    assert uc.installer_kind() == "standalone"
+
+
+def test_standalone_text_is_platform_aware():
+    assert "FreeFlix.exe" in uc._standalone_message("exe")
+    for kind in ("dmg", "appimage", "rpm", "deb", "package", "standalone"):
+        assert "FreeFlix.exe" not in uc._standalone_message(kind)
+    assert ".rpm" in uc._standalone_download_text("rpm")
+    assert ".deb" in uc._standalone_download_text("deb")
+    assert ".AppImage" in uc._standalone_download_text("appimage")
+    assert ".dmg" in uc._standalone_download_text("dmg")
+    assert uc._standalone_asset_url("3.0.1", "deb").endswith(
+        "freeflix_3.0.1_amd64.deb")
+    assert uc._standalone_asset_url("3.0.1", "rpm").endswith(
+        "freeflix-3.0.1-1.x86_64.rpm")
+    assert uc._standalone_asset_url("3.0.1", "exe").endswith(
+        "freeflix-3.0.1-windows-x86_64-setup.exe")

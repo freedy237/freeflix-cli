@@ -6,6 +6,7 @@ top of the home screen when one exists.
 
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,65 @@ console = Console()
 PYPI_URL = "https://pypi.org/pypi/{pkg}/json"
 RELEASES_URL = "https://github.com/freedy237/freeflix-cli/releases/latest"
 CACHE_TTL = timedelta(hours=24)
+
+# Frozen builds that cannot update themselves with pip/uv: the user must
+# download the package for the platform. `exe` is only Windows; Linux gets
+# rpm/deb/AppImage, macOS gets dmg.
+_STANDALONE_KINDS = frozenset(
+    {"exe", "dmg", "appimage", "rpm", "deb", "package", "standalone"})
+
+
+def _arch() -> str:
+    machine = platform.machine().lower()
+    return "arm64" if machine in ("aarch64", "arm64") else "x86_64"
+
+
+def _standalone_label(kind: str) -> str:
+    return {
+        "exe": t("standalone .exe"),
+        "dmg": "macOS app (.dmg)",
+        "appimage": "AppImage",
+        "rpm": "RPM package",
+        "deb": "DEB package",
+        "package": "system package",
+        "standalone": "standalone build",
+    }.get(kind, kind)
+
+
+def _standalone_message(kind: str) -> str:
+    msg = t("This standalone FreeFlix.exe cannot update itself.")
+    # The French and English keys both contain "FreeFlix.exe"; only Windows
+    # should show an .exe.
+    if kind != "exe":
+        msg = msg.replace("FreeFlix.exe", "FreeFlix")
+    return msg
+
+
+def _standalone_download_text(kind: str) -> str:
+    msg = t("Download the new .exe here, then replace the old one:")
+    ext = {"exe": ".exe", "dmg": ".dmg", "appimage": ".AppImage",
+           "rpm": ".rpm", "deb": ".deb"}.get(kind)
+    if ext:
+        return msg.replace(".exe", ext)
+    return msg.replace(" .exe", " package")
+
+
+def _standalone_asset_url(latest: str, kind: str) -> str:
+    base = (f"https://github.com/freedy237/freeflix-cli/releases/download/"
+            f"v{latest}")
+    arch = _arch()
+    if kind == "exe":
+        return f"{base}/freeflix-{latest}-windows-{arch}-setup.exe"
+    if kind == "dmg":
+        return f"{base}/freeflix-{latest}-{arch}.dmg"
+    if kind == "rpm":
+        return f"{base}/freeflix-{latest}-1.{arch}.rpm"
+    if kind == "deb":
+        deb_arch = "arm64" if arch == "arm64" else "amd64"
+        return f"{base}/freeflix_{latest}_{deb_arch}.deb"
+    if kind == "appimage":
+        return f"{base}/freeflix-{latest}-{arch}.AppImage"
+    return RELEASES_URL
 
 
 def _parse_version(s: str):
@@ -476,13 +536,21 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
                        f"  ({current})")
         return True
 
+    kind = installer_kind()
     cmd, label = _upgrade_command(package_name)
     if not cmd:
-        if installer_kind() == "exe":
-            print_warning(t(
-                "This standalone FreeFlix.exe cannot update itself."))
-            print_info(t("Download the new .exe here, then replace the old one:")
-                       + " " + RELEASES_URL)
+        if kind in _STANDALONE_KINDS:
+            latest = _running_version(package_name)
+            try:
+                plan = update_plan(package_name)
+                if plan:
+                    latest = plan[1]
+            except Exception:
+                pass
+            print_warning(_standalone_message(kind))
+            print_info(_standalone_download_text(kind) + " "
+                       + _standalone_asset_url(latest, kind)
+                       + "  " + RELEASES_URL)
             return False
         # Unknown installer (manual venv, exotic layout): reuse the same
         # dependency package that every other path uses. A user never has to
@@ -581,15 +649,31 @@ def update_plan(package_name: str = "freeflix-cli", force: bool = False):
 
 
 def installer_kind() -> str:
-    """Which installer owns this copy: ``uv`` | ``pipx`` | ``pip`` | ``exe``.
+    """Which installer owns this copy.
 
-    Detection is path-based (the running interpreter), so it matches the way
-    FreeFlix was really installed — never a guess from what is on PATH.
+    ``uv`` | ``pipx`` | ``pip`` for Python installs; for a frozen build the
+    platform/package kind: ``exe`` (Windows), ``dmg`` (macOS), ``rpm``/``deb``
+    (native Linux package), ``appimage`` or ``standalone``. Never call a Linux
+    package a Windows "exe".
     """
     exe = sys.executable.replace("\\", "/").lower()
     prefix = sys.prefix.replace("\\", "/").lower()
     if getattr(sys, "frozen", False):
-        return "exe"
+        if sys.platform == "win32":
+            return "exe"
+        if sys.platform == "darwin":
+            return "dmg"
+        if os.environ.get("APPIMAGE") or exe.endswith(".appimage"):
+            return "appimage"
+        if exe.startswith("/usr/bin/") or "/usr/lib/freeflix/" in exe:
+            try:
+                from .app_terminal import _linux_package_family
+
+                family = _linux_package_family()
+            except Exception:
+                family = ""
+            return family if family in ("rpm", "deb") else "package"
+        return "standalone"
     if "/uv/tools/" in exe or "/uv/tools/" in prefix:
         return "uv"
     if "/pipx/venvs/" in exe or "/pipx/" in prefix:
@@ -633,7 +717,7 @@ def _upgrade_command(package_name: str):
         if pipx:
             return [pipx, "upgrade", package_name], "pipx upgrade"
         return [], "download"
-    if kind == "exe":
+    if kind in _STANDALONE_KINDS:
         return [], "download"
     return (
         [sys.executable, "-m", "pip", "install", "--upgrade", package_name],
@@ -652,27 +736,16 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
     """
     from .cli_utils import pause, select_from_list
 
+    from .cli_utils import spinner
+
     current = _running_version(package_name)
     kind = installer_kind()
-    kind_label = {
-        "uv": t("uv tool"), "pipx": "pipx", "pip": t("Python package"),
-        "exe": t("standalone .exe"),
-    }.get(kind, kind)
+    kind_label = ({"uv": t("uv tool"), "pipx": "pipx",
+                   "pip": t("Python package")}.get(kind,
+                                                  _standalone_label(kind)))
 
     print_info(f"{t('Installed')}: [bold]{current}[/bold]  ·  "
                f"{t('managed by')} {kind_label}")
-
-    if kind == "exe":
-        # A one-file exe cannot replace itself while running (Windows locks
-        # the image), and silently downloading a new binary is not something
-        # to do behind the user's back: point at the release page instead.
-        print_warning(t("This standalone FreeFlix.exe cannot update itself."))
-        print_info(t("Download the new .exe here, then replace the old one:")
-                   + " " + RELEASES_URL)
-        pause()
-        return False
-
-    from .cli_utils import spinner
 
     try:
         with spinner(t("Checking for the latest version…")):
@@ -680,6 +753,24 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
     except Exception as exc:  # noqa: BLE001 - offline must not crash Settings
         print_warning(f"{t('Could not check for updates:')} {exc}")
         plan = None
+
+    latest = plan[1] if plan else current
+
+    if kind in _STANDALONE_KINDS:
+        # A frozen build cannot replace itself while running, and silently
+        # downloading a new binary is not something to do behind the user's
+        # back: point at the exact asset for the platform.
+        if not plan:
+            print_success(f"{t('FreeFlix is up to date:')} {current}")
+            pause()
+            return False
+        print_info(f"{t('Latest')}: [bold green]{latest}[/bold green]")
+        print_warning(_standalone_message(kind))
+        print_info(_standalone_download_text(kind) + " "
+                   + _standalone_asset_url(latest, kind)
+                   + "  " + RELEASES_URL)
+        pause()
+        return False
 
     if not plan:
         print_success(f"{t('FreeFlix is up to date:')} {current}")
@@ -713,10 +804,11 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
         return False
     current, latest = plan
 
-    # A frozen one-file .exe has no pip/uv/pipx install to upgrade: asking
-    # "update now?" then failing at download was a dead end. Show the only
-    # action that actually works (replace the .exe) instead.
-    if installer_kind() == "exe":
+    # A frozen build has no pip/uv/pipx install to upgrade: asking "update
+    # now?" then failing at download was a dead end. Show the only action that
+    # actually works (the package for this platform) instead.
+    kind = installer_kind()
+    if kind in _STANDALONE_KINDS:
         body = Text()
         body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix is available!')}\n\n",
                     style="bold yellow")
@@ -724,10 +816,12 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
         body.append(f"{current}\n", style="bold red")
         body.append(f"     {t('Latest')}:     ", style="white")
         body.append(f"{latest}\n\n", style="bold green")
-        body.append("  " + t("This standalone FreeFlix.exe cannot update itself.")
-                    + "\n", style="bold white")
-        body.append("  " + t("Download the new .exe here, then replace the old one:")
-                    + "\n\n", style="white")
+        body.append("  " + _standalone_message(kind) + "\n",
+                    style="bold white")
+        body.append("  " + _standalone_download_text(kind) + "\n\n",
+                    style="white")
+        body.append(f"     {_standalone_asset_url(latest, kind)}\n",
+                    style="cyan")
         body.append(f"     {RELEASES_URL}\n", style="cyan")
         console.print(Panel(
             body,
@@ -824,11 +918,14 @@ def check_update(package_name: str = "freeflix-cli") -> bool:
     body.append(f"{current}\n", style="bold red")
     body.append(f"     {t('Latest')}:     ", style="white")
     body.append(f"{latest}\n\n", style="bold green")
-    if installer_kind() == "exe":
-        body.append("  " + t("This standalone FreeFlix.exe cannot update itself.")
-                    + "\n", style="bold white")
-        body.append("  " + t("Download the new .exe here, then replace the old one:")
-                    + "\n\n", style="white")
+    kind = installer_kind()
+    if kind in _STANDALONE_KINDS:
+        body.append("  " + _standalone_message(kind) + "\n",
+                    style="bold white")
+        body.append("  " + _standalone_download_text(kind) + "\n\n",
+                    style="white")
+        body.append(f"     {_standalone_asset_url(latest, kind)}\n",
+                    style="cyan")
         body.append(f"     {RELEASES_URL}\n", style="cyan")
     else:
         cmd, _label = _upgrade_command(package_name)

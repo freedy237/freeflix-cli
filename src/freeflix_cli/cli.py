@@ -175,14 +175,9 @@ def main():
         from .notifications import main as scan_notifications
         return scan_notifications()
 
-    # A terminal install gets a ONE-TIME choice: open the app, download it,
-    # or stay in the terminal. The terminal is never taken away.
-    from .migration import prompt_required, run_migration_prompt
-
-    if prompt_required(args, cli_mode):
-        rc = run_migration_prompt()
-        if rc is not None:
-            return rc
+    # Terminal installs keep the terminal UI: updates happen in place through
+    # PyPI/uv/pip (a small wheel), not through the application installer. The
+    # app is opt-in via --app or the Download FreeFlix link in the README.
 
     # The packaged app may coexist with a stale uv/pip `freeflix` on PATH:
     # warn once (and never for a uv/pip install itself).

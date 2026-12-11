@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.0.2 — le terminal reste le défaut, l'app est optionnelle
+
+**Mise à jour en place, sans installer l'app et sans gros téléchargement.**
+
+- Une installation `uv`/`pip` ne montre **plus d'écran de migration** : le
+  lancement reste la TUI. La mise à jour se fait comme avant via PyPI (`uv`/
+  `pip`), avec une roue de ~1 Mo au lieu de l'installateur complet — la version
+  dans le système change sans télécharger WezTerm/ImageMagick.
+- L'application WezTerm reste **optionnelle** (`Download FreeFlix` / `--app`) ;
+  les paquets natifs sont là pour ceux qui veulent la fenêtre et l'icône.
+- Paramètres → Mettre à jour affiche le vrai type d'installation : **RPM**,
+  **DEB**, **AppImage**, **.dmg macOS** ou **.exe Windows**. Un paquet Linux
+  n'est plus étiqueté « standalone .exe ».
+- Le bouton pointe le **bon fichier de la dernière version** (rpm/deb/AppImage/
+  dmg/setup.exe) au lieu de la page générique, et la page des releases reste
+  affichée en secours.
+- Plus de tentative pip/uv sur un binaire figé ; le message « Download the new
+  .exe » n'apparaît plus que sur Windows.
+
 ## 3.0.1 — l'application est proposée, pas imposée
 
 **La migration 2.7 → 3.0 respecte le choix de l'utilisateur.**
