@@ -17,8 +17,8 @@
   masqués quand on ouvre une saison VOSTFR.
 - **TUI : pont Rust activé dès que l'extension est installée.** L'extension
   `freeflix-engine` (extra `freeflix-cli[rust]`, à publier en wheels) fait
-  passer **Anime-Sama et French-Stream** par le noyau Rust : recherche,
-  séries, saisons, contenu et résolution/fallback. Sans extension, ou avec
+  passer **Anime-Sama, French-Stream et Coflix** par le noyau Rust :
+  recherche, séries, saisons, contenu, épisodes et résolution/fallback. Sans extension, ou avec
   `FREEFLIX_RUST_ENGINE=0`, le TUI garde son moteur Python, avec repli
   automatique en cas d'échec.
 - **Icônes Nerd plus grandes (Linux).** FreeFlix installe une règle fontconfig
@@ -27,7 +27,7 @@
   `CaskaydiaCove Nerd Font` (plein-cadratin) sans changer la police de texte.
   Un choix explicite d'icônes emoji n'installe pas la règle. `--doctor`
   affiche une ligne « icon fallback ».
-- **1295 tests**, ruff propre.
+- **1298 tests**, ruff propre.
 
 ## 3.1.1 — FrenchStream fs26.lol, recherche robuste, lecteurs et téléchargements
 

@@ -22,6 +22,20 @@ scraper = cffi_requests.Session(impersonate="chrome", curl_options=DNS_OPTIONS)
 
 from .. import cloudflare  # noqa: E402 (deliberate late import — order matters)
 from .. import httpcache  # noqa: E402 (persistent search cache)
+from .. import rust_engine as _rust
+
+
+
+
+def _rust_fallback(what: str, exc: Exception) -> None:
+    try:
+        from .. import logsetup
+        logsetup.warning(
+            f"coflix rust {what} failed, falling back to Python: "
+            f"{type(exc).__name__}: {exc}"
+        )
+    except Exception:
+        pass
 
 
 def _get(url, **kw):
@@ -334,6 +348,11 @@ def _has_network_error(exc: Exception) -> bool:
 
 
 def search(query: str) -> list[SearchResult]:
+    if _rust.enabled() and website_origin:
+        try:
+            return _rust.coflix_search(query, website_origin)
+        except Exception as e:
+            _rust_fallback("search", e)
     """
     Search Coflix (WordPress site — the old /suggest.php 500s).
 
@@ -558,6 +577,11 @@ def _players_from_page(soup, html: str) -> list[Player]:
 
 
 def get_episode(url: str) -> Episode:
+    if _rust.enabled() and website_origin:
+        try:
+            return _rust.coflix_episode(url, website_origin)
+        except Exception as e:
+            _rust_fallback("episode", e)
     """
     Get episode details including players. On the WordPress theme the episode
     page embeds the player aggregator in an <iframe> (same as movies), so the
@@ -575,6 +599,11 @@ def get_episode(url: str) -> Episode:
 
 
 def get_season(url: str) -> CoflixSeason:
+    if _rust.enabled() and website_origin:
+        try:
+            return _rust.coflix_season(url, website_origin)
+        except Exception as e:
+            _rust_fallback("season", e)
     """
     Episodes for one season. The WordPress theme ships EVERY season's episodes
     in the series page, split into ``<div class="cf-episodes-panel" data-panel=K>``
@@ -738,6 +767,11 @@ def get_series(url: str) -> CoflixSeries:
 
 
 def get_content(url: str):
+    if _rust.enabled() and website_origin:
+        try:
+            return _rust.coflix_content(url, website_origin)
+        except Exception as e:
+            _rust_fallback("content", e)
     """
     Auto-detect and get content (movie or series) based on URL.
 
