@@ -35,6 +35,14 @@ pub fn clean_text(value: &str) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SeasonChoice {
+    pub n: u32,
+    pub url: String,
+    #[serde(default)]
+    pub poster: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchResult {
     pub title: String,
     pub url: String,
@@ -43,6 +51,9 @@ pub struct SearchResult {
     pub image: String,
     #[serde(default)]
     pub genres: Vec<String>,
+    /// Season picker for cards that group several seasons (French-Stream).
+    #[serde(default)]
+    pub seasons: Vec<SeasonChoice>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

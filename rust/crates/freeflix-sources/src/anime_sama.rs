@@ -463,6 +463,7 @@ pub fn parse_search(html: &str, origin: &str) -> Vec<SearchResult> {
             url: absolute_url(origin, href),
             image,
             genres,
+            seasons: Vec::new(),
         });
     }
     results

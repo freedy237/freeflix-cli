@@ -1,8 +1,9 @@
-"""Opt-in bridge between the TUI and the Rust engine.
+"""Bridge between the TUI and the Rust engine.
 
-The bridge is off unless FREEFLIX_RUST_ENGINE=1 and the compiled extension is
-installed. These tests cover the JSON mapping, the language ordering and the
-opt-in dispatch; the live extension is exercised separately.
+The bridge is automatic when the compiled extension is installed; tests run
+with FREEFLIX_RUST_ENGINE=0 (offline fixture). These tests cover the JSON
+mapping, language ordering and dispatch; the live extension is exercised
+separately.
 """
 
 import json
@@ -11,7 +12,13 @@ import pytest
 
 from freeflix_cli import rust_engine
 from freeflix_cli.scraping import anime_sama as a
-from freeflix_cli.scraping.objects import SamaSeason, SamaSeries, SearchResult
+from freeflix_cli.scraping import french_stream as fs
+from freeflix_cli.scraping.objects import (
+    FrenchStreamMovie,
+    SamaSeason,
+    SamaSeries,
+    SearchResult,
+)
 
 
 def test_enabled_is_automatic_and_can_be_disabled(monkeypatch):
@@ -159,4 +166,125 @@ def test_extension_imports_when_built():
     import freeflix_engine
 
     assert hasattr(freeflix_engine, "anime_sama_search")
+    assert hasattr(freeflix_engine, "french_stream_search")
+    assert hasattr(freeflix_engine, "french_stream_content")
     assert freeflix_engine.version()
+
+
+def test_french_stream_search_mapping():
+    payload = json.dumps({
+        "results": [
+            {
+                "title": "FROM - série",
+                "url": "https://fs26.lol/1-from-saison-1.html",
+                "image": "https://img/from1.jpg",
+                "genres": [],
+                "seasons": [
+                    {
+                        "n": 1,
+                        "url": "https://fs26.lol/1-from-saison-1.html",
+                        "poster": "https://img/from1.jpg",
+                    },
+                    {
+                        "n": 2,
+                        "url": "https://fs26.lol/2-from-saison-2.html",
+                        "poster": "https://img/from2.jpg",
+                    },
+                ],
+            }
+        ],
+        "has_more": True,
+    })
+    results, more = rust_engine._french_stream_search_from_json(payload)
+    assert more is True
+    assert len(results) == 1
+    assert results[0].title == "FROM - série"
+    assert results[0].url.endswith("/1-from-saison-1.html")
+    assert [s["n"] for s in results[0].seasons] == [1, 2]
+    assert results[0].seasons[1]["url"].endswith("/2-from-saison-2.html")
+
+
+def test_french_stream_movie_mapping():
+    payload = json.dumps({
+        "kind": "movie",
+        "data": {
+            "title": "Naruto the Last",
+            "url": "https://fs26.lol/15125818-naruto.html",
+            "image": "https://img/naruto.jpg",
+            "genres": ["Action"],
+            "players": [
+                {"name": "uqload default", "url": "https://uqload.vc/embed-x.html"}
+            ],
+        },
+    })
+    movie = rust_engine._french_stream_content_from_json(payload)
+    assert isinstance(movie, FrenchStreamMovie)
+    assert movie.title == "Naruto the Last"
+    assert movie.img == "https://img/naruto.jpg"
+    assert [p.name for p in movie.players] == ["uqload default"]
+
+
+def test_french_stream_season_mapping_keeps_language_order():
+    payload = json.dumps({
+        "kind": "season",
+        "data": {
+            "title": "FROM - Saison 1",
+            "url": "https://fs26.lol/1-from-saison-1.html",
+            "languages": ["vostfr", "vf"],
+            "episodes": {
+                "vf": [
+                    {
+                        "title": "Episode 1",
+                        "players": [
+                            {"name": "uqload", "url": "https://uqload.vc/embed-vf.html"}
+                        ],
+                    }
+                ],
+                "vostfr": [
+                    {
+                        "title": "Episode 1",
+                        "players": [
+                            {
+                                "name": "uqload",
+                                "url": "https://uqload.vc/embed-vostfr.html",
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    })
+    season = rust_engine._french_stream_content_from_json(payload)
+    assert list(season.episodes) == ["vostfr", "vf"]
+    assert season.episodes["vostfr"][0].title == "Episode 1"
+    assert season.episodes["vostfr"][0].players[0].url.endswith(
+        "/embed-vostfr.html"
+    )
+
+
+def test_tui_french_stream_uses_rust(monkeypatch):
+    monkeypatch.setattr(fs, "website_origin", "https://fs26.lol")
+    monkeypatch.setattr(rust_engine, "enabled", lambda: True)
+    seen = {}
+
+    def fake_search(query, page, origin):
+        seen.update(query=query, page=page, origin=origin)
+        return ([SearchResult("Rust", "https://x", "", [])], True)
+
+    monkeypatch.setattr(rust_engine, "french_stream_search", fake_search)
+    results, more = fs.search_page("from", 2)
+    assert [r.title for r in results] == ["Rust"]
+    assert more is True
+    assert seen == {"query": "from", "page": 2, "origin": "https://fs26.lol"}
+
+
+def test_tui_french_stream_content_uses_rust(monkeypatch):
+    monkeypatch.setattr(fs, "website_origin", "https://fs26.lol")
+    monkeypatch.setattr(rust_engine, "enabled", lambda: True)
+    movie = FrenchStreamMovie("Rust", "https://x", "", [], [])
+    monkeypatch.setattr(
+        rust_engine,
+        "french_stream_content",
+        lambda url, origin: movie,
+    )
+    assert fs.get_content("https://x") is movie
