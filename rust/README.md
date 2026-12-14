@@ -128,10 +128,21 @@ Limite du jour : fsvid.lol et vidzy.org répondaient **522/000** (le Python auss
 indisponibles côté site au moment du test. Reste à porter : uqload dédié (filtre
 des pubs), voe/lulustream, filemoon, puis la source French-Stream elle-même.
 
+## Source French-Stream (14/12/2026)
+
+- Recherche AJAX paginée, cartes séries (`data-seasons`), films (`film_api.php`),
+  séries/saisons (`ep-data.php`), déballage `fsprotect`, filtre des hôtes morts.
+- Live : `FROM` → 4 saisons, saison 1 **VF + VOSTFR** (10 épisodes chacune) ;
+  film Naruto → 4 lecteurs ; **uqload** résolu en HLS par `freeflix-resolver`.
+- 7 tests French-Stream (18 au total dans `freeflix-sources`) et exemple
+  `live_french_stream`.
+- Le pont TUI délègue `search_page`/`get_content` au Rust automatiquement ; le
+  Python reste le repli. `FREEFLIX_RUST_ENGINE=0` force Python.
+
 ## Prochaines étapes
 
 1. ✅ Port **Anime-Sama** (recherche, saisons, épisodes, résolveur signé).
-2. **Résolveur** : 1ers extracteurs portés (packer, fsvid/vidzy, xtremestream, générique). Compléter voe/uqload/filemoon puis porter **French-Stream**, ensuite **Coflix**.
+2. **French-Stream** est porté ; le **résolveur** couvre packer/fsvid-vidzy/xtremestream/générique. Compléter voe/uqload/filemoon puis porter **Coflix**.
 3. Installer Flutter + `media_kit`, créer la coquille desktop, et brancher
    `freeflix-http` via `flutter_rust_bridge`.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).

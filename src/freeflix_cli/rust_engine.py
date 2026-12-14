@@ -1,12 +1,8 @@
 """Optional bridge to the Rust engine (PyO3).
 
-The bridge is **opt-in** while it is being validated:
-
-    FREEFLIX_RUST_ENGINE=1 freeflix
-
-Without the flag, or when the ``freeflix_engine`` extension is not installed,
-the TUI keeps using its Python scrapers. The callers catch every error and
-fall back to Python, so a broken bridge can never empty the catalogue.
+The bridge is automatic when the ``freeflix_engine`` extension is installed;
+``FREEFLIX_RUST_ENGINE=0`` forces the Python scrapers. The callers catch every
+error and fall back to Python, so a broken bridge can never empty the catalogue.
 
 The extension returns JSON for the complex types; helpers here map them back
 to the existing ``scraping.objects`` classes so the handlers do not change.
@@ -20,6 +16,8 @@ import os
 
 from .scraping.objects import (
     Episode,
+    FrenchStreamMovie,
+    FrenchStreamSeason,
     Player,
     SamaSeason,
     SamaSeries,
@@ -35,7 +33,7 @@ def _module():
     """The compiled extension, or None when it is not installed."""
     try:
         return importlib.import_module("freeflix_engine")
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -51,17 +49,31 @@ def enabled() -> bool:
     return _module() is not None
 
 
-def _search_from_json(payload: str) -> list:
-    raw = json.loads(payload)
-    return [
-        SearchResult(
-            r.get("title", ""),
-            r.get("url", ""),
-            r.get("image", ""),
-            list(r.get("genres") or []),
+def _search_results_from_raw(raw) -> list:
+    out = []
+    for r in raw or []:
+        seasons = [
+            {
+                "n": s.get("n", i + 1),
+                "url": s.get("url", ""),
+                "poster": s.get("poster", ""),
+            }
+            for i, s in enumerate(r.get("seasons") or [])
+        ]
+        out.append(
+            SearchResult(
+                r.get("title", ""),
+                r.get("url", ""),
+                r.get("image", ""),
+                list(r.get("genres") or []),
+                seasons,
+            )
         )
-        for r in (raw or [])
-    ]
+    return out
+
+
+def _search_from_json(payload: str) -> list:
+    return _search_results_from_raw(json.loads(payload))
 
 
 def _series_from_json(payload: str) -> SamaSeries:
@@ -79,8 +91,33 @@ def _series_from_json(payload: str) -> SamaSeries:
     )
 
 
-def _season_from_json(payload: str) -> SamaSeason:
-    raw = json.loads(payload)
+def _player_from_json(p) -> Player:
+    slot_raw = p.get("slot")
+    meta = {}
+    if slot_raw:
+        slot = {}
+        for key in (
+            "ep",
+            "lecteur",
+            "mode",
+            "lien_id",
+            "jeton",
+            "season_url",
+            "host",
+            "dead",
+        ):
+            value = slot_raw.get(key)
+            if value is not None:
+                slot[key] = value
+        meta["slot"] = slot
+        if slot_raw.get("host"):
+            meta["host"] = slot_raw["host"]
+        if slot_raw.get("dead"):
+            meta["dead"] = True
+    return Player(p.get("name", ""), p.get("url", ""), meta)
+
+
+def _episodes_from_raw(raw) -> dict:
     episodes_raw = raw.get("episodes") or {}
     languages = list(raw.get("languages") or [])
 
@@ -97,48 +134,53 @@ def _season_from_json(payload: str) -> SamaSeason:
 
     episodes = {}
     for lang in ordered:
-        parsed_eps = []
-        for ep in episodes_raw.get(lang) or []:
-            players = []
-            for p in ep.get("players") or []:
-                slot_raw = p.get("slot")
-                meta = {}
-                if slot_raw:
-                    slot = {}
-                    for key in (
-                        "ep",
-                        "lecteur",
-                        "mode",
-                        "lien_id",
-                        "jeton",
-                        "season_url",
-                        "host",
-                        "dead",
-                    ):
-                        value = slot_raw.get(key)
-                        if value is not None:
-                            slot[key] = value
-                    meta["slot"] = slot
-                    if slot_raw.get("host"):
-                        meta["host"] = slot_raw["host"]
-                    if slot_raw.get("dead"):
-                        meta["dead"] = True
-                players.append(
-                    Player(
-                        p.get("name", ""),
-                        p.get("url", ""),
-                        meta,
-                    )
-                )
-            parsed_eps.append(Episode(ep.get("title", ""), players))
-        episodes[lang] = parsed_eps
+        episodes[lang] = [
+            Episode(
+                ep.get("title", ""),
+                [_player_from_json(p) for p in ep.get("players") or []],
+            )
+            for ep in episodes_raw.get(lang) or []
+        ]
+    return episodes
 
+
+def _season_from_json(payload: str) -> SamaSeason:
+    raw = json.loads(payload)
     return SamaSeason(
         raw.get("title", ""),
         raw.get("url", ""),
-        languages,
-        episodes,
+        list(raw.get("languages") or []),
+        _episodes_from_raw(raw),
     )
+
+
+def _french_stream_search_from_json(payload: str):
+    raw = json.loads(payload)
+    return (
+        _search_results_from_raw(raw.get("results") or []),
+        bool(raw.get("has_more")),
+    )
+
+
+def _french_stream_content_from_json(payload: str):
+    raw = json.loads(payload)
+    kind = raw.get("kind")
+    data = raw.get("data") or {}
+    if kind == "movie":
+        return FrenchStreamMovie(
+            data.get("title", ""),
+            data.get("url", ""),
+            data.get("image", ""),
+            list(data.get("genres") or []),
+            [_player_from_json(p) for p in data.get("players") or []],
+        )
+    if kind == "season":
+        return FrenchStreamSeason(
+            data.get("title", ""),
+            data.get("url", ""),
+            _episodes_from_raw(data),
+        )
+    raise ValueError(f"unknown French-Stream content kind: {kind!r}")
 
 
 def _require():
@@ -163,6 +205,18 @@ def season(url: str, origin: str) -> SamaSeason:
 def resolve_signed(season_url: str, episode: int, lecteur: int, origin: str) -> str:
     return _require().anime_sama_resolve_signed(
         season_url, int(episode), int(lecteur), origin
+    )
+
+
+def french_stream_search(query: str, page: int, origin: str):
+    return _french_stream_search_from_json(
+        _require().french_stream_search(query, int(page), origin)
+    )
+
+
+def french_stream_content(url: str, origin: str):
+    return _french_stream_content_from_json(
+        _require().french_stream_content(url, origin)
     )
 
 

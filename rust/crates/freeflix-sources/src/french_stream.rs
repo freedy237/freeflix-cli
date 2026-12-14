@@ -1,0 +1,864 @@
+//! French-Stream source.
+//!
+//! Port of the Python `scraping/french_stream.py` pipeline: paginated AJAX
+//! search (series cards carry a `data-seasons` JSON attribute), movie/season
+//! content via `film_api.php` / `ep-data.php`, `fsprotect` unwrapping and the
+//! dead-player filter. Player extraction itself lives in `freeflix-resolver`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+use base64::Engine as _;
+use freeflix_core::{
+    clean_text, Episode, Error, Player, Result, SearchResult, Season, SeasonChoice,
+};
+use freeflix_http::{HttpClient, HttpResponse};
+use regex::Regex;
+use scraper::{Html, Selector};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use url::Url;
+
+pub const KNOWN_ORIGINS: &[&str] = &[
+    "https://fs26.lol",
+    "https://french-stream.net",
+    "https://french-stream.one",
+];
+
+const PROTECT_HOSTS: &[&str] = &["fsprotect.link", "fsprotect.net", "fsprotect.xyz"];
+const DEAD_PLAYER_HOSTS: &[&str] = &[
+    "trakx.lol",
+    "multiup.us",
+    "multiup.io",
+    "bysesayeveum.com",
+    "waaw.to",
+];
+const DEAD_PLAYER_PATHS: &[&str] = &["chamber_go.php"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchPage {
+    pub results: Vec<SearchResult>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Movie {
+    pub title: String,
+    pub url: String,
+    pub image: String,
+    pub genres: Vec<String>,
+    pub players: Vec<Player>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "lowercase")]
+pub enum Content {
+    Movie(Movie),
+    Season(Season),
+}
+
+pub struct FrenchStream {
+    http: Arc<dyn HttpClient>,
+    origin: String,
+    fsschal: Mutex<Option<String>>,
+}
+
+impl FrenchStream {
+    pub fn new(http: Arc<dyn HttpClient>, origin: impl Into<String>) -> Self {
+        Self {
+            http,
+            origin: origin.into().trim_end_matches('/').to_string(),
+            fsschal: Mutex::new(None),
+        }
+    }
+
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    fn pairs(headers: &[(String, String)]) -> Vec<(&str, &str)> {
+        headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect()
+    }
+
+    fn cookie(&self) -> Option<String> {
+        self.fsschal.lock().ok().and_then(|g| g.clone())
+    }
+
+    fn set_cookie(&self, value: &str) {
+        if let Ok(mut guard) = self.fsschal.lock() {
+            *guard = Some(value.to_string());
+        }
+    }
+
+    fn with_cookie(&self, headers: &[(String, String)]) -> Vec<(String, String)> {
+        let mut out = headers.to_vec();
+        if let Some(value) = self.cookie() {
+            out = upsert(&out, "Cookie", format!("fsschal={value}"));
+        }
+        out
+    }
+
+    async fn request_get(&self, url: &str, referer: &str) -> Result<HttpResponse> {
+        let headers = self.with_cookie(&[("Referer".to_string(), referer.to_string())]);
+        let mut resp = self
+            .http
+            .get_with_headers(url, &Self::pairs(&headers))
+            .await
+            .map_err(|e| Error::Http(e.to_string()))?;
+        if is_challenge_page(&resp.body) {
+            self.set_cookie(&fsschal_value(&resp.body));
+            let headers = self.with_cookie(&[("Referer".to_string(), referer.to_string())]);
+            resp = self
+                .http
+                .get_with_headers(url, &Self::pairs(&headers))
+                .await
+                .map_err(|e| Error::Http(e.to_string()))?;
+            if is_challenge_page(&resp.body) {
+                return Err(Error::Unsupported(
+                    "French-Stream anti-robot challenge".to_string(),
+                ));
+            }
+        }
+        Ok(resp)
+    }
+
+    async fn request_post_form(
+        &self,
+        url: &str,
+        referer: &str,
+        body: &str,
+    ) -> Result<HttpResponse> {
+        let headers = self.with_cookie(&[
+            ("Referer".to_string(), referer.to_string()),
+            (
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ),
+        ]);
+        let mut resp = self
+            .http
+            .post_json(url, &Self::pairs(&headers), body)
+            .await
+            .map_err(|e| Error::Http(e.to_string()))?;
+        if is_challenge_page(&resp.body) {
+            self.set_cookie(&fsschal_value(&resp.body));
+            let headers = self.with_cookie(&[
+                ("Referer".to_string(), referer.to_string()),
+                (
+                    "Content-Type".to_string(),
+                    "application/x-www-form-urlencoded".to_string(),
+                ),
+            ]);
+            resp = self
+                .http
+                .post_json(url, &Self::pairs(&headers), body)
+                .await
+                .map_err(|e| Error::Http(e.to_string()))?;
+            if is_challenge_page(&resp.body) {
+                return Err(Error::Unsupported(
+                    "French-Stream anti-robot challenge".to_string(),
+                ));
+            }
+        }
+        Ok(resp)
+    }
+
+    /// One result page of the AJAX search.
+    pub async fn search_page(&self, query: &str, page: u32) -> Result<SearchPage> {
+        let page = page.max(1);
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("query", query)
+            .append_pair("page", &page.to_string())
+            .finish();
+        let referer = format!("{}/", self.origin);
+        let url = format!("{}/engine/ajax/search.php", self.origin);
+        let resp = self.request_post_form(&url, &referer, &form).await?;
+        if resp.status != 200 {
+            return Err(Error::Status {
+                status: resp.status,
+                url: resp.final_url,
+            });
+        }
+        let (results, has_more) = parse_search(&resp.body, &self.origin);
+        Ok(SearchPage { results, has_more })
+    }
+
+    pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
+        Ok(self.search_page(query, 1).await?.results)
+    }
+
+    fn rewrite_known_host(&self, url: &str) -> String {
+        let Ok(parsed) = Url::parse(url) else {
+            return url.to_string();
+        };
+        let host = parsed.host_str().unwrap_or("").to_lowercase();
+        let known = KNOWN_ORIGINS.iter().any(|origin| {
+            Url::parse(origin)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_lowercase))
+                .map(|h| h == host)
+                .unwrap_or(false)
+        });
+        let current_host = Url::parse(&self.origin)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_lowercase))
+            .unwrap_or_default();
+        if known && host != current_host {
+            let path = parsed.path();
+            let query = parsed.query().map(|q| format!("?{q}")).unwrap_or_default();
+            return format!("{}{}{}", self.origin, path, query);
+        }
+        url.to_string()
+    }
+
+    /// Fetch a movie or season page and its API payload.
+    pub async fn content(&self, url: &str) -> Result<Content> {
+        let url = self.rewrite_known_host(url);
+        let resp = self.request_get(&url, &format!("{}/", self.origin)).await?;
+        if resp.status != 200 {
+            return Err(Error::Status {
+                status: resp.status,
+                url: resp.final_url,
+            });
+        }
+        let is_season = resp.body.contains("\"episodes-")
+            || Regex::new(r"(?i)[-/](?:saison|season)[-_]?\d+")
+                .unwrap()
+                .is_match(&url);
+        if is_season {
+            self.series_season(&url, &resp.body).await
+        } else {
+            self.movie(&url, &resp.body).await
+        }
+    }
+
+    async fn movie(&self, url: &str, page: &str) -> Result<Content> {
+        let title = page_title(page, url);
+        let image = page_image(page, &self.origin);
+        let genres = page_genres(page);
+        let movie_id = url
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .split('-')
+            .next()
+            .unwrap_or("");
+        if movie_id.is_empty() {
+            return Err(Error::Parse("French-Stream movie id missing".to_string()));
+        }
+        let api_url = format!("{}/engine/ajax/film_api.php?id={movie_id}", self.origin);
+        let resp = self
+            .request_get(&api_url, &format!("{}/", self.origin))
+            .await?;
+        let players = if resp.status == 200 {
+            serde_json::from_str::<Value>(&resp.body)
+                .map(|json| parse_film_players(&json, &self.origin))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Ok(Content::Movie(Movie {
+            title,
+            url: url.to_string(),
+            image,
+            genres,
+            players,
+        }))
+    }
+
+    async fn series_season(&self, url: &str, page: &str) -> Result<Content> {
+        let title = page_title(page, url);
+        let serie_id = url
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .split('-')
+            .next()
+            .unwrap_or("");
+        if serie_id.is_empty() {
+            return Err(Error::Parse("French-Stream series id missing".to_string()));
+        }
+        let api_url = format!("{}/ep-data.php?id={serie_id}", self.origin);
+        let resp = self
+            .request_get(&api_url, &format!("{}/", self.origin))
+            .await?;
+        let mut episodes: BTreeMap<String, Vec<Episode>> = BTreeMap::new();
+        if resp.status == 200 {
+            if let Ok(json) = serde_json::from_str::<Value>(&resp.body) {
+                episodes = parse_series_languages(&json, &self.origin);
+            }
+        }
+        let languages = episodes.keys().cloned().collect::<Vec<_>>();
+        Ok(Content::Season(Season {
+            title,
+            url: url.to_string(),
+            languages,
+            episodes,
+        }))
+    }
+}
+
+fn upsert(headers: &[(String, String)], name: &str, value: String) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = headers
+        .iter()
+        .filter(|(key, _)| !key.eq_ignore_ascii_case(name))
+        .cloned()
+        .collect();
+    out.push((name.to_string(), value));
+    out
+}
+
+// ── Challenge helpers ────────────────────────────────────────────────
+
+fn is_challenge_page(body: &str) -> bool {
+    let low = body.to_lowercase();
+    (low.contains("anti-robot") && (low.contains("verification") || low.contains("fsschal")))
+        || low.contains("cf-browser-verification")
+        || low.contains("cf-chl")
+        || low.contains("just a moment")
+        || low.contains("checking your browser")
+        || low.contains("attention required")
+}
+
+fn fsschal_value(body: &str) -> String {
+    Regex::new(r"fsschal=([A-Za-z0-9_\-]{2,64})")
+        .unwrap()
+        .captures(body)
+        .and_then(|cap| cap.get(1))
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|| "1".to_string())
+}
+
+// ── Search parsing ───────────────────────────────────────────────────
+
+fn sel(css: &str) -> Selector {
+    Selector::parse(css).expect("static CSS selector")
+}
+
+fn first_text(node: scraper::ElementRef<'_>, selectors: &[&str]) -> String {
+    for css in selectors {
+        if let Some(el) = node.select(&sel(css)).next() {
+            let text = clean_text(&el.text().collect::<Vec<_>>().join(" "));
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    String::new()
+}
+
+fn absolute_url(origin: &str, value: &str) -> String {
+    if value.starts_with("http://") || value.starts_with("https://") {
+        value.to_string()
+    } else if value.starts_with("//") {
+        format!("https:{value}")
+    } else if value.starts_with('/') {
+        format!("{}{}", origin.trim_end_matches('/'), value)
+    } else if let Ok(base) = Url::parse(&format!("{}/", origin.trim_end_matches('/'))) {
+        base.join(value)
+            .map(|u| u.to_string())
+            .unwrap_or_else(|_| value.to_string())
+    } else {
+        value.to_string()
+    }
+}
+
+pub fn parse_search(body: &str, origin: &str) -> (Vec<SearchResult>, bool) {
+    let doc = Html::parse_document(body);
+    let mut results: Vec<SearchResult> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let has_more = doc
+        .select(&sel(".search-item.search-more"))
+        .next()
+        .is_some()
+        || body.contains("search-more")
+        || body.contains("data-page=\"");
+    let onclick_re = Regex::new(r#"location\.href\s*=\s*['"]([^'"]+)['"]"#).unwrap();
+
+    for card in doc.select(&sel("div.search-item")) {
+        let classes = card.value().attr("class").unwrap_or("");
+        if classes.split_whitespace().any(|c| c == "search-more") {
+            continue;
+        }
+        let raw_seasons = card.value().attr("data-seasons");
+        if raw_seasons.is_some() || classes.split_whitespace().any(|c| c == "search-series") {
+            let mut seasons: Vec<SeasonChoice> = Vec::new();
+            if let Some(raw) = raw_seasons {
+                if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) {
+                    for (index, item) in items.iter().enumerate() {
+                        let rel = item.get("l").and_then(|v| v.as_str()).unwrap_or("");
+                        if rel.is_empty() {
+                            continue;
+                        }
+                        let n = item
+                            .get("n")
+                            .and_then(|v| {
+                                v.as_u64()
+                                    .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+                            })
+                            .unwrap_or((index + 1) as u64) as u32;
+                        seasons.push(SeasonChoice {
+                            n,
+                            url: absolute_url(origin, rel),
+                            poster: absolute_url(
+                                origin,
+                                item.get("p").and_then(|v| v.as_str()).unwrap_or(""),
+                            ),
+                        });
+                    }
+                }
+            }
+            if seasons.is_empty() {
+                continue;
+            }
+            let first = &seasons[0];
+            let mut title = first_text(card, &["div.search-title"]);
+            if title.is_empty() {
+                if let Some(img) = card.select(&sel("img")).next() {
+                    title = clean_text(img.value().attr("alt").unwrap_or(""));
+                }
+            }
+            if title.is_empty() {
+                title = slug_title(&first.url);
+            }
+            if !seen.insert(first.url.clone()) {
+                continue;
+            }
+            results.push(SearchResult {
+                title,
+                url: first.url.clone(),
+                image: first.poster.clone(),
+                genres: Vec::new(),
+                seasons,
+            });
+            continue;
+        }
+
+        let mut title = first_text(card, &["div.search-title"]);
+        let onclick = card.value().attr("onclick").unwrap_or("");
+        let rel = onclick_re
+            .captures(onclick)
+            .and_then(|cap| cap.get(1))
+            .map(|m| m.as_str().to_string())
+            .or_else(|| {
+                card.select(&sel("a[href]"))
+                    .next()
+                    .and_then(|a| a.value().attr("href"))
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        if rel.is_empty() {
+            continue;
+        }
+        let link = absolute_url(origin, &rel);
+        if title.is_empty() {
+            title = slug_title(&link);
+        }
+        let image = card
+            .select(&sel("img"))
+            .next()
+            .and_then(|img| img.value().attr("src"))
+            .map(|src| absolute_url(origin, src))
+            .unwrap_or_default();
+        if !seen.insert(link.clone()) {
+            continue;
+        }
+        results.push(SearchResult {
+            title,
+            url: link,
+            image,
+            genres: Vec::new(),
+            seasons: Vec::new(),
+        });
+    }
+
+    (results, has_more)
+}
+
+fn slug_title(url: &str) -> String {
+    let last = url
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .split('-')
+        .skip(1)
+        .collect::<Vec<_>>()
+        .join("-");
+    if last.is_empty() {
+        url.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .replace('-', " ")
+    } else {
+        last.replace('-', " ")
+    }
+}
+
+// ── Page metadata ────────────────────────────────────────────────────
+
+fn page_title(page: &str, url: &str) -> String {
+    let doc = Html::parse_document(page);
+    if let Some(meta) = doc.select(&sel("meta[property='og:title']")).next() {
+        if let Some(content) = meta.value().attr("content") {
+            let text = clean_text(content);
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    if let Some(title) = doc.select(&sel("title")).next() {
+        let text = clean_text(&title.text().collect::<Vec<_>>().join(" "));
+        if !text.is_empty() {
+            return text;
+        }
+    }
+    slug_title(url)
+}
+
+fn page_image(page: &str, origin: &str) -> String {
+    let doc = Html::parse_document(page);
+    doc.select(&sel("img.dvd-thumbnail"))
+        .next()
+        .and_then(|img| img.value().attr("src"))
+        .map(|src| absolute_url(origin, src))
+        .unwrap_or_default()
+}
+
+fn page_genres(page: &str) -> Vec<String> {
+    let doc = Html::parse_document(page);
+    let Some(list) = doc.select(&sel("ul#s-list")).next() else {
+        return Vec::new();
+    };
+    let items: Vec<_> = list.select(&sel("li")).collect();
+    let Some(second) = items.get(1) else {
+        return Vec::new();
+    };
+    let mut genres = Vec::new();
+    for a in second.select(&sel("a")) {
+        let text = clean_text(&a.text().collect::<Vec<_>>().join(" "));
+        if !text.is_empty() && !genres.contains(&text) {
+            genres.push(text);
+        }
+    }
+    genres
+}
+
+// ── API payload parsing ──────────────────────────────────────────────
+
+pub fn parse_film_players(value: &Value, origin: &str) -> Vec<Player> {
+    let mut players = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let Some(by_name) = value.get("players").and_then(|v| v.as_object()) else {
+        return players;
+    };
+    for (name, langs) in by_name {
+        let Some(langs) = langs.as_object() else {
+            continue;
+        };
+        for (lang, link) in langs {
+            let Some(link) = link.as_str() else {
+                continue;
+            };
+            let link = unwrap_protect_embed(link);
+            let link = clean_text(&link);
+            if !is_usable_player_link(&link) || !seen.insert(link.clone()) {
+                continue;
+            }
+            players.push(Player {
+                name: format!("{name} {lang}"),
+                url: link,
+                slot: None,
+            });
+        }
+    }
+    let _ = origin;
+    players
+}
+
+pub fn parse_series_languages(value: &Value, origin: &str) -> BTreeMap<String, Vec<Episode>> {
+    let mut out: BTreeMap<String, Vec<Episode>> = BTreeMap::new();
+    let Some(langs) = value.as_object() else {
+        return out;
+    };
+    for (lang, payload) in langs {
+        if lang == "info" || !payload.is_object() {
+            continue;
+        }
+        let eps = parse_language_episodes(payload, origin);
+        if !eps.is_empty() {
+            out.insert(lang.clone(), eps);
+        }
+    }
+    out
+}
+
+fn parse_language_episodes(payload: &Value, _origin: &str) -> Vec<Episode> {
+    let Some(episodes) = payload.as_object() else {
+        return Vec::new();
+    };
+    let mut keys: Vec<&String> = episodes.keys().collect();
+    keys.sort_by(|a, b| match (a.parse::<u32>(), b.parse::<u32>()) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+        (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+        (Err(_), Err(_)) => a.cmp(b),
+    });
+    let mut out = Vec::new();
+    for number in keys {
+        let Some(players_raw) = episodes.get(number).and_then(|v| v.as_object()) else {
+            continue;
+        };
+        let mut players = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for (name, link) in players_raw {
+            let Some(link) = link.as_str() else {
+                continue;
+            };
+            let link = unwrap_protect_embed(link);
+            let link = clean_text(&link);
+            if !is_usable_player_link(&link) || !seen.insert(link.clone()) {
+                continue;
+            }
+            players.push(Player {
+                name: name.clone(),
+                url: link,
+                slot: None,
+            });
+        }
+        if !players.is_empty() {
+            out.push(Episode {
+                title: format!("Episode {number}"),
+                players,
+            });
+        }
+    }
+    out
+}
+
+// ── fsprotect unwrapping / dead hosts ────────────────────────────────
+
+fn b64url_decode(value: &str) -> Option<Vec<u8>> {
+    let cleaned = value.trim().replace('-', "+").replace('_', "/");
+    let pad = (4 - cleaned.len() % 4) % 4;
+    let padded = format!("{}{}", cleaned, "=".repeat(pad));
+    base64::engine::general_purpose::STANDARD
+        .decode(padded.as_bytes())
+        .ok()
+}
+
+pub fn unwrap_protect_embed(url: &str) -> String {
+    let Ok(parsed) = Url::parse(url) else {
+        return url.to_string();
+    };
+    let host = parsed.host_str().unwrap_or("").to_lowercase();
+    if !PROTECT_HOSTS
+        .iter()
+        .any(|h| host == *h || host.ends_with(&format!(".{h}")))
+    {
+        return url.to_string();
+    }
+    let Some(token) = parsed
+        .query_pairs()
+        .find(|(key, _)| key == "t")
+        .map(|(_, value)| value.into_owned())
+    else {
+        return url.to_string();
+    };
+    let Some(outer) = b64url_decode(&token) else {
+        return url.to_string();
+    };
+    let outer = String::from_utf8_lossy(&outer);
+    let payload = outer.split('|').next().unwrap_or("").trim();
+    let payload = payload.strip_prefix("url:").unwrap_or(payload);
+    let Some(inner) = b64url_decode(payload) else {
+        return url.to_string();
+    };
+    let inner = String::from_utf8_lossy(&inner).trim().to_string();
+    if inner.starts_with("http://") || inner.starts_with("https://") {
+        inner
+    } else {
+        url.to_string()
+    }
+}
+
+fn is_usable_player_link(link: &str) -> bool {
+    let low = link.trim().to_lowercase();
+    if !(low.starts_with("http://") || low.starts_with("https://")) {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(&low) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or("");
+    if DEAD_PLAYER_HOSTS.iter().any(|dead| host.contains(dead)) {
+        return false;
+    }
+    !DEAD_PLAYER_PATHS.iter().any(|path| low.contains(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn series_card_seasons_are_parsed() {
+        let seasons = r#"[{"n":1,"l":"/15110779-from-saison-1.html","p":"https://img/from1.jpg"},{"n":2,"l":"/15113990-from-saison-2.html","p":"https://img/from2.jpg"}]"#;
+        let body = format!(
+            r#"<div class="search-item search-series" data-seasons='{seasons}' onclick="showSeasons(this)"><div class="search-poster"><img alt="FROM" src="https://img/from1.jpg"></div><div class="search-info"><div class="search-title">FROM - série</div></div></div>"#
+        );
+        let (results, _) = parse_search(&body, "https://french-stream.net");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "FROM - série");
+        assert_eq!(results[0].seasons.len(), 2);
+        assert_eq!(results[0].seasons[0].n, 1);
+        assert!(results[0].seasons[1]
+            .url
+            .ends_with("/15113990-from-saison-2.html"));
+    }
+
+    #[test]
+    fn regular_search_cards_parse() {
+        let body = r#"<div class="search-item" onclick="location.href='/1511-x.html'"><div class="search-title">X</div><img src="x.jpg"/></div>"#;
+        let (results, _) = parse_search(body, "https://french-stream.net");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "X");
+        assert_eq!(results[0].url, "https://french-stream.net/1511-x.html");
+        assert_eq!(results[0].image, "https://french-stream.net/x.jpg");
+    }
+
+    fn wrap(inner: &str) -> String {
+        let payload = base64::engine::general_purpose::STANDARD.encode(inner.as_bytes());
+        let outer = format!("url:{payload}|c191cWxvYWQ|1797018088|signature");
+        let token = base64::engine::general_purpose::STANDARD.encode(outer.as_bytes());
+        format!("https://fsprotect.link/protect/embed.php?t={token}")
+    }
+
+    #[test]
+    fn protect_wrappers_are_unwrapped() {
+        let inner = "https://uqload.vc/embed-c084vxpce1k1.html";
+        assert_eq!(unwrap_protect_embed(&wrap(inner)), inner);
+        assert_eq!(
+            unwrap_protect_embed("https://fsvid.lol/embed-x.html"),
+            "https://fsvid.lol/embed-x.html"
+        );
+        assert_eq!(unwrap_protect_embed(""), "");
+    }
+
+    #[test]
+    fn language_episodes_sort_numerically_and_drop_dead_hosts() {
+        let value = serde_json::json!({
+            "10": {"uqload": "https://uqload.vc/embed-10.html"},
+            "2": {
+                "premium": "https://fsvid.lol/embed-a.html",
+                "uqload": "https://uqload.vc/embed-b.html",
+                "uqload bis": "https://uqload.vc/embed-b.html",
+                "netu": "https://1.multiup.us/e/dead"
+            },
+            "3": {"dead": "https://trakx.lol/x"}
+        });
+        let eps = parse_language_episodes(&value, "https://french-stream.net");
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].title, "Episode 2");
+        assert_eq!(
+            eps[0]
+                .players
+                .iter()
+                .map(|p| p.url.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "https://fsvid.lol/embed-a.html",
+                "https://uqload.vc/embed-b.html"
+            ]
+        );
+        assert_eq!(eps[1].title, "Episode 10");
+    }
+
+    #[test]
+    fn film_api_players_are_labeled_and_unwrapped() {
+        let value = serde_json::json!({
+            "players": {
+                "premium": {"default": "https://fsvid.lol/embed-a.html"},
+                "uqload": {"default": wrap("https://uqload.vc/embed-b.html")},
+                "dead": {"default": "https://trakx.lol/x"}
+            }
+        });
+        let players = parse_film_players(&value, "https://french-stream.net");
+        assert_eq!(
+            players.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            vec!["premium default", "uqload default"]
+        );
+        assert_eq!(players[1].url, "https://uqload.vc/embed-b.html");
+    }
+
+    #[test]
+    fn challenge_helpers() {
+        assert!(is_challenge_page(
+            "Protection anti-robot - Verification en cours"
+        ));
+        assert_eq!(
+            fsschal_value("document.cookie=\"fsschal=k7x2m9q4v3b8; path=/\""),
+            "k7x2m9q4v3b8"
+        );
+        assert_eq!(fsschal_value("nothing"), "1");
+    }
+
+    #[tokio::test]
+    async fn search_retries_the_challenge() {
+        let calls = std::sync::Arc::new(Mutex::new(0u32));
+        struct Mock {
+            calls: std::sync::Arc<Mutex<u32>>,
+        }
+        #[async_trait::async_trait]
+        impl HttpClient for Mock {
+            async fn get(
+                &self,
+                _url: &str,
+            ) -> std::result::Result<HttpResponse, freeflix_http::HttpError> {
+                Err(freeflix_http::HttpError::Request("unused".into()))
+            }
+            async fn get_with_headers(
+                &self,
+                _url: &str,
+                _headers: &[(&str, &str)],
+            ) -> std::result::Result<HttpResponse, freeflix_http::HttpError> {
+                Err(freeflix_http::HttpError::Request("unused".into()))
+            }
+            async fn post_json(
+                &self,
+                _url: &str,
+                _headers: &[(&str, &str)],
+                _body: &str,
+            ) -> std::result::Result<HttpResponse, freeflix_http::HttpError> {
+                let mut counter = self.calls.lock().unwrap();
+                *counter += 1;
+                let challenge = *counter == 1;
+                Ok(HttpResponse {
+                    status: 200,
+                    final_url: "https://fs26.lol/engine/ajax/search.php".to_string(),
+                    body: if challenge {
+                        "Protection anti-robot Verification fsschal=abc123".to_string()
+                    } else {
+                        r#"<div class="search-item" onclick="location.href='/1-x.html'"><div class="search-title">X</div></div>"#.to_string()
+                    },
+                })
+            }
+        }
+        let calls = calls.clone();
+        let source = FrenchStream::new(
+            Arc::new(Mock {
+                calls: calls.clone(),
+            }),
+            "https://fs26.lol",
+        );
+        let page = source.search_page("x", 1).await.unwrap();
+        assert_eq!(page.results.len(), 1);
+        assert_eq!(*calls.lock().unwrap(), 2);
+    }
+}

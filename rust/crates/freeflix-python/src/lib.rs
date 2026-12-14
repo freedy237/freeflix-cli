@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 use freeflix_core::{Player, Slot, SlotMode, ANIME_SAMA_SIGNED_SENTINEL};
 use freeflix_http::WreqHttpClient;
 use freeflix_sources::anime_sama::AnimeSama;
+use freeflix_sources::french_stream::FrenchStream;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use serde::Serialize;
@@ -81,6 +82,24 @@ fn anime_sama_resolve_signed(
 }
 
 #[pyfunction]
+fn french_stream_search(query: &str, page: u32, origin: &str) -> PyResult<String> {
+    let http = WreqHttpClient::new().map_err(error)?;
+    let source = FrenchStream::new(Arc::new(http), origin);
+    let page = runtime()
+        .block_on(source.search_page(query, page))
+        .map_err(error)?;
+    to_json(&page)
+}
+
+#[pyfunction]
+fn french_stream_content(url: &str, origin: &str) -> PyResult<String> {
+    let http = WreqHttpClient::new().map_err(error)?;
+    let source = FrenchStream::new(Arc::new(http), origin);
+    let content = runtime().block_on(source.content(url)).map_err(error)?;
+    to_json(&content)
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -91,6 +110,8 @@ fn freeflix_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(anime_sama_series, m)?)?;
     m.add_function(wrap_pyfunction!(anime_sama_season, m)?)?;
     m.add_function(wrap_pyfunction!(anime_sama_resolve_signed, m)?)?;
+    m.add_function(wrap_pyfunction!(french_stream_search, m)?)?;
+    m.add_function(wrap_pyfunction!(french_stream_content, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

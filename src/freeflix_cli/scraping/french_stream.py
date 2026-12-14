@@ -18,6 +18,7 @@ from curl_cffi import requests as cffi_requests, CurlOpt
 from ..net_config import DNS_OPTIONS
 
 from .config import portals
+from .. import rust_engine as _rust
 
 website_origin = portals["french-stream"]
 if not website_origin.startswith("http"):
@@ -289,6 +290,19 @@ def _page_has_more(body: str) -> bool:
         return "search-more" in (body or "") or 'data-page="' in (body or "")
 
 
+
+
+def _rust_fallback(what: str, exc: Exception) -> None:
+    try:
+        from .. import logsetup
+        logsetup.warning(
+            f"french-stream rust {what} failed, falling back to Python: "
+            f"{type(exc).__name__}: {exc}"
+        )
+    except Exception:
+        pass
+
+
 def search_page(query: str, page: int = 1):
     """One result page + whether the site has a next page.
 
@@ -306,6 +320,14 @@ def search_page(query: str, page: int = 1):
             pass
 
     page = max(1, int(page or 1))
+    global website_origin
+    if _rust.enabled():
+        try:
+            origin = website_origin or KNOWN_ORIGINS[0]
+            return _rust.french_stream_search(query, page, origin)
+        except Exception as e:
+            _rust_fallback("search", e)
+
     ckey = f"french-stream:search-page-v4:{query.strip().lower()}:{page}"
     # 1 h: the catalogue barely changes and a cached page is what makes a
     # repeated search instant instead of hitting the anti-bot again.
@@ -323,7 +345,6 @@ def search_page(query: str, page: int = 1):
         except Exception:
             pass
 
-    global website_origin
     origins = [website_origin] + [
         o for o in KNOWN_ORIGINS
         if o.rstrip("/") != website_origin.rstrip("/")
@@ -716,6 +737,13 @@ def get_episodes_from_lang(lang: str, serie_info: dict):
 
 
 def get_content(url: str):
+    if _rust.enabled():
+        try:
+            origin = website_origin or KNOWN_ORIGINS[0]
+            return _rust.french_stream_content(url, origin)
+        except Exception as e:
+            _rust_fallback("content", e)
+
     # A saved/resumed URL may still use the previous domain. Season and movie
     # pages are host-agnostic, so follow the mirror that actually answers.
     try:
