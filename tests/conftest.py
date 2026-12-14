@@ -18,6 +18,13 @@ from freeflix_cli.scraping import utils as scraping_utils
 
 
 @pytest.fixture(autouse=True)
+def _disable_rust_engine(monkeypatch):
+    """The test suite is offline; the opt-in Rust engine must not be picked up."""
+    monkeypatch.delenv("FREEFLIX_RUST_ENGINE", raising=False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_caches(tmp_path, monkeypatch):
     monkeypatch.setattr(httpcache, "_DIR", tmp_path / "http-cache")
     monkeypatch.setattr(

@@ -21,7 +21,7 @@
   `CaskaydiaCove Nerd Font` (plein-cadratin) sans changer la police de texte.
   Un choix explicite d'icônes emoji n'installe pas la règle. `--doctor`
   affiche une ligne « icon fallback ».
-- **1282 tests**, ruff propre.
+- **1290 tests**, ruff propre.
 
 ## 3.1.1 — FrenchStream fs26.lol, recherche robuste, lecteurs et téléchargements
 

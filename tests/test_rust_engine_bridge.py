@@ -1,0 +1,159 @@
+"""Opt-in bridge between the TUI and the Rust engine.
+
+The bridge is off unless FREEFLIX_RUST_ENGINE=1 and the compiled extension is
+installed. These tests cover the JSON mapping, the language ordering and the
+opt-in dispatch; the live extension is exercised separately.
+"""
+
+import json
+
+import pytest
+
+from freeflix_cli import rust_engine
+from freeflix_cli.scraping import anime_sama as a
+from freeflix_cli.scraping.objects import SamaSeason, SamaSeries, SearchResult
+
+
+def test_enabled_requires_flag_and_module(monkeypatch):
+    monkeypatch.delenv(rust_engine.FLAG, raising=False)
+    monkeypatch.setattr(rust_engine, "_module", lambda: object())
+    assert rust_engine.enabled() is False
+
+    monkeypatch.setenv(rust_engine.FLAG, "1")
+    assert rust_engine.enabled() is True
+
+    monkeypatch.setattr(rust_engine, "_module", lambda: None)
+    assert rust_engine.enabled() is False
+
+
+def test_search_mapping():
+    payload = json.dumps([
+        {
+            "title": "Naruto",
+            "url": "https://animes-sama.fr/catalogue/naruto/",
+            "image": "https://cdn/naruto.jpg",
+            "genres": ["Action", "Aventure"],
+        }
+    ])
+    out = rust_engine._search_from_json(payload)
+    assert len(out) == 1
+    assert out[0].title == "Naruto"
+    assert out[0].img == "https://cdn/naruto.jpg"
+    assert out[0].genres == ["Action", "Aventure"]
+
+
+def test_series_mapping():
+    payload = json.dumps({
+        "title": "Naruto",
+        "url": "https://animes-sama.fr/catalogue/naruto/",
+        "image": "https://cdn/naruto.jpg",
+        "genres": ["Action"],
+        "seasons": [
+            {"title": "Saison 1 — Avec Fillers", "url": "https://x/saison1/vostfr"}
+        ],
+    })
+    series = rust_engine._series_from_json(payload)
+    assert isinstance(series, SamaSeries)
+    assert series.img == "https://cdn/naruto.jpg"
+    assert [s.title for s in series.seasons] == ["Saison 1 — Avec Fillers"]
+    assert series.seasons[0].url == "https://x/saison1/vostfr"
+
+
+def test_season_mapping_keeps_language_order_and_slots():
+    slot = {
+        "ep": 1,
+        "lecteur": 1,
+        "mode": "sign",
+        "lien_id": None,
+        "jeton": None,
+        "season_url": "https://x/saison1/vostfr",
+        "host": "ansembed.net",
+        "dead": False,
+    }
+    raw = {
+        "title": "Saison 1",
+        "url": "https://x/saison1/vostfr",
+        "languages": ["vostfr", "vf"],
+        # JSON/BTreeMap order: vf before vostfr. The adapter must restore order.
+        "episodes": {
+            "vf": [],
+            "vostfr": [
+                {
+                    "title": "Épisode 1",
+                    "players": [
+                        {
+                            "name": "Lecteur 1",
+                            "url": "anime-sama:signed",
+                            "slot": slot,
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    season = rust_engine._season_from_json(json.dumps(raw))
+    assert isinstance(season, SamaSeason)
+    assert list(season.episodes) == ["vostfr", "vf"]
+    player = season.episodes["vostfr"][0].players[0]
+    assert player.meta["slot"]["ep"] == 1
+    assert player.meta["slot"]["mode"] == "sign"
+    assert player.meta["slot"]["season_url"] == "https://x/saison1/vostfr"
+    assert player.meta["host"] == "ansembed.net"
+
+
+def test_tui_search_uses_rust_when_enabled(monkeypatch):
+    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(rust_engine, "enabled", lambda: True)
+    monkeypatch.setattr(
+        rust_engine,
+        "search",
+        lambda query, origin: [SearchResult("Rust", "https://x", "", [])],
+    )
+    out = a.search("naruto")
+    assert [r.title for r in out] == ["Rust"]
+
+
+def test_tui_series_and_season_use_rust(monkeypatch):
+    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(rust_engine, "enabled", lambda: True)
+
+    series = SamaSeries("RustSeries", "https://x", "", [], [])
+    monkeypatch.setattr(rust_engine, "series", lambda url, origin: series)
+    assert a.get_series("https://x") is series
+
+    season = SamaSeason("Saison 1", "https://x", ["vostfr"], {"vostfr": []})
+    called = []
+    monkeypatch.setattr(rust_engine, "season", lambda url, origin: season)
+    monkeypatch.setattr(a, "_ensure_signed_resolver", lambda: called.append(True))
+    assert a.get_season("https://x") is season
+    assert called == [True]
+
+
+def test_tui_resolve_signed_uses_rust(monkeypatch):
+    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(rust_engine, "enabled", lambda: True)
+    seen = {}
+
+    def fake_resolve(season_url, episode, lecteur, origin):
+        seen.update(
+            season_url=season_url, episode=episode, lecteur=lecteur, origin=origin
+        )
+        return "https://cdn/master.m3u8"
+
+    monkeypatch.setattr(rust_engine, "resolve_signed", fake_resolve)
+    out = a.resolve_signed_player("https://x/saison1/vostfr", 2, 3)
+    assert out == "https://cdn/master.m3u8"
+    assert seen == {
+        "season_url": "https://x/saison1/vostfr",
+        "episode": 2,
+        "lecteur": 3,
+        "origin": "https://animes-sama.fr",
+    }
+
+
+def test_extension_imports_when_built():
+    pytest.importorskip("freeflix_engine")
+    import freeflix_engine
+
+    assert hasattr(freeflix_engine, "anime_sama_search")
+    assert freeflix_engine.version()

@@ -10,6 +10,7 @@ Ce dossier est le point de départ du **nouveau noyau Rust** de l'app desktop/mo
 | `freeflix-core` | types du domaine (`Series`, `Season`, `Episode`, `Player`, `Result`, erreurs) |
 | `freeflix-http` | client `wreq` : empreinte navigateur, cookies, redirections, POST JSON |
 | `freeflix-sources` | sources ; **Anime-Sama** est portée (recherche, saisons, épisodes, résolveur signé) |
+| `freeflix-python` | pont PyO3 (`freeflix_engine`) pour le TUI ; opt-in |
 | `freeflix-spike` | banc d'essai initial (Anime-Sama/French-Stream/Coflix) |
 
 `freeflix-spike` n'est pas le futur cœur : c'est le banc d'essai qui a validé
@@ -43,6 +44,27 @@ cd rust
 
 `build.sh` passe automatiquement les en-têtes GCC à bindgen si `clang` n'est pas
 installé ; sur une machine avec `clang`/`libclang-dev`, il appelle simplement `cargo`.
+
+## Pont TUI (opt-in, 14/12/2026)
+
+L'extension PyO3 n'est pas encore dans la roue `freeflix-cli`. Pour la tester :
+
+```bash
+# dépendances : Python headers + maturin (par ex. `uv tool install maturin`)
+cd rust/crates/freeflix-python
+VIRTUAL_ENV=/chemin/vers/Freeflix/.venv /chemin/vers/maturin develop
+# puis, côté Python :
+FREEFLIX_RUST_ENGINE=1 freeflix
+```
+
+Avec le drapeau, Anime-Sama passe par Rust pour `search`, `get_series`, `get_season`
+et `resolve_signed_player` ; tout échec retombe sur le moteur Python. Sans le
+drapeau (ou sans extension), le TUI reste sur Python.
+
+Vérifié en direct : 6 résultats, 5 saisons, VF/VOSTFR, 220 épisodes chacun, m3u8
+signé. Tests Python : mapping/dispatch + suite complète **1283 passés, 7 ignorés**.
+
+## Port Anime-Sama (14/12/2026)
 
 ## Résultats du 14/12/2026
 
@@ -93,8 +115,8 @@ cookie store activé, redirections activées.
    `freeflix-http` via `flutter_rust_bridge`.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).
 5. Ajouter la CI (`fmt`, `clippy`, tests, `BINDGEN_EXTRA_CLANG_ARGS`).
-6. Définir le pont TUI (`EngineClient` Python → Rust via PyO3 ou service) : le TUI
-   Python reste un client officiel et ne doit pas être gelé.
+6. ✅ Pont TUI opt-in (PyO3) ; reste l'activation par défaut et l'empaquetage des wheels.
+7. Le TUI Python reste un client officiel et ne doit pas être gelé.
 
 ## Note licence
 

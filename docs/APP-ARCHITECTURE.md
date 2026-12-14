@@ -368,9 +368,10 @@ lib/
 
 ### 11.5 Client terminal (TUI) — client officiel
 - **Conservé** : le TUI Python/Rich actuel reste distribué et supporté ; son UX (menus, thèmes, souris, sixel/chafa, clavier, lecteurs mpv/VLC) ne change pas.
-- **Pont** : le TUI appellera le noyau via une interface `EngineClient` côté Python ; deux implémentations possibles :
-  - **PyO3** (extension Rust importable en Python) — recommandé (in-process, pas de port, pas de daemon) ; à valider (async, callbacks de progression, packaging de wheels).
-  - **Service local JSON-RPC/HTTP** (binaire Rust lancé par le TUI) — repli si PyO3 complique le packaging.
+- **Pont implémenté (opt-in)** : crate `freeflix-python` (cdylib PyO3, module `freeflix_engine`) ; wrapper Python `freeflix_cli/rust_engine.py` ; `scraping/anime_sama.py` délègue `search`, `get_series`, `get_season` et `resolve_signed_player` au noyau Rust.
+  - Activation : `FREEFLIX_RUST_ENGINE=1` **et** extension installée (`maturin develop`) ; sinon le TUI garde son moteur Python. Tout échec Rust retombe automatiquement sur Python.
+  - **PyO3 retenu** (in-process, pas de port, pas de daemon) ; un service local JSON-RPC reste l'alternative si le packaging de wheels s'avère trop lourd.
+  - L'extension n'est pas encore dans la roue `freeflix-cli` : c'est un mode développeur tant que les wheels ne sont pas publiées.
 - **Migration progressive** : l'adaptateur commence par déléguer au moteur Python existant ; on bascule fonction par fonction/source par source vers Rust dès que la parité est prouvée. Le TUI garde ses lecteurs externes (mpv/VLC) ; seul le pipeline de recherche/résolution/téléchargement est partagé.
 - **Tests** : les tests UI Python restent ; ajouter des tests de contrat `EngineClient` et des tests de parité Rust/Python.
 - **Jamais de suppression** du TUI sans décision explicite : il fait partie du produit.
@@ -487,8 +488,9 @@ lib/
 2. **Coquille Flutter** : project `apps/freeflix_app`, thème Cinema Noir, écran de test ; intégrer `flutter_rust_bridge` et `media_kit` ; lire un flux HLS de test.
 3. **Design** : maquettes de l'onboarding, de l'accueil, de la fiche et du lecteur ; test avec 5 non-geeks.
 4. **Portage Anime-Sama — fait le 14/12/2026** : première source complète en Rust (recherche, saisons, langues, épisodes, résolveur signé + fallback), 11 tests hors ligne et exemple live. Prochaine source : French-Stream, puis Coflix.
-5. **Pont TUI** : définir l'interface `EngineClient` Python et le pont (PyO3/service) pour que le TUI reste client officiel et consomme le noyau Rust sans changement d'UX.
-6. **Mettre en place la CI** et le dépôt (branche dédiée, protections).
+5. **Pont TUI — fait le 14/12/2026 en opt-in** : `freeflix-python`/`freeflix_engine`, wrapper `rust_engine.py`, délégation Anime-Sama, repli Python, tests de mapping. Reste : activation par défaut, packaging des wheels, migration des tests.
+6. **Mettre en place la CI** et le dépôt (branche dédiée, protections), y compris le build maturin/PyO3.
+7. **Empaqueter l'extension** `freeflix-engine` avec `freeflix-cli` (wheels par plateforme) et activer le pont par défaut après parité.
 
 ### Résultat du spike S0 (14/12/2026)
 
@@ -511,12 +513,21 @@ lib/
 - **Amélioration** : la page saison expose les liens `switchVF`/`switchVOSTFR` ; le port Rust les découvre. Ce comportement a été **backporté au TUI Python** (`_switch_languages` + tests) pour que le terminal propose aussi VF.
 - **Reste** : résolution `lien:` (format 12/11/2026) à porter, auto-réparation d'origine, catalogue, stockage, pont TUI ; Flutter non installé.
 
+### Résultat du pont TUI (opt-in, 14/12/2026)
+
+- Crate `freeflix-python` (PyO3/abi3, module `freeflix_engine`) + wrapper `freeflix_cli/rust_engine.py`.
+- `anime_sama.py` délègue recherche, série, saison et résolveur signé au Rust quand `FREEFLIX_RUST_ENGINE=1` ; sinon moteur Python. Repli automatique sur toute erreur.
+- Vérifié en direct avec le drapeau : 6 résultats, 5 saisons, langues VF/VOSTFR, 220 épisodes, m3u8 signé.
+- Suite Python : **1283 passés, 7 ignorés** ; 11 tests Rust ; tests de mapping/dispatch ajoutés.
+- Limite : l'extension n'est pas encore packagée dans la roue `freeflix-cli` ; activation expérimentale via `maturin develop`.
+
 ### Outils à installer
 - Rust (cargo/rustup) — installé sur la machine de travail (v1.100.1 au 14/12/2026) ; `rustfmt`/`clippy` installés.
 - Flutter stable (3.27+ / version stable actuelle) + Dart — **pas encore installé**.
 - Android SDK présent sur la machine (`~/Android/Sdk`, plateforme 36, build-tools 36), mais **NDK, JDK et `cargo-ndk` absents**.
 - Pour le desktop Linux : `clang`, `ninja-build`, en-têtes GTK (`libgtk-3-dev`) ; probablement via `sudo apt` (à faire avec l'utilisateur).
 - `flutter_rust_bridge_codegen` (selon version), `media_kit` libs.
+- Pont TUI : `maturin` (installé via `uv tool` sur la machine) + Python headers ; `cargo test --workspace` inclut le crate PyO3.
 - CI : prévoir `BINDGEN_EXTRA_CLANG_ARGS` (ou `clang`/`libclang-dev`) pour BoringSSL.
 
 ### Références

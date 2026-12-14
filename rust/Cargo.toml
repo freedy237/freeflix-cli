@@ -4,5 +4,6 @@ members = [
     "crates/freeflix-http",
     "crates/freeflix-sources",
     "crates/freeflix-spike",
+    "crates/freeflix-python",
 ]
 resolver = "2"
