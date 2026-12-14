@@ -14,10 +14,13 @@ from freeflix_cli.scraping import anime_sama as a
 from freeflix_cli.scraping.objects import SamaSeason, SamaSeries, SearchResult
 
 
-def test_enabled_requires_flag_and_module(monkeypatch):
+def test_enabled_is_automatic_and_can_be_disabled(monkeypatch):
     monkeypatch.delenv(rust_engine.FLAG, raising=False)
     monkeypatch.setattr(rust_engine, "_module", lambda: object())
-    assert rust_engine.enabled() is False
+    assert rust_engine.enabled() is True  # extension present -> auto
+
+    monkeypatch.setenv(rust_engine.FLAG, "0")
+    assert rust_engine.enabled() is False  # explicit opt-out
 
     monkeypatch.setenv(rust_engine.FLAG, "1")
     assert rust_engine.enabled() is True

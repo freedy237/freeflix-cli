@@ -15,6 +15,11 @@
   langues par des liens (`switchVF`, `switchVOSTFR`) ; le TUI les découvre
   désormais (le nouveau noyau Rust le fait aussi). Les épisodes VF ne sont plus
   masqués quand on ouvre une saison VOSTFR.
+- **TUI : pont Rust activé dès que l'extension est installée.** L'extension
+  `freeflix-engine` (extra `freeflix-cli[rust]`, à publier en wheels) fait
+  passer Anime-Sama par le noyau Rust : recherche, séries, saisons et
+  résolution signée. Sans extension, ou avec `FREEFLIX_RUST_ENGINE=0`, le TUI
+  garde son moteur Python, avec repli automatique en cas d'échec.
 - **Icônes Nerd plus grandes (Linux).** FreeFlix installe une règle fontconfig
   (`~/.config/fontconfig/conf.d/99-freeflix-nerd-icons.conf`) qui retire la
   zone privée Unicode d'Arial/Verdana/DejaVu : les icônes tombent sur

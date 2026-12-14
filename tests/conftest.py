@@ -19,8 +19,12 @@ from freeflix_cli.scraping import utils as scraping_utils
 
 @pytest.fixture(autouse=True)
 def _disable_rust_engine(monkeypatch):
-    """The test suite is offline; the opt-in Rust engine must not be picked up."""
-    monkeypatch.delenv("FREEFLIX_RUST_ENGINE", raising=False)
+    """The test suite is offline; the Rust engine must not be picked up.
+
+    The bridge is automatic when the extension is installed, so tests have to
+    opt out explicitly instead of simply not setting the flag.
+    """
+    monkeypatch.setenv("FREEFLIX_RUST_ENGINE", "0")
     yield
 
 

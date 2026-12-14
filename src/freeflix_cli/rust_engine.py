@@ -40,8 +40,13 @@ def _module():
 
 
 def enabled() -> bool:
-    """True only when the environment flag is on and the extension imports."""
-    if os.environ.get(FLAG, "").strip().lower() not in _TRUTHY:
+    """Use Rust when the extension is installed unless explicitly disabled.
+
+    ``FREEFLIX_RUST_ENGINE=0`` forces the Python engine; ``=1`` forces Rust when
+    available (used by tests/dev). Unset means "auto".
+    """
+    raw = os.environ.get(FLAG)
+    if raw is not None and raw.strip().lower() not in _TRUTHY:
         return False
     return _module() is not None
 
