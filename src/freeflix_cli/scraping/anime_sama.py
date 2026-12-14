@@ -5,7 +5,7 @@ from .objects import SearchResult, SamaSeason, SamaSeries, SeasonAccess, Episode
 from .utils import (
     ANIME_SAMA_SIGNED_SENTINEL,
     parse_episodes_from_js, parse_html, clean_text, cacheable_body,
-    load_origin as resilient_origin, store_origin,
+    load_origin as resilient_origin, store_origin, remove_origin,
 )
 from ..net_config import DNS_OPTIONS
 from .. import httpcache
@@ -60,42 +60,80 @@ info_class = "info-value"
 from .config import portals  # noqa: E402 (deliberate late import — order matters)
 
 
-def get_website_url(portal=portals["anime-sama"]):
+# 2026-12: the old anime-sama.pw mirror only redirects to a /transfert
+# landing page; the catalogue and the signed player API live on animes-sama.fr.
+# The cached origin (24 h) can therefore be a dead transfer URL: validate it
+# and self-heal instead of serving a whole session with no catalogue.
+_FALLBACK_ORIGIN = "https://animes-sama.fr"
+
+
+def _origin_usable(origin: str) -> bool:
+    """True when *origin* can serve the catalogue (not a transfer page)."""
+    low = (origin or "").strip().lower()
+    if not low.startswith(("http://", "https://")):
+        return False
+    return not any(bad in low for bad in ("/transfert", "/transfer"))
+
+
+def get_website_url(portal=None):
     global website_origin
 
-    if website_origin:
-        return
+    if portal is None:
+        # Read at call time: the remote source_portal.jsonc may update the
+        # mirror after import (the old default argument was frozen).
+        portal = portals.get("anime-sama") or _FALLBACK_ORIGIN
+
+    if website_origin and _origin_usable(website_origin):
+        return website_origin
+    website_origin = ""
 
     # Cached settled mirror (24 h) — skips the 2-request resolution entirely.
     cached = resilient_origin("anime-sama")
-    if cached:
+    if cached and _origin_usable(cached):
         website_origin = cached
-        return
+        return website_origin
+    if cached:
+        try:
+            remove_origin("anime-sama")
+        except Exception:
+            pass
 
     base = portal if portal.startswith("http") else "https://" + portal
+    origin = ""
+    try:
+        # Route through cf_get : it retries transient "Connection reset by
+        # peer" errors, then falls back to a plain request and finally DoH
+        # (bypasses ISP DNS blocking of these hosts) — so a flaky first hit
+        # doesn't fail outright.
+        response = cloudflare.cf_get(scraper, base, timeout=20)
+        if response is None:
+            raise RuntimeError("Anime-Sama unreachable (network/DNS/TLS).")
+        response.raise_for_status()
 
-    # Route through cf_get : it retries transient "Connection reset by peer"
-    # errors, then falls back to a plain request and finally DoH (bypasses ISP
-    # DNS blocking of these hosts) — so a flaky first hit doesn't fail outright.
-    response = cloudflare.cf_get(scraper, base, timeout=20)
-    if response is None:
-        raise RuntimeError("Anime-Sama unreachable (network/DNS/TLS).")
-    response.raise_for_status()
+        soup = parse_html(response.text)
 
-    soup = parse_html(response.text)
+        btn = soup.find("a", {"class": "btn-primary"})
+        recommanded_url = (btn.attrs.get("href") if btn else None) or base
 
-    btn = soup.find("a", {"class": "btn-primary"})
-    recommanded_url = (btn.attrs.get("href") if btn else None) or base
+        # Resolve the final mirror (follows redirects). cf_get already follows
+        # them, so resp2.url is the settled origin.
+        resp2 = cloudflare.cf_get(scraper, recommanded_url, timeout=20)
+        if resp2 is None:
+            origin = recommanded_url.rstrip("/")
+        else:
+            resp2.raise_for_status()
+            origin = str(resp2.url).rstrip("/")
+    except Exception:
+        origin = ""
 
-    # Resolve the final mirror (follows redirects). cf_get already follows them,
-    # so response.url is the settled origin.
-    resp2 = cloudflare.cf_get(scraper, recommanded_url, timeout=20)
-    if resp2 is None:
-        website_origin = recommanded_url.rstrip("/")
-    else:
-        resp2.raise_for_status()
-        website_origin = str(resp2.url).rstrip("/")
-    store_origin("anime-sama", website_origin)
+    if not _origin_usable(origin):
+        origin = _FALLBACK_ORIGIN
+    website_origin = origin
+    try:
+        store_origin("anime-sama", website_origin)
+    except Exception:
+        pass
+    return website_origin
 
 
 def _archived_body(url: str) -> str | None:
@@ -112,18 +150,47 @@ def _archived_body(url: str) -> str | None:
 
 def search(query: str) -> list[SearchResult]:
     import urllib.parse as _up
-    page = website_origin + f"/catalogue/?search={_up.quote(query)}"
+    global website_origin
 
-    try:
-        response = _get(page, cache_ttl=1800)
-        response.raise_for_status()
-    except Exception:
-        # A hiccup on anime-sama.to used to empty the whole search. Serve the
+    if not website_origin or not _origin_usable(website_origin):
+        website_origin = ""
+        try:
+            get_website_url()
+        except Exception:
+            pass
+
+    q = _up.quote(query)
+    origins = list(dict.fromkeys(
+        o for o in (website_origin, _FALLBACK_ORIGIN) if o))
+    response = None
+    last_error = None
+    page = ""
+    for origin in origins:
+        page = origin.rstrip("/") + f"/catalogue/?search={q}"
+        try:
+            response = _get(page, cache_ttl=1800)
+            response.raise_for_status()
+            if origin != website_origin:
+                # The cached/default mirror was dead: remember the working one.
+                website_origin = origin.rstrip("/")
+                try:
+                    store_origin("anime-sama", website_origin)
+                except Exception:
+                    pass
+            break
+        except Exception as e:  # try the next known mirror
+            last_error = e
+            response = None
+
+    if response is None:
+        # A hiccup on the mirror used to empty the whole search. Serve the
         # last good catalogue answer instead (7 days), like GoldenMS does.
         from .. import httpcache
         stale = _archived_body(page)
         if stale is None:
-            raise
+            if last_error is not None:
+                raise last_error
+            return []
         try:
             from .. import logsetup
             logsetup.warning("anime-sama search: serving stale catalogue copy")
@@ -441,6 +508,24 @@ def get_season(url: str) -> SamaSeason:
     return SamaSeason(name, url, valid_lang, episodes)
 
 
+def _extract_media_url(html: str) -> str | None:
+    """Media URL from an embed page (JWPlayer sources {file: '…m3u8'})."""
+    text = html or ""
+    patterns = (
+        r"""file\s*:\s*['"]((?:https?:)?//[^'"]+\.m3u8[^'"]*)['"]""",
+        r"""sources\s*:\s*\[[^\]]*?file\s*:\s*['"]([^'"]+)['"]""",
+        r"""((?:https?:)?//[^'"\s<>]+\.(?:m3u8|mp4)[^'"\s<>]*)""",
+    )
+    for pat in patterns:
+        m = re.search(pat, text, re.I)
+        if m:
+            url = m.group(1) if m.lastindex else m.group(0)
+            if url.startswith("//"):
+                url = "https:" + url
+            return url
+    return None
+
+
 def resolve_signed_player(season_url: str, episode_number: int,
                           lecteur: int = 1) -> str | None:
     """Mint a fresh player URL for animes-sama.fr's signed API.
@@ -499,22 +584,57 @@ def resolve_signed_player(season_url: str, episode_number: int,
         pl = sess.get(f"{website_origin}{player_path}", timeout=20,
                       headers={"Referer": base_season})
         tok = re.search(r'data-resolve-token="([^"]+)"', pl.text or "")
-        if not tok:
-            # No resolve token: the /player/ page itself is the embed
-            # (older mirror layout) — hand it back unchanged.
-            return player_path
-        rr = sess.post(
-            f"{website_origin}/api/player/resolve",
-            json={"token": tok.group(1)},
-            headers={"X-Requested-With": "XMLHttpRequest",
-                     "Origin": website_origin, "Referer": base_season},
-            timeout=20,
-        )
-        data = _json.loads(rr.text or "{}")
-        media = data.get("play_url") or ""
-        if not media:
-            return player_path
-        return media if media.startswith("http") else f"{website_origin}{media}"
+        fallback = re.search(r'data-fallback-url="([^"]+)"', pl.text or "")
+
+        def _fallback_media():
+            """The resolve API can fail (422) and point to an iframe fallback.
+
+            That page redirects to an embed (vidmoly/ansembed/uqload…) whose
+            HTML carries the real stream in its JWPlayer setup. Return it so
+            the player can actually play the row.
+            """
+            if not fallback:
+                return None
+            fb = fallback.group(1)
+            fb_url = fb if fb.startswith("http") else f"{website_origin}{fb}"
+            try:
+                fpl = sess.get(fb_url, timeout=20,
+                               headers={"Referer": base_season})
+            except Exception:
+                return None
+            final = str(getattr(fpl, "url", "") or fb_url)
+            media = _extract_media_url(fpl.text or "")
+            if media:
+                return media
+            try:
+                # Normal extractor for a known embed host (vidmoly, uqload…).
+                from . import player as _player
+                resolved = _player.get_hls_link(final, {"Referer": base_season})
+                if resolved:
+                    return resolved
+            except Exception:
+                pass
+            return None
+
+        if tok:
+            try:
+                rr = sess.post(
+                    f"{website_origin}/api/player/resolve",
+                    json={"token": tok.group(1)},
+                    headers={"X-Requested-With": "XMLHttpRequest",
+                             "Origin": website_origin, "Referer": base_season},
+                    timeout=20,
+                )
+                data = _json.loads(rr.text or "{}")
+                media = data.get("play_url") or ""
+            except Exception:
+                media = ""
+            if media:
+                return media if media.startswith("http") else f"{website_origin}{media}"
+
+        # No play_url: follow the iframe fallback; last resort, hand back the
+        # /player/ page (older mirrors embed the player directly there).
+        return _fallback_media() or player_path
     except Exception:
         return None
     finally:
@@ -674,7 +794,78 @@ def get_series(url: str) -> SamaSeries:
         seen_urls.add(season_url)
         seasons.append(SeasonAccess(name, season_url))
 
+    # 2026-12: animes-sama.fr no longer emits panneauAnime() calls. Seasons are
+    # plain links (<a href="/catalogue/<slug>/saison1/vostfr">) whose label is
+    # the card text ("Avec Fillers", "Kai", "FILM"…). Parse both layouts so
+    # every mirror keeps working.
+    try:
+        from urllib.parse import urljoin, urlparse
+        base_path = urlparse(base + "/").path.rstrip("/") + "/"
+        seen_segments = set()
+        for existing in seasons:
+            p = urlparse(existing.url).path
+            if p.startswith(base_path):
+                seg = p[len(base_path):].strip("/").split("/")[0].lower()
+                if seg:
+                    seen_segments.add(seg)
+        for a_tag in soup.find_all("a", href=True):
+            href = str(a_tag.get("href") or "").strip()
+            if not href or href.startswith(("#", "javascript:", "mailto:")):
+                continue
+            absolute = urljoin(base + "/", href)
+            path = urlparse(absolute).path
+            if not path.startswith(base_path):
+                continue
+            rest = path[len(base_path):].strip("/")
+            parts = rest.split("/")
+            if not parts or not parts[0]:
+                continue
+            seg = parts[0].lower()
+            if seg in ("scan", "scans", "episode", "episodes",
+                       "personnage", "personnages", "staff",
+                       "commentaire", "commentaires", "avis"):
+                continue
+            if not (seg.startswith("saison") or seg in (
+                    "film", "films", "oav", "ova", "oad", "special",
+                    "specials", "hs")):
+                continue
+            if seg in seen_segments:
+                continue  # language variants collapse to one season
+            label = clean_text(a_tag.get_text(" ", strip=True))
+            seasons.append(SeasonAccess(
+                _season_title_from_link(seg, label), absolute))
+            seen_segments.add(seg)
+    except Exception:
+        pass
+
     return SamaSeries(title, url, img, genres, seasons)
+
+
+def _season_title_from_link(segment: str, label: str) -> str:
+    """Readable title from a season link: "Saison 1 — Avec Fillers"."""
+    label = " ".join((label or "").split()).strip()
+    m = re.fullmatch(r"saison\s*(\d+)", segment)
+    if m:
+        n = int(m.group(1))
+        if not label or re.fullmatch(rf"(?:saison|season)\s*{n}", label, re.I):
+            return f"Saison {n}"
+        return f"Saison {n} — {label}"
+    if segment.startswith("film"):
+        base_title = "Film"
+    elif segment.startswith(("oav", "ova", "oad")):
+        base_title = "OAV"
+    elif segment in ("special", "specials"):
+        base_title = "Spécial"
+    else:
+        base_title = label or segment.replace("-", " ").title()
+    if not label:
+        return base_title
+    low = label.lower()
+    if low in (base_title.lower(), segment.lower()):
+        return base_title
+    if low.startswith(base_title.lower() + " "):
+        return label
+    return f"{base_title} — {label}"
 
 
 if __name__ == "__main__":
