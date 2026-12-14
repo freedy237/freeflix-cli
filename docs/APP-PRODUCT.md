@@ -8,7 +8,7 @@
 
 ## 1. Résumé exécutif
 
-FreeFlix existe aujourd'hui comme un excellent outil terminal : rapide, multi-sources, sans pub, avec téléchargements, sport en direct, AniList et une forte culture « power user ». Le TUI reste le client des utilisateurs avancés (et le laboratoire des sources).
+FreeFlix existe aujourd'hui comme un excellent outil terminal : rapide, multi-sources, sans pub, avec téléchargements, sport en direct, AniList et une forte culture « power user ». Le TUI est conservé comme **client officiel à part entière** (utilisateurs avancés, serveurs, SSH, Termux) et comme laboratoire des sources : il n'est ni gelé ni supprimé.
 
 Le produit grand public doit répondre à une autre question : **« je veux regarder un film, une série ou un anime, maintenant, sans rien configurer »**. Cela implique un vrai lecteur intégré, une accueil éditoriale, des profils, une reprise, des téléchargements hors ligne, des notifications et une identité visuelle — mais avec la même promesse : **gratuit, sans pub, sans abonnement, sans compte obligatoire, open source et respectueux de la vie privée**.
 
@@ -61,6 +61,7 @@ Ce document définit le produit. L'architecture technique est dans [APP-ARCHITEC
 6. **Économe** : données réduites, téléchargements Wi-Fi, images adaptées, low-end Android d'abord.
 7. **Ouvert** : GPL, sources en plugins, contributions communautaires, pas de contenu hébergé.
 8. **Honnête** : l'app ne promet pas du 4K garanti (cela dépend des sources) ; elle affiche la qualité réelle et propose un repli.
+9. **Deux clients, un moteur** : le terminal et l'app cohabitent ; à terme ils partagent le même noyau Rust. Le TUI reste une interface supportée, avec son UX actuelle.
 
 ---
 
@@ -403,6 +404,7 @@ HeroBanner, MediaRail, PosterCard (2:3 + progression), ContinueCard (16:9 + barr
 - Android TV / TV connected.
 - Sources torrents sur mobile.
 - Traduction automatique des sous-titres en temps réel (P2).
+- Suppression ou gel du TUI : **exclu** — le TUI reste un client officiel.
 
 ---
 
@@ -416,7 +418,7 @@ HeroBanner, MediaRail, PosterCard (2:3 + progression), ContinueCard (16:9 + barr
 | **M3 — Android** | même noyau, UI adaptive, hors ligne, PiP, notifications, mode données réduites, APK, tests low-end | 3–4 mois |
 | **M4 — Consolidation** | 6–10 sources, recommandations/Top 10, hubs, X-Ray, PiP/cast, Android TV, iOS/PWA à étudier | continu |
 
-> En solo, multiplier par ~1,5 à 2 et éviter de mener desktop et Android en parallèle. Le TUI Python reste disponible pendant la transition.
+> En solo, multiplier par ~1,5 à 2 et éviter de mener desktop et Android en parallèle. Le TUI reste un **client officiel** pendant toute la transition ; il sera branché sur le noyau Rust via un pont (sans changer son UX).
 
 ---
 
@@ -446,4 +448,5 @@ HeroBanner, MediaRail, PosterCard (2:3 + progression), ContinueCard (16:9 + barr
 5. AniList : P1 ou MVP si le coût d'intégration OAuth est faible ?
 6. Android : standalone complet dès le MVP mobile, ou mode « compagnon desktop » en secours ?
 7. Politique de télémétrie/crash : totalement absente ou opt-in ?
-8. Statut du TUI : figé pendant la réécriture ou maintenu pour les correctifs critiques ?
+8. Pont TUI : PyO3 (in-process) ou service local JSON-RPC pour que le TUI Python actuel consomme le noyau Rust ? (recommandé : PyO3, à valider.)
+9. TUI : conserver l'interface Python actuelle (recommandé) ou la réécrire en Rust (ratatui) plus tard ?

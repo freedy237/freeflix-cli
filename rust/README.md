@@ -74,6 +74,7 @@ cookie store activé, redirections activées.
    `freeflix-http` via `flutter_rust_bridge`.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).
 5. `rustfmt`/`clippy` installés le 14/12/2026 ; ajouter la CI.
+6. Définir le pont TUI (EngineClient Python → Rust via PyO3 ou service) : le TUI Python reste un client officiel et ne doit pas être gelé.
 
 ## Note licence
 
