@@ -134,15 +134,25 @@ des pubs), voe/lulustream, filemoon, puis la source French-Stream elle-même.
   séries/saisons (`ep-data.php`), déballage `fsprotect`, filtre des hôtes morts.
 - Live : `FROM` → 4 saisons, saison 1 **VF + VOSTFR** (10 épisodes chacune) ;
   film Naruto → 4 lecteurs ; **uqload** résolu en HLS par `freeflix-resolver`.
-- 7 tests French-Stream (18 au total dans `freeflix-sources`) et exemple
+- 7 tests French-Stream (23 au total dans `freeflix-sources`) et exemple
   `live_french_stream`.
 - Le pont TUI délègue `search_page`/`get_content` au Rust automatiquement ; le
   Python reste le repli. `FREEFLIX_RUST_ENGINE=0` force Python.
 
+## Source Coflix (14/12/2026)
+
+- Recherche HTML + WordPress REST fusionnée, films, séries, saisons par
+  panneaux `#panel=K`, épisodes, lecteurs `cfServers`/Lecteurvideo.
+- Live : « naruto » → 5 résultats ; film → 13 lecteurs ; xtremestream résolu ;
+  Boruto → 1 saison, 90 épisodes, 7 lecteurs par épisode.
+- 5 tests Coflix (23 au total dans `freeflix-sources`), exemple `live_coflix`.
+- Le pont TUI délègue `search`/`get_content`/`get_season`/`get_episode` au Rust
+  automatiquement ; le Python reste le repli (Cloudflare/auto-réparation).
+
 ## Prochaines étapes
 
 1. ✅ Port **Anime-Sama** (recherche, saisons, épisodes, résolveur signé).
-2. **French-Stream** est porté ; le **résolveur** couvre packer/fsvid-vidzy/xtremestream/générique. Compléter voe/uqload/filemoon puis porter **Coflix**.
+2. **Sources MVP portées** : Anime-Sama, French-Stream, Coflix ; le **résolveur** couvre packer/fsvid-vidzy/xtremestream/générique. Compléter voe/lulustream/filemoon, puis Phase 2 (HiAnime, GoldenMS, Papystreaming…).
 3. Installer Flutter + `media_kit`, créer la coquille desktop, et brancher
    `freeflix-http` via `flutter_rust_bridge`.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).

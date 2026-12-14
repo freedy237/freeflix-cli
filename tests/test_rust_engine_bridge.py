@@ -12,8 +12,13 @@ import pytest
 
 from freeflix_cli import rust_engine
 from freeflix_cli.scraping import anime_sama as a
+from freeflix_cli.scraping import coflix as c
 from freeflix_cli.scraping import french_stream as fs
 from freeflix_cli.scraping.objects import (
+    CoflixMovie,
+    CoflixSeason,
+    CoflixSeries,
+    EpisodeAccess,
     FrenchStreamMovie,
     SamaSeason,
     SamaSeries,
@@ -168,6 +173,10 @@ def test_extension_imports_when_built():
     assert hasattr(freeflix_engine, "anime_sama_search")
     assert hasattr(freeflix_engine, "french_stream_search")
     assert hasattr(freeflix_engine, "french_stream_content")
+    assert hasattr(freeflix_engine, "coflix_search")
+    assert hasattr(freeflix_engine, "coflix_content")
+    assert hasattr(freeflix_engine, "coflix_season")
+    assert hasattr(freeflix_engine, "coflix_episode")
     assert freeflix_engine.version()
 
 
@@ -288,3 +297,87 @@ def test_tui_french_stream_content_uses_rust(monkeypatch):
         lambda url, origin: movie,
     )
     assert fs.get_content("https://x") is movie
+
+
+def test_coflix_content_mapping():
+    movie = rust_engine._coflix_content_from_json(json.dumps({
+        "kind": "movie",
+        "data": {
+            "title": "Naruto the Last",
+            "url": "https://coflix.ac/film/naruto/",
+            "image": "https://image.tmdb.org/t/p/w500/n.jpg",
+            "genres": ["Animation"],
+            "year": "2014",
+            "players": [{"name": "xtremestream", "url": "https://xtremestream/1"}],
+        },
+    }))
+    assert isinstance(movie, CoflixMovie)
+    assert movie.year == "2014"
+    assert movie.players[0].url == "https://xtremestream/1"
+
+    series = rust_engine._coflix_content_from_json(json.dumps({
+        "kind": "series",
+        "data": {
+            "title": "Boruto",
+            "url": "https://coflix.ac/anime/boruto/",
+            "image": "https://img/boruto.jpg",
+            "genres": ["Animation"],
+            "seasons": [
+                {"title": "Saison 1 · 2 ep", "url": "https://coflix.ac/anime/boruto/#panel=1"}
+            ],
+        },
+    }))
+    assert isinstance(series, CoflixSeries)
+    assert series.seasons[0].url.endswith("#panel=1")
+
+
+def test_coflix_season_and_episode_mapping():
+    season = rust_engine._coflix_season_from_json(json.dumps({
+        "title": "Saison 1",
+        "url": "https://coflix.ac/serie/x#panel=1",
+        "episodes": [
+            {"title": "Épisode 1", "url": "https://coflix.ac/episode/x-1x1/"}
+        ],
+    }))
+    assert isinstance(season, CoflixSeason)
+    assert isinstance(season.episodes[0], EpisodeAccess)
+    assert season.episodes[0].title == "Épisode 1"
+
+    episode = rust_engine._coflix_episode_from_json(json.dumps({
+        "title": "Série 1x1",
+        "players": [{"name": "Uqload", "url": "https://uqload/embed-x"}],
+    }))
+    assert episode.players[0].name == "Uqload"
+
+
+def test_tui_coflix_uses_rust(monkeypatch):
+    monkeypatch.setattr(c, "website_origin", "https://coflix.ac")
+    monkeypatch.setattr(rust_engine, "enabled", lambda: True)
+    seen = []
+
+    def fake_search(query, origin):
+        seen.append(("search", query, origin))
+        return [SearchResult("Rust", "https://coflix.ac/film/x/", "", [])]
+
+    def fake_content(url, origin):
+        seen.append(("content", url, origin))
+        return CoflixMovie("Rust", url, "", [], "2026", [])
+
+    def fake_season(url, origin):
+        seen.append(("season", url, origin))
+        return CoflixSeason("Saison 1", url, [])
+
+    def fake_episode(url, origin):
+        seen.append(("episode", url, origin))
+        return rust_engine.Episode("Episode", [])
+
+    monkeypatch.setattr(rust_engine, "coflix_search", fake_search)
+    monkeypatch.setattr(rust_engine, "coflix_content", fake_content)
+    monkeypatch.setattr(rust_engine, "coflix_season", fake_season)
+    monkeypatch.setattr(rust_engine, "coflix_episode", fake_episode)
+
+    assert c.search("x")[0].title == "Rust"
+    assert isinstance(c.get_content("https://x"), CoflixMovie)
+    assert c.get_season("https://x#panel=1").title == "Saison 1"
+    assert c.get_episode("https://x/episode/").title == "Episode"
+    assert [row[0] for row in seen] == ["search", "content", "season", "episode"]

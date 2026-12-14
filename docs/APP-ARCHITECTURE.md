@@ -269,7 +269,7 @@ config_refresh() // portails, sélecteurs, santé des sources
 ### 9.1 Phase 1 (MVP desktop)
 1. **Anime-Sama — ✅ porté (MVP)** : recherche, saisons, VF/VOSTFR, épisodes, API signée, fallback iframe ; 11 tests hors ligne + exemple live. Voir §20.
 2. **French-Stream — ✅ porté (MVP)** : recherche paginée, films, séries/saisons, langues, épisodes, `fsprotect`, anti-bot/miroirs ; 7 tests + exemple live. Voir ci-dessous.
-3. **Coflix** : recherche, saisons, lecteurs, Cloudflare/auto-réparation — **à porter**.
+3. **Coflix — ✅ porté (MVP)** : recherche HTML+REST, films, séries, panneaux de saisons, épisodes, `cfServers`/Lecteurvideo ; 5 tests + exemple live. Cloudflare/auto-réparation restent côté TUI (repli Python).
 
 ### 9.2 Phase 2
 4. HiAnime, 5. GoldenMS, 6. French-Anime, 7. GoldenAnime, 8. Papystreaming, 9. Match, 10. AniList.
@@ -522,12 +522,20 @@ lib/
 - **Pont TUI** : `french_stream.search_page` et `get_content` passent par Rust dès que l'extension est installée, avec repli Python.
 - **Reste** : Coflix ; extracteurs voe/lulustream, uqload dédié, filemoon ; challenge JS complet (WebView) et auto-réparation d'origine.
 
+### Résultat du port Coflix (S1, 14/12/2026)
+
+- **Couvert** : recherche HTML + WordPress REST fusionnée, films (`/film/`), séries (`/anime/`, `/serie/`), saisons par panneaux `#panel=K`, épisodes et lecteurs `cfServers`/Lecteurvideo.
+- **Live** : recherche « naruto » → 5 résultats ; film → 13 lecteurs ; **xtremestream** résolu ; Boruto → 1 saison, 90 épisodes extraits, 7 lecteurs par épisode.
+- **Tests** : 5 tests Coflix (23 au total dans `freeflix-sources`), exemple `live_coflix`.
+- **Pont TUI** : `coflix.search`, `get_content`, `get_season`, `get_episode` passent par Rust quand l'extension est installée, avec repli Python (Cloudflare/auto-réparation conservés).
+- **Reste** : Phase 2 des sources ; résolveur voe/lulustream ; app Flutter.
+
 ### Résultat du pont TUI (auto si extension, 14/12/2026)
 
 - Crate `freeflix-python` (PyO3/abi3, module `freeflix_engine`) + wrapper `freeflix_cli/rust_engine.py`.
-- `anime_sama.py` et `french_stream.py` délèguent recherche, séries, saisons, contenu et résolveur signé/résolution au Rust dès que l'extension est installée ; `FREEFLIX_RUST_ENGINE=0` force Python. Repli automatique sur toute erreur.
-- Vérifié en direct : Anime-Sama (5 saisons, VF/VOSTFR, 220 épisodes, m3u8 signé) et French-Stream (25 résultats, séries/from 4 saisons, film Naruto).
-- Suite Python : **1288 passés, 7 ignorés** ; 18 tests sources + 9 tests résolveur ; tests de mapping/dispatch ajoutés.
+- `anime_sama.py`, `french_stream.py` et `coflix.py` délèguent recherche, séries, saisons, contenu, épisodes et résolveur signé/résolution au Rust dès que l'extension est installée ; `FREEFLIX_RUST_ENGINE=0` force Python. Repli automatique sur toute erreur.
+- Vérifié en direct : Anime-Sama (5 saisons, VF/VOSTFR, 220 épisodes, m3u8 signé), French-Stream (25 résultats, FROM 4 saisons, film Naruto) et Coflix (5 résultats, Boruto 90 épisodes, film 13 lecteurs).
+- Suite Python : **1291 passés, 7 ignorés** ; 23 tests sources + 9 tests résolveur ; tests de mapping/dispatch ajoutés.
 - Packaging : wheel `freeflix-engine` (abi3, manylinux x86_64 construite localement), extra `freeflix-cli[rust]` ; publication PyPI/CI multi-plateforme encore à faire. L'extension est installée dans l'environnement du `freeflix` local : le TUI y utilise Rust automatiquement.
 
 ### Outils à installer

@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 use freeflix_core::{Player, Slot, SlotMode, ANIME_SAMA_SIGNED_SENTINEL};
 use freeflix_http::WreqHttpClient;
 use freeflix_sources::anime_sama::AnimeSama;
+use freeflix_sources::coflix::Coflix;
 use freeflix_sources::french_stream::FrenchStream;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -82,6 +83,38 @@ fn anime_sama_resolve_signed(
 }
 
 #[pyfunction]
+fn coflix_search(query: &str, origin: &str) -> PyResult<String> {
+    let http = WreqHttpClient::new().map_err(error)?;
+    let source = Coflix::new(Arc::new(http), origin);
+    let results = runtime().block_on(source.search(query)).map_err(error)?;
+    to_json(&results)
+}
+
+#[pyfunction]
+fn coflix_content(url: &str, origin: &str) -> PyResult<String> {
+    let http = WreqHttpClient::new().map_err(error)?;
+    let source = Coflix::new(Arc::new(http), origin);
+    let content = runtime().block_on(source.content(url)).map_err(error)?;
+    to_json(&content)
+}
+
+#[pyfunction]
+fn coflix_season(url: &str, origin: &str) -> PyResult<String> {
+    let http = WreqHttpClient::new().map_err(error)?;
+    let source = Coflix::new(Arc::new(http), origin);
+    let season = runtime().block_on(source.season(url)).map_err(error)?;
+    to_json(&season)
+}
+
+#[pyfunction]
+fn coflix_episode(url: &str, origin: &str) -> PyResult<String> {
+    let http = WreqHttpClient::new().map_err(error)?;
+    let source = Coflix::new(Arc::new(http), origin);
+    let episode = runtime().block_on(source.episode(url)).map_err(error)?;
+    to_json(&episode)
+}
+
+#[pyfunction]
 fn french_stream_search(query: &str, page: u32, origin: &str) -> PyResult<String> {
     let http = WreqHttpClient::new().map_err(error)?;
     let source = FrenchStream::new(Arc::new(http), origin);
@@ -110,6 +143,10 @@ fn freeflix_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(anime_sama_series, m)?)?;
     m.add_function(wrap_pyfunction!(anime_sama_season, m)?)?;
     m.add_function(wrap_pyfunction!(anime_sama_resolve_signed, m)?)?;
+    m.add_function(wrap_pyfunction!(coflix_search, m)?)?;
+    m.add_function(wrap_pyfunction!(coflix_content, m)?)?;
+    m.add_function(wrap_pyfunction!(coflix_season, m)?)?;
+    m.add_function(wrap_pyfunction!(coflix_episode, m)?)?;
     m.add_function(wrap_pyfunction!(french_stream_search, m)?)?;
     m.add_function(wrap_pyfunction!(french_stream_content, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;

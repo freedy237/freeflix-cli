@@ -15,7 +15,11 @@ import json
 import os
 
 from .scraping.objects import (
+    CoflixMovie,
+    CoflixSeries,
+    CoflixSeason,
     Episode,
+    EpisodeAccess,
     FrenchStreamMovie,
     FrenchStreamSeason,
     Player,
@@ -183,6 +187,55 @@ def _french_stream_content_from_json(payload: str):
     raise ValueError(f"unknown French-Stream content kind: {kind!r}")
 
 
+def _coflix_content_from_json(payload: str):
+    raw = json.loads(payload)
+    kind = raw.get("kind")
+    data = raw.get("data") or {}
+    if kind == "movie":
+        return CoflixMovie(
+            data.get("title", ""),
+            data.get("url", ""),
+            data.get("image", ""),
+            list(data.get("genres") or []),
+            data.get("year", "Unknown"),
+            [_player_from_json(p) for p in data.get("players") or []],
+        )
+    if kind == "series":
+        seasons = [
+            SeasonAccess(s.get("title", ""), s.get("url", ""))
+            for s in data.get("seasons") or []
+        ]
+        return CoflixSeries(
+            data.get("title", ""),
+            data.get("url", ""),
+            data.get("image", ""),
+            list(data.get("genres") or []),
+            seasons,
+        )
+    raise ValueError(f"unknown Coflix content kind: {kind!r}")
+
+
+def _coflix_season_from_json(payload: str):
+    raw = json.loads(payload)
+    episodes = [
+        EpisodeAccess(e.get("title", ""), e.get("url", ""))
+        for e in raw.get("episodes") or []
+    ]
+    return CoflixSeason(
+        raw.get("title", ""),
+        raw.get("url", ""),
+        episodes,
+    )
+
+
+def _coflix_episode_from_json(payload: str):
+    raw = json.loads(payload)
+    return Episode(
+        raw.get("title", ""),
+        [_player_from_json(p) for p in raw.get("players") or []],
+    )
+
+
 def _require():
     module = _module()
     if module is None:
@@ -206,6 +259,22 @@ def resolve_signed(season_url: str, episode: int, lecteur: int, origin: str) -> 
     return _require().anime_sama_resolve_signed(
         season_url, int(episode), int(lecteur), origin
     )
+
+
+def coflix_search(query: str, origin: str):
+    return _search_from_json(_require().coflix_search(query, origin))
+
+
+def coflix_content(url: str, origin: str):
+    return _coflix_content_from_json(_require().coflix_content(url, origin))
+
+
+def coflix_season(url: str, origin: str):
+    return _coflix_season_from_json(_require().coflix_season(url, origin))
+
+
+def coflix_episode(url: str, origin: str):
+    return _coflix_episode_from_json(_require().coflix_episode(url, origin))
 
 
 def french_stream_search(query: str, page: int, origin: str):
