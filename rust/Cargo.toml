@@ -3,6 +3,7 @@ members = [
     "crates/freeflix-core",
     "crates/freeflix-http",
     "crates/freeflix-sources",
+    "crates/freeflix-resolver",
     "crates/freeflix-spike",
     "crates/freeflix-python",
 ]

@@ -67,7 +67,7 @@ Freeflix/
 │       ├── freeflix-http/      # client HTTP/Cloudflare/cookies/cache/proxy
 │       ├── freeflix-catalog/   # Cinemeta, AniList, recherche, mapping
 │       ├── freeflix-sources/   # une source = un module (traits + impls)
-│       ├── freeflix-resolver/  # résolution des flux, HLS/DASH, qualité
+│       ├── freeflix-resolver/  # extracteurs de lecteurs, HLS/DASH, qualité
 │       ├── freeflix-downloads/ # files, reprise, HLS/torrents, ffmpeg
 │       ├── freeflix-live/      # Match / sport
 │       ├── freeflix-subtitles/ # OpenSubtitles/Stremio, formats
@@ -136,7 +136,7 @@ Freeflix/
 
 ### 4.5 `freeflix-resolver`
 - Résolution des flux : APIs signées, CSRF, embeds, extracteurs, HLS/DASH, variantes de qualité, sous-titres embarqués.
-- Portage de `player.py` (une partie importante du code Python) : chaque extracteur = fonction testable ; fixtures.
+- Portage de `player.py` : commencé dans `freeflix-resolver` (packer Dean Edwards, fsvid/vidzy, xtremestream, extracteur générique). Chaque extracteur = fonction testable ; fixtures ; restent uqload dédié, voe/lulustream, filemoon.
 - Analyse de flux : résolution/bitrate/taille estimée ; labels ; cache court.
 - Sortie : `Stream { url, headers, kind: Hls|Dash|Mp4|Embed, quality, language, subtitles, source }`.
 - Aucun spawn de mpv/VLC dans le noyau ; l'UI joue.
@@ -268,7 +268,7 @@ config_refresh() // portails, sélecteurs, santé des sources
 
 ### 9.1 Phase 1 (MVP desktop)
 1. **Anime-Sama — ✅ porté (MVP)** : recherche, saisons, VF/VOSTFR, épisodes, API signée, fallback iframe ; 11 tests hors ligne + exemple live. Voir §20.
-2. **French-Stream** : recherche paginée, saisons, lecteurs, anti-bot/miroirs — **à porter**.
+2. **French-Stream** : recherche paginée, saisons, lecteurs, anti-bot/miroirs — **à porter** (le résolveur de lecteurs est amorcé).
 3. **Coflix** : recherche, saisons, lecteurs, Cloudflare/auto-réparation — **à porter**.
 
 ### 9.2 Phase 2
@@ -489,8 +489,9 @@ lib/
 3. **Design** : maquettes de l'onboarding, de l'accueil, de la fiche et du lecteur ; test avec 5 non-geeks.
 4. **Portage Anime-Sama — fait le 14/12/2026** : première source complète en Rust (recherche, saisons, langues, épisodes, résolveur signé + fallback), 11 tests hors ligne et exemple live. Prochaine source : French-Stream, puis Coflix.
 5. **Pont TUI — fait le 14/12/2026** : `freeflix-python`/`freeflix_engine`, wrapper `rust_engine.py`, délégation Anime-Sama, repli Python, tests de mapping. Activation auto dès que l'extension est installée ; wheel construit et installé dans l'outil `freeflix`. Reste : publication PyPI/CI multi-plateforme, migration des tests.
-6. **Mettre en place la CI** et le dépôt (branche dédiée, protections), y compris le build maturin/PyO3.
-7. **Empaqueter l'extension** `freeflix-engine` avec `freeflix-cli` (wheels par plateforme) et activer le pont par défaut après parité.
+6. **Résolveur — amorcé le 14/12/2026** : `freeflix-resolver` (packer, fsvid/vidzy, xtremestream, générique) ; uqload résolu en live. Reste : extracteurs voe/uqload dédié/filemoon, puis sources French-Stream et Coflix.
+7. **Mettre en place la CI** et le dépôt (branche dédiée, protections), y compris le build maturin/PyO3.
+8. **Empaqueter l'extension** `freeflix-engine` avec `freeflix-cli` (wheels par plateforme) et activer le pont par défaut après parité.
 
 ### Résultat du spike S0 (14/12/2026)
 
