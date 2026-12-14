@@ -1,6 +1,6 @@
-"""Anime-Sama moved to animes-sama.fr and changed its season markup.
+"""Anime-Sama is now anime-sama.tv; animes-sama.fr is an impostor.
 
-* the old .pw portal only redirects to a /transfert landing page (cached 24 h),
+* the old .pw/.to/.si domains only show a transfer/status page (cached 24 h),
   so the origin must be validated and self-healed;
 * seasons are no longer panneauAnime() calls but plain <a> links whose label
   is the card text ("Avec Fillers", "Kai", "FILM"…);
@@ -16,7 +16,9 @@ from freeflix_cli.scraping.utils import ANIME_SAMA_SIGNED_SENTINEL
 def test_origin_usable_rejects_transfer_pages():
     assert a._origin_usable("https://anime-sama.to/transfert") is False
     assert a._origin_usable("") is False
-    assert a._origin_usable("https://animes-sama.fr") is True
+    assert a._origin_usable("https://anime-sama.tv") is True
+    # Listed by the official status page as an impostor: never use it.
+    assert a._origin_usable("https://animes-sama.fr") is False
 
 
 def test_get_website_url_discards_a_cached_transfer_origin(monkeypatch):
@@ -29,7 +31,7 @@ def test_get_website_url_discards_a_cached_transfer_origin(monkeypatch):
     monkeypatch.setattr(a, "store_origin",
                         lambda k, o: calls["stored"].append((k, o)))
     monkeypatch.setattr(a, "portals",
-                        {"anime-sama": "https://animes-sama.fr"})
+                        {"anime-sama": "https://anime-sama.tv"})
 
     class _Resp:
         def __init__(self, url):
@@ -42,10 +44,10 @@ def test_get_website_url_discards_a_cached_transfer_origin(monkeypatch):
 
     monkeypatch.setattr(a.cloudflare, "cf_get",
                         lambda sess, url, **kw: _Resp(url))
-    assert a.get_website_url() == "https://animes-sama.fr"
-    assert a.website_origin == "https://animes-sama.fr"
+    assert a.get_website_url() == "https://anime-sama.tv"
+    assert a.website_origin == "https://anime-sama.tv"
     assert calls["removed"] == ["anime-sama"]
-    assert calls["stored"][-1][1] == "https://animes-sama.fr"
+    assert calls["stored"][-1][1] == "https://anime-sama.tv"
 
 
 def test_search_self_heals_to_the_fallback_origin(monkeypatch):
@@ -69,8 +71,8 @@ def test_search_self_heals_to_the_fallback_origin(monkeypatch):
     monkeypatch.setattr(a, "_get", fake_get)
     assert a.search("naruto") == []
     assert "dead.example" in tried[0]
-    assert any("animes-sama.fr" in u for u in tried)
-    assert a.website_origin == "https://animes-sama.fr"
+    assert any("anime-sama.tv" in u for u in tried)
+    assert a.website_origin == "https://anime-sama.tv"
 
 
 def test_get_series_parses_link_based_seasons(monkeypatch):
@@ -92,15 +94,15 @@ def test_get_series_parses_link_based_seasons(monkeypatch):
         def raise_for_status(self):
             pass
 
-    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(a, "website_origin", "https://anime-sama.tv")
     monkeypatch.setattr(a, "_get", lambda *args, **kw: _Resp())
-    series = a.get_series("https://animes-sama.fr/catalogue/naruto")
+    series = a.get_series("https://anime-sama.tv/catalogue/naruto")
     assert [s.title for s in series.seasons] == [
         "Film", "Saison 1 — Avec Fillers", "Saison 2 — Kai"]
     assert series.seasons[0].url == (
-        "https://animes-sama.fr/catalogue/naruto/film/vostfr")
+        "https://anime-sama.tv/catalogue/naruto/film/vostfr")
     assert series.seasons[1].url == (
-        "https://animes-sama.fr/catalogue/naruto/saison1/vostfr")
+        "https://anime-sama.tv/catalogue/naruto/saison1/vostfr")
 
 
 def test_extract_media_url_from_iframe_fallback_html():
@@ -151,9 +153,9 @@ def test_signed_resolver_follows_the_iframe_fallback(monkeypatch):
 
     monkeypatch.setattr(a, "cffi_requests",
                         type("M", (), {"Session": _Sess}))
-    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(a, "website_origin", "https://anime-sama.tv")
     out = a.resolve_signed_player(
-        "https://animes-sama.fr/catalogue/naruto/saison1/vostfr", 1, 1)
+        "https://anime-sama.tv/catalogue/naruto/saison1/vostfr", 1, 1)
     assert out == "https://cdn.example/master.m3u8?t=x"
 
 
@@ -163,3 +165,52 @@ def test_player_returns_direct_hls_from_the_signed_resolver(monkeypatch):
         lambda headers: "https://cdn.example/master.m3u8?t=x")
     assert pl.get_hls_link(ANIME_SAMA_SIGNED_SENTINEL, {}) == (
         "https://cdn.example/master.m3u8?t=x")
+
+
+def test_get_website_url_discards_a_cached_impostor(monkeypatch):
+    """animes-sama.fr is listed as fraudulent: never reuse it from the cache."""
+    calls = {"removed": [], "stored": []}
+    monkeypatch.setattr(a, "website_origin", "")
+    monkeypatch.setattr(a, "resilient_origin",
+                        lambda key: "https://animes-sama.fr")
+    monkeypatch.setattr(a, "remove_origin",
+                        lambda key: calls["removed"].append(key))
+    monkeypatch.setattr(a, "store_origin",
+                        lambda k, o: calls["stored"].append((k, o)))
+    monkeypatch.setattr(a, "portals",
+                        {"anime-sama": "https://anime-sama.tv"})
+
+    class _Resp:
+        def __init__(self, url):
+            self.url = url
+            self.text = "<html></html>"
+            self.status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(a.cloudflare, "cf_get",
+                        lambda sess, url, **kw: _Resp(url))
+    assert a.get_website_url() == "https://anime-sama.tv"
+    assert calls["removed"] == ["anime-sama"]
+    assert calls["stored"][-1][1] == "https://anime-sama.tv"
+
+
+def test_discover_origin_follows_status_page_through_transfer(monkeypatch):
+    """The status page -> transfer page chain must resolve to anime-sama.tv."""
+    class _Resp:
+        def __init__(self, text, url, status=200):
+            self.text = text
+            self.url = url
+            self.status_code = status
+
+    status = ('<a href="https://anime-sama.si">Accéder à Anime-Sama</a>')
+    transfer = ('<p>Anime-Sama déménage sur '
+                '<a href="https://anime-sama.tv/">anime-sama.tv</a></p>')
+    answers = [
+        _Resp(status, "https://anime-sama.pw/"),
+        _Resp(transfer, "https://anime-sama.to/transfert/"),
+    ]
+    monkeypatch.setattr(a.cloudflare, "cf_get",
+                        lambda *args, **kw: answers.pop(0))
+    assert a._discover_origin() == "https://anime-sama.tv"

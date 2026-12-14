@@ -1,6 +1,25 @@
 # Changelog
 
+## 3.1.3 — Anime-Sama sur son domaine officiel anime-sama.tv
+
+**`animes-sama.fr` n'est pas le site officiel : c'est un imposteur listé par la page de statut d'Anime-Sama.**
+
+- **Anime-Sama** pointe vers **`anime-sama.tv`**. Une origine `.fr` restée en
+  cache est rejetée et remplacée ; les pages `/transfert` (`.to`, `.si`,
+  `.org`) et les faux domaines ne sont plus acceptés comme catalogue.
+- **Override des portails** : `~/.config/freeflix/source_portal.jsonc` passe
+  désormais vraiment avant le fichier embarqué (l'ordre était inversé).
+- **Lecteurs Anime-Sama** revus en direct : ansembed, uqload et les miroirs
+  Voe aléatoires fonctionnent ; embed4me, dingtezuni, movearnpre, smoothpre,
+  sendvid, minochinos et oneupload échouent et sont écartés par l'analyse.
+- Recherche, séries, saisons, épisodes, API signée et planning revalidés sur
+  `anime-sama.tv`.
+- **1283 tests** passent.
+
 ## 3.1.2 — Anime-Sama de retour, icônes Nerd agrandies
+
+> **Domaine corrigé en 3.1.3 :** `animes-sama.fr` est un imposteur ; l'officiel
+> est `anime-sama.tv`.
 
 - **Anime-Sama de retour.** Le portail `anime-sama.pw` ne sert plus que des
   pages de transfert (`anime-sama.to/transfert`), et l'origine mise en cache

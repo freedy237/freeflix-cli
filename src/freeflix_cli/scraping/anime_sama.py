@@ -12,6 +12,7 @@ from .. import httpcache
 from . import resilient
 from random import randint
 import re
+import urllib.parse
 
 website_origin = ""
 
@@ -60,19 +61,79 @@ info_class = "info-value"
 from .config import portals  # noqa: E402 (deliberate late import — order matters)
 
 
-# 2026-12: the old anime-sama.pw mirror only redirects to a /transfert
-# landing page; the catalogue and the signed player API live on animes-sama.fr.
-# The cached origin (24 h) can therefore be a dead transfer URL: validate it
-# and self-heal instead of serving a whole session with no catalogue.
-_FALLBACK_ORIGIN = "https://animes-sama.fr"
+# 2026-12-14: the official Anime-Sama is anime-sama.tv. The official status
+# page (anime-sama.pw) explicitly lists animes-sama.fr / animesama.* as
+# IMPOSTOR sites; the old .pw/.to/.si domains only show a transfer or status
+# page. A cached origin (24 h) may therefore point at an impostor or a
+# transfer URL: validate it against the official hosts and self-heal instead
+# of serving a whole session with no catalogue.
+_FALLBACK_ORIGIN = "https://anime-sama.tv"
+# The official status page always carries the current "Accéder à Anime-Sama"
+# link. It is only consulted when the configured origin fails, so a future
+# domain move is picked up without a release.
+_DISCOVERY_ORIGIN = "https://anime-sama.pw"
+_OFFICIAL_HOSTS = (
+    "anime-sama.tv",
+    "anime-sama.to",
+    "anime-sama.si",
+    "anime-sama.org",
+)
 
 
 def _origin_usable(origin: str) -> bool:
-    """True when *origin* can serve the catalogue (not a transfer page)."""
+    """True when *origin* is an OFFICIAL catalogue host (not a transfer page).
+
+    animes-sama.fr is NOT official: it is listed by the site's own status page
+    as an impostor. Keeping it here made every new install search a fake site.
+    """
     low = (origin or "").strip().lower()
     if not low.startswith(("http://", "https://")):
         return False
+    try:
+        host = (urllib.parse.urlsplit(low).hostname or "").lower()
+    except Exception:
+        return False
+    if host not in _OFFICIAL_HOSTS:
+        return False
     return not any(bad in low for bad in ("/transfert", "/transfer"))
+
+
+def _discover_origin() -> str:
+    """Follow the official status page to the current catalogue domain."""
+    try:
+        r = cloudflare.cf_get(scraper, _DISCOVERY_ORIGIN + "/", timeout=20)
+        if r is None or getattr(r, "status_code", 0) != 200:
+            return ""
+        soup = parse_html(r.text or "")
+        link = ""
+        for a in soup.find_all("a", href=True):
+            label = a.get_text(" ", strip=True).lower()
+            if "acc" in label and "anime" in label:
+                link = str(a["href"])
+                break
+        if not link.startswith("http"):
+            return ""
+        r2 = cloudflare.cf_get(scraper, link, timeout=20)
+        if r2 is None:
+            return ""
+        final = str(getattr(r2, "url", "") or link)
+        if _origin_usable(final):
+            return final.rstrip("/")
+        # The status link often lands on a /transfert page whose body names
+        # the new domain (e.g. anime-sama.tv). Prefer .tv, then any official.
+        body = r2.text or ""
+        found = re.findall(
+            r'https?://[a-z0-9.-]*anime-sama\.[a-z]{2,}(?:/[^\s"\'<>]*)?',
+            body, re.I)
+        usable = [u.rstrip("/") for u in found if _origin_usable(u)]
+        if usable:
+            for u in usable:
+                if "anime-sama.tv" in u:
+                    return u
+            return usable[0]
+    except Exception:
+        pass
+    return ""
 
 
 def get_website_url(portal=None):
@@ -127,6 +188,8 @@ def get_website_url(portal=None):
         origin = ""
 
     if not _origin_usable(origin):
+        origin = _discover_origin()
+    if not _origin_usable(origin):
         origin = _FALLBACK_ORIGIN
     website_origin = origin
     try:
@@ -170,6 +233,11 @@ def search(query: str) -> list[SearchResult]:
         try:
             response = _get(page, cache_ttl=1800)
             response.raise_for_status()
+            final_url = str(getattr(response, "url", "") or page)
+            if not _origin_usable(final_url):
+                # .to/.si/.org now redirect to /transfert; accepting that page
+                # would cache an empty catalogue and switch to a dead mirror.
+                raise RuntimeError("Anime-Sama transfer/unsupported mirror")
             if origin != website_origin:
                 # The cached/default mirror was dead: remember the working one.
                 website_origin = origin.rstrip("/")
@@ -418,7 +486,7 @@ def get_season(url: str) -> SamaSeason:
         episodes[lang_code] = parsed
         valid_lang.append(lang_code)
 
-    # animes-sama.fr no longer publishes <lang>/episodes.js (it answers 404)
+    # anime-sama.tv no longer publishes <lang>/episodes.js (it answers 404)
     # and inlines the SAME `var epsN = [...]` arrays in the season page
     # instead. Without this fallback every episode list was empty on that
     # mirror — the season opened on "No episodes found".
@@ -528,7 +596,7 @@ def _extract_media_url(html: str) -> str | None:
 
 def resolve_signed_player(season_url: str, episode_number: int,
                           lecteur: int = 1) -> str | None:
-    """Mint a fresh player URL for animes-sama.fr's signed API.
+    """Mint a fresh player URL for anime-sama.tv's signed API.
 
     That mirror stopped publishing player URLs: the season page only says
     whether each reader exists, and the real link is obtained in two steps —
@@ -794,7 +862,7 @@ def get_series(url: str) -> SamaSeries:
         seen_urls.add(season_url)
         seasons.append(SeasonAccess(name, season_url))
 
-    # 2026-12: animes-sama.fr no longer emits panneauAnime() calls. Seasons are
+    # 2026-12: anime-sama.tv no longer emits panneauAnime() calls. Seasons are
     # plain links (<a href="/catalogue/<slug>/saison1/vostfr">) whose label is
     # the card text ("Avec Fillers", "Kai", "FILM"…). Parse both layouts so
     # every mirror keeps working.
