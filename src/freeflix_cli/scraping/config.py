@@ -59,14 +59,23 @@ _local_portal_path: str = ""
 
 
 def _find_local_override():
+    """Merge every existing portal file; later candidates win.
+
+    The candidate order ends with the user-level file, so a user override
+    (~/.config/freeflix/source_portal.jsonc) MUST beat the bundled file. The
+    old code returned the FIRST existing file, which was the bundle in a
+    one-file build — the documented "local override has the final word" was
+    silently inverted.
+    """
     global _local_portal_path
+    merged = {}
     for path in _LOCAL_CANDIDATES:
         if os.path.exists(path):
             data = load_local_jsonc(path)
             if data:
+                merged.update(data)
                 _local_portal_path = path
-                return data
-    return {}
+    return merged
 
 
 # Priority (lowest → highest) :

@@ -23,7 +23,7 @@ class Player:
         self.name = name
         self.url = url
         # Optional per-player data a resolver needs later (e.g. the
-        # animes-sama.fr episode/reader slot for its signed player API).
+        # anime-sama.tv episode/reader slot for its signed player API).
         self.meta = meta or {}
 
     def __str__(self):
