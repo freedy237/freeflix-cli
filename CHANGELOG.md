@@ -1,5 +1,24 @@
 # Changelog
 
+## Non publié
+
+- **Anime-Sama de retour.** Le portail `anime-sama.pw` ne sert plus que des
+  pages de transfert (`anime-sama.to/transfert`), et l'origine mise en cache
+  24 h bloquait toute la source. FreeFlix pointe vers `animes-sama.fr`, valide
+  l'origine (et l'auto-répare si le cache est mort), et lit désormais les
+  saisons dans les nouveaux liens `<a>` (`panneauAnime()` a disparu) avec
+  leurs libellés (« Avec Fillers », « Kai », « FILM »…). Le résolveur signé
+  suit le fallback iframe quand `/api/player/resolve` échoue et extrait l'URL
+  HLS de la page embed ; le lecteur accepte aussi un HLS/MP4 direct. Recherche,
+  saisons, épisodes et lecteurs vérifiés en direct sur Naruto.
+- **Icônes Nerd plus grandes (Linux).** FreeFlix installe une règle fontconfig
+  (`~/.config/fontconfig/conf.d/99-freeflix-nerd-icons.conf`) qui retire la
+  zone privée Unicode d'Arial/Verdana/DejaVu : les icônes tombent sur
+  `CaskaydiaCove Nerd Font` (plein-cadratin) sans changer la police de texte.
+  Un choix explicite d'icônes emoji n'installe pas la règle. `--doctor`
+  affiche une ligne « icon fallback ».
+- **1280 tests**, ruff propre.
+
 ## 3.1.1 — FrenchStream fs26.lol, recherche robuste, lecteurs et téléchargements
 
 **FrenchStream a changé de domaine et durcit son anti-robot ; la recherche, les lecteurs et les téléchargements suivent.**

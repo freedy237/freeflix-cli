@@ -1731,9 +1731,13 @@ def get_hls_link(url: str, headers: dict = None) -> str | None:
         url = real
         headers = dict(headers or {})
         headers.pop("_anime_sama_slot", None)
-        # The resolver already returned the final media URL (a /player/media
-        # HLS). There is no embed to scrape: hand it straight to the player.
-        if "/player/media" in url:
+        # The resolver can return the final media URL directly: a
+        # /player/media stream (site API) or an HLS/MP4 URL extracted from
+        # the iframe fallback. There is no embed to scrape: hand it straight
+        # to the player.
+        low = url.split("?", 1)[0].lower()
+        if ("/player/media" in url
+                or low.endswith((".m3u8", ".mp4", ".m4v", ".webm"))):
             _set_apc(None)
             return url
     # Matching sur le HOSTNAME aligné aux labels : matcher en substring sur

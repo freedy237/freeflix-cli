@@ -195,7 +195,7 @@ DEFAULT_SOURCE_PORTAL = {
     # redirect there and answer the anti-robot challenge).
     "french-stream": "https://fs26.lol",
     "french-manga": "https://w16.french-manga.net",
-    "anime-sama": "https://anime-sama.pw",
+    "anime-sama": "https://animes-sama.fr",
     "coflix": "https://coflix.cymru",
 
     "sudatchi": "https://sudatchi.com",
