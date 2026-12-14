@@ -10,6 +10,7 @@ from .utils import (
 from ..net_config import DNS_OPTIONS
 from .. import httpcache
 from . import resilient
+from .. import rust_engine as _rust
 from random import randint
 import re
 
@@ -148,6 +149,20 @@ def _archived_body(url: str) -> str | None:
         return None
 
 
+
+
+def _rust_fallback(what: str, exc: Exception) -> None:
+    """Log a Rust-engine failure and let the caller use the Python path."""
+    try:
+        from .. import logsetup
+        logsetup.warning(
+            f"anime-sama rust {what} failed, falling back to Python: "
+            f"{type(exc).__name__}: {exc}"
+        )
+    except Exception:
+        pass
+
+
 def search(query: str) -> list[SearchResult]:
     import urllib.parse as _up
     global website_origin
@@ -158,6 +173,13 @@ def search(query: str) -> list[SearchResult]:
             get_website_url()
         except Exception:
             pass
+
+    if _rust.enabled():
+        try:
+            origin = website_origin if _origin_usable(website_origin) else _FALLBACK_ORIGIN
+            return _rust.search(query, origin)
+        except Exception as e:
+            _rust_fallback("search", e)
 
     q = _up.quote(query)
     origins = list(dict.fromkeys(
@@ -359,6 +381,15 @@ def _parse_inline_season(html: str, base: str, lang_code: str):
 
 
 def get_season(url: str) -> SamaSeason:
+    if _rust.enabled():
+        try:
+            origin = website_origin if _origin_usable(website_origin) else _FALLBACK_ORIGIN
+            season = _rust.season(url, origin)
+            _ensure_signed_resolver()
+            return season
+        except Exception as e:
+            _rust_fallback("season", e)
+
     episodes: dict[str, list[Episode]] = {}
     valid_lang = []
     # Ne remplace que le SEGMENT de langue final (…/saison1/vostfr/) : un
@@ -564,6 +595,15 @@ def resolve_signed_player(season_url: str, episode_number: int,
 
     Returns the /player/... path (to be prefixed with the origin) or None.
     """
+    if _rust.enabled():
+        try:
+            origin = website_origin if _origin_usable(website_origin) else _FALLBACK_ORIGIN
+            return _rust.resolve_signed(
+                season_url, episode_number, lecteur, origin
+            )
+        except Exception as e:
+            _rust_fallback("resolve", e)
+
     import json as _json
 
     base_season = season_url.rstrip("/")
@@ -765,6 +805,13 @@ def _ensure_signed_resolver() -> None:
 
 # season_container_class = "flex flex-wrap overflow-y-hidden justify-start bg-slate-900 bg-opacity-70 rounded mt-2 h-auto"
 def get_series(url: str) -> SamaSeries:
+    if _rust.enabled():
+        try:
+            origin = website_origin if _origin_usable(website_origin) else _FALLBACK_ORIGIN
+            return _rust.series(url, origin)
+        except Exception as e:
+            _rust_fallback("series", e)
+
     response = _get(url, cache_ttl=3600)
     response.raise_for_status()
 

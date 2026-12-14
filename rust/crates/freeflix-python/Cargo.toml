@@ -1,0 +1,17 @@
+[package]
+name = "freeflix-python"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "freeflix_engine"
+crate-type = ["cdylib"]
+
+[dependencies]
+freeflix-core = { path = "../freeflix-core" }
+freeflix-http = { path = "../freeflix-http" }
+freeflix-sources = { path = "../freeflix-sources" }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }

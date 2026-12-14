@@ -448,5 +448,5 @@ HeroBanner, MediaRail, PosterCard (2:3 + progression), ContinueCard (16:9 + barr
 5. AniList : P1 ou MVP si le coût d'intégration OAuth est faible ?
 6. Android : standalone complet dès le MVP mobile, ou mode « compagnon desktop » en secours ?
 7. Politique de télémétrie/crash : totalement absente ou opt-in ?
-8. Pont TUI : PyO3 (in-process) ou service local JSON-RPC pour que le TUI Python actuel consomme le noyau Rust ? (recommandé : PyO3, à valider.)
+8. Pont TUI : **PyO3 retenu et implémenté en opt-in** ; reste l'activation par défaut et le packaging des wheels.
 9. TUI : conserver l'interface Python actuelle (recommandé) ou la réécrire en Rust (ratatui) plus tard ?
