@@ -246,7 +246,7 @@ config_refresh() // portails, sélecteurs, santé des sources
 - **Cookies** : jar Rust ; import/export depuis la WebView ; persistance par hôte (pas de cookies sensibles en clair dans les logs).
 - **Challenges** : `ChallengeSolver` ; WebView (Flutter/native) pour Turnstile/JS ; extraction des cookies et reprise de la requête. Le solveur n'est sollicité que si nécessaire ; interface affichée uniquement quand l'utilisateur doit agir.
 - **French-Stream** : le cookie `fsschal` et les miroirs fs26 sont un cas de test dédié ; solution JS à porter ou à résoudre via WebView.
-- **Anime-Sama** : CSRF + session + POST signé + fallback iframe ; à porter avec les tests existants.
+- **Anime-Sama** : CSRF + session + POST signé + fallback iframe ; **porté** avec tests hors ligne.
 - **Coflix** : Cloudflare, auto-réparation de domaine, 429 ; à tester.
 - **Offline** : cache catalogue + erreurs réseau claires ; pas de lecture sans source.
 - **Proxy local** : Rust `hyper`/`axum` sur 127.0.0.1 (port aléatoire), injecte les en-têtes, réécrit les manifests HLS, logs masqués. Utilisé uniquement si nécessaire.
@@ -267,9 +267,9 @@ config_refresh() // portails, sélecteurs, santé des sources
 ## 9. Portage des sources (plan)
 
 ### 9.1 Phase 1 (MVP desktop)
-1. **Anime-Sama** : liens saisons, API signée, fallback iframe, planning, langues ; le plus riche et le plus testé.
-2. **French-Stream** : recherche paginée, saisons, lecteurs, anti-bot/miroirs.
-3. **Coflix** : recherche, saisons, lecteurs, Cloudflare/auto-réparation.
+1. **Anime-Sama — ✅ porté (MVP)** : recherche, saisons, VF/VOSTFR, épisodes, API signée, fallback iframe ; 11 tests hors ligne + exemple live. Voir §20.
+2. **French-Stream** : recherche paginée, saisons, lecteurs, anti-bot/miroirs — **à porter**.
+3. **Coflix** : recherche, saisons, lecteurs, Cloudflare/auto-réparation — **à porter**.
 
 ### 9.2 Phase 2
 4. HiAnime, 5. GoldenMS, 6. French-Anime, 7. GoldenAnime, 8. Papystreaming, 9. Match, 10. AniList.
@@ -486,7 +486,7 @@ lib/
 1. **Spike Rust — fait le 14/12/2026** : `rust/crates/freeflix-spike` ; `wreq` ; Anime-Sama/French-Stream/Coflix ; saisons, API signée, fallback iframe, HLS (voir le résultat ci-dessous et [rust/README.md](../rust/README.md)).
 2. **Coquille Flutter** : project `apps/freeflix_app`, thème Cinema Noir, écran de test ; intégrer `flutter_rust_bridge` et `media_kit` ; lire un flux HLS de test.
 3. **Design** : maquettes de l'onboarding, de l'accueil, de la fiche et du lecteur ; test avec 5 non-geeks.
-4. **Portage Anime-Sama** : première source complète en Rust avec fixtures Python et tests de parité.
+4. **Portage Anime-Sama — fait le 14/12/2026** : première source complète en Rust (recherche, saisons, langues, épisodes, résolveur signé + fallback), 11 tests hors ligne et exemple live. Prochaine source : French-Stream, puis Coflix.
 5. **Pont TUI** : définir l'interface `EngineClient` Python et le pont (PyO3/service) pour que le TUI reste client officiel et consomme le noyau Rust sans changement d'UX.
 6. **Mettre en place la CI** et le dépôt (branche dédiée, protections).
 
@@ -502,6 +502,14 @@ lib/
   - La compilation de `wreq`/`btls-sys` exige CMake + BoringSSL ; sans `clang`, bindgen a besoin des en-têtes GCC via `BINDGEN_EXTRA_CLANG_ARGS` (voir `rust/README.md`).
   - Le risque TLS/Cloudflare du portage Rust est **réduit** pour ces trois sources. Restent : challenge JS, cross-compilation Android, extracteurs yt-dlp/player, et la coquille Flutter.
 - **Non testé encore** : Flutter/`media_kit` (Flutter et Dart ne sont pas installés), Android NDK/`cargo-ndk`, lecture réelle HLS dans l'app.
+
+### Résultat du port Anime-Sama (S1, 14/12/2026)
+
+- **Crates** : `freeflix-core` (types), `freeflix-http` (`wreq` + cookies + redirections), `freeflix-sources` (Anime-Sama), `freeflix-spike` (banc d'essai).
+- **Couvert** : recherche (6 résultats pour « naruto »), série (5 saisons), saisons **VF + VOSTFR** (220 épisodes chacune), résolution signée (lecteur 3 → `play_url`, lecteur 1 → 422 → fallback iframe → m3u8), HLS 200.
+- **Tests** : 11 tests hors ligne (`./build.sh test -p freeflix-sources`), `clippy` propre ; exemple live `./build.sh run -p freeflix-sources --example live_anime_sama`.
+- **Amélioration** : la page saison expose les liens `switchVF`/`switchVOSTFR` ; le port Rust les découvre. Ce comportement a été **backporté au TUI Python** (`_switch_languages` + tests) pour que le terminal propose aussi VF.
+- **Reste** : résolution `lien:` (format 12/11/2026) à porter, auto-réparation d'origine, catalogue, stockage, pont TUI ; Flutter non installé.
 
 ### Outils à installer
 - Rust (cargo/rustup) — installé sur la machine de travail (v1.100.1 au 14/12/2026) ; `rustfmt`/`clippy` installés.

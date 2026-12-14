@@ -1,9 +1,18 @@
-# FreeFlix Rust core — spike HTTP/Cloudflare
+# FreeFlix Rust core — spike + port Anime-Sama
 
 Ce dossier est le point de départ du **nouveau noyau Rust** de l'app desktop/mobile
 (voir [docs/APP-ARCHITECTURE.md](../docs/APP-ARCHITECTURE.md)).
 
-Le crate `freeflix-spike` n'est pas le futur cœur : c'est un banc d'essai qui valide
+## Crates
+
+| Crate | Rôle |
+|---|---|
+| `freeflix-core` | types du domaine (`Series`, `Season`, `Episode`, `Player`, `Result`, erreurs) |
+| `freeflix-http` | client `wreq` : empreinte navigateur, cookies, redirections, POST JSON |
+| `freeflix-sources` | sources ; **Anime-Sama** est portée (recherche, saisons, épisodes, résolveur signé) |
+| `freeflix-spike` | banc d'essai initial (Anime-Sama/French-Stream/Coflix) |
+
+`freeflix-spike` n'est pas le futur cœur : c'est le banc d'essai qui a validé
 les choix techniques sur les trois sources du MVP.
 
 ## Prérequis
@@ -28,7 +37,8 @@ les choix techniques sur les trois sources du MVP.
 
 ```bash
 cd rust
-./build.sh run
+./build.sh test -p freeflix-sources
+./build.sh run -p freeflix-sources --example live_anime_sama
 ```
 
 `build.sh` passe automatiquement les en-têtes GCC à bindgen si `clang` n'est pas
@@ -64,17 +74,27 @@ cookie store activé, redirections activées.
    l'URL (ou passer par le proxy local si des en-têtes sont nécessaires).
 6. **Aucun Python** n'est nécessaire dans l'app.
 
+## Port Anime-Sama (14/12/2026)
+
+- `./build.sh test -p freeflix-sources` : **11 tests hors ligne**.
+- Exemple live : recherche « naruto » → 6 résultats ; série Naruto → 5 saisons ;
+  saison 1 → langues **VF + VOSTFR**, 220 épisodes chacune ; lecteur 1 → API
+  signée → fallback iframe → m3u8 ; HLS 200.
+- La page saison expose les liens `switchVF`/`switchVOSTFR` ; le port Rust les
+  découvre (le TUI Python a été backporté avec `_switch_languages` + tests).
+- Reste : résolution `lien:` (format 12/11/2026), auto-réparation d'origine,
+  planning, catalogue/stockage.
+
 ## Prochaines étapes
 
-1. Extraire `freeflix-http` (client, cookies, redirections, cache, retry,
-   challenge solver) et `freeflix-sources` depuis ce spike.
-2. Porter **Anime-Sama** en premier (fixtures Python + tests de parité), puis
-   French-Stream et Coflix.
+1. ✅ Port **Anime-Sama** (recherche, saisons, épisodes, résolveur signé).
+2. Porter **French-Stream** puis **Coflix** (recherche, saisons, lecteurs).
 3. Installer Flutter + `media_kit`, créer la coquille desktop, et brancher
    `freeflix-http` via `flutter_rust_bridge`.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).
-5. `rustfmt`/`clippy` installés le 14/12/2026 ; ajouter la CI.
-6. Définir le pont TUI (EngineClient Python → Rust via PyO3 ou service) : le TUI Python reste un client officiel et ne doit pas être gelé.
+5. Ajouter la CI (`fmt`, `clippy`, tests, `BINDGEN_EXTRA_CLANG_ARGS`).
+6. Définir le pont TUI (`EngineClient` Python → Rust via PyO3 ou service) : le TUI
+   Python reste un client officiel et ne doit pas être gelé.
 
 ## Note licence
 

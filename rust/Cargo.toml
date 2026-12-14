@@ -1,3 +1,8 @@
 [workspace]
-members = ["crates/freeflix-spike"]
+members = [
+    "crates/freeflix-core",
+    "crates/freeflix-http",
+    "crates/freeflix-sources",
+    "crates/freeflix-spike",
+]
 resolver = "2"

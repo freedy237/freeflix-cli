@@ -163,3 +163,45 @@ def test_player_returns_direct_hls_from_the_signed_resolver(monkeypatch):
         lambda headers: "https://cdn.example/master.m3u8?t=x")
     assert pl.get_hls_link(ANIME_SAMA_SIGNED_SENTINEL, {}) == (
         "https://cdn.example/master.m3u8?t=x")
+
+
+def test_season_switch_links_discover_vf():
+    from freeflix_cli.scraping import anime_sama as a
+
+    html = (
+        '<a href="/catalogue/naruto/saison1/vf" id="switchVF">VF</a>'
+        '<a href="/catalogue/naruto/saison1/vostfr" id="switchVOSTFR">VO</a>'
+        '<a href="/catalogue/autre/saison1/vf">Autre</a>'
+    )
+    assert a._switch_languages(
+        html, "https://animes-sama.fr/catalogue/naruto/saison1"
+    ) == ["vf", "vostfr"]
+
+
+def test_inline_pages_follow_the_vf_switch(monkeypatch):
+    from freeflix_cli.scraping import anime_sama as a
+
+    base = "https://x/catalogue/naruto/saison1"
+    pages = {
+        base + "/vostfr/": (
+            'var eps1=["1"];'
+            '<a href="/catalogue/naruto/saison1/vf" id="switchVF">VF</a>'
+        ),
+        base + "/vf/": 'var eps1=["1"];',
+    }
+    calls = []
+
+    class _Resp:
+        status_code = 200
+
+        def __init__(self, text):
+            self.text = text
+
+    def fake_get(url, **kw):
+        calls.append(url)
+        return _Resp(pages.get(url, ""))
+
+    monkeypatch.setattr(a, "_get", fake_get)
+    found = a._fetch_inline_pages(base, "vostfr")
+    assert set(found) == {"vostfr", "vf"}
+    assert any(url.endswith("/vf/") for url in calls)

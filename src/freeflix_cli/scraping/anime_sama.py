@@ -269,12 +269,35 @@ def search(query: str) -> list[SearchResult]:
 lang_codes = ["vostfr", "vf", "vj", "vcn", "vqc", "vkr", "va", "vf1", "vf2"]
 
 
+def _switch_languages(html: str, base: str = "") -> list[str]:
+    """Languages exposed by the season page's VO/VF switch links.
+
+    animes-sama.fr lists the season's other languages as plain links
+    (``id="switchVF"``/``id="switchVOSTFR"``); the series page only links the
+    primary language. Without this, opening a vostfr season never offered VF.
+    Restrict matches to ``<base>/<lang>`` so unrelated header links are ignored.
+    """
+    from urllib.parse import urlparse
+    base_path = urlparse(base).path.rstrip("/") if base else ""
+    found = []
+    for href in re.findall(r'href="([^"]+)"', html or ""):
+        path = urlparse(href).path.rstrip("/")
+        for lang in lang_codes:
+            if (base_path and path == f"{base_path}/{lang}") or (
+                not base_path and path.endswith(f"/{lang}")
+            ):
+                found.append(lang)
+                break
+    return list(dict.fromkeys(found))
+
+
 def _fetch_inline_pages(base: str, first_lang: str) -> dict:
     """Season pages that inline the ``var epsN`` arrays, keyed by language.
 
     Starts with the requested language and then follows the page's own
-    ``languesDispo`` list, so a one-language season costs one request instead
-    of nine. Returns {} on the legacy layouts, where episodes.js still exists.
+    ``languesDispo`` list and VO/VF switch links, so a one-language season
+    costs one request instead of nine. Returns {} on the legacy layouts, where
+    episodes.js still exists.
     """
     pages: dict[str, str] = {}
     pending = [first_lang]
@@ -294,9 +317,12 @@ def _fetch_inline_pages(base: str, first_lang: str) -> dict:
             continue
         pages[lang] = html
         if declared is None:
+            declared = []
             mm = re.search(r"languesDispo\s*=\s*\[([^\]]*)\]", html)
             if mm:
                 declared = [c for c in re.findall(r'"([^"]+)"', mm.group(1)) if c]
+            declared = list(dict.fromkeys(declared + _switch_languages(html, base)))
+            if declared:
                 pending = [c for c in declared if c not in pages]
     return pages
 

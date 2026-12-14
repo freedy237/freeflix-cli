@@ -11,13 +11,17 @@
   suit le fallback iframe quand `/api/player/resolve` échoue et extrait l'URL
   HLS de la page embed ; le lecteur accepte aussi un HLS/MP4 direct. Recherche,
   saisons, épisodes et lecteurs vérifiés en direct sur Naruto.
+- **TUI Anime-Sama : langues VF/VOSTFR.** La page saison expose ses autres
+  langues par des liens (`switchVF`, `switchVOSTFR`) ; le TUI les découvre
+  désormais (le nouveau noyau Rust le fait aussi). Les épisodes VF ne sont plus
+  masqués quand on ouvre une saison VOSTFR.
 - **Icônes Nerd plus grandes (Linux).** FreeFlix installe une règle fontconfig
   (`~/.config/fontconfig/conf.d/99-freeflix-nerd-icons.conf`) qui retire la
   zone privée Unicode d'Arial/Verdana/DejaVu : les icônes tombent sur
   `CaskaydiaCove Nerd Font` (plein-cadratin) sans changer la police de texte.
   Un choix explicite d'icônes emoji n'installe pas la règle. `--doctor`
   affiche une ligne « icon fallback ».
-- **1280 tests**, ruff propre.
+- **1282 tests**, ruff propre.
 
 ## 3.1.1 — FrenchStream fs26.lol, recherche robuste, lecteurs et téléchargements
 
