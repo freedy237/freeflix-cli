@@ -2417,6 +2417,15 @@ def ensure_icon_font_fallback() -> bool:
             return False
     except Exception:
         return False
+    # Only Nerd icons need this rule. When the style was never chosen, install
+    # it anyway so maybe_default_nerd_icons() can see that Nerd icons WOULD
+    # render and enable them; an explicit "emoji" choice is respected.
+    try:
+        if (tracker.get_icon_style() != "nerd"
+                and "icon_style" in tracker.data):
+            return False
+    except Exception:
+        pass
     try:
         path = _icon_fallback_path()
         if os.path.isfile(path):
