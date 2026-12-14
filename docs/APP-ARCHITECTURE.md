@@ -490,7 +490,7 @@ lib/
 ### Outils à installer
 - Rust (cargo/rustup) — installé sur la machine de travail (v1.100.1 au 14/12/2026) ; `rustfmt`/`clippy` installés.
 - Flutter stable (3.27+ / version stable actuelle) + Dart — **pas encore installé**.
-- Android SDK/NDK + JDK + `cargo-ndk` — **pas encore installés**.
+- Android SDK présent sur la machine (`~/Android/Sdk`, plateforme 36, build-tools 36), mais **NDK, JDK et `cargo-ndk` absents**.
 - Pour le desktop Linux : `clang`, `ninja-build`, en-têtes GTK (`libgtk-3-dev`) ; probablement via `sudo apt` (à faire avec l'utilisateur).
 - `flutter_rust_bridge_codegen` (selon version), `media_kit` libs.
 - CI : prévoir `BINDGEN_EXTRA_CLANG_ARGS` (ou `clang`/`libclang-dev`) pour BoringSSL.
