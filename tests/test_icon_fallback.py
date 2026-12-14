@@ -12,9 +12,18 @@ import os
 from freeflix_cli import setup_assistant as sa
 
 
-def _linux(monkeypatch, tmp_path, font=True):
+class _Tracker:
+    def __init__(self, data):
+        self.data = data
+
+    def get_icon_style(self):
+        return self.data.get("icon_style", "emoji")
+
+
+def _linux(monkeypatch, tmp_path, font=True, tracker_data=None):
     monkeypatch.setattr(sa, "detect_os", lambda: "linux")
     monkeypatch.setattr(sa, "_nerd_font_installed", lambda: font)
+    monkeypatch.setattr(sa, "tracker", _Tracker(tracker_data or {}))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     calls = []
 
@@ -79,3 +88,15 @@ def test_path_honours_xdg_config_home(tmp_path):
             os.environ.pop("XDG_CONFIG_HOME", None)
         else:
             os.environ["XDG_CONFIG_HOME"] = old
+
+
+def test_explicit_emoji_choice_does_not_install_the_rule(monkeypatch, tmp_path):
+    _linux(monkeypatch, tmp_path, tracker_data={"icon_style": "emoji"})
+    assert sa.ensure_icon_font_fallback() is False
+    assert not _rule_path(tmp_path).exists()
+
+
+def test_nerd_choice_installs_the_rule(monkeypatch, tmp_path):
+    _linux(monkeypatch, tmp_path, tracker_data={"icon_style": "nerd"})
+    assert sa.ensure_icon_font_fallback() is True
+    assert _rule_path(tmp_path).is_file()
