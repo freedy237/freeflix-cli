@@ -18,9 +18,15 @@
 - **TUI : pont Rust activé dès que l'extension est installée.** L'extension
   `freeflix-engine` (extra `freeflix-cli[rust]`, à publier en wheels) fait
   passer **Anime-Sama, French-Stream et Coflix** par le noyau Rust :
-  recherche, séries, saisons, contenu, épisodes et résolution/fallback. Sans extension, ou avec
+  recherche, séries, saisons, contenu, épisodes et résolveur signé Anime-Sama. Sans extension, ou avec
   `FREEFLIX_RUST_ENGINE=0`, le TUI garde son moteur Python, avec repli
   automatique en cas d'échec.
+- **Noyau Rust : résolveur de lecteurs étendu.** `freeflix-resolver` couvre
+  désormais uqload (dédié), voe/lulustream (config 2026), xtremestream, vidoza,
+  DoodStream, fsvid/vidzy et l'extracteur générique. Live sur Coflix : uqload,
+  xtremestream et voe.sx résolus ; vidoza/Dood/filemoon répondaient par une
+  erreur ou un placeholder (le Python échouait aussi). Le TUI garde son
+  résolveur Python ; ce noyau alimente l'app.
 - **Icônes Nerd plus grandes (Linux).** FreeFlix installe une règle fontconfig
   (`~/.config/fontconfig/conf.d/99-freeflix-nerd-icons.conf`) qui retire la
   zone privée Unicode d'Arial/Verdana/DejaVu : les icônes tombent sur
