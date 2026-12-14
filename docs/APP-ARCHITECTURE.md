@@ -13,7 +13,7 @@
 | App grand public non-geek | Lecteur intégré, aucune config source/lecteur/clé API, bascule automatique, messages humains |
 | Gratuit, sans pub, sans compte | Local-first ; pas de serveur central ; pas de télémétrie ; dons optionnels |
 | Desktop puis Android | Un seul noyau Rust ; UI Flutter adaptative ; desktop d'abord |
-| Remplacer le moteur Python | Portage progressif ; le TUI Python reste la référence pendant la transition |
+| Remplacer le moteur Python | Portage progressif ; le TUI reste un client officiel, à terme branché sur le même noyau Rust |
 | Multi-sources robuste | Sources isolées, tests de parité, bascule automatique, manifestes hot-patchés |
 | Distribution directe | Installateurs desktop + APK ; pas de store au MVP ; signature des mises à jour |
 | Légal / GPL | GPLv3 ; iOS/App Store à part ; pas d'hébergement de contenu ; plugins/add-ons à étudier |
@@ -26,14 +26,14 @@
 ## 2. Vue d'ensemble
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│                      Flutter UI (Dart)                       │
-│  Accueil · Recherche · Fiche · Lecteur · Téléchargements     │
-│  Profils · Réglages · Sport · Onboarding                     │
-└───────────────▲───────────────────────────┬──────────────────┘
-                │ flutter_rust_bridge (FFI) │ media_kit (lecteur)
-                │ async / streams / erreurs │ (libmpv/ExoPlayer/AVPlayer)
-┌───────────────┴───────────────────────────▼──────────────────┐
+┌──────────────────────────────┐   ┌──────────────────────────────┐
+│ FreeFlix CLI (Python/Rich)   │   │ FreeFlix App (Flutter)       │
+│ terminal · serveurs · SSH    │   │ desktop · Android            │
+└──────────────▲───────────────┘   └──────────────▲───────────────┘
+               │ pont Python (PyO3 / service)      │ flutter_rust_bridge (FFI)
+               └────────────────────┬──────────────┘
+                                    │
+┌───────────────────────────────────▼──────────────────────────┐
 │                    freeflix-core (Rust)                      │
 │  http/cloudflare · catalog · sources · resolver · downloads  │
 │  live/match · subtitles · anilist · storage · config/updates │
@@ -43,7 +43,8 @@
   local        (challenge)   direct           (app + manifests)
 ```
 
-- **Aucun Python dans l'app** : le noyau est compilé pour chaque plateforme ; le TUI Python reste un client legacy séparé.
+- **Aucun Python dans l'app** : le noyau est compilé pour chaque plateforme.
+- **Le TUI reste un client officiel** : il conserve son UX Python/Rich et son moteur Python tant que les sources ne sont pas portées ; il sera branché sur le même noyau via un pont (PyO3 ou service local, à valider).
 - **Flutter** : un seul code UI desktop/Android (+ iOS plus tard), composants natifs, responsive, accessibilité.
 - **media_kit** : lecture HLS/MP4, sous-titres, pistes audio, accélération matérielle, PiP/cast via plugins natifs.
 - **Pont** : `flutter_rust_bridge` 2.x (types arbitraires, async, flux SSE/codecs, Cargokit/native assets).
@@ -57,7 +58,7 @@ Le dépôt reste compatible avec le paquet Python actuel ; on ajoute des espaces
 
 ```
 Freeflix/
-├── src/freeflix_cli/           # TUI Python (legacy, référence) — ne pas casser
+├── src/freeflix_cli/           # TUI Python (client officiel, UX de référence) — à conserver
 ├── tests/                      # tests Python existants
 ├── rust/
 │   ├── Cargo.toml              # workspace
@@ -80,7 +81,8 @@ Freeflix/
 └── tools/                      # scripts de portage/parité, probes live
 ```
 
-- **Le paquet Python** (`pyproject.toml`, `src/freeflix_cli`) continue de fonctionner pendant la transition.
+- **Le paquet Python** (`pyproject.toml`, `src/freeflix_cli`) continue de fonctionner pendant la transition ; on y ajoutera un adaptateur `EngineClient` vers le noyau Rust.
+- **Le TUI n'est pas déplacé ni supprimé** ; il reste distribué via `uv`/`pip`.
 - **Aucun import Python** dans Rust ; la compatibilité se fait par les comportements et les fixtures.
 - Un dossier `rust/` et un projet Flutter permettent des builds indépendants ; le TUI n'est pas embarqué dans l'app.
 
@@ -282,10 +284,13 @@ config_refresh() // portails, sélecteurs, santé des sources
 - Un module par source ; sélecteurs/portails dans `data/` ; partage des URLs/constantes.
 - Budget indicatif par source : 1 à 3 semaines (plus pour les extracteurs et les challenges JS) ; les sources les plus fragiles (Cloudflare, signatures) en dernier.
 
-### 9.5 TUI Python pendant la transition
-- **Gel des nouvelles fonctionnalités** TUI ; corrections critiques de sécurité/sécurité des données uniquement.
-- Les **nouvelles sources et correctifs de sources** sont faits d'abord dans Rust ; la TUI peut se dégrader temporairement (à documenter).
-- Après parité des 3 sources + app desktop stable, décider : TUI gelée, ou réimplémentée en Rust (ratatui), ou client d'un daemon Rust. Ne pas maintenir deux implémentations de sources plus longtemps que nécessaire.
+### 9.5 TUI et sources pendant la transition
+- Le TUI n'est **pas gelé** et ne sera **pas supprimé** : il reste un client officiel (terminal, serveurs, SSH, Termux) et conserve son UX Rich actuelle.
+- Pendant que le noyau Rust monte en puissance, les sources non portées restent dans le moteur Python pour que le TUI continue de fonctionner ; les sources déjà portées sont accessibles via le pont.
+- Les nouvelles sources et correctifs de sources sont développés d'abord dans le noyau Rust, puis exposés au TUI via le pont ; on évite d'ajouter de nouvelles sources en Python.
+- Ne pas casser le TUI : tests UI + tests de parité ; bascule source par source, avec fallback Python tant que la parité n'est pas validée.
+- Après parité, le TUI devient un client du noyau Rust ; le code Python de scraping pourra être retiré progressivement, jamais avant validation.
+- Alternative à étudier plus tard : un TUI Rust (ratatui) partageant directement le noyau, si le pont Python s'avère trop coûteux.
 
 ---
 
@@ -360,6 +365,16 @@ lib/
 - Stockage : app-specific + SD ; permissions médias le moins possible.
 - Cibles : Android 9+ à valider ; tester 2 Go RAM.
 
+
+### 11.5 Client terminal (TUI) — client officiel
+- **Conservé** : le TUI Python/Rich actuel reste distribué et supporté ; son UX (menus, thèmes, souris, sixel/chafa, clavier, lecteurs mpv/VLC) ne change pas.
+- **Pont** : le TUI appellera le noyau via une interface `EngineClient` côté Python ; deux implémentations possibles :
+  - **PyO3** (extension Rust importable en Python) — recommandé (in-process, pas de port, pas de daemon) ; à valider (async, callbacks de progression, packaging de wheels).
+  - **Service local JSON-RPC/HTTP** (binaire Rust lancé par le TUI) — repli si PyO3 complique le packaging.
+- **Migration progressive** : l'adaptateur commence par déléguer au moteur Python existant ; on bascule fonction par fonction/source par source vers Rust dès que la parité est prouvée. Le TUI garde ses lecteurs externes (mpv/VLC) ; seul le pipeline de recherche/résolution/téléchargement est partagé.
+- **Tests** : les tests UI Python restent ; ajouter des tests de contrat `EngineClient` et des tests de parité Rust/Python.
+- **Jamais de suppression** du TUI sans décision explicite : il fait partie du produit.
+
 ---
 
 ## 12. Configuration, manifestes et mises à jour
@@ -430,7 +445,7 @@ lib/
 | Torrents mobiles | Moyenne / moyenne | Report P2 ; desktop d'abord |
 | Taille APK / bas de gamme | Moyenne / élevée | Split ABI, R8, images, tests 2 Go ; mode données réduites |
 | Lenteur du portage Rust | Élevée / élevée | 3 sources MVP, tests de parité, pas de big-bang, TUI conservée |
-| Double maintenance TUI/app | Élevée / moyenne | Geler la TUI, priorités Rust, décider après parité |
+| Double maintenance TUI/app | Élevée / moyenne | Le TUI reste client officiel ; migration progressive via `EngineClient` ; pas de gel ; correctifs critiques dans les deux ; éviter les nouvelles sources Python |
 | Stores/légal | Élevée / élevée | Distribution directe, add-ons, avis juridique, marque |
 | PiP/cast/notifications | Moyenne / moyenne | Plugins natifs validés en spike ; hors MVP si bloquant |
 | Performance Flutter + libmpv | Moyenne / moyenne | Tests d'appareils, media_kit réglé, éviter surcharges UI |
@@ -461,7 +476,7 @@ lib/
 - **ADR-006** : local-first, pas de serveur central, pas de télémétrie par défaut.
 - **ADR-007** : Rust HTTP avec empreinte navigateur (wreq/rquest) + WebView pour challenges.
 - **ADR-008** : lecteur media_kit ; pas de mpv externe dans le parcours normal.
-- **ADR-009** : TUI Python gelée pendant la transition, référence de parité.
+- **ADR-009** : TUI conservé comme client officiel ; à terme client du noyau Rust via un pont (PyO3/service) ; aucune suppression.
 - **ADR-010** : pas d'iOS au MVP (GPL/App Store/contenu).
 
 ---
@@ -472,7 +487,8 @@ lib/
 2. **Coquille Flutter** : project `apps/freeflix_app`, thème Cinema Noir, écran de test ; intégrer `flutter_rust_bridge` et `media_kit` ; lire un flux HLS de test.
 3. **Design** : maquettes de l'onboarding, de l'accueil, de la fiche et du lecteur ; test avec 5 non-geeks.
 4. **Portage Anime-Sama** : première source complète en Rust avec fixtures Python et tests de parité.
-5. **Mettre en place la CI** et le dépôt (branche dédiée, protections).
+5. **Pont TUI** : définir l'interface `EngineClient` Python et le pont (PyO3/service) pour que le TUI reste client officiel et consomme le noyau Rust sans changement d'UX.
+6. **Mettre en place la CI** et le dépôt (branche dédiée, protections).
 
 ### Résultat du spike S0 (14/12/2026)
 
