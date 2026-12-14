@@ -1,5 +1,7 @@
 # Architecture
 
+> **Note** : ce document décrit la TUI Python actuelle. La nouvelle application desktop/Android (noyau Rust + UI Flutter) est décrite dans [APP-ARCHITECTURE.md](APP-ARCHITECTURE.md).
+
 FreeFlix is a terminal client: it scrapes streaming sites, resolves a playable
 stream, serves it through a local proxy when the CDN needs custom headers, and
 hands it to mpv/VLC — or downloads it with yt-dlp/aria2c.

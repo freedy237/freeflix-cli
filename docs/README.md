@@ -3,7 +3,11 @@
 | Document | Contenu |
 |---|---|
 | [USAGE.md](USAGE.md) | menus, clavier/souris, sources, planning, téléchargements, langues |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | modules, pipeline de résolution, données, hot-patch |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | modules, pipeline de résolution, données, hot-patch (TUI actuelle) |
+| [APP-PRODUCT.md](APP-PRODUCT.md) | PRD de la nouvelle app desktop/Android (UX, fonctions, design system, roadmap) |
+| [APP-ARCHITECTURE.md](APP-ARCHITECTURE.md) | architecture Rust + Flutter (noyau, sources, FFI, build, risques) |
+| [ANALYSE-PLATEFORMES-STREAMING.md](ANALYSE-PLATEFORMES-STREAMING.md) | benchmark des plateformes + inventaire des sources FreeFlix |
+| [../rust/README.md](../rust/README.md) | spike HTTP/Cloudflare Rust, résultats et prérequis de build |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | diagnostic, installations mélangées, sources, Windows/macOS |
 | [RELEASE.md](RELEASE.md) | bump, tests, tag, PyPI, binaires, checksums |
 | [CORRECTIONS-2.1.0.md](CORRECTIONS-2.1.0.md) | suivi constat par constat de l'audit 2.0.0 |
