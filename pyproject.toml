@@ -39,6 +39,9 @@ dependencies = [
 # keeps working for anyone with it pinned in a script.
 [project.optional-dependencies]
 speed = []
+# Optional Rust engine for the TUI (Anime-Sama first). The extension is a
+# separate wheel (freeflix-engine) built from rust/crates/freeflix-python.
+rust = ["freeflix-engine>=0.1.0,<0.2"]
 
 [project.urls]
 Homepage = "https://github.com/freedy237/freeflix-cli"

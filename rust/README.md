@@ -10,7 +10,7 @@ Ce dossier est le point de départ du **nouveau noyau Rust** de l'app desktop/mo
 | `freeflix-core` | types du domaine (`Series`, `Season`, `Episode`, `Player`, `Result`, erreurs) |
 | `freeflix-http` | client `wreq` : empreinte navigateur, cookies, redirections, POST JSON |
 | `freeflix-sources` | sources ; **Anime-Sama** est portée (recherche, saisons, épisodes, résolveur signé) |
-| `freeflix-python` | pont PyO3 (`freeflix_engine`) pour le TUI ; opt-in |
+| `freeflix-python` | pont PyO3 (`freeflix_engine`) pour le TUI ; actif dès que le wheel est installé |
 | `freeflix-spike` | banc d'essai initial (Anime-Sama/French-Stream/Coflix) |
 
 `freeflix-spike` n'est pas le futur cœur : c'est le banc d'essai qui a validé
@@ -45,28 +45,32 @@ cd rust
 `build.sh` passe automatiquement les en-têtes GCC à bindgen si `clang` n'est pas
 installé ; sur une machine avec `clang`/`libclang-dev`, il appelle simplement `cargo`.
 
-## Pont TUI (opt-in, 14/12/2026)
+## Pont TUI (14/12/2026)
 
-L'extension PyO3 n'est pas encore dans la roue `freeflix-cli`. Pour la tester :
+Le pont est **automatique dès que le wheel `freeflix-engine` est installé** dans
+l'environnement Python qui lance `freeflix` :
 
 ```bash
-# dépendances : Python headers + maturin (par ex. `uv tool install maturin`)
-cd rust/crates/freeflix-python
-VIRTUAL_ENV=/chemin/vers/Freeflix/.venv /chemin/vers/maturin develop
-# puis, côté Python :
-FREEFLIX_RUST_ENGINE=1 freeflix
+# construire la roue (maturin requis : `uv tool install maturin`)
+scripts/build-rust-engine.sh
+# l'installer dans l'env où tourne le TUI
+uv pip install --python ~/.local/share/uv/tools/freeflix-cli/bin/python dist/freeflix_engine-*.whl
 ```
 
-Avec le drapeau, Anime-Sama passe par Rust pour `search`, `get_series`, `get_season`
-et `resolve_signed_player` ; tout échec retombe sur le moteur Python. Sans le
-drapeau (ou sans extension), le TUI reste sur Python.
+Pour le développement, `maturin develop` depuis `rust/crates/freeflix-python` suffit.
+Sans extension, ou avec `FREEFLIX_RUST_ENGINE=0`, le TUI garde son moteur Python ;
+`FREEFLIX_RUST_ENGINE=1` force Rust quand l'extension est disponible. Tout échec
+Rust retombe sur Python.
 
-Vérifié en direct : 6 résultats, 5 saisons, VF/VOSTFR, 220 épisodes chacun, m3u8
-signé. Tests Python : mapping/dispatch + suite complète **1283 passés, 7 ignorés**.
+Avec l'extension, Anime-Sama passe par Rust pour `search`, `get_series`, `get_season`
+et `resolve_signed_player`. Vérifié en direct : 6 résultats, 5 saisons, VF/VOSTFR,
+220 épisodes chacun, m3u8 signé. Tests Python : mapping/dispatch + suite complète
+**1283 passés, 7 ignorés**.
 
-## Port Anime-Sama (14/12/2026)
+L'extra `freeflix-cli[rust]` est déclaré, mais `freeflix-engine` n'est pas encore
+publié sur PyPI.
 
-## Résultats du 14/12/2026
+## Résultats du spike (14/12/2026)
 
 Client : `wreq = 6.0.0-rc.31` + `wreq-util = 3.0.0-rc.14`, émulation `Chrome149`,
 cookie store activé, redirections activées.
@@ -115,7 +119,7 @@ cookie store activé, redirections activées.
    `freeflix-http` via `flutter_rust_bridge`.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).
 5. Ajouter la CI (`fmt`, `clippy`, tests, `BINDGEN_EXTRA_CLANG_ARGS`).
-6. ✅ Pont TUI opt-in (PyO3) ; reste l'activation par défaut et l'empaquetage des wheels.
+6. ✅ Pont TUI actif si extension ; wheel construit et extra `freeflix-cli[rust]` déclaré. Reste : publication PyPI/CI multi-plateforme.
 7. Le TUI Python reste un client officiel et ne doit pas être gelé.
 
 ## Note licence
