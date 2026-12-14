@@ -120,13 +120,16 @@ French-Stream/Coflix :
 - désobfuscation **Dean Edwards** (packer JS) et extraction HLS générique ;
 - **fsvid/vidzy** : décodage XOR historique et nouvel algorithme `H + BC`, décoy
   `/troll/` écarté, mêmes en-têtes Referer/Origin/Cookie ;
-- **xtremestream** : construction de `/player/xs1.php` + Referer du lecteur ;
-- **uqload** passe par l'extracteur générique et a résolu en live un HLS signé.
+- **uqload** (dédié, formulaires embed/legacy, HLS signé) ;
+- **voe/lulustream** : redirection, config JSON 2026 obfusquée (ROT13 + base64 +
+  décalage) et fallback packer/`file:` ;
+- **xtremestream**, **vidoza**, **DoodStream** (`pass_md5`, suffixe aléatoire) ;
+- hôte `/e/<id>` inconnu : tentative Voe puis extracteur générique.
 
-`./build.sh test -p freeflix-resolver` : **9 tests hors ligne**.
-Limite du jour : fsvid.lol et vidzy.org répondaient **522/000** (le Python aussi) —
-indisponibles côté site au moment du test. Reste à porter : uqload dédié (filtre
-des pubs), voe/lulustream, filemoon, puis la source French-Stream elle-même.
+`./build.sh test -p freeflix-resolver` : **15 tests hors ligne**.
+Live sur les lecteurs d'un épisode Coflix : **uqload, xtremestream et voe.sx**
+résolus ; vidoza/dood/filemoon répondaient par une erreur/placeholder (le Python
+échouait aussi). `filemoon.sx` reste sans extracteur (API 405 côté site).
 
 ## Source French-Stream (14/12/2026)
 
@@ -152,7 +155,7 @@ des pubs), voe/lulustream, filemoon, puis la source French-Stream elle-même.
 ## Prochaines étapes
 
 1. ✅ Port **Anime-Sama** (recherche, saisons, épisodes, résolveur signé).
-2. **Sources MVP portées** : Anime-Sama, French-Stream, Coflix ; le **résolveur** couvre packer/fsvid-vidzy/xtremestream/générique. Compléter voe/lulustream/filemoon, puis Phase 2 (HiAnime, GoldenMS, Papystreaming…).
+2. **Sources MVP portées** (Anime-Sama, French-Stream, Coflix) et **résolveur** étendu (uqload, voe, xtremestream, vidoza, Dood, fsvid/vidzy, générique) ; Phase 2 (HiAnime, GoldenMS, Papystreaming…) ensuite.
 3. Installer Flutter + `media_kit`, créer la coquille desktop, et brancher
    `freeflix-http` via `flutter_rust_bridge`.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).

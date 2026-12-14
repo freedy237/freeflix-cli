@@ -16,9 +16,13 @@ async fn main() {
     }
     let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().expect("HTTP client"));
     let resolver = PlayerResolver::new(http);
+    let referer = std::env::var("REFERER").unwrap_or_else(|_| "https://fs26.lol/".to_string());
     let headers = vec![
-        ("Referer".to_string(), "https://fs26.lol/".to_string()),
-        ("Origin".to_string(), "https://fs26.lol".to_string()),
+        ("Referer".to_string(), referer.clone()),
+        (
+            "Origin".to_string(),
+            referer.trim_end_matches('/').to_string(),
+        ),
     ];
     for url in urls {
         match resolver.resolve(&url, &headers).await {

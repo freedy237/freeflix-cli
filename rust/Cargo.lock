@@ -506,6 +506,7 @@ dependencies = [
  "freeflix-core",
  "freeflix-http",
  "regex",
+ "serde_json",
  "tokio",
  "url",
 ]

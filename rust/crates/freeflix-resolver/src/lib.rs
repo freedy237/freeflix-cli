@@ -1,9 +1,10 @@
 //! Player resolver (host extractors) for the FreeFlix Rust core.
 //!
-//! First port of the Python `player.py` extractors used by French-Stream and
-//! Coflix: the Dean-Edwards packer, fsvid/vidzy (packed + base64/XOR), the
-//! generic "packed page → m3u8" extractor and xtremestream's referer-only
-//! manifest. More host types (uqload, voe, filemoon…) will be added here.
+//! Port of the Python `player.py` extractors used by French-Stream and
+//! Coflix: the Dean-Edwards packer, fsvid/vidzy (packed + base64/XOR), uqload,
+//! voe/lulustream, xtremestream, vidoza, DoodStream and the generic
+//! "packed page → m3u8" extractor. Filemoon is intentionally unsupported
+//! upstream (its playback API answers 405).
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use base64::Engine as _;
 use freeflix_core::{Error, ResolvedStream, Result};
 use freeflix_http::HttpClient;
 use regex::Regex;
+use serde_json::Value;
 use url::Url;
 
 const UNPACK_TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -36,10 +38,36 @@ const VIDEO_EXTS: &[&str] = &[
     ".mp4", ".m4v", ".webm", ".mkv", ".avi", ".mov", ".flv", ".ts", ".m4s",
 ];
 
+const VOE_HOSTS: &[&str] = &[
+    "claireguessthousand",
+    "derricknationtop",
+    "jeremyparticipantanything",
+    "megankiddifference",
+    "teresapoliticallearn",
+    "shannoncoldalready",
+    "susanexpectcare",
+    "ashleyhardat",
+    "shanelocaldog",
+];
+
+const DOOD_HOSTS: &[&str] = &[
+    "dood",
+    "doods",
+    "doodstream",
+    "playmogo",
+    "d0000d",
+    "d000d",
+    "do0od",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerKind {
     Fsvid,
     Xtremestream,
+    Uqload,
+    Voe,
+    Vidoza,
+    Dood,
     /// Any other host: try the generic packed-page extractor.
     Generic,
 }
@@ -51,6 +79,19 @@ pub fn kind_for_host(host: &str) -> PlayerKind {
         PlayerKind::Fsvid
     } else if host_matches(&host, "xtremestream") {
         PlayerKind::Xtremestream
+    } else if host_matches(&host, "uqload") {
+        PlayerKind::Uqload
+    } else if host_matches(&host, "voe")
+        || host_matches(&host, "luluvdo")
+        || host_matches(&host, "lulust")
+        || host_matches(&host, "lulustream")
+        || VOE_HOSTS.iter().any(|key| host_matches(&host, key))
+    {
+        PlayerKind::Voe
+    } else if host_matches(&host, "vidoza") {
+        PlayerKind::Vidoza
+    } else if DOOD_HOSTS.iter().any(|key| host_matches(&host, key)) {
+        PlayerKind::Dood
     } else {
         PlayerKind::Generic
     }
@@ -89,11 +130,27 @@ impl PlayerResolver {
             .host_str()
             .ok_or_else(|| Error::Parse("player URL has no host".to_string()))?
             .to_lowercase();
-        match kind_for_host(&host) {
+        let explicit = kind_for_host(&host);
+        // Voe rotates through throwaway hosts; an unknown `/e/<id>` URL is
+        // worth trying as Voe, with the generic extractor as fallback.
+        let kind = if explicit == PlayerKind::Generic && parsed.path().starts_with("/e/") {
+            PlayerKind::Voe
+        } else {
+            explicit
+        };
+        let result = match kind {
             PlayerKind::Fsvid => self.resolve_fsvid(url, &parsed, headers).await,
             PlayerKind::Xtremestream => xtremestream_stream(url, &parsed, headers),
+            PlayerKind::Uqload => self.resolve_uqload(url, &parsed, headers).await,
+            PlayerKind::Voe => self.resolve_voe(url, &parsed, headers).await,
+            PlayerKind::Vidoza => self.resolve_vidoza(url, &parsed, headers).await,
+            PlayerKind::Dood => self.resolve_dood(url, &parsed, headers).await,
             PlayerKind::Generic => self.resolve_generic(url, headers).await,
+        };
+        if result.is_err() && explicit == PlayerKind::Generic && kind == PlayerKind::Voe {
+            return self.resolve_generic(url, headers).await;
         }
+        result
     }
 
     async fn fetch(
@@ -117,6 +174,161 @@ impl PlayerResolver {
             });
         }
         Ok(resp)
+    }
+
+    async fn resolve_uqload(
+        &self,
+        url: &str,
+        parsed: &Url,
+        headers: &[(String, String)],
+    ) -> Result<ResolvedStream> {
+        let host = parsed.host_str().unwrap_or("uqload.vc").to_lowercase();
+        let mut page_headers: Vec<(String, String)> = headers
+            .iter()
+            .filter(|(key, _)| {
+                !key.eq_ignore_ascii_case("Referer") && !key.eq_ignore_ascii_case("Origin")
+            })
+            .cloned()
+            .collect();
+        if let Some(referer) = header_value(headers, "Referer") {
+            if !referer.contains(&host) {
+                page_headers.push(("Referer".to_string(), referer.to_string()));
+            }
+        }
+        for candidate in uqload_page_candidates(url) {
+            let Ok(resp) = self.fetch(&candidate, &page_headers).await else {
+                continue;
+            };
+            if embed_is_placeholder(&resp.body) || !uqload_looks_like_player(&resp.body) {
+                continue;
+            }
+            let Some(link) = uqload_stream_from_page(&resp.body) else {
+                continue;
+            };
+            let stream_headers = vec![
+                ("Referer".to_string(), format!("https://{host}/")),
+                ("Origin".to_string(), format!("https://{host}")),
+            ];
+            return Ok(ResolvedStream {
+                url: link,
+                headers: stream_headers,
+            });
+        }
+        Err(Error::Unsupported("no uqload stream found".to_string()))
+    }
+
+    async fn resolve_voe(
+        &self,
+        url: &str,
+        parsed: &Url,
+        headers: &[(String, String)],
+    ) -> Result<ResolvedStream> {
+        let host = parsed.host_str().unwrap_or("voe.sx").to_lowercase();
+        let mut h = headers.to_vec();
+        if header_value(&h, "Referer").is_none() {
+            h.push(("Referer".to_string(), format!("https://{host}/")));
+        }
+        let resp = self.fetch(url, &h).await?;
+        if embed_is_placeholder(&resp.body) {
+            return Err(Error::Unsupported("dead/locked voe embed".to_string()));
+        }
+        let mut body = resp.body;
+        if let Some(next) = voe_redirect(&body) {
+            h = upsert(&h, "Referer", url.to_string());
+            let resp = self.fetch(&next, &h).await?;
+            if embed_is_placeholder(&resp.body) {
+                return Err(Error::Unsupported("dead/locked voe embed".to_string()));
+            }
+            body = resp.body;
+        }
+        let link = voe_stream_from_body(&body)
+            .ok_or_else(|| Error::Unsupported("no voe stream found".to_string()))?;
+        Ok(ResolvedStream {
+            url: link,
+            headers: h,
+        })
+    }
+
+    async fn resolve_vidoza(
+        &self,
+        url: &str,
+        parsed: &Url,
+        headers: &[(String, String)],
+    ) -> Result<ResolvedStream> {
+        let resp = self.fetch(url, headers).await?;
+        if embed_is_placeholder(&resp.body) {
+            return Err(Error::Unsupported("dead/locked vidoza embed".to_string()));
+        }
+        let link = vidoza_source(&resp.body)
+            .ok_or_else(|| Error::Unsupported("no vidoza source found".to_string()))?;
+        let link = if link.starts_with("http") {
+            link
+        } else {
+            parsed
+                .join(&link)
+                .map(|joined| joined.to_string())
+                .unwrap_or(link)
+        };
+        Ok(ResolvedStream {
+            url: link,
+            headers: headers.to_vec(),
+        })
+    }
+
+    async fn resolve_dood(
+        &self,
+        url: &str,
+        parsed: &Url,
+        headers: &[(String, String)],
+    ) -> Result<ResolvedStream> {
+        let host = parsed.host_str().unwrap_or("dood").to_lowercase();
+        let mut h = headers.to_vec();
+        h = upsert(&h, "Referer", format!("https://{host}/"));
+        h = remove_header(&h, "Origin");
+        let resp = self.fetch(url, &h).await?;
+        if embed_is_placeholder(&resp.body) {
+            return Err(Error::Unsupported("dead/locked dood embed".to_string()));
+        }
+        let body = resp.body;
+        let token_path = Regex::new(r#"/pass_md5/[^"'\s]*"#)
+            .unwrap()
+            .find(&body)
+            .map(|m| m.as_str().to_string())
+            .ok_or_else(|| Error::Unsupported("no dood pass_md5 path".to_string()))?;
+        let mut h2 = h.clone();
+        h2 = upsert(&h2, "X-Requested-With", "XMLHttpRequest".to_string());
+        let api = format!("https://{host}{token_path}");
+        let resp2 = self.fetch(&api, &h2).await?;
+        let mut link = resp2.body.trim().to_string();
+        if !link.starts_with("http") {
+            return Err(Error::Unsupported(
+                "dood did not return a playable link".to_string(),
+            ));
+        }
+        if !Regex::new(r"\.mp4($|\?)").unwrap().is_match(&link) {
+            let token = Regex::new(r#"[?&]token=([^&"'\s]+)"#)
+                .unwrap()
+                .captures(&body)
+                .or_else(|| {
+                    Regex::new(r#"token["']?\s*[:=]\s*["']([^"']+)["']"#)
+                        .unwrap()
+                        .captures(&body)
+                })
+                .and_then(|cap| cap.get(1))
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default();
+            link.push_str(&random_suffix());
+            link.push_str("?token=");
+            link.push_str(&token);
+        }
+        let stream_headers = vec![
+            ("Referer".to_string(), format!("https://{host}/")),
+            ("Origin".to_string(), format!("https://{host}")),
+        ];
+        Ok(ResolvedStream {
+            url: link,
+            headers: stream_headers,
+        })
     }
 
     async fn resolve_fsvid(
@@ -170,6 +382,21 @@ fn upsert(headers: &[(String, String)], name: &str, value: String) -> Vec<(Strin
         .collect();
     out.push((name.to_string(), value));
     out
+}
+
+fn remove_header(headers: &[(String, String)], name: &str) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(key, _)| !key.eq_ignore_ascii_case(name))
+        .cloned()
+        .collect()
+}
+
+fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
 }
 
 // ── Extractor helpers ────────────────────────────────────────────────
@@ -307,6 +534,229 @@ pub fn unpack_dean_edwards(page: &str) -> String {
         out = format!("{}{}{}", &out[..start], payload, &out[end..]);
     }
     out
+}
+
+// ── uqload / voe / vidoza / DoodStream helpers ───────────────────────
+
+fn uqload_page_candidates(url: &str) -> Vec<String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |candidate: String| {
+        if !candidate.is_empty() && !out.contains(&candidate) {
+            out.push(candidate);
+        }
+    };
+    add(url.to_string());
+    if url.contains("/embed-") {
+        add(url.replacen("/embed-", "/", 1));
+        return out;
+    }
+    let root_re = Regex::new(r"^(https?://[^/]+)/+(.*)$").unwrap();
+    let Some(cap) = root_re.captures(url) else {
+        return out;
+    };
+    let root = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+    let tail = cap
+        .get(2)
+        .map(|m| m.as_str())
+        .unwrap_or("")
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_matches('/');
+    if Regex::new(r"^[A-Za-z0-9]+(?:\.html)?$")
+        .unwrap()
+        .is_match(tail)
+    {
+        let ident = tail.strip_suffix(".html").unwrap_or(tail);
+        add(format!("{root}/embed-{ident}.html"));
+    }
+    if let Some(ident) = tail.strip_prefix("e/") {
+        if !ident.is_empty() && ident.chars().all(|c| c.is_ascii_alphanumeric()) {
+            add(format!("{root}/embed-{ident}.html"));
+        }
+    }
+    out
+}
+
+fn uqload_looks_like_player(body: &str) -> bool {
+    ["master.m3u8", "eval(function(p,a,c,k,e,d)", "urlset"]
+        .iter()
+        .any(|marker| body.contains(marker))
+}
+
+fn uqload_stream_from_page(body: &str) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    let unpacked = unpack_dean_edwards(body);
+    let haystack = format!("{unpacked}\n{body}");
+    let patterns = [
+        r#"file:\s*"([^"]+\.(?:m3u8|mp4)[^"]*)"#,
+        r#"sources:\s*\[\s*"([^"]+)"#,
+        r#"https?://[^\s"']+\.m3u8[^\s"']*"#,
+        r#"https?://[^\s"']+\.mp4[^\s"']*"#,
+    ];
+    for pattern in patterns {
+        if let Some(cap) = Regex::new(pattern).unwrap().captures(&haystack) {
+            if let Some(m) = cap.get(1) {
+                return Some(m.as_str().to_string());
+            }
+            return Some(cap.get(0).unwrap().as_str().to_string());
+        }
+    }
+    None
+}
+
+fn voe_rot13(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            'A'..='Z' => char::from(b'A' + (c as u8 - b'A' + 13) % 26),
+            'a'..='z' => char::from(b'a' + (c as u8 - b'a' + 13) % 26),
+            other => other,
+        })
+        .collect()
+}
+
+fn b64_padded_decode(value: &str) -> Option<Vec<u8>> {
+    // Python's b64decode (validate=False) ignores every non-alphabet
+    // character; the Voe JSON script is wrapped in `["..."]` and can be
+    // pretty-printed. Keep only the base64 alphabet.
+    let cleaned: String = value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        .collect();
+    let pad = (4 - cleaned.len() % 4) % 4;
+    let padded = format!("{}{}", cleaned, "=".repeat(pad));
+    base64::engine::general_purpose::STANDARD
+        .decode(padded.as_bytes())
+        .ok()
+}
+
+fn voe_decode_config(text: &str) -> Option<String> {
+    let mut s = voe_rot13(text.trim());
+    for marker in ["@$", "^^", "~@", "%?", "*~", "!!", "#&"] {
+        s = s.replace(marker, "_");
+    }
+    s = s.replace('_', "");
+    let step1 = b64_padded_decode(&s)?;
+    let mut step2: Vec<u8> = step1
+        .iter()
+        .map(|b| b.checked_sub(3))
+        .collect::<Option<Vec<u8>>>()?;
+    step2.reverse();
+    let step3 = String::from_utf8_lossy(&step2).to_string();
+    let step4 = b64_padded_decode(&step3)?;
+    Some(String::from_utf8_lossy(&step4).to_string())
+}
+
+fn voe_stream_from_config(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let items: Vec<&Value> = match &value {
+        Value::Array(items) => items.iter().collect(),
+        other => vec![other],
+    };
+    for item in items {
+        if let Some(sources) = item.get("sources").and_then(Value::as_array) {
+            for source in sources {
+                if let Some(file) = source.get("file").and_then(Value::as_str) {
+                    if file.starts_with("http") {
+                        return Some(file.to_string());
+                    }
+                }
+            }
+        }
+        for key in ["source", "file", "url", "src"] {
+            if let Some(file) = item.get(key).and_then(Value::as_str) {
+                if file.starts_with("http") {
+                    return Some(file.to_string());
+                }
+            }
+        }
+        if let Some(fallback) = item.get("fallback").and_then(Value::as_array) {
+            for entry in fallback {
+                if let Some(file) = entry.get("file").and_then(Value::as_str) {
+                    if file.starts_with("http") {
+                        return Some(file.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn voe_redirect(body: &str) -> Option<String> {
+    let head: String = body.chars().take(4000).collect();
+    Regex::new(r#"window\.location\.href\s*=\s*['"](https?://[^'"]+)['"]"#)
+        .unwrap()
+        .captures(&head)
+        .and_then(|cap| cap.get(1))
+        .map(|m| m.as_str().to_string())
+}
+
+fn voe_file_from_text(text: &str) -> Option<String> {
+    Regex::new(r#"(?:['"]file['"]|file)\s*:\s*['"]([^'"]+\.(?:m3u8|mp4)[^'"]*)['"]"#)
+        .unwrap()
+        .captures(text)
+        .and_then(|cap| cap.get(1))
+        .map(|m| m.as_str().to_string())
+}
+
+fn voe_stream_from_body(body: &str) -> Option<String> {
+    let script_re =
+        Regex::new(r#"(?s)<script[^>]*type=["']application/json["'][^>]*>(.*?)</script>"#).unwrap();
+    for cap in script_re.captures_iter(body) {
+        if let Some(raw) = cap.get(1) {
+            if let Some(decoded) = voe_decode_config(raw.as_str()) {
+                if let Some(link) = voe_stream_from_config(&decoded) {
+                    return Some(link);
+                }
+            }
+        }
+    }
+    if let Some(link) = voe_file_from_text(body) {
+        return Some(link);
+    }
+    if body.contains("eval(function(p,a,c,k,e,d)") {
+        let decoded = unpack_dean_edwards(body);
+        if let Some(link) = voe_file_from_text(&decoded) {
+            return Some(link);
+        }
+        if let Some(link) = extract_hls_url(&decoded) {
+            return Some(link);
+        }
+    }
+    extract_hls_url(body)
+}
+
+fn vidoza_source(body: &str) -> Option<String> {
+    Regex::new(r#"<source[^>]+src=["']([^"']+)["']"#)
+        .unwrap()
+        .captures(body)
+        .and_then(|cap| cap.get(1))
+        .map(|m| m.as_str().to_string())
+}
+
+fn random_suffix() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut state = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0x9e37_79b9_7f4a_7c15);
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    (0..10)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ALPHABET[((state >> 33) as usize) % ALPHABET.len()] as char
+        })
+        .collect()
 }
 
 // ── fsvid / vidzy ────────────────────────────────────────────────────
@@ -474,6 +924,7 @@ fn xtremestream_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     const PACKED_SOURCES: &str = r#"eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\b'+c.toString(a)+'\\b','g'),k[c]);return p}('0:[{1:"2://3.4.5/6/02/00001/7/8.9?a=b&c=86400"}]',62,13,'sources|src|https|r1|fsvid|lol|hls2|x_n|master|m3u8|t|TOKEN|e'.split('|')))"#;
@@ -649,5 +1100,159 @@ mod tests {
             .headers
             .iter()
             .any(|(k, v)| k == "Referer" && v == "https://fsvid.lol/"));
+    }
+
+    #[test]
+    fn uqload_page_candidates_cover_embed_and_legacy_forms() {
+        assert_eq!(
+            uqload_page_candidates("https://uqload.vc/embed-abc.html"),
+            vec![
+                "https://uqload.vc/embed-abc.html",
+                "https://uqload.vc/abc.html"
+            ]
+        );
+        assert_eq!(
+            uqload_page_candidates("https://uqload.vc/abc.html"),
+            vec![
+                "https://uqload.vc/abc.html",
+                "https://uqload.vc/embed-abc.html"
+            ]
+        );
+        assert_eq!(
+            uqload_page_candidates("https://uqload.vc/e/abc"),
+            vec![
+                "https://uqload.vc/e/abc",
+                "https://uqload.vc/embed-abc.html"
+            ]
+        );
+    }
+
+    #[test]
+    fn uqload_packed_page_extracts_the_signed_hls() {
+        let page = format!("<script>{PACKED_SOURCES}</script>");
+        assert_eq!(
+            uqload_stream_from_page(&page).as_deref(),
+            Some("https://r1.fsvid.lol/hls2/02/00001/x_n/master.m3u8?t=TOKEN&e=86400")
+        );
+    }
+
+    #[test]
+    fn vidoza_source_tag_parses() {
+        let body = r#"<video><source src="https://cdn.example/file.mp4" type="video/mp4"></video>"#;
+        assert_eq!(
+            vidoza_source(body).as_deref(),
+            Some("https://cdn.example/file.mp4")
+        );
+    }
+
+    fn voe_rot13(text: &str) -> String {
+        super::voe_rot13(text)
+    }
+
+    fn b64_str(text: &str) -> String {
+        base64::engine::general_purpose::STANDARD.encode(text.as_bytes())
+    }
+
+    fn encode_voe_config(json: &str) -> String {
+        // Reverse of voe_decode_config: JSON -> base64 -> reverse -> +3 -> base64 -> ROT13.
+        let step3 = b64_str(json); // decoder's step3 = base64(json)
+        let step2: Vec<u8> = step3.bytes().rev().collect();
+        let step1: Vec<u8> = step2.iter().map(|b| b + 3).collect();
+        let s = base64::engine::general_purpose::STANDARD.encode(&step1);
+        voe_rot13(&s)
+    }
+
+    #[test]
+    fn voe_2026_config_decodes_and_extracts_hls() {
+        let json = r#"{"sources":[{"file":"https://cdn.example/voe/master.m3u8?t=1"}]}"#;
+        let encoded = encode_voe_config(json);
+        assert_eq!(voe_decode_config(&encoded).as_deref(), Some(json));
+        // Voe wraps the blob in a JSON array/string; Python's b64decode ignores
+        // those punctuation characters, so the Rust decoder must too.
+        assert_eq!(
+            voe_decode_config(&format!("[\"{encoded}\"]")).as_deref(),
+            Some(json)
+        );
+        let body = format!(r#"<script type="application/json">{encoded}</script>"#);
+        assert_eq!(
+            voe_stream_from_body(&body).as_deref(),
+            Some("https://cdn.example/voe/master.m3u8?t=1")
+        );
+    }
+
+    #[test]
+    fn voe_plain_and_packed_pages_fall_back_to_the_file_url() {
+        let plain = r#"<script>jwplayer("x").setup({sources:[{file:"https://cdn.example/vod.mp4"}]});</script>"#;
+        assert_eq!(
+            voe_stream_from_body(plain).as_deref(),
+            Some("https://cdn.example/vod.mp4")
+        );
+        let packed = r#"<script>eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\b'+c.toString(a)+'\b','g'),k[c]);return p}('0:[{1:"2://3.4.5/6/07/00032/7/8.9?a=b&c=86400"}]',62,13,'sources|src|https|u14|vidzy|cc|hls2|abc_o|master|m3u8|t|TOKEN|e'.split('|')))</script>"#;
+        // The unpacker restores the sources array; the hls URL is then found.
+        assert!(voe_stream_from_body(packed).is_some());
+    }
+
+    struct QueueHttp {
+        responses: Mutex<VecDeque<freeflix_http::HttpResponse>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpClient for QueueHttp {
+        async fn get(
+            &self,
+            url: &str,
+        ) -> std::result::Result<freeflix_http::HttpResponse, freeflix_http::HttpError> {
+            self.get_with_headers(url, &[]).await
+        }
+
+        async fn get_with_headers(
+            &self,
+            _url: &str,
+            _headers: &[(&str, &str)],
+        ) -> std::result::Result<freeflix_http::HttpResponse, freeflix_http::HttpError> {
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or_else(|| freeflix_http::HttpError::Request("no response".to_string()))
+        }
+
+        async fn post_json(
+            &self,
+            _url: &str,
+            _headers: &[(&str, &str)],
+            _body: &str,
+        ) -> std::result::Result<freeflix_http::HttpResponse, freeflix_http::HttpError> {
+            Err(freeflix_http::HttpError::Request("unused".to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn dood_passes_the_md5_token_and_returns_an_mp4() {
+        let queue = QueueHttp {
+            responses: Mutex::new(VecDeque::from([
+                freeflix_http::HttpResponse {
+                    status: 200,
+                    final_url: "https://doods.pro/e/abc".to_string(),
+                    body: r#"<script>var x="/pass_md5/xyz"; var t="token=abc123";</script>"#
+                        .to_string(),
+                },
+                freeflix_http::HttpResponse {
+                    status: 200,
+                    final_url: "https://doods.pro/pass_md5/xyz".to_string(),
+                    body: "https://cdn.example/v.mp4".to_string(),
+                },
+            ])),
+        };
+        let resolver = PlayerResolver::new(Arc::new(queue));
+        let out = resolver
+            .resolve("https://doods.pro/e/abc", &[])
+            .await
+            .unwrap();
+        assert_eq!(out.url, "https://cdn.example/v.mp4");
+        assert!(out
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Referer" && v == "https://doods.pro/"));
     }
 }

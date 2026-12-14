@@ -136,7 +136,7 @@ Freeflix/
 
 ### 4.5 `freeflix-resolver`
 - Résolution des flux : APIs signées, CSRF, embeds, extracteurs, HLS/DASH, variantes de qualité, sous-titres embarqués.
-- Portage de `player.py` : commencé dans `freeflix-resolver` (packer Dean Edwards, fsvid/vidzy, xtremestream, extracteur générique). Chaque extracteur = fonction testable ; fixtures ; restent uqload dédié, voe/lulustream, filemoon.
+- Portage de `player.py` : `freeflix-resolver` couvre le packer Dean Edwards, fsvid/vidzy, uqload, voe/lulustream, xtremestream, vidoza, DoodStream et l'extracteur générique. Chaque extracteur = fonction testable + fixtures ; filemoon reste sans extracteur (API 405).
 - Analyse de flux : résolution/bitrate/taille estimée ; labels ; cache court.
 - Sortie : `Stream { url, headers, kind: Hls|Dash|Mp4|Embed, quality, language, subtitles, source }`.
 - Aucun spawn de mpv/VLC dans le noyau ; l'UI joue.
@@ -489,7 +489,7 @@ lib/
 3. **Design** : maquettes de l'onboarding, de l'accueil, de la fiche et du lecteur ; test avec 5 non-geeks.
 4. **Portage Anime-Sama — fait le 14/12/2026** : première source complète en Rust (recherche, saisons, langues, épisodes, résolveur signé + fallback), 11 tests hors ligne et exemple live. Prochaine source : French-Stream, puis Coflix.
 5. **Pont TUI — fait le 14/12/2026** : `freeflix-python`/`freeflix_engine`, wrapper `rust_engine.py`, délégation Anime-Sama, repli Python, tests de mapping. Activation auto dès que l'extension est installée ; wheel construit et installé dans l'outil `freeflix`. Reste : publication PyPI/CI multi-plateforme, migration des tests.
-6. **Résolveur — amorcé le 14/12/2026** : `freeflix-resolver` (packer, fsvid/vidzy, xtremestream, générique) ; uqload résolu en live. Reste : extracteurs voe/uqload dédié/filemoon, puis sources French-Stream et Coflix.
+6. **Résolveur — étendu le 14/12/2026** : `freeflix-resolver` (packer, fsvid/vidzy, uqload, voe/lulustream, xtremestream, vidoza, Dood, générique), 15 tests ; uqload, xtremestream et voe résolus en live. Reste : filemoon (mort), Dood/vidoza selon les hôtes, détection Voe inconnue plus fine.
 7. **Mettre en place la CI** et le dépôt (branche dédiée, protections), y compris le build maturin/PyO3.
 8. **Empaqueter l'extension** `freeflix-engine` avec `freeflix-cli` (wheels par plateforme) et activer le pont par défaut après parité.
 
@@ -528,14 +528,14 @@ lib/
 - **Live** : recherche « naruto » → 5 résultats ; film → 13 lecteurs ; **xtremestream** résolu ; Boruto → 1 saison, 90 épisodes extraits, 7 lecteurs par épisode.
 - **Tests** : 5 tests Coflix (23 au total dans `freeflix-sources`), exemple `live_coflix`.
 - **Pont TUI** : `coflix.search`, `get_content`, `get_season`, `get_episode` passent par Rust quand l'extension est installée, avec repli Python (Cloudflare/auto-réparation conservés).
-- **Reste** : Phase 2 des sources ; résolveur voe/lulustream ; app Flutter.
+- **Reste** : Phase 2 des sources ; app Flutter ; finitions du résolveur (filemoon mort, Dood/vidoza selon hôtes, sources Cloudflare).
 
 ### Résultat du pont TUI (auto si extension, 14/12/2026)
 
 - Crate `freeflix-python` (PyO3/abi3, module `freeflix_engine`) + wrapper `freeflix_cli/rust_engine.py`.
-- `anime_sama.py`, `french_stream.py` et `coflix.py` délèguent recherche, séries, saisons, contenu, épisodes et résolveur signé/résolution au Rust dès que l'extension est installée ; `FREEFLIX_RUST_ENGINE=0` force Python. Repli automatique sur toute erreur.
+- `anime_sama.py`, `french_stream.py` et `coflix.py` délèguent recherche, séries, saisons, contenu, épisodes et résolveur signé Anime-Sama au Rust dès que l'extension est installée ; `FREEFLIX_RUST_ENGINE=0` force Python. Repli automatique sur toute erreur. La résolution des lecteurs du TUI reste Python ; le résolveur Rust est destiné à l'app.
 - Vérifié en direct : Anime-Sama (5 saisons, VF/VOSTFR, 220 épisodes, m3u8 signé), French-Stream (25 résultats, FROM 4 saisons, film Naruto) et Coflix (5 résultats, Boruto 90 épisodes, film 13 lecteurs).
-- Suite Python : **1291 passés, 7 ignorés** ; 23 tests sources + 9 tests résolveur ; tests de mapping/dispatch ajoutés.
+- Suite Python : **1291 passés, 7 ignorés** ; 23 tests sources + 15 tests résolveur ; tests de mapping/dispatch ajoutés.
 - Packaging : wheel `freeflix-engine` (abi3, manylinux x86_64 construite localement), extra `freeflix-cli[rust]` ; publication PyPI/CI multi-plateforme encore à faire. L'extension est installée dans l'environnement du `freeflix` local : le TUI y utilise Rust automatiquement.
 
 ### Outils à installer
