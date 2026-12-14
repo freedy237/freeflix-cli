@@ -1,0 +1,13 @@
+[package]
+name = "freeflix-spike"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+regex = "1"
+scraper = "0.25"
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+wreq = { version = "=6.0.0-rc.31", features = ["cookies", "json", "gzip", "brotli", "deflate", "zstd", "charset"] }
+wreq-util = "=3.0.0-rc.14"

@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/freeflix-spike"]
+resolver = "2"
