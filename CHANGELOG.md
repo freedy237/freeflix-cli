@@ -1,6 +1,6 @@
 # Changelog
 
-## Non publié
+## 3.1.2 — Anime-Sama de retour, icônes Nerd agrandies
 
 - **Anime-Sama de retour.** Le portail `anime-sama.pw` ne sert plus que des
   pages de transfert (`anime-sama.to/transfert`), et l'origine mise en cache
