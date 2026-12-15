@@ -10,6 +10,7 @@ import 'api/downloads.dart';
 import 'api/media.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
+import 'api/state.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -39,6 +40,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlayOption dco_decode_box_autoadd_play_option(dynamic raw);
 
   @protected
+  PlaybackProgress dco_decode_box_autoadd_playback_progress(dynamic raw);
+
+  @protected
   DownloadJob dco_decode_download_job(dynamic raw);
 
   @protected
@@ -49,6 +53,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Header dco_decode_header(dynamic raw);
+
+  @protected
+  HistoryEntry dco_decode_history_entry(dynamic raw);
 
   @protected
   HomeFeed dco_decode_home_feed(dynamic raw);
@@ -73,6 +80,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Header> dco_decode_list_header(dynamic raw);
+
+  @protected
+  List<HistoryEntry> dco_decode_list_history_entry(dynamic raw);
 
   @protected
   List<HomeSection> dco_decode_list_home_section(dynamic raw);
@@ -109,6 +119,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlayOption dco_decode_play_option(dynamic raw);
+
+  @protected
+  PlaybackProgress dco_decode_playback_progress(dynamic raw);
+
+  @protected
+  ResumeInfo dco_decode_resume_info(dynamic raw);
+
+  @protected
+  ResumedEpisode dco_decode_resumed_episode(dynamic raw);
 
   @protected
   SearchHit dco_decode_search_hit(dynamic raw);
@@ -150,6 +169,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlayOption sse_decode_box_autoadd_play_option(SseDeserializer deserializer);
 
   @protected
+  PlaybackProgress sse_decode_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DownloadJob sse_decode_download_job(SseDeserializer deserializer);
 
   @protected
@@ -160,6 +184,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Header sse_decode_header(SseDeserializer deserializer);
+
+  @protected
+  HistoryEntry sse_decode_history_entry(SseDeserializer deserializer);
 
   @protected
   HomeFeed sse_decode_home_feed(SseDeserializer deserializer);
@@ -186,6 +213,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Header> sse_decode_list_header(SseDeserializer deserializer);
+
+  @protected
+  List<HistoryEntry> sse_decode_list_history_entry(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<HomeSection> sse_decode_list_home_section(SseDeserializer deserializer);
@@ -226,6 +258,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlayOption sse_decode_play_option(SseDeserializer deserializer);
+
+  @protected
+  PlaybackProgress sse_decode_playback_progress(SseDeserializer deserializer);
+
+  @protected
+  ResumeInfo sse_decode_resume_info(SseDeserializer deserializer);
+
+  @protected
+  ResumedEpisode sse_decode_resumed_episode(SseDeserializer deserializer);
 
   @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer);
@@ -276,6 +317,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_download_job(DownloadJob self, SseSerializer serializer);
 
   @protected
@@ -286,6 +333,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_header(Header self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_history_entry(HistoryEntry self, SseSerializer serializer);
 
   @protected
   void sse_encode_home_feed(HomeFeed self, SseSerializer serializer);
@@ -319,6 +369,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_header(List<Header> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_history_entry(
+    List<HistoryEntry> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_home_section(
@@ -379,6 +435,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_play_option(PlayOption self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_resume_info(ResumeInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_resumed_episode(
+    ResumedEpisode self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer);

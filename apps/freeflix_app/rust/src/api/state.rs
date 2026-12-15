@@ -1,0 +1,424 @@
+//! Shared watch state with the FreeFlix terminal.
+//!
+//! The terminal stores history, resume positions and watching keys in
+//! `AutoFlixCLI/progress.json`. The app reads and updates that same file so a
+//! film started in the GUI can be resumed in the terminal and vice versa.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Result};
+use chrono::Local;
+use md5::{Digest, Md5};
+use serde_json::{json, Value};
+
+const SUPPORTED_SOURCES: &[&str] = &["Anime-Sama", "French-Stream", "Coflix"];
+
+#[derive(Clone, Debug)]
+pub struct HistoryEntry {
+    pub source: String,
+    pub series_title: String,
+    pub season_title: String,
+    pub episode_title: String,
+    pub series_url: String,
+    pub season_url: String,
+    pub episode_url: String,
+    pub image: String,
+    pub last_watched: String,
+    pub position: f64,
+    pub duration: f64,
+    pub watched: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResumeInfo {
+    pub position: f64,
+    pub duration: f64,
+    pub watched: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlaybackProgress {
+    pub provider: String,
+    pub series_title: String,
+    pub season_title: String,
+    pub episode_title: String,
+    pub series_url: String,
+    pub season_url: String,
+    pub episode_url: String,
+    pub image: String,
+    pub position: f64,
+    pub duration: f64,
+}
+
+fn state_dir() -> Result<PathBuf> {
+    if let Ok(directory) = std::env::var("FREEFLIX_STATE_DIR") {
+        if !directory.trim().is_empty() {
+            return Ok(PathBuf::from(directory));
+        }
+    }
+    if let Ok(directory) = std::env::var("XDG_DATA_HOME") {
+        if !directory.trim().is_empty() {
+            return Ok(Path::new(&directory).join("AutoFlixCLI"));
+        }
+    }
+    let home = std::env::var("HOME").map_err(|_| anyhow!("HOME non défini"))?;
+    Ok(Path::new(&home).join(".local/share/AutoFlixCLI"))
+}
+
+fn progress_path() -> Result<PathBuf> {
+    Ok(state_dir()?.join("progress.json"))
+}
+
+fn load_progress() -> Value {
+    let Ok(path) = progress_path() else {
+        return json!({});
+    };
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+
+fn save_progress(value: &Value) -> Result<()> {
+    let path = progress_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(value)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+fn origin(source: &str) -> Option<&'static str> {
+    match source {
+        "Anime-Sama" => Some("https://animes-sama.fr"),
+        "French-Stream" => Some("https://fs26.lol"),
+        "Coflix" => Some("https://coflix.ac"),
+        _ => None,
+    }
+}
+
+fn absolute_url(source: &str, value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() || value.starts_with("http://") || value.starts_with("https://") {
+        return value.to_string();
+    }
+    match origin(source) {
+        Some(base) => format!("{}/{}", base.trim_end_matches('/'), value.trim_start_matches('/')),
+        None => value.to_string(),
+    }
+}
+
+fn relative_url(value: &str) -> String {
+    let value = value.trim();
+    if !(value.starts_with("http://") || value.starts_with("https://")) {
+        return value.to_string();
+    }
+    match url::Url::parse(value) {
+        Ok(parsed) => {
+            let mut relative = parsed.path().to_string();
+            if let Some(query) = parsed.query() {
+                relative.push('?');
+                relative.push_str(query);
+            }
+            relative
+        }
+        Err(_) => value.to_string(),
+    }
+}
+
+fn clean_season_title(series_title: &str, season_title: &str) -> String {
+    let series = series_title.trim();
+    let season = season_title.trim();
+    if series.is_empty() {
+        return season.to_string();
+    }
+    let cleaned = season.replacen(series, "", 1);
+    let cleaned = cleaned.trim_matches(|c: char| c == ' ' || c == '-').trim();
+    if cleaned.is_empty() {
+        season.to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+fn clean_episode_title(series_title: &str, season_title: &str, episode_title: &str) -> String {
+    let mut episode = episode_title.to_string();
+    if !series_title.is_empty()
+        && episode.to_lowercase().starts_with(&series_title.to_lowercase())
+    {
+        episode = episode[series_title.len()..]
+            .trim_matches(|c: char| c == ' ' || c == '-')
+            .to_string();
+    }
+    let season = clean_season_title(series_title, season_title);
+    if !season.is_empty() && episode.to_lowercase().starts_with(&season.to_lowercase()) {
+        episode = episode[season.len()..]
+            .trim_matches(|c: char| c == ' ' || c == '-')
+            .to_string();
+    }
+    if episode.is_empty() {
+        episode_title.to_string()
+    } else {
+        episode
+    }
+}
+
+fn resume_key(series_title: &str, season_title: &str, episode_title: &str) -> String {
+    let season = clean_season_title(series_title, season_title);
+    let episode = clean_episode_title(series_title, season_title, episode_title);
+    let title = format!("{series_title} - {season} - {episode}");
+    let mut hasher = Md5::new();
+    hasher.update(title.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn number(map: Option<&Value>, key: &str) -> f64 {
+    map.and_then(|map| map.get(key))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+}
+
+fn watched_set(value: &Value) -> Vec<String> {
+    value
+        .get("watched_episodes")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| entry.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// History entries readable by the app, newest first. Only sources the app
+/// currently knows are returned; the rest stay in the shared file for the TUI.
+pub fn continue_watching(limit: u32) -> Vec<HistoryEntry> {
+    let progress = load_progress();
+    let positions = progress.get("episode_positions");
+    let durations = progress.get("episode_durations");
+    let watched = watched_set(&progress);
+    let Some(history) = progress.get("history").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for entry in history.values() {
+        let Some(provider) = entry.get("provider").and_then(Value::as_str) else {
+            continue;
+        };
+        if !SUPPORTED_SOURCES.contains(&provider) {
+            continue;
+        }
+        let series_title = entry.get("series_title").and_then(Value::as_str).unwrap_or("");
+        let season_title = entry.get("season_title").and_then(Value::as_str).unwrap_or("");
+        let episode_title = entry.get("episode_title").and_then(Value::as_str).unwrap_or("");
+        if series_title.is_empty() {
+            continue;
+        }
+        let key = resume_key(series_title, season_title, episode_title);
+        entries.push(HistoryEntry {
+            source: provider.to_string(),
+            series_title: series_title.to_string(),
+            season_title: season_title.to_string(),
+            episode_title: episode_title.to_string(),
+            series_url: absolute_url(provider, entry.get("series_url").and_then(Value::as_str).unwrap_or("")),
+            season_url: absolute_url(provider, entry.get("season_url").and_then(Value::as_str).unwrap_or("")),
+            episode_url: absolute_url(provider, entry.get("episode_url").and_then(Value::as_str).unwrap_or("")),
+            image: entry.get("logo_url").and_then(Value::as_str).unwrap_or("").to_string(),
+            last_watched: entry.get("last_watched").and_then(Value::as_str).unwrap_or("").to_string(),
+            position: number(positions, &key),
+            duration: number(durations, &key),
+            watched: watched.iter().any(|item| item == &key),
+        });
+    }
+    entries.sort_by(|left, right| right.last_watched.cmp(&left.last_watched));
+    entries.truncate(limit as usize);
+    entries
+}
+
+pub fn episode_resume(
+    provider: String,
+    series_title: String,
+    season_title: String,
+    episode_title: String,
+) -> ResumeInfo {
+    let progress = load_progress();
+    let key = resume_key(&series_title, &season_title, &episode_title);
+    ResumeInfo {
+        position: number(progress.get("episode_positions"), &key),
+        duration: number(progress.get("episode_durations"), &key),
+        watched: watched_set(&progress).iter().any(|item| item == &key),
+    }
+}
+
+/// Persist one playback position/history row, preserving every other key of
+/// the terminal's progress file.
+pub fn save_playback(state: PlaybackProgress) -> Result<()> {
+    if state.provider.trim().is_empty() || state.series_title.trim().is_empty() {
+        return Ok(());
+    }
+    let key = resume_key(
+        &state.series_title,
+        &state.season_title,
+        &state.episode_title,
+    );
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+
+    let now = Local::now().format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+    let history = object
+        .entry("history")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("history n'est pas un objet"))?;
+    history.insert(
+        format!("{}|{}", state.provider, state.series_title),
+        json!({
+            "provider": state.provider,
+            "series_title": state.series_title,
+            "season_title": state.season_title,
+            "episode_title": state.episode_title,
+            "series_url": relative_url(&state.series_url),
+            "season_url": relative_url(&state.season_url),
+            "episode_url": relative_url(&state.episode_url),
+            "last_watched": now,
+            "logo_url": if state.image.is_empty() { Value::Null } else { Value::String(state.image.clone()) },
+        }),
+    );
+    object.insert(
+        "last_watched_global".to_string(),
+        json!({
+            "provider": state.provider,
+            "series_title": state.series_title,
+            "season_title": state.season_title,
+            "episode_title": state.episode_title,
+            "series_url": relative_url(&state.series_url),
+            "season_url": relative_url(&state.season_url),
+            "episode_url": relative_url(&state.episode_url),
+            "last_watched": now,
+            "logo_url": if state.image.is_empty() { Value::Null } else { Value::String(state.image.clone()) },
+        }),
+    );
+
+    for container in ["episode_positions", "episode_durations"] {
+        if !object.contains_key(container) {
+            object.insert(container.to_string(), json!({}));
+        }
+    }
+    if !object.contains_key("watched_episodes") {
+        object.insert("watched_episodes".to_string(), json!([]));
+    }
+
+    if state.duration > 0.0 {
+        if let Some(durations) = object.get_mut("episode_durations").and_then(Value::as_object_mut) {
+            durations.insert(key.clone(), json!(state.duration));
+        }
+    }
+    let completed = state.duration > 0.0 && state.position / state.duration >= 0.95;
+    if completed {
+        if let Some(positions) = object.get_mut("episode_positions").and_then(Value::as_object_mut) {
+            positions.remove(&key);
+        }
+        if let Some(watched) = object.get_mut("watched_episodes").and_then(Value::as_array_mut) {
+            if !watched.iter().any(|item| item.as_str() == Some(key.as_str())) {
+                watched.push(Value::String(key.clone()));
+            }
+        }
+    } else if state.position > 30.0 {
+        if let Some(positions) = object.get_mut("episode_positions").and_then(Value::as_object_mut) {
+            positions.insert(key.clone(), json!(state.position));
+        }
+    } else if let Some(positions) = object.get_mut("episode_positions").and_then(Value::as_object_mut) {
+        positions.remove(&key);
+    }
+
+    // Keep a followed series baseline in sync, exactly like the TUI.
+    if let Some(followed) = object
+        .get_mut("followed_series")
+        .and_then(Value::as_object_mut)
+        .and_then(|all| all.get_mut(&format!("{}|{}", state.provider, state.series_title)))
+        .and_then(Value::as_object_mut)
+    {
+        followed.insert("last_season".to_string(), json!(state.season_title));
+        followed.insert("last_episode_title".to_string(), json!(state.episode_title));
+        let number = state
+            .episode_title
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.parse::<i64>().ok())
+            .last()
+            .unwrap_or(0);
+        followed.insert("last_episode_num".to_string(), json!(number));
+    }
+
+    save_progress(&progress)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn shared_history_smoke() {
+        let entries = continue_watching(20);
+        eprintln!("history: {}", entries.len());
+        for entry in entries.iter().take(5) {
+            eprintln!(
+                "  {} | {} | {} | {:?} | {}s/{}s",
+                entry.source, entry.series_title, entry.episode_title,
+                entry.series_url, entry.position, entry.duration
+            );
+        }
+        assert!(!entries.is_empty());
+    }
+
+    #[test]
+    #[ignore]
+    fn playback_state_roundtrip() {
+        let dir = std::env::temp_dir().join("freeflix-state-roundtrip");
+        let _ = fs::remove_dir_all(&dir);
+        std::env::set_var("FREEFLIX_STATE_DIR", &dir);
+        save_playback(PlaybackProgress {
+            provider: "French-Stream".to_string(),
+            series_title: "Game of Thrones - Saison 4".to_string(),
+            season_title: "Game of Thrones - Saison 4".to_string(),
+            episode_title: "Episode 5".to_string(),
+            series_url: "https://fs26.lol/test".to_string(),
+            season_url: "https://fs26.lol/test".to_string(),
+            episode_url: "".to_string(),
+            image: "https://example.com/poster.jpg".to_string(),
+            position: 173.0,
+            duration: 3600.0,
+        })
+        .expect("save");
+        let entries = continue_watching(10);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].position, 173.0);
+        assert_eq!(entries[0].duration, 3600.0);
+        assert_eq!(entries[0].source, "French-Stream");
+    }
+
+    #[test]
+    fn title_key_matches_terminal_cleaning() {
+        assert_eq!(
+            clean_season_title("The Crown", "The Crown - Saison 1"),
+            "Saison 1"
+        );
+        assert_eq!(
+            clean_episode_title("The Crown", "Saison 1", "The Crown - Saison 1 - Episode 2"),
+            "Episode 2"
+        );
+    }
+}
