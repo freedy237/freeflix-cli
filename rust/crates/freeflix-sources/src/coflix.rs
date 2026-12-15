@@ -145,7 +145,7 @@ impl Coflix {
             _ => "movies",
         };
         let url = format!(
-            "{}/wp-json/wp/v2/{}?per_page={}&_fields=title,link",
+            "{}/wp-json/wp/v2/{}?per_page={}&_fields=title,link&orderby=date&order=desc",
             self.origin, post_type, limit
         );
         let resp = self.get(&url).await?;

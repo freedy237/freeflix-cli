@@ -49,6 +49,8 @@ pub struct PlayOption {
     pub name: String,
     pub url: String,
     pub headers: Vec<Header>,
+    /// Normalized content language/version: VF, VOSTFR, VO, VFQ, or empty.
+    pub language: String,
     /// Serialized Anime-Sama signed slot, if this player needs one.
     pub slot_json: String,
 }
@@ -96,6 +98,15 @@ pub struct StreamResult {
     pub headers: Vec<Header>,
 }
 
+#[derive(Clone, Debug)]
+pub struct StreamVariant {
+    pub label: String,
+    pub width: u32,
+    pub height: u32,
+    pub bandwidth: u64,
+    pub url: String,
+}
+
 fn header_list(headers: Vec<(String, String)>) -> Vec<Header> {
     headers
         .into_iter()
@@ -110,7 +121,53 @@ fn core_headers(headers: &[Header]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn play_option(player: Player) -> PlayOption {
+fn normalize_language(language: &str) -> String {
+    let language = language.trim().to_ascii_lowercase();
+    if language.is_empty() || language == "default" {
+        return String::new();
+    }
+    match language.as_str() {
+        "vostfr" => "VOSTFR".to_string(),
+        "vf" | "vff" => "VF".to_string(),
+        "vo" => "VO".to_string(),
+        "vfq" => "VFQ".to_string(),
+        _ => language.to_ascii_uppercase(),
+    }
+}
+
+fn infer_player_language(name: &str, url: &str) -> String {
+    let low = name.to_ascii_lowercase();
+    if low.contains("vostfr") {
+        "VOSTFR".to_string()
+    } else if low.contains("vfq") {
+        "VFQ".to_string()
+    } else if low.contains("vff") || low.ends_with(" vf") || low == "vf" {
+        "VF".to_string()
+    } else if low.ends_with(" vo") || low == "vo" {
+        "VO".to_string()
+    } else if low.contains("vf") {
+        "VF".to_string()
+    } else if low.contains("vo") && (low.contains("vostfr") || low.contains("vf")) {
+        "VOSTFR".to_string()
+    } else {
+        // Some hosts carry the language in the URL path, not the label.
+        let low_url = url.to_ascii_lowercase();
+        if low_url.contains("vostfr") {
+            "VOSTFR".to_string()
+        } else if low_url.contains("/vf/") || low_url.contains("vfq") {
+            "VF".to_string()
+        } else {
+            String::new()
+        }
+    }
+}
+
+fn play_option_with_language(player: Player, language: Option<&str>) -> PlayOption {
+    let inferred = infer_player_language(&player.name, &player.url);
+    let language = language
+        .map(normalize_language)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(inferred);
     let slot_json = player
         .slot
         .as_ref()
@@ -120,8 +177,13 @@ fn play_option(player: Player) -> PlayOption {
         name: player.name,
         url: player.url,
         headers: Vec::new(),
+        language,
         slot_json,
     }
+}
+
+fn play_option(player: Player) -> PlayOption {
+    play_option_with_language(player, None)
 }
 
 fn client() -> Result<Arc<dyn HttpClient>> {
@@ -162,9 +224,11 @@ async fn home_feed_inner() -> HomeFeed {
         return HomeFeed { sections: Vec::new() };
     };
     let coflix = Coflix::new(http.clone(), COFLIX_ORIGIN);
-    let (movies, series, live_events) = tokio::join!(
+    let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
+    let (movies, series, anime_planning, live_events) = tokio::join!(
         coflix.catalog("movies", HOME_LIMIT),
         coflix.catalog("series", HOME_LIMIT),
+        anime.planning(),
         live::events(&http),
     );
 
@@ -174,6 +238,39 @@ async fn home_feed_inner() -> HomeFeed {
         .into_iter()
         .map(|result| media_card("Coflix", result, "movie", "Coflix · Film"))
         .collect();
+    let series_cards: Vec<MediaCard> = series
+        .unwrap_or_default()
+        .into_iter()
+        .map(|result| media_card("Coflix", result, "series", "Coflix · Série"))
+        .collect();
+
+    // "Nouveautés" is the cross-category latest rail. Both Coflix lists are
+    // requested newest-first, so a round-robin keeps the freshest title on top.
+    let mut latest: Vec<MediaCard> = Vec::new();
+    let mut movie_iter = films.iter();
+    let mut series_iter = series_cards.iter();
+    loop {
+        let mut added = false;
+        if let Some(card) = movie_iter.next() {
+            latest.push(card.clone());
+            added = true;
+        }
+        if let Some(card) = series_iter.next() {
+            latest.push(card.clone());
+            added = true;
+        }
+        if !added || latest.len() >= HOME_LIMIT {
+            break;
+        }
+    }
+    latest.truncate(HOME_LIMIT);
+    if !latest.is_empty() {
+        sections.push(HomeSection {
+            title: "Nouveautés".to_string(),
+            items: latest,
+        });
+    }
+
     if !films.is_empty() {
         sections.push(HomeSection {
             title: "Films".to_string(),
@@ -181,16 +278,39 @@ async fn home_feed_inner() -> HomeFeed {
         });
     }
 
-    let series_cards: Vec<MediaCard> = series
-        .unwrap_or_default()
-        .into_iter()
-        .map(|result| media_card("Coflix", result, "series", "Coflix · Série"))
-        .collect();
     if !series_cards.is_empty() {
         sections.push(HomeSection {
             title: "Séries".to_string(),
             items: series_cards,
         });
+    }
+
+    if let Ok(entries) = anime_planning {
+        let cards: Vec<MediaCard> = entries
+            .into_iter()
+            .take(HOME_LIMIT)
+            .map(|entry| {
+                let languages = if entry.languages.is_empty() {
+                    "Anime".to_string()
+                } else {
+                    format!("Anime · {}", entry.languages.join(" / "))
+                };
+                MediaCard {
+                    source: "Anime-Sama".to_string(),
+                    title: entry.title,
+                    url: entry.url,
+                    image: entry.image,
+                    kind: "anime".to_string(),
+                    subtitle: languages,
+                }
+            })
+            .collect();
+        if !cards.is_empty() {
+            sections.push(HomeSection {
+                title: "Animes".to_string(),
+                items: cards,
+            });
+        }
     }
 
     if let Ok(mut events) = live_events {
@@ -324,6 +444,7 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                     name: stream.name,
                     url: stream.url,
                     headers: header_list(stream.headers),
+                    language: String::new(),
                     slot_json: String::new(),
                 })
                 .collect();
@@ -366,13 +487,17 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                 .filter_map(|language| {
                     let episodes = season.episodes.get(&language)?.clone();
                     Some(LanguageEpisodes {
-                        language,
+                        language: language.clone(),
                         episodes: episodes
                             .into_iter()
                             .map(|episode| EpisodeOption {
                                 title: episode.title,
                                 url: String::new(),
-                                players: episode.players.into_iter().map(play_option).collect(),
+                                players: episode
+                                    .players
+                                    .into_iter()
+                                    .map(|player| play_option_with_language(player, Some(&language)))
+                                    .collect(),
                             })
                             .collect(),
                     })
@@ -398,13 +523,17 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                 .filter_map(|language| {
                     let episodes = season.episodes.get(&language)?.clone();
                     Some(LanguageEpisodes {
-                        language,
+                        language: language.clone(),
                         episodes: episodes
                             .into_iter()
                             .map(|episode| EpisodeOption {
                                 title: episode.title,
                                 url: String::new(),
-                                players: episode.players.into_iter().map(play_option).collect(),
+                                players: episode
+                                    .players
+                                    .into_iter()
+                                    .map(|player| play_option_with_language(player, Some(&language)))
+                                    .collect(),
                             })
                             .collect(),
                     })
@@ -517,9 +646,140 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
     })
 }
 
+/// Expose the HLS master playlist variants. Non-HLS streams and media
+/// playlists return an empty list; the player then keeps the adaptive stream.
+pub async fn stream_variants(url: String, headers: Vec<Header>) -> Result<Vec<StreamVariant>> {
+    // Only HLS masters can contain quality variants. Avoid fetching a direct
+    // MP4 into memory just to discover that it has no playlist.
+    if !url.to_ascii_lowercase().contains("m3u8") {
+        return Ok(Vec::new());
+    }
+    let http = client()?;
+    let header_pairs = core_headers(&headers);
+    let pairs: Vec<(&str, &str)> = header_pairs
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let response = http
+        .get_with_headers(&url, &pairs)
+        .await
+        .map_err(|error| anyhow!("lecture du manifeste HLS: {error}"))?;
+    if response.status != 200 {
+        bail!("manifeste HLS: HTTP {}", response.status);
+    }
+    parse_hls_variants(&url, &response.body)
+}
+
+fn parse_hls_variants(master_url: &str, body: &str) -> Result<Vec<StreamVariant>> {
+    if !body.contains("#EXT-X-STREAM-INF") {
+        return Ok(Vec::new());
+    }
+    let base = url::Url::parse(master_url).map_err(|error| anyhow!("URL du manifeste: {error}"))?;
+    let mut variants = Vec::new();
+    let mut pending: Option<(u64, u32, u32, Option<String>)> = None;
+    for raw_line in body.lines() {
+        let line = raw_line.trim();
+        if let Some(attributes) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let mut bandwidth = 0u64;
+            let mut width = 0u32;
+            let mut height = 0u32;
+            let mut name: Option<String> = None;
+            // Attributes are comma-separated, but quoted values (CODECS,
+            // AUDIO...) may contain commas; this small scanner respects quotes.
+            let mut parts = Vec::new();
+            let mut current = String::new();
+            let mut quoted = false;
+            for character in attributes.chars() {
+                match character {
+                    '"' => {
+                        quoted = !quoted;
+                        current.push(character);
+                    }
+                    ',' if !quoted => {
+                        parts.push(std::mem::take(&mut current));
+                    }
+                    _ => current.push(character),
+                }
+            }
+            parts.push(current);
+            for part in parts {
+                let Some((key, value)) = part.split_once('=') else {
+                    continue;
+                };
+                let value = value.trim().trim_matches('"');
+                match key.trim() {
+                    "BANDWIDTH" => bandwidth = value.parse().unwrap_or(0),
+                    "RESOLUTION" => {
+                        if let Some((w, h)) = value.split_once('x') {
+                            width = w.parse().unwrap_or(0);
+                            height = h.parse().unwrap_or(0);
+                        }
+                    }
+                    "NAME" if !value.is_empty() => name = Some(value.to_string()),
+                    _ => {}
+                }
+            }
+            pending = Some((bandwidth, width, height, name));
+        } else if pending.is_some() && !line.is_empty() && !line.starts_with('#') {
+            let Some((bandwidth, width, height, name)) = pending.take() else {
+                continue;
+            };
+            let resolved = base
+                .join(line)
+                .map(|url| url.to_string())
+                .unwrap_or_else(|_| line.to_string());
+            let label = if height > 0 {
+                if bandwidth > 0 {
+                    format!("{height}p · {:.1} Mbps", bandwidth as f64 / 1_000_000.0)
+                } else {
+                    format!("{height}p")
+                }
+            } else if let Some(name) = name {
+                name
+            } else if bandwidth > 0 {
+                format!("{:.1} Mbps", bandwidth as f64 / 1_000_000.0)
+            } else {
+                "Auto".to_string()
+            };
+            variants.push(StreamVariant {
+                label,
+                width,
+                height,
+                bandwidth,
+                url: resolved,
+            });
+        }
+    }
+    variants.sort_by(|left, right| {
+        right
+            .height
+            .cmp(&left.height)
+            .then_with(|| right.bandwidth.cmp(&left.bandwidth))
+    });
+    variants.dedup_by(|left, right| left.url == right.url);
+    Ok(variants)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn hls_variants_smoke() {
+        let variants = stream_variants(
+            "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8".to_string(),
+            Vec::new(),
+        )
+        .await
+        .expect("variants");
+        eprintln!("variants: {}", variants.len());
+        for variant in variants.iter().take(8) {
+            eprintln!("  {} | {}x{} | {} | {}", variant.label, variant.width, variant.height, variant.bandwidth, variant.url);
+        }
+        assert!(!variants.is_empty());
+        assert!(variants.iter().all(|variant| variant.url.starts_with("http")));
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
