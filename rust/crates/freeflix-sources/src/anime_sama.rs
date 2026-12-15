@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use freeflix_core::{
-    clean_text, Episode, Error, Player, Result, SearchResult, Season, SeasonAccess, Series, Slot,
-    SlotMode, ANIME_SAMA_SIGNED_SENTINEL,
+    clean_text, Episode, Error, MediaMetadata, Player, Result, SearchResult, Season, SeasonAccess,
+    Series, Slot, SlotMode, ANIME_SAMA_SIGNED_SENTINEL,
 };
 use freeflix_http::{HttpClient, HttpResponse};
 use regex::Regex;
@@ -189,6 +189,7 @@ impl AnimeSama {
         Ok(Season {
             title,
             url: url.trim_end_matches('/').to_string(),
+            metadata: MediaMetadata::default(),
             languages: valid_languages,
             episodes,
         })
@@ -213,10 +214,82 @@ impl AnimeSama {
         };
         match slot.mode {
             SlotMode::Sign => self.resolve_signed(slot).await,
-            SlotMode::Lien => Err(Error::Unsupported(
-                "Anime-Sama lien rows are not ported yet".to_string(),
-            )),
+            SlotMode::Lien => self.resolve_lien(slot).await,
         }
+    }
+
+    /// Resolve the 12/11/2026 row format: `/api/lien.php` returns the embed
+    /// URL for a row id; a stale page token is refreshed once.
+    async fn resolve_lien(&self, slot: &Slot) -> Result<freeflix_core::ResolvedStream> {
+        let Some(lien_id) = slot.lien_id.as_deref() else {
+            return Err(Error::Parse("lien slot has no row id".to_string()));
+        };
+        let page_url = format!("{}/", slot.season_url.trim_end_matches('/'));
+        let mut token = slot.jeton.clone().unwrap_or_default();
+
+        let call = |token: String| {
+            let page_url = page_url.clone();
+            let origin = self.origin.clone();
+            let lien_id = lien_id.to_string();
+            async move {
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("j", &token)
+                    .append_pair("l", &lien_id)
+                    .finish();
+                let url = format!("{origin}/api/lien.php?{query}");
+                let headers = [
+                    ("Referer", page_url.as_str()),
+                    ("Origin", origin.as_str()),
+                    ("X-Requested-With", "XMLHttpRequest"),
+                    ("Accept", "application/json"),
+                    ("Sec-Fetch-Site", "same-origin"),
+                    ("Sec-Fetch-Mode", "cors"),
+                    ("Sec-Fetch-Dest", "empty"),
+                ];
+                let response = self
+                    .http
+                    .get_with_headers(&url, &headers)
+                    .await
+                    .map_err(|e| Error::Http(e.to_string()))?;
+                Self::check_status(&response, 200)?;
+                let json: Value = serde_json::from_str(&response.body)
+                    .map_err(|e| Error::Parse(format!("lien response is not JSON: {e}")))?;
+                Ok::<(Option<String>, Option<String>), Error>((
+                    json.get("u").and_then(|v| v.as_str()).map(str::to_string),
+                    json.get("erreur").and_then(|v| v.as_str()).map(str::to_string),
+                ))
+            }
+        };
+
+        if !token.is_empty() {
+            let (found, error) = call(token.clone()).await?;
+            if let Some(url) = found {
+                return Ok(freeflix_core::ResolvedStream {
+                    url: absolute_or_origin(&self.origin, &url),
+                    headers: vec![("Referer".to_string(), page_url)],
+                });
+            }
+            if error.as_deref() != Some("expire") {
+                return Err(Error::Unsupported(
+                    "Anime-Sama lien introuvable ou expiré".to_string(),
+                ));
+            }
+        }
+
+        let page = self.get(&page_url).await?;
+        Self::check_status(&page, 200)?;
+        token = Regex::new(r#"epsJeton\s*=\s*"([^"]+)""#)
+            .unwrap()
+            .captures(&page.body)
+            .and_then(|cap| cap.get(1))
+            .map(|m| m.as_str().to_string())
+            .ok_or_else(|| Error::Parse("Anime-Sama epsJeton missing".to_string()))?;
+        let (found, _) = call(token).await?;
+        let url = found.ok_or_else(|| Error::Unsupported("Anime-Sama lien unresolved".to_string()))?;
+        Ok(freeflix_core::ResolvedStream {
+            url: absolute_or_origin(&self.origin, &url),
+            headers: vec![("Referer".to_string(), page_url)],
+        })
     }
 
     async fn resolve_signed(&self, slot: &Slot) -> Result<freeflix_core::ResolvedStream> {
@@ -319,7 +392,7 @@ impl AnimeSama {
                         if !play.is_empty() {
                             return Ok(freeflix_core::ResolvedStream {
                                 url: absolute_or_origin(&self.origin, play),
-                                headers: Vec::new(),
+                                headers: vec![("Referer".to_string(), season_url.to_string())],
                             });
                         }
                     }
@@ -338,7 +411,7 @@ impl AnimeSama {
             if let Some(media) = extract_media_url(&resp.body) {
                 return Ok(freeflix_core::ResolvedStream {
                     url: media,
-                    headers: Vec::new(),
+                    headers: vec![("Referer".to_string(), season_url.to_string())],
                 });
             }
         }
@@ -552,6 +625,34 @@ pub fn parse_series(html: &str, url: &str, origin: &str) -> Series {
         }
     }
 
+    let synopsis = {
+        let mut from_meta = doc
+            .select(&sel("meta[name='description']"))
+            .next()
+            .and_then(|meta| meta.value().attr("content"))
+            .map(|text| clean_text(&html_escape::decode_html_entities(text)))
+            .unwrap_or_default();
+        if from_meta.is_empty() {
+            from_meta = doc
+                .select(&sel("p.text-sm.text-gray-300.leading-relaxed"))
+                .map(|p| clean_text(&html_escape::decode_html_entities(&p.text().collect::<Vec<_>>().join(" "))))
+                .filter(|text| !text.is_empty())
+                .max_by_key(|text| text.len())
+                .unwrap_or_default();
+        }
+        from_meta
+    };
+    let original_title = {
+        let value = first_text(doc.root_element(), &["h2#titreAlter", "#titreAlter"]);
+        if value.is_empty() { title.clone() } else { value }
+    };
+    let metadata = MediaMetadata {
+        synopsis,
+        genres: genres.clone(),
+        original_title,
+        ..MediaMetadata::default()
+    };
+
     let mut seasons: Vec<SeasonAccess> = Vec::new();
     let mut seen_urls: BTreeSet<String> = BTreeSet::new();
 
@@ -664,6 +765,7 @@ pub fn parse_series(html: &str, url: &str, origin: &str) -> Series {
         image,
         genres,
         seasons,
+        metadata,
     }
 }
 
@@ -910,6 +1012,7 @@ fn parse_episodes_from_js(
                         players.push(Player {
                             name: format!("Lecteur {lecteur}"),
                             url: url.clone(),
+                            language: String::new(),
                             slot: None,
                         });
                     }
@@ -939,6 +1042,7 @@ fn parse_episodes_from_js(
                     players.push(Player {
                         name: format!("Lecteur {lecteur}"),
                         url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
+                        language: String::new(),
                         slot: Some(slot),
                     });
                 }
@@ -1247,11 +1351,15 @@ mod tests {
         let player = Player {
             name: "Lecteur 3".to_string(),
             url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
+            language: String::new(),
             slot: Some(signed_slot(season)),
         };
         let resolved = source.resolve_player(&player).await.unwrap();
         assert_eq!(resolved.url, "https://animes-sama.fr/player/media?t=abc");
-        assert!(resolved.headers.is_empty());
+        assert!(resolved
+            .headers
+            .iter()
+            .any(|(name, value)| name == "Referer" && value == season));
     }
 
     #[tokio::test]
@@ -1280,6 +1388,7 @@ mod tests {
         let player = Player {
             name: "Lecteur 1".to_string(),
             url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
+            language: String::new(),
             slot: Some(signed_slot(season)),
         };
         let resolved = source.resolve_player(&player).await.unwrap();

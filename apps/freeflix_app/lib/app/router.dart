@@ -53,6 +53,7 @@ final appRouter = GoRouter(
           url: query['url'] ?? demoStreamUrl,
           title: query['title'] ?? demoStreamTitle,
           headersJson: query['headers'] ?? '',
+          sessionId: query['session'] ?? '',
         );
       },
     ),

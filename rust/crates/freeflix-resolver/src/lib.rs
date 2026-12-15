@@ -68,6 +68,7 @@ pub enum PlayerKind {
     Voe,
     Vidoza,
     Dood,
+    Vidmoly,
     /// Any other host: try the generic packed-page extractor.
     Generic,
 }
@@ -92,6 +93,8 @@ pub fn kind_for_host(host: &str) -> PlayerKind {
         PlayerKind::Vidoza
     } else if DOOD_HOSTS.iter().any(|key| host_matches(&host, key)) {
         PlayerKind::Dood
+    } else if host_matches(&host, "vidmoly") {
+        PlayerKind::Vidmoly
     } else {
         PlayerKind::Generic
     }
@@ -119,38 +122,89 @@ impl PlayerResolver {
     /// dedicated extractor; everything else tries the generic packed-page
     /// extractor.
     pub async fn resolve(&self, url: &str, headers: &[(String, String)]) -> Result<ResolvedStream> {
-        if looks_like_stream(url) {
-            return Ok(ResolvedStream {
-                url: url.to_string(),
-                headers: headers.to_vec(),
-            });
+        let mut current_url = url.to_string();
+        let current_headers = headers.to_vec();
+        for _ in 0..4 {
+            if looks_like_stream(&current_url) {
+                return Ok(ResolvedStream {
+                    url: current_url,
+                    headers: current_headers,
+                });
+            }
+            let parsed = Url::parse(&current_url).map_err(|e| Error::Parse(e.to_string()))?;
+            let host = parsed
+                .host_str()
+                .ok_or_else(|| Error::Parse("player URL has no host".to_string()))?
+                .to_lowercase();
+            let explicit = kind_for_host(&host);
+
+            // French-Stream often routes through its kokoflix proxy. Follow
+            // the redirect to the REAL mirror, then dispatch on that host.
+            if host_matches(&host, "kokoflix") || parsed.path().ends_with("_go.php") {
+                let response = self.fetch(&current_url, &current_headers).await?;
+                let final_url = response.final_url.trim().to_string();
+                if final_url.is_empty()
+                    || final_url == current_url
+                    || final_url.to_ascii_lowercase().contains("kokoflix")
+                {
+                    return Err(Error::Unsupported(
+                        "kokoflix n'a pas redirigé vers un lecteur supporté".to_string(),
+                    ));
+                }
+                current_url = final_url;
+                continue;
+            }
+
+            // Voe rotates through throwaway hosts; an unknown `/e/<id>` URL
+            // is worth trying as Voe, with the generic extractor as fallback.
+            let kind = if explicit == PlayerKind::Generic && parsed.path().starts_with("/e/") {
+                PlayerKind::Voe
+            } else {
+                explicit
+            };
+            let result = match kind {
+                PlayerKind::Fsvid => self.resolve_fsvid(&current_url, &parsed, &current_headers).await,
+                PlayerKind::Xtremestream => xtremestream_stream(&current_url, &parsed, &current_headers),
+                PlayerKind::Uqload => self.resolve_uqload(&current_url, &parsed, &current_headers).await,
+                PlayerKind::Voe => self.resolve_voe(&current_url, &parsed, &current_headers).await,
+                PlayerKind::Vidoza => self.resolve_vidoza(&current_url, &parsed, &current_headers).await,
+                PlayerKind::Dood => self.resolve_dood(&current_url, &parsed, &current_headers).await,
+                PlayerKind::Vidmoly => self.resolve_vidmoly(&current_url, &current_headers).await,
+                PlayerKind::Generic => self.resolve_generic(&current_url, &current_headers).await,
+            };
+            if result.is_err() && explicit == PlayerKind::Generic && kind == PlayerKind::Voe {
+                return self.resolve_generic(&current_url, &current_headers).await;
+            }
+            return result;
         }
-        let parsed = Url::parse(url).map_err(|e| Error::Parse(e.to_string()))?;
-        let host = parsed
-            .host_str()
-            .ok_or_else(|| Error::Parse("player URL has no host".to_string()))?
-            .to_lowercase();
-        let explicit = kind_for_host(&host);
-        // Voe rotates through throwaway hosts; an unknown `/e/<id>` URL is
-        // worth trying as Voe, with the generic extractor as fallback.
-        let kind = if explicit == PlayerKind::Generic && parsed.path().starts_with("/e/") {
-            PlayerKind::Voe
-        } else {
-            explicit
-        };
-        let result = match kind {
-            PlayerKind::Fsvid => self.resolve_fsvid(url, &parsed, headers).await,
-            PlayerKind::Xtremestream => xtremestream_stream(url, &parsed, headers),
-            PlayerKind::Uqload => self.resolve_uqload(url, &parsed, headers).await,
-            PlayerKind::Voe => self.resolve_voe(url, &parsed, headers).await,
-            PlayerKind::Vidoza => self.resolve_vidoza(url, &parsed, headers).await,
-            PlayerKind::Dood => self.resolve_dood(url, &parsed, headers).await,
-            PlayerKind::Generic => self.resolve_generic(url, headers).await,
-        };
-        if result.is_err() && explicit == PlayerKind::Generic && kind == PlayerKind::Voe {
-            return self.resolve_generic(url, headers).await;
+        Err(Error::Unsupported(
+            "trop de redirections de lecteur".to_string(),
+        ))
+    }
+
+    async fn resolve_vidmoly(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<ResolvedStream> {
+        // Vidmoly serves its transitional page to iframe-like requests and
+        // rejects a source Referer; mirror the browser iframe headers.
+        let mut h: Vec<(String, String)> = headers
+            .iter()
+            .filter(|(name, _)| {
+                !name.eq_ignore_ascii_case("Referer") && !name.eq_ignore_ascii_case("Origin")
+            })
+            .cloned()
+            .collect();
+        for (name, value) in [
+            ("Sec-Fetch-Dest", "iframe"),
+            ("Sec-Fetch-Mode", "navigate"),
+            ("Sec-Fetch-Site", "cross-site"),
+            ("Upgrade-Insecure-Requests", "1"),
+        ] {
+            h.push((name.to_string(), value.to_string()));
         }
-        result
+        self.resolve_generic(url, &h).await
     }
 
     async fn fetch(
@@ -365,12 +419,37 @@ impl PlayerResolver {
         if embed_is_placeholder(&resp.body) {
             return Err(Error::Unsupported("dead/locked embed".to_string()));
         }
-        let link = extract_media_from_body(&resp.body)
-            .ok_or_else(|| Error::Unsupported("no stream found in embed".to_string()))?;
-        Ok(ResolvedStream {
-            url: link,
-            headers: headers.to_vec(),
-        })
+        if let Some(link) = extract_media_from_body(&resp.body) {
+            return Ok(ResolvedStream {
+                url: link,
+                headers: headers.to_vec(),
+            });
+        }
+        // One level of nested iframe is common on newer embeds. Follow it
+        // once, with the outer page as Referer, and look for media there.
+        if let Some(iframe) = extract_iframe_src(&resp.body) {
+            let iframe_url = Url::parse(url)
+                .ok()
+                .and_then(|base| base.join(&iframe).ok())
+                .map(|value| value.to_string())
+                .unwrap_or(iframe);
+            if !iframe_url.starts_with("http") {
+                return Err(Error::Unsupported("iframe non HTTP".to_string()));
+            }
+            let mut inner_headers = headers.to_vec();
+            inner_headers = upsert(&inner_headers, "Referer", url.to_string());
+            let inner = self.fetch(&iframe_url, &inner_headers).await?;
+            if embed_is_placeholder(&inner.body) {
+                return Err(Error::Unsupported("dead/locked iframe embed".to_string()));
+            }
+            if let Some(link) = extract_media_from_body(&inner.body) {
+                return Ok(ResolvedStream {
+                    url: link,
+                    headers: inner_headers,
+                });
+            }
+        }
+        Err(Error::Unsupported("no stream found in embed".to_string()))
     }
 }
 
@@ -453,6 +532,37 @@ fn extract_media_from_body(body: &str) -> Option<String> {
                 return Some(url);
             }
         }
+        for pattern in [
+            r#"https?://[^"'\s\\]+\.mp4(?:\?[^"'\s\\]*)?"#,
+            r#"https?://[^"'\s\\]+\.webm(?:\?[^"'\s\\]*)?"#,
+            r#"https?://[^"'\s\\]+\.m4v(?:\?[^"'\s\\]*)?"#,
+            r#"https?://[^"'\s\\]+\.mkv(?:\?[^"'\s\\]*)?"#,
+        ] {
+            if let Ok(regex) = Regex::new(pattern) {
+                if let Some(found) = regex.find(text) {
+                    let url = found.as_str().to_string();
+                    if !is_decoy_stream(&url) && !embed_is_placeholder(&url) {
+                        return Some(url);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_iframe_src(body: &str) -> Option<String> {
+    let regex = Regex::new(r#"(?is)<iframe[^>]+src=["']([^"']+)["']"#).ok()?;
+    for capture in regex.captures_iter(body) {
+        let src = capture.get(1)?.as_str().trim();
+        if src.is_empty()
+            || src.starts_with("about:")
+            || src.starts_with("data:")
+            || src.starts_with("javascript:")
+        {
+            continue;
+        }
+        return Some(src.to_string());
     }
     None
 }

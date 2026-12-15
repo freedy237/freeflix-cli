@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
-use freeflix_core::{Player, Slot};
+use freeflix_core::{MediaMetadata as CoreMetadata, Player, Slot};
 use freeflix_http::{HttpClient, WreqHttpClient};
 use freeflix_resolver::PlayerResolver;
 use freeflix_sources::anime_sama::AnimeSama;
@@ -45,6 +45,22 @@ pub struct Header {
 }
 
 #[derive(Clone, Debug)]
+pub struct MediaInfo {
+    pub synopsis: String,
+    pub genres: Vec<String>,
+    pub year: String,
+    pub original_title: String,
+    pub cast: Vec<String>,
+    pub directors: Vec<String>,
+    pub runtime: String,
+    pub rating: String,
+    pub status: String,
+    pub trailer_url: String,
+    pub quality: String,
+    pub languages: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct PlayOption {
     pub name: String,
     pub url: String,
@@ -68,6 +84,7 @@ pub struct MediaDetail {
     pub url: String,
     pub image: String,
     pub kind: String,
+    pub info: MediaInfo,
     pub players: Vec<PlayOption>,
     pub seasons: Vec<SeasonRef>,
 }
@@ -164,10 +181,15 @@ fn infer_player_language(name: &str, url: &str) -> String {
 
 fn play_option_with_language(player: Player, language: Option<&str>) -> PlayOption {
     let inferred = infer_player_language(&player.name, &player.url);
-    let language = language
-        .map(normalize_language)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(inferred);
+    let source_language = normalize_language(&player.language);
+    let language = if !source_language.is_empty() {
+        source_language
+    } else {
+        language
+            .map(normalize_language)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(inferred)
+    };
     let slot_json = player
         .slot
         .as_ref()
@@ -188,6 +210,23 @@ fn play_option(player: Player) -> PlayOption {
 
 fn client() -> Result<Arc<dyn HttpClient>> {
     Ok(Arc::new(WreqHttpClient::new()?))
+}
+
+fn media_info(metadata: &CoreMetadata) -> MediaInfo {
+    MediaInfo {
+        synopsis: metadata.synopsis.clone(),
+        genres: metadata.genres.clone(),
+        year: metadata.year.clone(),
+        original_title: metadata.original_title.clone(),
+        cast: metadata.cast.clone(),
+        directors: metadata.directors.clone(),
+        runtime: metadata.runtime.clone(),
+        rating: metadata.rating.clone(),
+        status: metadata.status.clone(),
+        trailer_url: metadata.trailer_url.clone(),
+        quality: metadata.quality.clone(),
+        languages: metadata.languages.clone(),
+    }
 }
 
 fn media_card(
@@ -363,12 +402,14 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
         "Anime-Sama" => {
             let anime = AnimeSama::new(http, ANIME_ORIGIN);
             let series = anime.series(&url).await?;
+            let info = media_info(&series.metadata);
             Ok(MediaDetail {
                 source,
                 title: series.title,
                 url,
                 image: series.image,
                 kind: "anime".to_string(),
+                info,
                 players: Vec::new(),
                 seasons: series
                     .seasons
@@ -383,57 +424,73 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
         "French-Stream" => {
             let french = FrenchStream::new(http, FRENCH_ORIGIN);
             match french.content(&url).await? {
-                FrenchContent::Movie(movie) => Ok(MediaDetail {
-                    source,
-                    title: movie.title,
-                    url,
-                    image: movie.image,
-                    kind: "movie".to_string(),
-                    players: movie.players.into_iter().map(play_option).collect(),
-                    seasons: Vec::new(),
-                }),
-                FrenchContent::Season(season) => Ok(MediaDetail {
-                    source,
-                    title: season.title.clone(),
-                    url: url.clone(),
-                    image: String::new(),
-                    kind: "series".to_string(),
-                    players: Vec::new(),
-                    seasons: vec![SeasonRef {
-                        title: season.title,
+                FrenchContent::Movie(movie) => {
+                    let info = media_info(&movie.metadata);
+                    Ok(MediaDetail {
+                        source,
+                        title: movie.title,
                         url,
-                    }],
-                }),
+                        image: movie.image,
+                        kind: "movie".to_string(),
+                        info,
+                        players: movie.players.into_iter().map(play_option).collect(),
+                        seasons: Vec::new(),
+                    })
+                }
+                FrenchContent::Season(season) => {
+                    let info = media_info(&season.metadata);
+                    Ok(MediaDetail {
+                        source,
+                        title: season.title.clone(),
+                        url: url.clone(),
+                        image: String::new(),
+                        kind: "series".to_string(),
+                        info,
+                        players: Vec::new(),
+                        seasons: vec![SeasonRef {
+                            title: season.title,
+                            url,
+                        }],
+                    })
+                }
             }
         }
         "Coflix" => {
             let coflix = Coflix::new(http, COFLIX_ORIGIN);
             match coflix.content(&url).await? {
-                CoflixContent::Movie(movie) => Ok(MediaDetail {
-                    source,
-                    title: movie.title,
-                    url,
-                    image: movie.image,
-                    kind: "movie".to_string(),
-                    players: movie.players.into_iter().map(play_option).collect(),
-                    seasons: Vec::new(),
-                }),
-                CoflixContent::Series(series) => Ok(MediaDetail {
-                    source,
-                    title: series.title,
-                    url,
-                    image: series.image,
-                    kind: "series".to_string(),
-                    players: Vec::new(),
-                    seasons: series
-                        .seasons
-                        .into_iter()
-                        .map(|season| SeasonRef {
-                            title: season.title,
-                            url: season.url,
-                        })
-                        .collect(),
-                }),
+                CoflixContent::Movie(movie) => {
+                    let info = media_info(&movie.metadata);
+                    Ok(MediaDetail {
+                        source,
+                        title: movie.title,
+                        url,
+                        image: movie.image,
+                        kind: "movie".to_string(),
+                        info,
+                        players: movie.players.into_iter().map(play_option).collect(),
+                        seasons: Vec::new(),
+                    })
+                }
+                CoflixContent::Series(series) => {
+                    let info = media_info(&series.metadata);
+                    Ok(MediaDetail {
+                        source,
+                        title: series.title,
+                        url,
+                        image: series.image,
+                        kind: "series".to_string(),
+                        info,
+                        players: Vec::new(),
+                        seasons: series
+                            .seasons
+                            .into_iter()
+                            .map(|season| SeasonRef {
+                                title: season.title,
+                                url: season.url,
+                            })
+                            .collect(),
+                    })
+                }
             }
         }
         "Live TV" | "live" => {
@@ -454,6 +511,7 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                 url,
                 image: String::new(),
                 kind: "live".to_string(),
+                info: media_info(&CoreMetadata::default()),
                 players,
                 seasons: Vec::new(),
             })
@@ -612,14 +670,27 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
     if source == "Anime-Sama" && !option.slot_json.trim().is_empty() {
         let slot: Slot = serde_json::from_str(&option.slot_json)
             .map_err(|error| anyhow!("slot Anime-Sama invalide: {error}"))?;
-        let anime = AnimeSama::new(http, ANIME_ORIGIN);
+        let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
         let resolved = anime
             .resolve_player(&Player {
                 name: option.name,
                 url: option.url,
+                language: option.language.clone(),
                 slot: Some(slot),
             })
             .await?;
+        // Signed Anime-Sama rows can end on an embed/fallback page. Run the
+        // result through the shared resolver; native HLS/MP4 URLs pass through.
+        let resolver = PlayerResolver::new(http);
+        if let Ok(stream) = resolver
+            .resolve(&resolved.url, &resolved.headers)
+            .await
+        {
+            return Ok(StreamResult {
+                url: stream.url,
+                headers: header_list(stream.headers),
+            });
+        }
         return Ok(StreamResult {
             url: resolved.url,
             headers: header_list(resolved.headers),
@@ -854,8 +925,10 @@ mod tests {
         let detail = open_media(film.source.clone(), film.url.clone())
             .await
             .expect("movie detail");
-        eprintln!("detail {} players={}", detail.title, detail.players.len());
+        eprintln!("detail {} players={} synopsis={} genres={:?}", detail.title, detail.players.len(), detail.info.synopsis.chars().take(60).collect::<String>(), detail.info.genres);
         assert!(!detail.players.is_empty());
+        assert!(!detail.info.synopsis.is_empty());
+        assert!(!detail.info.genres.is_empty());
         for player in &detail.players {
             eprintln!("player: {} | {}", player.name, player.url);
         }
@@ -893,7 +966,8 @@ mod other_tests {
             let detail = open_media(hit.source.clone(), hit.url.clone())
                 .await
                 .unwrap_or_else(|e| panic!("{source} detail: {e}"));
-            eprintln!("  detail {} kind={} seasons={} players={}", detail.title, detail.kind, detail.seasons.len(), detail.players.len());
+            eprintln!("  detail {} kind={} seasons={} players={} synopsis={} genres={:?}", detail.title, detail.kind, detail.seasons.len(), detail.players.len(), detail.info.synopsis.chars().take(50).collect::<String>(), detail.info.genres);
+            assert!(!detail.info.synopsis.is_empty());
             let mut players = detail.players;
             if !detail.seasons.is_empty() {
                 let season = open_season(hit.source.clone(), detail.seasons[0].url.clone())

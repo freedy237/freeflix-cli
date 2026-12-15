@@ -48,7 +48,7 @@ class _SearchPageState extends State<SearchPage> {
       _typeFilter = 'all';
     });
     try {
-      final hits = await searchAll(query: query);
+      final hits = await searchAll(query: query).timeout(const Duration(seconds: 50));
       if (!mounted || requestId != _requestId) return;
       setState(() {
         _loading = false;

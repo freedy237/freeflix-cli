@@ -63,6 +63,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LanguageEpisodes dco_decode_language_episodes(dynamic raw);
 
   @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
   List<DownloadJob> dco_decode_list_download_job(dynamic raw);
 
   @protected
@@ -100,6 +103,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaDetail dco_decode_media_detail(dynamic raw);
+
+  @protected
+  MediaInfo dco_decode_media_info(dynamic raw);
 
   @protected
   PlayOption dco_decode_play_option(dynamic raw);
@@ -168,6 +174,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LanguageEpisodes sse_decode_language_episodes(SseDeserializer deserializer);
 
   @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
   List<DownloadJob> sse_decode_list_download_job(SseDeserializer deserializer);
 
   @protected
@@ -211,6 +220,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaDetail sse_decode_media_detail(SseDeserializer deserializer);
+
+  @protected
+  MediaInfo sse_decode_media_info(SseDeserializer deserializer);
 
   @protected
   PlayOption sse_decode_play_option(SseDeserializer deserializer);
@@ -291,6 +303,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_download_job(
     List<DownloadJob> self,
     SseSerializer serializer,
@@ -358,6 +373,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_media_detail(MediaDetail self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_media_info(MediaInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_play_option(PlayOption self, SseSerializer serializer);

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use freeflix_core::{
-    clean_text, Episode, Error, Player, Result, SearchResult, Season, SeasonChoice,
+    clean_text, Episode, Error, MediaMetadata, Player, Result, SearchResult, Season, SeasonChoice,
 };
 use freeflix_http::{HttpClient, HttpResponse};
 use regex::Regex;
@@ -48,6 +48,7 @@ pub struct Movie {
     pub image: String,
     pub genres: Vec<String>,
     pub players: Vec<Player>,
+    pub metadata: MediaMetadata,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,6 +240,7 @@ impl FrenchStream {
         let title = page_title(page, url);
         let image = page_image(page, &self.origin);
         let genres = page_genres(page);
+        let metadata = page_metadata(page, &genres);
         let movie_id = url
             .trim_end_matches('/')
             .rsplit('/')
@@ -267,6 +269,7 @@ impl FrenchStream {
             image,
             genres,
             players,
+            metadata,
         }))
     }
 
@@ -294,9 +297,12 @@ impl FrenchStream {
             }
         }
         let languages = episodes.keys().cloned().collect::<Vec<_>>();
+        let genres = page_genres(page);
+        let metadata = page_metadata(page, &genres);
         Ok(Content::Season(Season {
             title,
             url: url.to_string(),
+            metadata,
             languages,
             episodes,
         }))
@@ -524,23 +530,43 @@ fn page_title(page: &str, url: &str) -> String {
 
 fn page_image(page: &str, origin: &str) -> String {
     let doc = Html::parse_document(page);
-    doc.select(&sel("img.dvd-thumbnail"))
+    if let Some(src) = doc
+        .select(&sel("img.dvd-thumbnail"))
         .next()
         .and_then(|img| img.value().attr("src"))
+        .filter(|src| !src.trim().is_empty())
+    {
+        return absolute_url(origin, src);
+    }
+    doc.select(&sel("meta[property='og:image']"))
+        .next()
+        .and_then(|meta| meta.value().attr("content"))
         .map(|src| absolute_url(origin, src))
         .unwrap_or_default()
 }
 
 fn page_genres(page: &str) -> Vec<String> {
     let doc = Html::parse_document(page);
+    let mut genres = Vec::new();
+    if let Some(container) = doc.select(&sel(".facts .genres")).next() {
+        for part in clean_text(&container.text().collect::<Vec<_>>().join(" ")).split(',') {
+            let genre = part.trim().to_string();
+            if !genre.is_empty() && !genres.contains(&genre) {
+                genres.push(genre);
+            }
+        }
+        if !genres.is_empty() {
+            return genres;
+        }
+    }
+    // Legacy fallback: second item of the facts list was genres on films.
     let Some(list) = doc.select(&sel("ul#s-list")).next() else {
-        return Vec::new();
+        return genres;
     };
     let items: Vec<_> = list.select(&sel("li")).collect();
     let Some(second) = items.get(1) else {
-        return Vec::new();
+        return genres;
     };
-    let mut genres = Vec::new();
     for a in second.select(&sel("a")) {
         let text = clean_text(&a.text().collect::<Vec<_>>().join(" "));
         if !text.is_empty() && !genres.contains(&text) {
@@ -548,6 +574,112 @@ fn page_genres(page: &str) -> Vec<String> {
         }
     }
     genres
+}
+
+fn list_people(doc: &Html, labels: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(selector) = Selector::parse("ul#s-list li") else {
+        return out;
+    };
+    for item in doc.select(&selector) {
+        let text = clean_text(&item.text().collect::<Vec<_>>().join(" "));
+        let lower = text.to_lowercase();
+        if !labels.iter().any(|label| lower.contains(&label.to_lowercase())) {
+            continue;
+        }
+        for anchor in item.select(&sel("a")) {
+            let name = clean_text(&anchor.text().collect::<Vec<_>>().join(" "));
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        if out.is_empty() {
+            if let Some((_, value)) = text.split_once(':') {
+                let name = clean_text(value);
+                if !name.is_empty() {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn page_metadata(page: &str, genres: &[String]) -> MediaMetadata {
+    let doc = Html::parse_document(page);
+    let mut synopsis = doc
+        .select(&sel(".fdesc p"))
+        .map(|p| clean_text(&p.text().collect::<Vec<_>>().join(" ")))
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if synopsis.is_empty() {
+        synopsis = doc
+            .select(&sel("#s-desc .desc-text"))
+            .next()
+            .map(|element| clean_text(&element.text().collect::<Vec<_>>().join(" ")))
+            .unwrap_or_default();
+    }
+    if synopsis.is_empty() {
+        synopsis = doc
+            .select(&sel("meta[name='description']"))
+            .next()
+            .and_then(|meta| meta.value().attr("content"))
+            .map(|text| clean_text(&html_escape::decode_html_entities(text)))
+            .unwrap_or_default();
+    }
+    let year = doc
+        .select(&sel(".facts .release, .release_date"))
+        .next()
+        .map(|element| {
+            let text = clean_text(&element.text().collect::<Vec<_>>().join(" "));
+            text.trim_end_matches([' ', '-', '–']).trim().to_string()
+        })
+        .unwrap_or_default();
+    let runtime = doc
+        .select(&sel(".facts .runtime"))
+        .next()
+        .map(|element| clean_text(&element.text().collect::<Vec<_>>().join(" ")))
+        .unwrap_or_default();
+    let cast = list_people(&doc, &["avec", "acteur"]);
+    let directors = list_people(&doc, &["réalisateur", "realisateur", "créateur", "createur"]);
+    let original_title = list_people(&doc, &["titre original"]).into_iter().next().unwrap_or_default();
+    let status = doc
+        .select(&sel(".short-meta.short-qual"))
+        .next()
+        .map(|element| clean_text(&element.text().collect::<Vec<_>>().join(" ")))
+        .unwrap_or_default();
+    let rating = Regex::new(r#""ratingValue"\s*:\s*"?(\d+(?:[.,]\d+)?)"?"#)
+        .ok()
+        .and_then(|regex| regex.captures(page).and_then(|cap| cap.get(1).map(|m| m.as_str().replace(',', "."))))
+        .unwrap_or_default();
+    let quality = doc
+        .select(&sel("#film_quality"))
+        .next()
+        .map(|element| clean_text(&element.text().collect::<Vec<_>>().join(" ")))
+        .unwrap_or_default();
+    let trailer_url = doc
+        .select(&sel("#trailerCustom"))
+        .next()
+        .and_then(|iframe| iframe.value().attr("src"))
+        .map(str::trim)
+        .filter(|src| !src.is_empty())
+        .unwrap_or("")
+        .to_string();
+    MediaMetadata {
+        synopsis,
+        genres: genres.to_vec(),
+        year,
+        original_title,
+        cast,
+        directors,
+        runtime,
+        rating,
+        status,
+        trailer_url,
+        quality,
+        languages: Vec::new(),
+    }
 }
 
 // ── API payload parsing ──────────────────────────────────────────────
@@ -574,6 +706,7 @@ pub fn parse_film_players(value: &Value, origin: &str) -> Vec<Player> {
             players.push(Player {
                 name: format!("{name} {lang}"),
                 url: link,
+                language: lang.to_string(),
                 slot: None,
             });
         }
@@ -629,6 +762,7 @@ fn parse_language_episodes(payload: &Value, _origin: &str) -> Vec<Episode> {
             players.push(Player {
                 name: name.clone(),
                 url: link,
+                language: String::new(),
                 slot: None,
             });
         }
