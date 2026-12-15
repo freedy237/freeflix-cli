@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/media.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
 
@@ -70,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -498379040;
+  int get rustContentHash => -1619577165;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -82,9 +83,31 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<List<PlayOption>> crateApiMediaEpisodePlayers({
+    required String source,
+    required String url,
+  });
+
   String crateApiSimpleGreet({required String name});
 
+  Future<HomeFeed> crateApiMediaHomeFeed();
+
   Future<void> crateApiSimpleInitApp();
+
+  Future<MediaDetail> crateApiMediaOpenMedia({
+    required String source,
+    required String url,
+  });
+
+  Future<SeasonDetail> crateApiMediaOpenSeason({
+    required String source,
+    required String url,
+  });
+
+  Future<StreamResult> crateApiMediaResolvePlay({
+    required String source,
+    required PlayOption option,
+  });
 
   Future<List<SearchHit>> crateApiSearchSearchAll({required String query});
 }
@@ -98,13 +121,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<List<PlayOption>> crateApiMediaEpisodePlayers({
+    required String source,
+    required String url,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(source, serializer);
+          sse_encode_String(url, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_play_option,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiMediaEpisodePlayersConstMeta,
+        argValues: [source, url],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMediaEpisodePlayersConstMeta =>
+      const TaskConstMeta(
+        debugName: "episode_players",
+        argNames: ["source", "url"],
+      );
+
+  @override
   String crateApiSimpleGreet({required String name}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -121,6 +179,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "greet", argNames: ["name"]);
 
   @override
+  Future<HomeFeed> crateApiMediaHomeFeed() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_home_feed,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiMediaHomeFeedConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMediaHomeFeedConstMeta =>
+      const TaskConstMeta(debugName: "home_feed", argNames: []);
+
+  @override
   Future<void> crateApiSimpleInitApp() {
     return handler.executeNormal(
       NormalTask(
@@ -129,7 +214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 4,
             port: port_,
           );
         },
@@ -148,6 +233,106 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "init_app", argNames: []);
 
   @override
+  Future<MediaDetail> crateApiMediaOpenMedia({
+    required String source,
+    required String url,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(source, serializer);
+          sse_encode_String(url, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_media_detail,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiMediaOpenMediaConstMeta,
+        argValues: [source, url],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMediaOpenMediaConstMeta =>
+      const TaskConstMeta(debugName: "open_media", argNames: ["source", "url"]);
+
+  @override
+  Future<SeasonDetail> crateApiMediaOpenSeason({
+    required String source,
+    required String url,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(source, serializer);
+          sse_encode_String(url, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_season_detail,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiMediaOpenSeasonConstMeta,
+        argValues: [source, url],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMediaOpenSeasonConstMeta => const TaskConstMeta(
+    debugName: "open_season",
+    argNames: ["source", "url"],
+  );
+
+  @override
+  Future<StreamResult> crateApiMediaResolvePlay({
+    required String source,
+    required PlayOption option,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(source, serializer);
+          sse_encode_box_autoadd_play_option(option, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_stream_result,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiMediaResolvePlayConstMeta,
+        argValues: [source, option],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMediaResolvePlayConstMeta => const TaskConstMeta(
+    debugName: "resolve_play",
+    argNames: ["source", "option"],
+  );
+
+  @override
   Future<List<SearchHit>> crateApiSearchSearchAll({required String query}) {
     return handler.executeNormal(
       NormalTask(
@@ -157,7 +342,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 8,
             port: port_,
           );
         },
@@ -176,9 +361,115 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "search_all", argNames: ["query"]);
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as String;
+  }
+
+  @protected
+  PlayOption dco_decode_box_autoadd_play_option(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_play_option(raw);
+  }
+
+  @protected
+  EpisodeOption dco_decode_episode_option(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return EpisodeOption(
+      title: dco_decode_String(arr[0]),
+      url: dco_decode_String(arr[1]),
+      players: dco_decode_list_play_option(arr[2]),
+    );
+  }
+
+  @protected
+  Header dco_decode_header(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Header(
+      name: dco_decode_String(arr[0]),
+      value: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  HomeFeed dco_decode_home_feed(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return HomeFeed(sections: dco_decode_list_home_section(arr[0]));
+  }
+
+  @protected
+  HomeSection dco_decode_home_section(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return HomeSection(
+      title: dco_decode_String(arr[0]),
+      items: dco_decode_list_media_card(arr[1]),
+    );
+  }
+
+  @protected
+  LanguageEpisodes dco_decode_language_episodes(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return LanguageEpisodes(
+      language: dco_decode_String(arr[0]),
+      episodes: dco_decode_list_episode_option(arr[1]),
+    );
+  }
+
+  @protected
+  List<EpisodeOption> dco_decode_list_episode_option(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_episode_option).toList();
+  }
+
+  @protected
+  List<Header> dco_decode_list_header(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_header).toList();
+  }
+
+  @protected
+  List<HomeSection> dco_decode_list_home_section(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_home_section).toList();
+  }
+
+  @protected
+  List<LanguageEpisodes> dco_decode_list_language_episodes(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_language_episodes).toList();
+  }
+
+  @protected
+  List<MediaCard> dco_decode_list_media_card(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_media_card).toList();
+  }
+
+  @protected
+  List<PlayOption> dco_decode_list_play_option(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_play_option).toList();
   }
 
   @protected
@@ -194,16 +485,107 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  SearchHit dco_decode_search_hit(dynamic raw) {
+  List<SeasonRef> dco_decode_list_season_ref(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_season_ref).toList();
+  }
+
+  @protected
+  MediaCard dco_decode_media_card(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return MediaCard(
+      source: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      url: dco_decode_String(arr[2]),
+      image: dco_decode_String(arr[3]),
+      kind: dco_decode_String(arr[4]),
+      subtitle: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  MediaDetail dco_decode_media_detail(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return MediaDetail(
+      source: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      url: dco_decode_String(arr[2]),
+      image: dco_decode_String(arr[3]),
+      kind: dco_decode_String(arr[4]),
+      players: dco_decode_list_play_option(arr[5]),
+      seasons: dco_decode_list_season_ref(arr[6]),
+    );
+  }
+
+  @protected
+  PlayOption dco_decode_play_option(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
     if (arr.length != 4)
       throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return PlayOption(
+      name: dco_decode_String(arr[0]),
+      url: dco_decode_String(arr[1]),
+      headers: dco_decode_list_header(arr[2]),
+      slotJson: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  SearchHit dco_decode_search_hit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return SearchHit(
       source: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       url: dco_decode_String(arr[2]),
       image: dco_decode_String(arr[3]),
+      kind: dco_decode_String(arr[4]),
+    );
+  }
+
+  @protected
+  SeasonDetail dco_decode_season_detail(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SeasonDetail(
+      title: dco_decode_String(arr[0]),
+      url: dco_decode_String(arr[1]),
+      groups: dco_decode_list_language_episodes(arr[2]),
+    );
+  }
+
+  @protected
+  SeasonRef dco_decode_season_ref(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SeasonRef(
+      title: dco_decode_String(arr[0]),
+      url: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  StreamResult dco_decode_stream_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return StreamResult(
+      url: dco_decode_String(arr[0]),
+      headers: dco_decode_list_header(arr[1]),
     );
   }
 
@@ -220,10 +602,139 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
     return utf8.decoder.convert(inner);
+  }
+
+  @protected
+  PlayOption sse_decode_box_autoadd_play_option(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_play_option(deserializer));
+  }
+
+  @protected
+  EpisodeOption sse_decode_episode_option(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    var var_players = sse_decode_list_play_option(deserializer);
+    return EpisodeOption(title: var_title, url: var_url, players: var_players);
+  }
+
+  @protected
+  Header sse_decode_header(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_value = sse_decode_String(deserializer);
+    return Header(name: var_name, value: var_value);
+  }
+
+  @protected
+  HomeFeed sse_decode_home_feed(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sections = sse_decode_list_home_section(deserializer);
+    return HomeFeed(sections: var_sections);
+  }
+
+  @protected
+  HomeSection sse_decode_home_section(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_String(deserializer);
+    var var_items = sse_decode_list_media_card(deserializer);
+    return HomeSection(title: var_title, items: var_items);
+  }
+
+  @protected
+  LanguageEpisodes sse_decode_language_episodes(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_language = sse_decode_String(deserializer);
+    var var_episodes = sse_decode_list_episode_option(deserializer);
+    return LanguageEpisodes(language: var_language, episodes: var_episodes);
+  }
+
+  @protected
+  List<EpisodeOption> sse_decode_list_episode_option(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EpisodeOption>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_episode_option(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<Header> sse_decode_list_header(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Header>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_header(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<HomeSection> sse_decode_list_home_section(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <HomeSection>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_home_section(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<LanguageEpisodes> sse_decode_list_language_episodes(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LanguageEpisodes>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_language_episodes(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<MediaCard> sse_decode_list_media_card(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <MediaCard>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_media_card(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<PlayOption> sse_decode_list_play_option(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PlayOption>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_play_option(deserializer));
+    }
+    return ans_;
   }
 
   @protected
@@ -246,18 +757,112 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SeasonRef> sse_decode_list_season_ref(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SeasonRef>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_season_ref(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  MediaCard sse_decode_media_card(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_source = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    var var_image = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_subtitle = sse_decode_String(deserializer);
+    return MediaCard(
+      source: var_source,
+      title: var_title,
+      url: var_url,
+      image: var_image,
+      kind: var_kind,
+      subtitle: var_subtitle,
+    );
+  }
+
+  @protected
+  MediaDetail sse_decode_media_detail(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_source = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    var var_image = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_players = sse_decode_list_play_option(deserializer);
+    var var_seasons = sse_decode_list_season_ref(deserializer);
+    return MediaDetail(
+      source: var_source,
+      title: var_title,
+      url: var_url,
+      image: var_image,
+      kind: var_kind,
+      players: var_players,
+      seasons: var_seasons,
+    );
+  }
+
+  @protected
+  PlayOption sse_decode_play_option(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    var var_headers = sse_decode_list_header(deserializer);
+    var var_slotJson = sse_decode_String(deserializer);
+    return PlayOption(
+      name: var_name,
+      url: var_url,
+      headers: var_headers,
+      slotJson: var_slotJson,
+    );
+  }
+
+  @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_source = sse_decode_String(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_url = sse_decode_String(deserializer);
     var var_image = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
     return SearchHit(
       source: var_source,
       title: var_title,
       url: var_url,
       image: var_image,
+      kind: var_kind,
     );
+  }
+
+  @protected
+  SeasonDetail sse_decode_season_detail(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    var var_groups = sse_decode_list_language_episodes(deserializer);
+    return SeasonDetail(title: var_title, url: var_url, groups: var_groups);
+  }
+
+  @protected
+  SeasonRef sse_decode_season_ref(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    return SeasonRef(title: var_title, url: var_url);
+  }
+
+  @protected
+  StreamResult sse_decode_stream_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_url = sse_decode_String(deserializer);
+    var var_headers = sse_decode_list_header(deserializer);
+    return StreamResult(url: var_url, headers: var_headers);
   }
 
   @protected
@@ -284,9 +889,134 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_play_option(
+    PlayOption self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_play_option(self, serializer);
+  }
+
+  @protected
+  void sse_encode_episode_option(EpisodeOption self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.url, serializer);
+    sse_encode_list_play_option(self.players, serializer);
+  }
+
+  @protected
+  void sse_encode_header(Header self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.value, serializer);
+  }
+
+  @protected
+  void sse_encode_home_feed(HomeFeed self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_home_section(self.sections, serializer);
+  }
+
+  @protected
+  void sse_encode_home_section(HomeSection self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.title, serializer);
+    sse_encode_list_media_card(self.items, serializer);
+  }
+
+  @protected
+  void sse_encode_language_episodes(
+    LanguageEpisodes self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.language, serializer);
+    sse_encode_list_episode_option(self.episodes, serializer);
+  }
+
+  @protected
+  void sse_encode_list_episode_option(
+    List<EpisodeOption> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_episode_option(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_header(List<Header> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_header(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_home_section(
+    List<HomeSection> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_home_section(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_language_episodes(
+    List<LanguageEpisodes> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_language_episodes(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_media_card(
+    List<MediaCard> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_media_card(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_play_option(
+    List<PlayOption> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_play_option(item, serializer);
+    }
   }
 
   @protected
@@ -312,12 +1042,79 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_season_ref(
+    List<SeasonRef> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_season_ref(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_media_card(MediaCard self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.url, serializer);
+    sse_encode_String(self.image, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.subtitle, serializer);
+  }
+
+  @protected
+  void sse_encode_media_detail(MediaDetail self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.url, serializer);
+    sse_encode_String(self.image, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_list_play_option(self.players, serializer);
+    sse_encode_list_season_ref(self.seasons, serializer);
+  }
+
+  @protected
+  void sse_encode_play_option(PlayOption self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.url, serializer);
+    sse_encode_list_header(self.headers, serializer);
+    sse_encode_String(self.slotJson, serializer);
+  }
+
+  @protected
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.source, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.url, serializer);
     sse_encode_String(self.image, serializer);
+    sse_encode_String(self.kind, serializer);
+  }
+
+  @protected
+  void sse_encode_season_detail(SeasonDetail self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.url, serializer);
+    sse_encode_list_language_episodes(self.groups, serializer);
+  }
+
+  @protected
+  void sse_encode_season_ref(SeasonRef self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.url, serializer);
+  }
+
+  @protected
+  void sse_encode_stream_result(StreamResult self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.url, serializer);
+    sse_encode_list_header(self.headers, serializer);
   }
 
   @protected

@@ -134,6 +134,70 @@ impl Coflix {
         Ok(cards)
     }
 
+    /// WordPress catalogue of one custom post type ("movies" or "series").
+    ///
+    /// The REST list gives titles and canonical links but no poster; each page
+    /// is fetched concurrently to keep the home rails visual. A page failure
+    /// only leaves that card without a poster, never the whole catalogue.
+    pub async fn catalog(&self, post_type: &str, limit: usize) -> Result<Vec<SearchResult>> {
+        let post_type = match post_type {
+            "series" => "series",
+            _ => "movies",
+        };
+        let url = format!(
+            "{}/wp-json/wp/v2/{}?per_page={}&_fields=title,link",
+            self.origin, post_type, limit
+        );
+        let resp = self.get(&url).await?;
+        let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&resp.body) else {
+            return Ok(Vec::new());
+        };
+        let mut base: Vec<(String, String)> = Vec::new();
+        let mut seen = BTreeSet::new();
+        for item in items {
+            let title = item
+                .get("title")
+                .and_then(|title| {
+                    title
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| title.get("rendered").and_then(|v| v.as_str()).map(str::to_string))
+                })
+                .map(|title| clean_text(&html_escape::decode_html_entities(&title)))
+                .unwrap_or_default();
+            let link = item.get("link").and_then(|v| v.as_str()).unwrap_or("");
+            if title.is_empty() || link.is_empty() {
+                continue;
+            }
+            let link = abs_url(&self.origin, link);
+            if !seen.insert(link.clone()) {
+                continue;
+            }
+            base.push((title, link));
+        }
+        let covers = futures::future::join_all(base.iter().map(|(_, link)| async move {
+            match self.get(link).await {
+                Ok(resp) => {
+                    let html = Html::parse_document(&resp.body);
+                    extract_cover(&html, &resp.body, &self.origin)
+                }
+                Err(_) => String::new(),
+            }
+        }))
+        .await;
+        Ok(base
+            .into_iter()
+            .zip(covers)
+            .map(|((title, link), image)| SearchResult {
+                title,
+                url: link,
+                image,
+                genres: Vec::new(),
+                seasons: Vec::new(),
+            })
+            .collect())
+    }
+
     /// `/film/` is a movie; everything else is a series.
     pub async fn content(&self, url: &str) -> Result<Content> {
         let body = self.get(url).await?.body;
@@ -463,6 +527,16 @@ fn extract_cover(html: &Html, body: &str, origin: &str) -> String {
     candidates
         .into_iter()
         .find(|candidate| !candidate.trim().is_empty())
+        .map(|candidate| {
+            // The site sometimes ships a concatenated prefix such as
+            // "https://image.tmdb.org/t/p/w342https://image.tmdb.org/...".
+            let candidate = candidate.trim();
+            if let Some(index) = candidate[1..].find("http") {
+                candidate[index + 1..].to_string()
+            } else {
+                candidate.to_string()
+            }
+        })
         .map(|candidate| abs_url(origin, &candidate))
         .unwrap_or_default()
 }

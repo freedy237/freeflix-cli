@@ -7,6 +7,8 @@ edition = "2021"
 base64 = "0.22"
 freeflix-core = { path = "../freeflix-core" }
 freeflix-http = { path = "../freeflix-http" }
+futures = "0.3"
+html-escape = "0.2"
 regex = "1"
 scraper = "0.25"
 serde = { version = "1", features = ["derive"] }

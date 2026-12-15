@@ -1,0 +1,648 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../design/poster.dart';
+import '../../design/tokens.dart';
+import '../../design/widgets.dart';
+import '../../src/rust/api/media.dart';
+
+class MediaDetailPage extends StatefulWidget {
+  const MediaDetailPage({
+    super.key,
+    required this.source,
+    required this.url,
+    required this.kind,
+    required this.title,
+    required this.image,
+  });
+
+  final String source;
+  final String url;
+  final String kind;
+  final String title;
+  final String image;
+
+  @override
+  State<MediaDetailPage> createState() => _MediaDetailPageState();
+}
+
+class _MediaDetailPageState extends State<MediaDetailPage> {
+  MediaDetail? _detail;
+  bool _loading = true;
+  String? _error;
+
+  SeasonRef? _selectedSeason;
+  SeasonDetail? _season;
+  bool _seasonLoading = false;
+  String? _seasonError;
+  int _languageIndex = 0;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final detail = await openMedia(source: widget.source, url: widget.url);
+      if (!mounted) return;
+      setState(() {
+        _detail = detail;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  String get _title {
+    final detailTitle = _detail?.title ?? '';
+    return detailTitle.isNotEmpty ? detailTitle : widget.title;
+  }
+
+  String get _kind => _detail?.kind ?? widget.kind;
+
+  String get _image {
+    final detailImage = _detail?.image ?? '';
+    return detailImage.isNotEmpty ? detailImage : widget.image;
+  }
+
+  Future<void> _loadSeason(SeasonRef season) async {
+    setState(() {
+      _selectedSeason = season;
+      _season = null;
+      _seasonError = null;
+      _seasonLoading = true;
+      _languageIndex = 0;
+    });
+    try {
+      final loaded = await openSeason(source: widget.source, url: season.url);
+      if (!mounted) return;
+      setState(() {
+        _season = loaded;
+        _seasonLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _seasonLoading = false;
+        _seasonError = '$error';
+      });
+    }
+  }
+
+  Future<void> _openEpisode(EpisodeOption episode) async {
+    var players = episode.players;
+    if (players.isEmpty) {
+      setState(() => _busy = true);
+      try {
+        players = await episodePlayers(
+          source: widget.source,
+          url: episode.url,
+        );
+      } catch (error) {
+        if (mounted) _snack('Lecteurs indisponibles : $error');
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    _showPlayers(episode.title, players);
+  }
+
+  Future<void> _play(PlayOption player, String title) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final stream = await resolvePlay(
+        source: widget.source,
+        option: player,
+      );
+      if (!mounted) return;
+      _openStream(stream, title);
+    } catch (error) {
+      if (mounted) {
+        _snack('Ce lecteur ne répond pas. Essaie-en un autre. ($error)');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Try each player in order until one resolves; keeps the primary watch
+  /// action useful even when the first host of a source is dead.
+  Future<void> _playAny(List<PlayOption> players, String title) async {
+    if (_busy || players.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      for (final player in players) {
+        try {
+          final stream = await resolvePlay(
+            source: widget.source,
+            option: player,
+          );
+          if (!mounted) return;
+          _openStream(stream, title);
+          return;
+        } catch (_) {
+          continue;
+        }
+      }
+      if (mounted) {
+        _snack('Aucun lecteur de cette source ne répond pour le moment.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _openStream(StreamResult stream, String title) {
+    final headers = stream.headers
+        .map((header) => {'name': header.name, 'value': header.value})
+        .toList();
+    context.push(
+      Uri(
+        path: '/player',
+        queryParameters: {
+          'url': stream.url,
+          'title': title,
+          'headers': jsonEncode(headers),
+        },
+      ).toString(),
+    );
+  }
+
+  void _snack(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _showPlayers(String title, List<PlayOption> players) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 6),
+                Text(
+                  'Choisis un lecteur',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(color: AppColors.muted),
+                ),
+                const SizedBox(height: 16),
+                if (players.isEmpty)
+                  const Text('Aucun lecteur disponible pour cet épisode.')
+                else ...[
+                  FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      _playAny(players, title);
+                    },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                    label: const Text('Lancer la lecture'),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Ou choisis un lecteur précis :',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(color: AppColors.muted),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final player in players)
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _play(player, title);
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: Text(player.name),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final detail = _detail;
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      appBar: AppBar(
+        backgroundColor: AppColors.bg,
+        leading: IconButton(
+          tooltip: 'Retour',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/');
+            }
+          },
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        title: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: EmptyState(
+                      icon: Icons.cloud_off_rounded,
+                      title: 'Fiche indisponible',
+                      message: _error!,
+                      action: FilledButton.icon(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('Réessayer'),
+                      ),
+                    ),
+                  )
+                : detail == null
+                    ? const SizedBox.shrink()
+                    : SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(32, 8, 32, 48),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1080),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _DetailHeader(
+                                  title: _title,
+                                  image: _image,
+                                  source: widget.source,
+                                  kind: _kind,
+                                ),
+                                if (_busy) ...[
+                                  const SizedBox(height: 18),
+                                  const LinearProgressIndicator(
+                                    color: AppColors.accent,
+                                    backgroundColor: AppColors.surfaceAlt,
+                                  ),
+                                ],
+                                const SizedBox(height: 30),
+                                if (detail.kind == 'series')
+                                  _buildSeries(detail)
+                                else
+                                  _buildPlayers(detail),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+      ),
+    );
+  }
+
+  Widget _buildPlayers(MediaDetail detail) {
+    if (detail.players.isEmpty) {
+      return const EmptyState(
+        icon: Icons.tv_off_rounded,
+        title: 'Aucun lecteur trouvé',
+        message: 'Cette source ne propose pas de flux lisible pour ce titre.',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHeader(title: 'Lecteurs', subtitle: 'Choisis ta source'),
+        FilledButton.icon(
+          onPressed: _busy ? null : () => _playAny(detail.players, _title),
+          icon: const Icon(Icons.play_arrow_rounded, size: 20),
+          label: const Text('Lancer la lecture'),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          'Ou choisis un lecteur précis :',
+          style: Theme.of(context)
+              .textTheme
+              .bodyMedium
+              ?.copyWith(color: AppColors.muted),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final player in detail.players)
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _play(player, _title),
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: Text(player.name),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Certains lecteurs peuvent être momentanément indisponibles : essaie-en un autre.',
+          style: Theme.of(context)
+              .textTheme
+              .bodyMedium
+              ?.copyWith(color: AppColors.muted),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSeries(MediaDetail detail) {
+    if (_season != null) return _buildSeason(detail);
+    if (_seasonLoading) {
+      return const Padding(
+        padding: EdgeInsets.all(28),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_seasonError != null) {
+      return Column(
+        children: [
+          EmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: 'Saison indisponible',
+            message: _seasonError!,
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () {
+              final season = _selectedSeason;
+              if (season != null) _loadSeason(season);
+            },
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Réessayer'),
+          ),
+        ],
+      );
+    }
+    if (detail.seasons.isEmpty) {
+      return const EmptyState(
+        icon: Icons.tv_off_rounded,
+        title: 'Aucune saison',
+        message: 'Cette série ne contient pas de saison accessible.',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHeader(title: 'Saisons', subtitle: 'Choisis une saison'),
+        for (final season in detail.seasons)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Material(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: _busy ? null : () => _loadSeason(season),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.borderSoft),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.video_library_outlined,
+                          color: AppColors.accent, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          season.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded,
+                          color: AppColors.muted),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSeason(MediaDetail detail) {
+    final season = _season!;
+    final groups = season.groups;
+    final groupIndex = _languageIndex.clamp(0, groups.length - 1);
+    final group = groups.isEmpty ? null : groups[groupIndex];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (detail.seasons.length > 1)
+              IconButton(
+                tooltip: 'Toutes les saisons',
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                          _season = null;
+                          _selectedSeason = null;
+                        }),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
+            Expanded(
+              child: Text(
+                season.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+          ],
+        ),
+        if (groups.length > 1) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var index = 0; index < groups.length; index++)
+                ChoiceChip(
+                  label: Text(_languageLabel(groups[index].language)),
+                  selected: index == groupIndex,
+                  onSelected: (_) => setState(() => _languageIndex = index),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 18),
+        if (group == null || group.episodes.isEmpty)
+          const Text('Aucun épisode trouvé pour cette saison.')
+        else
+          for (final episode in group.episodes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: _busy ? null : () => _openEpisode(episode),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.borderSoft),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.play_circle_outline_rounded,
+                            color: AppColors.accent, size: 22),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            episode.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodyLarge,
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded,
+                            color: AppColors.muted),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+String _languageLabel(String language) {
+  return switch (language.toLowerCase()) {
+    'default' => 'Par défaut',
+    'vostfr' => 'VOSTFR',
+    'vf' => 'VF',
+    _ => language,
+  };
+}
+
+class _DetailHeader extends StatelessWidget {
+  const _DetailHeader({
+    required this.title,
+    required this.image,
+    required this.source,
+    required this.kind,
+  });
+
+  final String title;
+  final String image;
+  final String source;
+  final String kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final poster = ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: SizedBox(
+        width: 170,
+        height: 255,
+        child: PosterImage(
+          image: image,
+          icon: kind == 'series' || kind == 'anime'
+              ? Icons.tv_rounded
+              : Icons.movie_rounded,
+        ),
+      ),
+    );
+    final copy = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            InfoPill(label: source),
+            InfoPill(label: _kindLabel(kind)),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(title, style: textTheme.headlineSmall),
+        const SizedBox(height: 10),
+        Text(
+          kind == 'live'
+              ? 'Choisis un flux live pour lancer la lecture.'
+              : 'FreeFlix ne stocke rien : la lecture passe directement par les lecteurs de la source.',
+          style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 620) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [poster, const SizedBox(height: 20), copy],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            poster,
+            const SizedBox(width: 28),
+            Expanded(child: copy),
+          ],
+        );
+      },
+    );
+  }
+}
+
+String _kindLabel(String kind) => switch (kind) {
+      'movie' => 'Film',
+      'series' => 'Série',
+      'anime' => 'Anime',
+      'live' => 'Live TV',
+      _ => kind,
+    };

@@ -693,12 +693,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "freeflix-resolver"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "freeflix-core",
+ "freeflix-http",
+ "regex",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "freeflix-sources"
 version = "0.1.0"
 dependencies = [
  "base64",
  "freeflix-core",
  "freeflix-http",
+ "futures",
+ "html-escape",
  "regex",
  "scraper",
  "serde",
@@ -888,6 +902,12 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
+name = "html-escape"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
 
 [[package]]
 name = "html5ever"
@@ -1500,9 +1520,14 @@ checksum = "c08c74e62047bb2de4ff487b251e4a92e24f48745648451635cec7d591162d9f"
 name = "rust_lib_freeflix_app"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "base64",
  "flutter_rust_bridge",
+ "freeflix-core",
  "freeflix-http",
+ "freeflix-resolver",
  "freeflix-sources",
+ "serde_json",
  "tokio",
 ]
 

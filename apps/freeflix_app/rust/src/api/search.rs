@@ -13,6 +13,8 @@ pub struct SearchHit {
     pub title: String,
     pub url: String,
     pub image: String,
+    /// film | series | anime
+    pub kind: String,
 }
 
 /// Search the three MVP sources in parallel. A source that fails is ignored so
@@ -44,11 +46,32 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
     ] {
         if let Ok(results) = results {
             for result in results {
+                let kind = match source {
+                    "Anime-Sama" => "anime",
+                    "French-Stream" => {
+                        if !result.seasons.is_empty()
+                            || result.url.to_lowercase().contains("saison")
+                        {
+                            "series"
+                        } else {
+                            "movie"
+                        }
+                    }
+                    "Coflix" => {
+                        if result.url.contains("/film/") {
+                            "movie"
+                        } else {
+                            "series"
+                        }
+                    }
+                    _ => "movie",
+                };
                 hits.push(SearchHit {
                     source: source.to_string(),
                     title: result.title,
                     url: result.url,
                     image: result.image,
+                    kind: kind.to_string(),
                 });
             }
         }

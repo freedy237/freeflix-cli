@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
@@ -18,6 +19,7 @@ class _SearchPageState extends State<SearchPage> {
   String? _error;
   List<SearchHit>? _results;
   int _requestId = 0;
+  String _typeFilter = 'all';
 
   @override
   void dispose() {
@@ -34,6 +36,7 @@ class _SearchPageState extends State<SearchPage> {
         _results = null;
         _error = null;
         _loading = false;
+        _typeFilter = 'all';
       });
       return;
     }
@@ -42,6 +45,7 @@ class _SearchPageState extends State<SearchPage> {
       _loading = true;
       _error = null;
       _results = null;
+      _typeFilter = 'all';
     });
     try {
       final hits = await searchAll(query: query);
@@ -59,8 +63,24 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  List<SearchHit> _visibleResults() {
+    final results = _results ?? const <SearchHit>[];
+    if (_typeFilter == 'all') {
+      final order = {'movie': 0, 'series': 1, 'anime': 2};
+      final indexed = results.asMap().entries.toList();
+      indexed.sort((left, right) {
+        final byKind = (order[left.value.kind] ?? 9)
+            .compareTo(order[right.value.kind] ?? 9);
+        return byKind != 0 ? byKind : left.key.compareTo(right.key);
+      });
+      return indexed.map((entry) => entry.value).toList();
+    }
+    return results.where((hit) => hit.kind == _typeFilter).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final visible = _visibleResults();
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
@@ -129,11 +149,45 @@ class _SearchPageState extends State<SearchPage> {
                   )
                 else ...[
                   Text(
-                    '${_results!.length} résultat${_results!.length > 1 ? 's' : ''} pour « $_query »',
+                    '${visible.length} résultat${visible.length > 1 ? 's' : ''} pour « $_query »'
+                    '${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Trier par type',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      for (final option in [
+                        ('all', 'Tous'),
+                        ('movie', 'Films'),
+                        ('series', 'Séries'),
+                        ('anime', 'Animes'),
+                      ])
+                        ChoiceChip(
+                          label: Text(option.$2),
+                          selected: _typeFilter == option.$1,
+                          onSelected: (_) {
+                            setState(() => _typeFilter = option.$1);
+                          },
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: 18),
-                  _ResultGrid(results: _results!),
+                  if (visible.isEmpty)
+                    EmptyState(
+                      icon: Icons.filter_alt_off_rounded,
+                      title: 'Aucun résultat de ce type',
+                      message:
+                          'Réessaie avec « Tous » ou choisis un autre type pour cette recherche.',
+                    )
+                  else
+                    _ResultGrid(results: visible),
                 ],
               ],
             ),
@@ -202,10 +256,7 @@ class _ResultGrid extends StatelessWidget {
           runSpacing: 24,
           children: [
             for (final hit in results)
-              SizedBox(
-                width: width,
-                child: _SearchResultCard(hit: hit),
-              ),
+              SizedBox(width: width, child: _SearchResultCard(hit: hit)),
           ],
         );
       },
@@ -222,7 +273,7 @@ class _SearchResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: () => _showHit(context),
+      onTap: () => _openDetail(context, hit),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -230,7 +281,33 @@ class _SearchResultCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             child: AspectRatio(
               aspectRatio: 2 / 3,
-              child: _Poster(hit: hit),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _Poster(hit: hit),
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        _kindLabel(hit.kind),
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.text,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -259,75 +336,30 @@ class _SearchResultCard extends StatelessWidget {
       ),
     );
   }
-
-  void _showHit(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      showDragHandle: true,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 26),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: SizedBox(
-                        width: 96,
-                        height: 144,
-                        child: _Poster(hit: hit),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            hit.title,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 8),
-                          InfoPill(label: hit.source),
-                          const SizedBox(height: 12),
-                          SelectableText(
-                            hit.url,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelMedium
-                                ?.copyWith(color: AppColors.info),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  'La fiche détaillée et la lecture arrivent au prochain maillon du pont Rust (freeflix-api).',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(color: AppColors.muted),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
 }
+
+void _openDetail(BuildContext context, SearchHit hit) {
+  context.push(
+    Uri(
+      path: '/detail',
+      queryParameters: {
+        'source': hit.source,
+        'url': hit.url,
+        'kind': hit.kind,
+        'title': hit.title,
+        'image': hit.image,
+      },
+    ).toString(),
+  );
+}
+
+String _kindLabel(String kind) => switch (kind) {
+      'movie' => 'Film',
+      'series' => 'Série',
+      'anime' => 'Anime',
+      'live' => 'Live',
+      _ => kind,
+    };
 
 IconData _sourceIcon(String source) {
   return switch (source) {
