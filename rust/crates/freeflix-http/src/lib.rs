@@ -6,6 +6,7 @@
 //! cookies). `wreq` does not follow redirects by default — we enable them.
 
 use async_trait::async_trait;
+use std::time::Duration;
 use thiserror::Error;
 use wreq::Client;
 use wreq_util::Emulation;
@@ -60,6 +61,10 @@ impl WreqHttpClient {
             .cookie_store(true)
             // wreq defaults to Policy::none() (reqwest follows by default).
             .redirect(wreq::redirect::Policy::default())
+            // No call in the clients may hang a screen forever. Downloads run
+            // through yt-dlp and have their own retry policy.
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| HttpError::Init(e.to_string()))?;
         Ok(Self { client })

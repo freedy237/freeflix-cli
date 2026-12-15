@@ -1,10 +1,9 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../design/poster.dart';
 import '../../design/tokens.dart';
+import '../../core/playback_session.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/media.dart';
@@ -54,7 +53,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       _error = null;
     });
     try {
-      final detail = await openMedia(source: widget.source, url: widget.url);
+      final detail = await openMedia(source: widget.source, url: widget.url)
+          .timeout(const Duration(seconds: 50));
       if (!mounted) return;
       setState(() {
         _detail = detail;
@@ -90,7 +90,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       _languageIndex = 0;
     });
     try {
-      final loaded = await openSeason(source: widget.source, url: season.url);
+      final loaded = await openSeason(source: widget.source, url: season.url)
+          .timeout(const Duration(seconds: 50));
       if (!mounted) return;
       setState(() {
         _season = loaded;
@@ -113,7 +114,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         players = await episodePlayers(
           source: widget.source,
           url: episode.url,
-        );
+        ).timeout(const Duration(seconds: 50));
       } catch (error) {
         if (mounted) _snack('Lecteurs indisponibles : $error');
         if (mounted) setState(() => _busy = false);
@@ -129,65 +130,20 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     );
   }
 
-  Future<void> _play(PlayOption player, String title) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final stream = await resolvePlay(
-        source: widget.source,
-        option: player,
-      );
-      if (!mounted) return;
-      _openStream(stream, title);
-    } catch (error) {
-      if (mounted) {
-        _snack('Ce lecteur ne répond pas. Essaie-en un autre. ($error)');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  void _playAny(List<PlayOption> players, String title) {
+    _startPlayback(players, title, 0);
   }
 
-  /// Try each player in order until one resolves; keeps the primary watch
-  /// action useful even when the first host of a source is dead.
-  Future<void> _playAny(List<PlayOption> players, String title) async {
-    if (_busy || players.isEmpty) return;
-    setState(() => _busy = true);
-    try {
-      for (final player in players) {
-        try {
-          final stream = await resolvePlay(
-            source: widget.source,
-            option: player,
-          );
-          if (!mounted) return;
-          _openStream(stream, title);
-          return;
-        } catch (_) {
-          continue;
-        }
-      }
-      if (mounted) {
-        _snack('Aucun lecteur de cette source ne répond pour le moment.');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _openStream(StreamResult stream, String title) {
-    final headers = stream.headers
-        .map((header) => {'name': header.name, 'value': header.value})
-        .toList();
+  void _startPlayback(List<PlayOption> players, String title, int startIndex) {
+    if (players.isEmpty) return;
+    final id = PlaybackSessionStore.create(
+      source: widget.source,
+      title: title,
+      players: players,
+      startIndex: startIndex,
+    );
     context.push(
-      Uri(
-        path: '/player',
-        queryParameters: {
-          'url': stream.url,
-          'title': title,
-          'headers': jsonEncode(headers),
-        },
-      ).toString(),
+      Uri(path: '/player', queryParameters: {'session': id}).toString(),
     );
   }
 
@@ -409,14 +365,14 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                     spacing: 10,
                     runSpacing: 10,
                     children: [
-                      for (final player in players)
+                      for (var index = 0; index < players.length; index++)
                         OutlinedButton.icon(
                           onPressed: () {
                             Navigator.pop(sheetContext);
-                            _play(player, title);
+                            _startPlayback(players, title, index);
                           },
                           icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(_playerLabel(player)),
+                          label: Text(_playerLabel(players[index])),
                         ),
                     ],
                   ),
@@ -482,6 +438,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                                   source: widget.source,
                                   kind: _kind,
                                 ),
+                                const SizedBox(height: 24),
+                                _MediaOverview(info: detail.info),
                                 if (_busy) ...[
                                   const SizedBox(height: 18),
                                   const LinearProgressIndicator(
@@ -490,7 +448,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                                   ),
                                 ],
                                 const SizedBox(height: 30),
-                                if (detail.kind == 'series')
+                                if (detail.kind == 'series' ||
+                                    detail.kind == 'anime' ||
+                                    detail.seasons.isNotEmpty)
                                   _buildSeries(detail)
                                 else
                                   _buildPlayers(detail),
@@ -581,11 +541,13 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            for (final player in players)
+            for (var index = 0; index < players.length; index++)
               OutlinedButton.icon(
-                onPressed: _busy ? null : () => _play(player, _title),
+                onPressed: _busy
+                    ? null
+                    : () => _startPlayback(players, _title, index),
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: Text(_playerLabel(player)),
+                label: Text(_playerLabel(players[index])),
               ),
           ],
         ),
@@ -618,13 +580,28 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
             message: _seasonError!,
           ),
           const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () {
-              final season = _selectedSeason;
-              if (season != null) _loadSeason(season);
-            },
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('Réessayer'),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  final season = _selectedSeason;
+                  if (season != null) _loadSeason(season);
+                },
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Réessayer'),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _season = null;
+                  _selectedSeason = null;
+                  _seasonError = null;
+                }),
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('Toutes les saisons'),
+              ),
+            ],
           ),
         ],
       );
@@ -684,7 +661,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   Widget _buildSeason(MediaDetail detail) {
     final season = _season!;
     final groups = season.groups;
-    final groupIndex = _languageIndex.clamp(0, groups.length - 1);
+    final groupIndex = groups.isEmpty ? 0 : _languageIndex.clamp(0, groups.length - 1);
     final group = groups.isEmpty ? null : groups[groupIndex];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -782,6 +759,95 @@ String _languageLabel(String language) {
   };
 }
 
+class _MediaOverview extends StatelessWidget {
+  const _MediaOverview({required this.info});
+
+  final MediaInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final facts = <Widget>[
+      if (info.year.isNotEmpty) InfoPill(label: info.year),
+      if (info.runtime.isNotEmpty) InfoPill(label: info.runtime),
+      if (info.rating.isNotEmpty) InfoPill(label: 'Note ${info.rating}'),
+      if (info.status.isNotEmpty) InfoPill(label: info.status),
+      if (info.quality.isNotEmpty) InfoPill(label: info.quality),
+    ];
+    final hasContent = info.synopsis.isNotEmpty ||
+        info.genres.isNotEmpty ||
+        info.cast.isNotEmpty ||
+        info.directors.isNotEmpty ||
+        info.originalTitle.isNotEmpty ||
+        facts.isNotEmpty;
+    if (!hasContent) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (info.synopsis.isNotEmpty) ...[
+          Text('Synopsis', style: textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Text(info.synopsis, style: textTheme.bodyLarge?.copyWith(height: 1.6)),
+          const SizedBox(height: 22),
+        ],
+        if (facts.isNotEmpty) ...[
+          Wrap(spacing: 8, runSpacing: 8, children: facts),
+          const SizedBox(height: 18),
+        ],
+        if (info.genres.isNotEmpty) ...[
+          Text('Genres', style: textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final genre in info.genres) InfoPill(label: genre),
+            ],
+          ),
+          const SizedBox(height: 18),
+        ],
+        if (info.originalTitle.isNotEmpty) ...[
+          Text(
+            'Titre original : ${info.originalTitle}',
+            style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (info.directors.isNotEmpty) ...[
+          Text(
+            'Réalisation : ${info.directors.join(', ')}',
+            style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (info.cast.isNotEmpty) ...[
+          Text(
+            'Avec : ${info.cast.join(', ')}',
+            style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (info.languages.isNotEmpty) ...[
+          Text(
+            'Langues : ${info.languages.join(', ')}',
+            style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (info.trailerUrl.isNotEmpty) ...[
+          SelectableText(
+            'Bande-annonce : ${info.trailerUrl}',
+            style: textTheme.labelMedium?.copyWith(color: AppColors.info),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ],
+    );
+  }
+}
+
 class _DetailHeader extends StatelessWidget {
   const _DetailHeader({
     required this.title,
@@ -824,13 +890,13 @@ class _DetailHeader extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         Text(title, style: textTheme.headlineSmall),
-        const SizedBox(height: 10),
-        Text(
-          kind == 'live'
-              ? 'Choisis un flux live pour lancer la lecture.'
-              : 'FreeFlix ne stocke rien : la lecture passe directement par les lecteurs de la source.',
-          style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
-        ),
+        if (kind == 'live') ...[
+          const SizedBox(height: 10),
+          Text(
+            'Choisis un flux live pour lancer la lecture.',
+            style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+          ),
+        ],
       ],
     );
     return LayoutBuilder(

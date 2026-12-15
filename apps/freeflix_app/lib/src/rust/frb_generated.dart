@@ -724,6 +724,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
   List<DownloadJob> dco_decode_list_download_job(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_download_job).toList();
@@ -809,16 +815,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MediaDetail dco_decode_media_detail(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return MediaDetail(
       source: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       url: dco_decode_String(arr[2]),
       image: dco_decode_String(arr[3]),
       kind: dco_decode_String(arr[4]),
-      players: dco_decode_list_play_option(arr[5]),
-      seasons: dco_decode_list_season_ref(arr[6]),
+      info: dco_decode_media_info(arr[5]),
+      players: dco_decode_list_play_option(arr[6]),
+      seasons: dco_decode_list_season_ref(arr[7]),
+    );
+  }
+
+  @protected
+  MediaInfo dco_decode_media_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    return MediaInfo(
+      synopsis: dco_decode_String(arr[0]),
+      genres: dco_decode_list_String(arr[1]),
+      year: dco_decode_String(arr[2]),
+      originalTitle: dco_decode_String(arr[3]),
+      cast: dco_decode_list_String(arr[4]),
+      directors: dco_decode_list_String(arr[5]),
+      runtime: dco_decode_String(arr[6]),
+      rating: dco_decode_String(arr[7]),
+      status: dco_decode_String(arr[8]),
+      trailerUrl: dco_decode_String(arr[9]),
+      quality: dco_decode_String(arr[10]),
+      languages: dco_decode_list_String(arr[11]),
     );
   }
 
@@ -1034,6 +1063,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<DownloadJob> sse_decode_list_download_job(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1193,6 +1234,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_url = sse_decode_String(deserializer);
     var var_image = sse_decode_String(deserializer);
     var var_kind = sse_decode_String(deserializer);
+    var var_info = sse_decode_media_info(deserializer);
     var var_players = sse_decode_list_play_option(deserializer);
     var var_seasons = sse_decode_list_season_ref(deserializer);
     return MediaDetail(
@@ -1201,8 +1243,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       url: var_url,
       image: var_image,
       kind: var_kind,
+      info: var_info,
       players: var_players,
       seasons: var_seasons,
+    );
+  }
+
+  @protected
+  MediaInfo sse_decode_media_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_synopsis = sse_decode_String(deserializer);
+    var var_genres = sse_decode_list_String(deserializer);
+    var var_year = sse_decode_String(deserializer);
+    var var_originalTitle = sse_decode_String(deserializer);
+    var var_cast = sse_decode_list_String(deserializer);
+    var var_directors = sse_decode_list_String(deserializer);
+    var var_runtime = sse_decode_String(deserializer);
+    var var_rating = sse_decode_String(deserializer);
+    var var_status = sse_decode_String(deserializer);
+    var var_trailerUrl = sse_decode_String(deserializer);
+    var var_quality = sse_decode_String(deserializer);
+    var var_languages = sse_decode_list_String(deserializer);
+    return MediaInfo(
+      synopsis: var_synopsis,
+      genres: var_genres,
+      year: var_year,
+      originalTitle: var_originalTitle,
+      cast: var_cast,
+      directors: var_directors,
+      runtime: var_runtime,
+      rating: var_rating,
+      status: var_status,
+      trailerUrl: var_trailerUrl,
+      quality: var_quality,
+      languages: var_languages,
     );
   }
 
@@ -1407,6 +1481,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_download_job(
     List<DownloadJob> self,
     SseSerializer serializer,
@@ -1552,8 +1635,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.url, serializer);
     sse_encode_String(self.image, serializer);
     sse_encode_String(self.kind, serializer);
+    sse_encode_media_info(self.info, serializer);
     sse_encode_list_play_option(self.players, serializer);
     sse_encode_list_season_ref(self.seasons, serializer);
+  }
+
+  @protected
+  void sse_encode_media_info(MediaInfo self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.synopsis, serializer);
+    sse_encode_list_String(self.genres, serializer);
+    sse_encode_String(self.year, serializer);
+    sse_encode_String(self.originalTitle, serializer);
+    sse_encode_list_String(self.cast, serializer);
+    sse_encode_list_String(self.directors, serializer);
+    sse_encode_String(self.runtime, serializer);
+    sse_encode_String(self.rating, serializer);
+    sse_encode_String(self.status, serializer);
+    sse_encode_String(self.trailerUrl, serializer);
+    sse_encode_String(self.quality, serializer);
+    sse_encode_list_String(self.languages, serializer);
   }
 
   @protected

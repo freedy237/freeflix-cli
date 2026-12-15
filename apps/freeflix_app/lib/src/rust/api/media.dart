@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `episode_players_inner`, `header_list`, `home_feed_inner`, `infer_player_language`, `media_card`, `normalize_language`, `open_media_inner`, `open_season_inner`, `parse_hls_variants`, `play_option_with_language`, `play_option`, `resolve_play_inner`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `episode_players_inner`, `header_list`, `home_feed_inner`, `infer_player_language`, `media_card`, `media_info`, `normalize_language`, `open_media_inner`, `open_season_inner`, `parse_hls_variants`, `play_option_with_language`, `play_option`, `resolve_play_inner`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Home rails: films and series from the Coflix catalogue, live matches from
 /// YacineTV. A source that fails simply leaves its rail empty.
@@ -192,6 +192,7 @@ class MediaDetail {
   final String url;
   final String image;
   final String kind;
+  final MediaInfo info;
   final List<PlayOption> players;
   final List<SeasonRef> seasons;
 
@@ -201,6 +202,7 @@ class MediaDetail {
     required this.url,
     required this.image,
     required this.kind,
+    required this.info,
     required this.players,
     required this.seasons,
   });
@@ -212,6 +214,7 @@ class MediaDetail {
       url.hashCode ^
       image.hashCode ^
       kind.hashCode ^
+      info.hashCode ^
       players.hashCode ^
       seasons.hashCode;
 
@@ -225,8 +228,72 @@ class MediaDetail {
           url == other.url &&
           image == other.image &&
           kind == other.kind &&
+          info == other.info &&
           players == other.players &&
           seasons == other.seasons;
+}
+
+class MediaInfo {
+  final String synopsis;
+  final List<String> genres;
+  final String year;
+  final String originalTitle;
+  final List<String> cast;
+  final List<String> directors;
+  final String runtime;
+  final String rating;
+  final String status;
+  final String trailerUrl;
+  final String quality;
+  final List<String> languages;
+
+  const MediaInfo({
+    required this.synopsis,
+    required this.genres,
+    required this.year,
+    required this.originalTitle,
+    required this.cast,
+    required this.directors,
+    required this.runtime,
+    required this.rating,
+    required this.status,
+    required this.trailerUrl,
+    required this.quality,
+    required this.languages,
+  });
+
+  @override
+  int get hashCode =>
+      synopsis.hashCode ^
+      genres.hashCode ^
+      year.hashCode ^
+      originalTitle.hashCode ^
+      cast.hashCode ^
+      directors.hashCode ^
+      runtime.hashCode ^
+      rating.hashCode ^
+      status.hashCode ^
+      trailerUrl.hashCode ^
+      quality.hashCode ^
+      languages.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MediaInfo &&
+          runtimeType == other.runtimeType &&
+          synopsis == other.synopsis &&
+          genres == other.genres &&
+          year == other.year &&
+          originalTitle == other.originalTitle &&
+          cast == other.cast &&
+          directors == other.directors &&
+          runtime == other.runtime &&
+          rating == other.rating &&
+          status == other.status &&
+          trailerUrl == other.trailerUrl &&
+          quality == other.quality &&
+          languages == other.languages;
 }
 
 class PlayOption {

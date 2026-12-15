@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use freeflix_core::{
-    clean_text, Episode, EpisodeAccess, Error, Player, Result, SearchResult, SeasonAccess,
+    clean_text, Episode, EpisodeAccess, Error, MediaMetadata, Player, Result, SearchResult,
+    SeasonAccess,
 };
 use freeflix_http::{HttpClient, HttpResponse};
 use regex::Regex;
@@ -27,6 +28,7 @@ pub struct Movie {
     pub genres: Vec<String>,
     pub year: String,
     pub players: Vec<Player>,
+    pub metadata: MediaMetadata,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +38,7 @@ pub struct Series {
     pub image: String,
     pub genres: Vec<String>,
     pub seasons: Vec<SeasonAccess>,
+    pub metadata: MediaMetadata,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,20 +224,17 @@ impl Coflix {
         let title = page_title(&html, url);
         let image = extract_cover(&html, body, &self.origin);
         let genres = page_genres(&html);
-        let year = html
-            .select(&sel("span.fwb.fz20.e-fz25.dib"))
-            .next()
-            .map(|el| clean_text(&el.text().collect::<Vec<_>>().join(" ")))
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| "Unknown".to_string());
+        let year = extract_year(&html).unwrap_or_default();
+        let metadata = extract_metadata(&html, &genres, &year);
         let players = self.players_from_page(&html, body).await?;
         Ok(Content::Movie(Movie {
             title,
             url: url.to_string(),
             image,
             genres,
-            year,
+            year: if year.is_empty() { "Unknown".to_string() } else { year },
             players,
+            metadata,
         }))
     }
 
@@ -481,17 +481,103 @@ fn page_title(html: &Html, url: &str) -> String {
 }
 
 fn page_genres(html: &Html) -> Vec<String> {
-    let mut genres = Vec::new();
-    let Some(container) = html.select(&sel("div.ctgrs")).next() else {
-        return genres;
-    };
-    for a in container.select(&sel("a")) {
-        let text = clean_text(&a.text().collect::<Vec<_>>().join(" "));
-        if !text.is_empty() && !genres.contains(&text) {
-            genres.push(text);
+    for selector in ["a.cf-genre-tag", "div.ctgrs a", "a[href*='/genres/']"] {
+        let Ok(selector) = Selector::parse(selector) else {
+            continue;
+        };
+        let mut genres = Vec::new();
+        for element in html.select(&selector) {
+            let text = clean_text(&element.text().collect::<Vec<_>>().join(" "));
+            if !text.is_empty() && !genres.contains(&text) {
+                genres.push(text);
+            }
+        }
+        if !genres.is_empty() {
+            return genres;
         }
     }
-    genres
+    Vec::new()
+}
+
+fn extract_year(html: &Html) -> Option<String> {
+    if let Ok(selector) = Selector::parse("span.cf-stat-item[title]") {
+        for element in html.select(&selector) {
+            let title = element.value().attr("title").unwrap_or("").to_ascii_lowercase();
+            if title.contains("ann") || title.contains("año") || title.contains("year") {
+                let text = clean_text(&element.text().collect::<Vec<_>>().join(" "));
+                let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+                if digits.len() == 4 {
+                    return Some(digits);
+                }
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    // Older theme fallback.
+    html.select(&sel("span.fwb.fz20.e-fz25.dib"))
+        .next()
+        .map(|el| clean_text(&el.text().collect::<Vec<_>>().join(" ")))
+        .filter(|text| !text.is_empty() && text != "Unknown")
+}
+
+fn extract_metadata(html: &Html, genres: &[String], year: &str) -> MediaMetadata {
+    let synopsis = html
+        .select(&sel("#cfSynopsis"))
+        .next()
+        .map(|element| clean_text(&element.text().collect::<Vec<_>>().join(" ")))
+        .unwrap_or_default();
+    let mut cast: Vec<String> = Vec::new();
+    if let Ok(selector) = Selector::parse("#cfCastPanelCasting .cf-cast-name") {
+        for element in html.select(&selector) {
+            let name = clean_text(&element.text().collect::<Vec<_>>().join(" "));
+            if !name.is_empty() && !cast.contains(&name) {
+                cast.push(name);
+            }
+        }
+    }
+    let mut directors: Vec<String> = Vec::new();
+    if let Ok(selector) = Selector::parse("#cfCastPanelRealisateurs .cf-cast-name") {
+        for element in html.select(&selector) {
+            let name = clean_text(&element.text().collect::<Vec<_>>().join(" "));
+            if !name.is_empty() && !directors.contains(&name) {
+                directors.push(name);
+            }
+        }
+    }
+    let rating = html
+        .select(&sel(".cf-stat-rating .cf-stat-primary"))
+        .next()
+        .map(|element| clean_text(&element.text().collect::<Vec<_>>().join(" ")))
+        .unwrap_or_default();
+    let quality = html
+        .select(&sel(".cf-movie-quality-badge"))
+        .next()
+        .map(|element| clean_text(&element.text().collect::<Vec<_>>().join(" ")))
+        .unwrap_or_default();
+    let trailer_url = Regex::new(r#"data-trailer=["']([^"']+)["']"#)
+        .ok()
+        .and_then(|regex| regex.captures(&html.html()).and_then(|cap| cap.get(1).map(|m| m.as_str().to_string())))
+        .map(|value| {
+            if value.starts_with("http") {
+                value
+            } else {
+                format!("https://www.youtube.com/watch?v={value}")
+            }
+        })
+        .unwrap_or_default();
+    MediaMetadata {
+        synopsis,
+        genres: genres.to_vec(),
+        year: year.to_string(),
+        cast,
+        directors,
+        rating,
+        quality,
+        trailer_url,
+        ..MediaMetadata::default()
+    }
 }
 
 fn extract_cover(html: &Html, body: &str, origin: &str) -> String {
@@ -592,12 +678,16 @@ pub fn parse_series_seasons(html: &Html, url: &str) -> Vec<SeasonAccess> {
 
 fn series_from_html(html: &Html, url: &str, origin: &str) -> Series {
     let body = html.html();
+    let genres = page_genres(html);
+    let year = extract_year(html).unwrap_or_default();
+    let metadata = extract_metadata(html, &genres, &year);
     Series {
         title: page_title(html, url),
         url: url.to_string(),
         image: extract_cover(html, &body, origin),
-        genres: page_genres(html),
+        genres,
         seasons: parse_series_seasons(html, url),
+        metadata,
     }
 }
 
@@ -684,9 +774,16 @@ fn parse_cfservers(body: &str) -> Vec<Player> {
             .and_then(|v| v.as_str())
             .map(str::to_string)
             .unwrap_or_else(|| "Lecteur".to_string());
+        let language = item
+            .get("idioma")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         players.push(Player {
             name,
             url: url.to_string(),
+            language,
             slot: None,
         });
     }
@@ -732,6 +829,7 @@ fn parse_aggregator_players(body: &str) -> Vec<Player> {
         players.push(Player {
             name,
             url,
+            language: String::new(),
             slot: None,
         });
     }

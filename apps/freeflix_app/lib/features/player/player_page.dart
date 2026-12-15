@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../core/playback_session.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/media.dart';
@@ -16,11 +17,13 @@ class PlayerPage extends StatefulWidget {
     required this.url,
     required this.title,
     this.headersJson = '',
+    this.sessionId = '',
   });
 
   final String url;
   final String title;
   final String headersJson;
+  final String sessionId;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -30,47 +33,231 @@ class _PlayerPageState extends State<PlayerPage> {
   late final Player _player;
   late final VideoController _controller;
   StreamSubscription<String>? _errorSub;
+  Timer? _advanceTimer;
   String? _error;
+  String? _status;
   Map<String, String> _headers = const {};
   List<StreamVariant> _variants = const [];
   String _selectedQuality = 'Auto';
-  late String _currentUrl;
+  String _masterUrl = '';
+  String _currentUrl = '';
+  String _title = '';
+  List<PlayOption> _players = const [];
+  String _source = '';
+  int _attemptIndex = -1;
+  int _token = 0;
+  bool _trying = false;
+  String? _attemptError;
+  Completer<String?>? _attemptWatcher;
 
   @override
   void initState() {
     super.initState();
+    final session = widget.sessionId.isEmpty
+        ? null
+        : PlaybackSessionStore.take(widget.sessionId);
+    _title = (session?.title.isNotEmpty ?? false)
+        ? session!.title
+        : widget.title;
     _headers = _parseHeaders(widget.headersJson);
+    _masterUrl = widget.url;
     _currentUrl = widget.url;
     _player = Player();
     _controller = VideoController(_player);
-    _errorSub = _player.stream.error.listen((message) {
-      if (mounted) setState(() => _error = message);
-    });
-    _open();
-    _loadVariants();
+    _errorSub = _player.stream.error.listen(_handleStreamError);
+    if (session != null) {
+      _players = session.players;
+      _source = session.source;
+      _playSession(start: session.startIndex);
+    } else if (widget.sessionId.isNotEmpty) {
+      _error = 'Session de lecture introuvable. Reviens à la fiche pour relancer.';
+    } else {
+      _openDirect();
+    }
   }
 
-  void _open() {
-    setState(() => _error = null);
-    _player.open(
-      Media(_currentUrl, httpHeaders: _headers.isEmpty ? null : _headers),
-    );
+  String get _displayTitle => _title.isEmpty ? widget.title : _title;
+
+  void _handleStreamError(String message) {
+    if (!mounted) return;
+    _attemptError = message;
+    final watcher = _attemptWatcher;
+    if (watcher != null && !watcher.isCompleted) watcher.complete(message);
+    if (!_trying) {
+      setState(() => _error = message);
+      _scheduleNext();
+    }
+  }
+
+  Future<void> _playSession({int start = 0}) async {
+    if (_trying) return;
+    if (_players.isEmpty) {
+      setState(() {
+        _error = 'Aucun lecteur disponible pour ce média.';
+      });
+      return;
+    }
+    final token = ++_token;
+    final startIndex = start.clamp(0, _players.length - 1);
+    _advanceTimer?.cancel();
+    setState(() {
+      _trying = true;
+      _status = 'Préparation de la lecture…';
+      _error = null;
+      _variants = const [];
+      _selectedQuality = 'Auto';
+      _attemptError = null;
+    });
+    String? lastError;
+    for (var index = startIndex; index < _players.length; index++) {
+      if (!mounted || token != _token) return;
+      setState(() {
+        _attemptIndex = index;
+        _status = 'Lecteur ${index + 1}/${_players.length}…';
+        _error = null;
+        _attemptError = null;
+      });
+      try {
+        final stream = await resolvePlay(
+          source: _source,
+          option: _players[index],
+        ).timeout(const Duration(seconds: 45));
+        if (!mounted || token != _token) return;
+        _headers = {
+          for (final header in stream.headers) header.name: header.value,
+        };
+        _masterUrl = stream.url;
+        _currentUrl = stream.url;
+        setState(() => _status = 'Vérification du flux…');
+        await _player
+            .open(
+              Media(
+                stream.url,
+                httpHeaders: _headers.isEmpty ? null : _headers,
+              ),
+            )
+            .timeout(const Duration(seconds: 20));
+        if (!mounted || token != _token) return;
+        final failure = await _waitForAttemptOutcome(
+          const Duration(seconds: 3),
+        );
+        if (!mounted || token != _token) return;
+        if (failure == null) {
+          setState(() {
+            _trying = false;
+            _status = '';
+            _error = null;
+            _selectedQuality = 'Auto';
+          });
+          _loadVariants();
+          return;
+        }
+        lastError = failure;
+      } catch (error) {
+        if (!mounted || token != _token) return;
+        lastError = '$error';
+      }
+    }
+    if (!mounted || token != _token) return;
+    setState(() {
+      _trying = false;
+      _status = '';
+      _error =
+          lastError ?? 'Aucun lecteur de cette source ne répond pour le moment.';
+    });
+  }
+
+  Future<void> _openDirect() async {
+    final token = ++_token;
+    setState(() {
+      _trying = true;
+      _status = 'Ouverture…';
+      _error = null;
+      _variants = const [];
+      _selectedQuality = 'Auto';
+      _attemptError = null;
+    });
+    try {
+      await _player
+          .open(
+            Media(
+              widget.url,
+              httpHeaders: _headers.isEmpty ? null : _headers,
+            ),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (!mounted || token != _token) return;
+      final failure = await _waitForAttemptOutcome(const Duration(seconds: 2));
+      if (!mounted || token != _token) return;
+      setState(() {
+        _trying = false;
+        _status = '';
+        _error = failure;
+      });
+      if (failure == null) _loadVariants();
+    } catch (error) {
+      if (mounted && token == _token) {
+        setState(() {
+          _trying = false;
+          _status = '';
+          _error = '$error';
+        });
+      }
+    }
+  }
+
+  Future<String?> _waitForAttemptOutcome(Duration duration) async {
+    if (_attemptError != null) return _attemptError;
+    final watcher = Completer<String?>();
+    _attemptWatcher = watcher;
+    final timer = Timer(duration, () {
+      if (!watcher.isCompleted) watcher.complete(null);
+    });
+    final result = await watcher.future;
+    timer.cancel();
+    if (identical(_attemptWatcher, watcher)) _attemptWatcher = null;
+    return result;
+  }
+
+  void _scheduleNext() {
+    if (_players.isEmpty || _attemptIndex + 1 >= _players.length) return;
+    _advanceTimer?.cancel();
+    final message = _error;
+    _advanceTimer = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted || _error != message) return;
+      _playSession(start: _attemptIndex + 1);
+    });
+  }
+
+  void _retry() {
+    _advanceTimer?.cancel();
+    if (_players.isNotEmpty) {
+      _playSession(start: _attemptIndex < 0 ? 0 : _attemptIndex);
+    } else {
+      _openDirect();
+    }
+  }
+
+  void _tryNext() {
+    if (_attemptIndex + 1 < _players.length) {
+      _playSession(start: _attemptIndex + 1);
+    }
   }
 
   Future<void> _loadVariants() async {
+    if (_masterUrl.isEmpty) return;
     try {
       final variants = await streamVariants(
-        url: widget.url,
+        url: _masterUrl,
         headers: [
           for (final entry in _headers.entries)
             Header(name: entry.key, value: entry.value),
         ],
-      );
+      ).timeout(const Duration(seconds: 20));
       if (!mounted) return;
       setState(() => _variants = variants);
     } catch (_) {
-      // Native HLS variants are not required for playback; the media_kit
-      // adaptive stream remains usable when the manifest cannot be read.
+      // Native HLS variants are optional; playback stays usable.
     }
   }
 
@@ -82,7 +269,8 @@ class _PlayerPageState extends State<PlayerPage> {
         break;
       }
     }
-    final target = variant?.url ?? widget.url;
+    final target = variant?.url ?? _masterUrl;
+    if (target.isEmpty) return;
     if (target == _currentUrl) {
       setState(() => _selectedQuality = variant?.label ?? 'Auto');
       return;
@@ -107,6 +295,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    _advanceTimer?.cancel();
     _errorSub?.cancel();
     _player.dispose();
     super.dispose();
@@ -155,7 +344,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
-                      widget.title,
+                      _displayTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.titleMedium,
@@ -210,42 +399,81 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
             Expanded(
-              child: _error != null
+              child: _trying
                   ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.error_outline_rounded,
-                                color: AppColors.error, size: 44),
-                            const SizedBox(height: 14),
-                            Text('Lecture impossible',
-                                style: textTheme.titleLarge),
-                            const SizedBox(height: 8),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 640),
-                              child: Text(
-                                _error!,
-                                textAlign: TextAlign.center,
-                                style: textTheme.bodyMedium
-                                    ?.copyWith(color: AppColors.muted),
-                              ),
-                            ),
-                            const SizedBox(height: 18),
-                            FilledButton.icon(
-                              onPressed: _open,
-                              icon: const Icon(Icons.refresh_rounded, size: 18),
-                              label: const Text('Réessayer'),
-                            ),
-                          ],
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const CircularProgressIndicator(),
+                          const SizedBox(height: 16),
+                          Text(
+                            _status ?? 'Lecture…',
+                            style: textTheme.bodyMedium,
+                          ),
+                        ],
                       ),
                     )
-                  : Video(
-                      controller: _controller,
-                      controls: AdaptiveVideoControls,
-                    ),
+                  : _error != null
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.error_outline_rounded,
+                                    color: AppColors.error, size: 44),
+                                const SizedBox(height: 14),
+                                Text('Lecture impossible',
+                                    style: textTheme.titleLarge),
+                                const SizedBox(height: 8),
+                                if (_players.isNotEmpty)
+                                  Text(
+                                    'Lecteur ${_attemptIndex + 1}/${_players.length}',
+                                    style: textTheme.labelMedium,
+                                  ),
+                                const SizedBox(height: 8),
+                                ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 640),
+                                  child: Text(
+                                    _error!,
+                                    textAlign: TextAlign.center,
+                                    style: textTheme.bodyMedium
+                                        ?.copyWith(color: AppColors.muted),
+                                  ),
+                                ),
+                                const SizedBox(height: 18),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    if (_players.isNotEmpty &&
+                                        _attemptIndex + 1 <
+                                            _players.length)
+                                      OutlinedButton.icon(
+                                        onPressed: _tryNext,
+                                        icon: const Icon(
+                                            Icons.skip_next_rounded,
+                                            size: 18),
+                                        label: const Text('Lecteur suivant'),
+                                      ),
+                                    FilledButton.icon(
+                                      onPressed: _retry,
+                                      icon: const Icon(Icons.refresh_rounded,
+                                          size: 18),
+                                      label: const Text('Réessayer'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : Video(
+                          controller: _controller,
+                          controls: AdaptiveVideoControls,
+                        ),
             ),
             Container(
               color: Colors.black,
@@ -261,15 +489,11 @@ class _PlayerPageState extends State<PlayerPage> {
                       style: textTheme.labelMedium,
                     ),
                   ),
-                  Flexible(
-                    child: Text(
-                      _variants.isEmpty
-                          ? widget.url
-                          : 'Qualité : $_selectedQuality',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.labelMedium,
-                    ),
+                  Text(
+                    'Qualité : $_selectedQuality',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelMedium,
                   ),
                 ],
               ),

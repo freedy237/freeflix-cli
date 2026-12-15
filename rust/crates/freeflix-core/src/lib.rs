@@ -68,6 +68,36 @@ pub struct EpisodeAccess {
     pub url: String,
 }
 
+/// Editorial metadata shared by every source and both clients. Missing values
+/// are empty, never "Unknown": the UI decides how to present unknown data.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct MediaMetadata {
+    #[serde(default)]
+    pub synopsis: String,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub year: String,
+    #[serde(default)]
+    pub original_title: String,
+    #[serde(default)]
+    pub cast: Vec<String>,
+    #[serde(default)]
+    pub directors: Vec<String>,
+    #[serde(default)]
+    pub runtime: String,
+    #[serde(default)]
+    pub rating: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub trailer_url: String,
+    #[serde(default)]
+    pub quality: String,
+    #[serde(default)]
+    pub languages: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Series {
     pub title: String,
@@ -78,6 +108,8 @@ pub struct Series {
     pub genres: Vec<String>,
     #[serde(default)]
     pub seasons: Vec<SeasonAccess>,
+    #[serde(default)]
+    pub metadata: MediaMetadata,
 }
 
 /// How an indirect Anime-Sama player gets its real URL.
@@ -119,6 +151,9 @@ pub struct Slot {
 pub struct Player {
     pub name: String,
     pub url: String,
+    /// Language/version advertised by the source (VF, VOSTFR, VO…), if any.
+    #[serde(default)]
+    pub language: String,
     /// Present for indirect Anime-Sama slots.
     #[serde(default)]
     pub slot: Option<Slot>,
@@ -134,6 +169,8 @@ pub struct Episode {
 pub struct Season {
     pub title: String,
     pub url: String,
+    #[serde(default)]
+    pub metadata: MediaMetadata,
     /// Languages in display order.
     #[serde(default)]
     pub languages: Vec<String>,

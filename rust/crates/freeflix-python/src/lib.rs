@@ -68,6 +68,7 @@ fn anime_sama_resolve_signed(
     let player = Player {
         name: format!("Lecteur {lecteur}"),
         url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
+        language: String::new(),
         slot: Some(Slot {
             ep: episode,
             lecteur,

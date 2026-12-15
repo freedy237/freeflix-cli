@@ -33,7 +33,7 @@ class _HomePageState extends State<HomePage> {
       });
     }
     try {
-      final feed = await homeFeed();
+      final feed = await homeFeed().timeout(const Duration(seconds: 50));
       if (!mounted) return;
       setState(() {
         _feed = feed;

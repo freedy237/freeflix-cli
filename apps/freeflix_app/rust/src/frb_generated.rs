@@ -718,6 +718,18 @@ impl SseDecode for crate::api::media::LanguageEpisodes {
     }
 }
 
+impl SseDecode for Vec<String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::downloads::DownloadJob> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -882,6 +894,7 @@ impl SseDecode for crate::api::media::MediaDetail {
         let mut var_url = <String>::sse_decode(deserializer);
         let mut var_image = <String>::sse_decode(deserializer);
         let mut var_kind = <String>::sse_decode(deserializer);
+        let mut var_info = <crate::api::media::MediaInfo>::sse_decode(deserializer);
         let mut var_players = <Vec<crate::api::media::PlayOption>>::sse_decode(deserializer);
         let mut var_seasons = <Vec<crate::api::media::SeasonRef>>::sse_decode(deserializer);
         return crate::api::media::MediaDetail {
@@ -890,8 +903,41 @@ impl SseDecode for crate::api::media::MediaDetail {
             url: var_url,
             image: var_image,
             kind: var_kind,
+            info: var_info,
             players: var_players,
             seasons: var_seasons,
+        };
+    }
+}
+
+impl SseDecode for crate::api::media::MediaInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_synopsis = <String>::sse_decode(deserializer);
+        let mut var_genres = <Vec<String>>::sse_decode(deserializer);
+        let mut var_year = <String>::sse_decode(deserializer);
+        let mut var_originalTitle = <String>::sse_decode(deserializer);
+        let mut var_cast = <Vec<String>>::sse_decode(deserializer);
+        let mut var_directors = <Vec<String>>::sse_decode(deserializer);
+        let mut var_runtime = <String>::sse_decode(deserializer);
+        let mut var_rating = <String>::sse_decode(deserializer);
+        let mut var_status = <String>::sse_decode(deserializer);
+        let mut var_trailerUrl = <String>::sse_decode(deserializer);
+        let mut var_quality = <String>::sse_decode(deserializer);
+        let mut var_languages = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::media::MediaInfo {
+            synopsis: var_synopsis,
+            genres: var_genres,
+            year: var_year,
+            original_title: var_originalTitle,
+            cast: var_cast,
+            directors: var_directors,
+            runtime: var_runtime,
+            rating: var_rating,
+            status: var_status,
+            trailer_url: var_trailerUrl,
+            quality: var_quality,
+            languages: var_languages,
         };
     }
 }
@@ -1217,6 +1263,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::media::MediaDetail {
             self.url.into_into_dart().into_dart(),
             self.image.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
+            self.info.into_into_dart().into_dart(),
             self.players.into_into_dart().into_dart(),
             self.seasons.into_into_dart().into_dart(),
         ]
@@ -1231,6 +1278,34 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::media::MediaDetail>
     for crate::api::media::MediaDetail
 {
     fn into_into_dart(self) -> crate::api::media::MediaDetail {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::media::MediaInfo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.synopsis.into_into_dart().into_dart(),
+            self.genres.into_into_dart().into_dart(),
+            self.year.into_into_dart().into_dart(),
+            self.original_title.into_into_dart().into_dart(),
+            self.cast.into_into_dart().into_dart(),
+            self.directors.into_into_dart().into_dart(),
+            self.runtime.into_into_dart().into_dart(),
+            self.rating.into_into_dart().into_dart(),
+            self.status.into_into_dart().into_dart(),
+            self.trailer_url.into_into_dart().into_dart(),
+            self.quality.into_into_dart().into_dart(),
+            self.languages.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::media::MediaInfo {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::media::MediaInfo>
+    for crate::api::media::MediaInfo
+{
+    fn into_into_dart(self) -> crate::api::media::MediaInfo {
         self
     }
 }
@@ -1453,6 +1528,16 @@ impl SseEncode for crate::api::media::LanguageEpisodes {
     }
 }
 
+impl SseEncode for Vec<String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::downloads::DownloadJob> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1583,8 +1668,27 @@ impl SseEncode for crate::api::media::MediaDetail {
         <String>::sse_encode(self.url, serializer);
         <String>::sse_encode(self.image, serializer);
         <String>::sse_encode(self.kind, serializer);
+        <crate::api::media::MediaInfo>::sse_encode(self.info, serializer);
         <Vec<crate::api::media::PlayOption>>::sse_encode(self.players, serializer);
         <Vec<crate::api::media::SeasonRef>>::sse_encode(self.seasons, serializer);
+    }
+}
+
+impl SseEncode for crate::api::media::MediaInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.synopsis, serializer);
+        <Vec<String>>::sse_encode(self.genres, serializer);
+        <String>::sse_encode(self.year, serializer);
+        <String>::sse_encode(self.original_title, serializer);
+        <Vec<String>>::sse_encode(self.cast, serializer);
+        <Vec<String>>::sse_encode(self.directors, serializer);
+        <String>::sse_encode(self.runtime, serializer);
+        <String>::sse_encode(self.rating, serializer);
+        <String>::sse_encode(self.status, serializer);
+        <String>::sse_encode(self.trailer_url, serializer);
+        <String>::sse_encode(self.quality, serializer);
+        <Vec<String>>::sse_encode(self.languages, serializer);
     }
 }
 

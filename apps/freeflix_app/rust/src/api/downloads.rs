@@ -135,10 +135,7 @@ fn find_output(out_dir: &Path, stem: &str) -> Option<String> {
         if !path.is_file() {
             continue;
         }
-        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if !file_name.starts_with(&format!("{stem}.")) {
+        if path.file_stem().and_then(|value| value.to_str()) != Some(stem) {
             continue;
         }
         let extension = path
@@ -341,18 +338,34 @@ fn spawn_worker(id: String) {
         return;
     }
     if status_now == "cancelled" {
+        let _ = fs::remove_dir_all(&spec.temp_dir);
         return;
     }
     if exit_status.map(|status| status.success()).unwrap_or(false) {
         let path = find_output(&spec.out_dir, &spec.stem).unwrap_or_default();
-        update_job(&id, |job| {
-            job.status = "completed".to_string();
-            job.percent = 100.0;
-            job.speed.clear();
-            job.eta.clear();
-            job.path = path.clone();
-            job.error.clear();
-        });
+        let valid = !path.is_empty()
+            && Path::new(&path)
+                .metadata()
+                .map(|metadata| metadata.len() > 0)
+                .unwrap_or(false);
+        if valid {
+            let _ = fs::remove_dir_all(&spec.temp_dir);
+            update_job(&id, |job| {
+                job.status = "completed".to_string();
+                job.percent = 100.0;
+                job.speed.clear();
+                job.eta.clear();
+                job.path = path.clone();
+                job.error.clear();
+            });
+        } else {
+            update_job(&id, |job| {
+                job.status = "error".to_string();
+                job.speed.clear();
+                job.eta.clear();
+                job.error = "Le fichier téléchargé est introuvable ou vide.".to_string();
+            });
+        }
     } else {
         let error = errors.join("\n");
         let error = if error.trim().is_empty() {
@@ -394,11 +407,18 @@ pub fn start_download(
     } else {
         title.trim().to_string()
     };
-    let stem = sanitize_file_name(&title);
     let quality = if quality.trim().is_empty() {
         "Auto".to_string()
     } else {
         quality
+    };
+    // Keep two qualities of the same title distinct instead of silently
+    // reusing the first file. "Auto" keeps the clean title filename.
+    let base_stem = sanitize_file_name(&title);
+    let stem = if quality.eq_ignore_ascii_case("Auto") {
+        base_stem
+    } else {
+        sanitize_file_name(&format!("{base_stem} - {quality}"))
     };
 
     if let Some(existing) = find_output(&out_dir, &stem) {
