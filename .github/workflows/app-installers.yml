@@ -80,7 +80,15 @@ jobs:
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Build release APK
         working-directory: apps/freeflix_app
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          # Maven Central occasionally answers 429 to shared runner IPs. Retry
+          # the whole Gradle build a few times before giving up.
+          for attempt in 1 2 3; do
+            if flutter build apk --release; then exit 0; fi
+            [ "$attempt" -lt 3 ] && sleep 30
+          done
+          exit 1
       - name: Checksum
         working-directory: apps/freeflix_app/build/app/outputs/flutter-apk
         run: sha256sum app-release.apk > app-release.apk.sha256
@@ -106,6 +114,9 @@ jobs:
       - name: Install Inno Setup
         shell: powershell
         run: choco install innosetup -y --no-progress
+      - name: Build FFI Rust crate (diagnostic)
+        working-directory: apps/freeflix_app/rust
+        run: cargo build --release --target x86_64-pc-windows-msvc
       - name: Build installer
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File packaging\build-app-windows.ps1
