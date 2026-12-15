@@ -138,7 +138,7 @@ fn find_output(out_dir: &Path, stem: &str) -> Option<String> {
         let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !file_name.starts_with(stem) {
+        if !file_name.starts_with(&format!("{stem}.")) {
             continue;
         }
         let extension = path
