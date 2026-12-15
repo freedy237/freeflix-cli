@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../design/brand_mark.dart';
 import '../../design/poster.dart';
 import '../../design/tokens.dart';
-import '../../core/playback_session.dart';
+import '../../core/history_actions.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/state.dart';
@@ -66,64 +66,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _resumeHistory(HistoryEntry entry) async {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Ouverture de ${entry.episodeTitle.isEmpty ? entry.seriesTitle : entry.episodeTitle}…',
-          ),
-        ),
-      );
-    try {
-      final resumed = await resumeEpisode(
-        source: entry.source,
-        seriesTitle: entry.seriesTitle,
-        seasonTitle: entry.seasonTitle,
-        episodeTitle: entry.episodeTitle,
-        seriesUrl: entry.seriesUrl,
-        seasonUrl: entry.seasonUrl,
-        episodeUrl: entry.episodeUrl,
-        image: entry.image,
-      ).timeout(const Duration(seconds: 60));
-      if (!mounted) return;
-      final sessionId = PlaybackSessionStore.create(
-        source: entry.source,
-        title: entry.episodeTitle.isEmpty ? entry.seriesTitle : entry.episodeTitle,
-        players: resumed.players,
-        metadata: PlaybackMetadata(
-          seriesTitle: entry.seriesTitle,
-          seasonTitle: entry.seasonTitle,
-          episodeTitle: entry.episodeTitle,
-          seriesUrl: entry.seriesUrl,
-          seasonUrl: resumed.seasonUrl,
-          episodeUrl: entry.episodeUrl,
-          image: entry.image,
-        ),
-      );
-      await context.push(
-        Uri(
-          path: '/player',
-          queryParameters: {'session': sessionId},
-        ).toString(),
-      );
-      if (mounted) unawaited(_load());
-    } catch (_) {
-      if (!mounted) return;
-      await context.push(
-        Uri(
-          path: '/detail',
-          queryParameters: {
-            'source': entry.source,
-            'url': entry.seriesUrl,
-            'kind': '',
-            'title': entry.seriesTitle,
-            'image': entry.image,
-          },
-        ).toString(),
-      );
-      if (mounted) unawaited(_load());
-    }
+    await resumeHistoryEntry(context, entry);
+    if (mounted) unawaited(_load());
   }
 
   MediaCard? _heroCard() {

@@ -50,6 +50,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FollowedSeries dco_decode_followed_series(dynamic raw);
+
+  @protected
   Header dco_decode_header(dynamic raw);
 
   @protected
@@ -60,6 +63,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HomeSection dco_decode_home_section(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
@@ -75,6 +81,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EpisodeOption> dco_decode_list_episode_option(dynamic raw);
+
+  @protected
+  List<FollowedSeries> dco_decode_list_followed_series(dynamic raw);
 
   @protected
   List<Header> dco_decode_list_header(dynamic raw);
@@ -181,6 +190,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FollowedSeries sse_decode_followed_series(SseDeserializer deserializer);
+
+  @protected
   Header sse_decode_header(SseDeserializer deserializer);
 
   @protected
@@ -191,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HomeSection sse_decode_home_section(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
@@ -206,6 +221,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EpisodeOption> sse_decode_list_episode_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FollowedSeries> sse_decode_list_followed_series(
     SseDeserializer deserializer,
   );
 
@@ -294,9 +314,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
-
-  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -330,6 +347,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_followed_series(
+    FollowedSeries self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_header(Header self, SseSerializer serializer);
 
   @protected
@@ -340,6 +363,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_home_section(HomeSection self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
@@ -362,6 +388,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_episode_option(
     List<EpisodeOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_followed_series(
+    List<FollowedSeries> self,
     SseSerializer serializer,
   );
 
@@ -475,9 +507,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
 }
 
 // Section: wire_class

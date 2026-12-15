@@ -38,6 +38,19 @@ pub struct ResumeInfo {
 }
 
 #[derive(Clone, Debug)]
+pub struct FollowedSeries {
+    pub source: String,
+    pub title: String,
+    pub series_url: String,
+    pub season_url: String,
+    pub image: String,
+    pub last_season: String,
+    pub last_episode_title: String,
+    pub last_episode_number: i32,
+    pub added_at: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct PlaybackProgress {
     pub provider: String,
     pub series_title: String,
@@ -242,6 +255,39 @@ pub fn continue_watching(limit: u32) -> Vec<HistoryEntry> {
     }
     entries.sort_by(|left, right| right.last_watched.cmp(&left.last_watched));
     entries.truncate(limit as usize);
+    entries
+}
+
+pub fn followed_series() -> Vec<FollowedSeries> {
+    let progress = load_progress();
+    let Some(followed) = progress.get("followed_series").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for entry in followed.values() {
+        let Some(provider) = entry.get("provider").and_then(Value::as_str) else {
+            continue;
+        };
+        if !SUPPORTED_SOURCES.contains(&provider) {
+            continue;
+        }
+        let title = entry.get("title").and_then(Value::as_str).unwrap_or("");
+        if title.is_empty() {
+            continue;
+        }
+        entries.push(FollowedSeries {
+            source: provider.to_string(),
+            title: title.to_string(),
+            series_url: absolute_url(provider, entry.get("series_url").and_then(Value::as_str).unwrap_or("")),
+            season_url: absolute_url(provider, entry.get("season_url").and_then(Value::as_str).unwrap_or("")),
+            image: entry.get("logo_url").and_then(Value::as_str).unwrap_or("").to_string(),
+            last_season: entry.get("last_season").and_then(Value::as_str).unwrap_or("").to_string(),
+            last_episode_title: entry.get("last_episode_title").and_then(Value::as_str).unwrap_or("").to_string(),
+            last_episode_number: entry.get("last_episode_num").and_then(Value::as_i64).unwrap_or(0) as i32,
+            added_at: entry.get("added_at").and_then(Value::as_str).unwrap_or("").to_string(),
+        });
+    }
+    entries.sort_by(|left, right| right.added_at.cmp(&left.added_at));
     entries
 }
 
