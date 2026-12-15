@@ -15,6 +15,7 @@ use freeflix_core::{
 use freeflix_http::{HttpClient, HttpResponse};
 use regex::Regex;
 use scraper::{ElementRef, Html, Selector};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
@@ -41,6 +42,21 @@ enum Reader {
 enum SlotEntry {
     Link(String),
     Flag,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlanningEntry {
+    pub title: String,
+    /// Series catalogue page (not the season link): opens seasons in the app.
+    pub url: String,
+    #[serde(default)]
+    pub image: String,
+    #[serde(default)]
+    pub languages: Vec<String>,
+    #[serde(default)]
+    pub day: String,
+    #[serde(default)]
+    pub date_label: String,
 }
 
 pub struct AnimeSama {
@@ -176,6 +192,14 @@ impl AnimeSama {
             languages: valid_languages,
             episodes,
         })
+    }
+
+    /// Current-week planning cards (anime series only), deduplicated by series
+    /// page. Used by the app home "Animes" rail and later by the planning view.
+    pub async fn planning(&self) -> Result<Vec<PlanningEntry>> {
+        let resp = self.get(&format!("{}/planning", self.origin)).await?;
+        Self::check_status(&resp, 200)?;
+        Ok(parse_planning(&resp.body, &self.origin))
     }
 
     /// Resolve a player row. Direct URLs are returned as-is; signed Anime-Sama
@@ -1261,4 +1285,132 @@ mod tests {
         let resolved = source.resolve_player(&player).await.unwrap();
         assert_eq!(resolved.url, "https://cdn.example/master.m3u8?t=abc");
     }
+}
+
+
+fn planning_abs(origin: &str, path: &str) -> String {
+    let path = path.trim();
+    if path.starts_with("http://") || path.starts_with("https://") {
+        return path.to_string();
+    }
+    if path.starts_with("//") {
+        return format!("https:{path}");
+    }
+    format!("{}/{}", origin.trim_end_matches('/'), path.trim_start_matches('/'))
+}
+
+/// Parse the current Anime-Sama planning page.
+///
+/// The site currently exposes the card title in `data-title` and the language
+/// in `data-carte-langue` (the older `data-nom`/`as-carte-anime` layout is
+/// still accepted as a fallback).
+fn parse_planning(html: &str, origin: &str) -> Vec<PlanningEntry> {
+    // Rust's regex crate has no lookahead, so locate each day header and then
+    // slice the block up to the next header ourselves.
+    let Ok(day_re) = Regex::new(
+        r#"(?s)<div id="\d+"[^>]*class="[^"]*"[^>]*>\s*<h2[^>]*>\s*(.*?)\s*</h2>\s*<p[^>]*>\s*(\d{1,2}/\d{1,2})\s*</p>"#,
+    ) else {
+        return Vec::new();
+    };
+    let Ok(card_re) = Regex::new(
+        r#"(?s)<div class="([^"]*planning-card[^"]*)"([^>]*)>(.*?)</a>\s*</div>"#,
+    ) else {
+        return Vec::new();
+    };
+    let Ok(title_re) = Regex::new(r#"data-(?:title|nom)="([^"]*)""#) else {
+        return Vec::new();
+    };
+    let Ok(lang_re) = Regex::new(r#"data-carte-langue="([^"]*)""#) else {
+        return Vec::new();
+    };
+    let Ok(type_re) = Regex::new(r#"data-card-type="([^"]*)""#) else {
+        return Vec::new();
+    };
+    let Ok(href_re) = Regex::new(r#"<a[^>]+href="([^"]+)""#) else {
+        return Vec::new();
+    };
+    let Ok(img_re) = Regex::new(r#"<img[^>]+src="([^"]+)""#) else {
+        return Vec::new();
+    };
+
+    let mut entries: Vec<PlanningEntry> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let days: Vec<(usize, usize, String, String)> = day_re
+        .captures_iter(html)
+        .filter_map(|day| {
+            let whole = day.get(0)?;
+            Some((
+                whole.start(),
+                whole.end(),
+                clean_text(&day[1]),
+                day[2].to_string(),
+            ))
+        })
+        .collect();
+    for (day_index, (_start, end, day_name, date_label)) in days.iter().enumerate() {
+        let next_start = days
+            .get(day_index + 1)
+            .map(|(start, _, _, _)| *start)
+            .unwrap_or(html.len());
+        let block = &html[*end..next_start];
+        for card in card_re.captures_iter(block) {
+            let classes = &card[1];
+            let attrs = &card[2];
+            let inner = &card[3];
+            if let Some(card_type) = type_re.captures(attrs) {
+                if !card_type[1].eq_ignore_ascii_case("anime") {
+                    continue;
+                }
+            }
+            let Some(title) = title_re.captures(attrs) else {
+                continue;
+            };
+            let title = clean_text(&html_escape::decode_html_entities(&title[1]));
+            if title.is_empty() {
+                continue;
+            }
+            let Some(href) = href_re.captures(inner) else {
+                continue;
+            };
+            let href = planning_abs(origin, &href[1]);
+            let url = if let Some(index) = href.find("/saison") {
+                format!("{}/", href[..index].trim_end_matches('/'))
+            } else {
+                href.clone()
+            };
+            let language = lang_re
+                .captures(attrs)
+                .map(|cap| clean_text(&cap[1]))
+                .filter(|lang| !lang.is_empty())
+                .unwrap_or_else(|| {
+                    if classes.to_lowercase().contains("vostfr") {
+                        "VOSTFR".to_string()
+                    } else if classes.to_lowercase().contains("vf") {
+                        "VF".to_string()
+                    } else {
+                        String::new()
+                    }
+                });
+            let image = img_re
+                .captures(inner)
+                .map(|cap| planning_abs(origin, &cap[1]))
+                .unwrap_or_default();
+            if let Some(index) = seen.get(&url).copied() {
+                if !language.is_empty() && !entries[index].languages.contains(&language) {
+                    entries[index].languages.push(language);
+                }
+                continue;
+            }
+            seen.insert(url.clone(), entries.len());
+            entries.push(PlanningEntry {
+                title,
+                url,
+                image,
+                languages: if language.is_empty() { Vec::new() } else { vec![language] },
+                day: day_name.clone(),
+                date_label: date_label.clone(),
+            });
+        }
+    }
+    entries
 }

@@ -1529,6 +1529,7 @@ dependencies = [
  "freeflix-sources",
  "serde_json",
  "tokio",
+ "url",
 ]
 
 [[package]]

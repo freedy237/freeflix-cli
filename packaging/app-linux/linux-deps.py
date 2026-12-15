@@ -86,6 +86,8 @@ def main() -> int:
     packages = {pkg for path in paths if (pkg := package_for(path))}
     # media_kit loads libmpv dynamically at runtime; ensure the target has it.
     packages.add("libmpv2")
+    # In-app downloads drive yt-dlp (HLS/resume) and ffmpeg (muxing).
+    packages.update({"yt-dlp", "ffmpeg"})
     print(", ".join(sorted(packages)))
     return 0
 

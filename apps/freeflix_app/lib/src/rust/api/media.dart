@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `header_list`, `media_card`, `play_option`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `episode_players_inner`, `header_list`, `home_feed_inner`, `infer_player_language`, `media_card`, `normalize_language`, `open_media_inner`, `open_season_inner`, `parse_hls_variants`, `play_option_with_language`, `play_option`, `resolve_play_inner`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Home rails: films and series from the Coflix catalogue, live matches from
 /// YacineTV. A source that fails simply leaves its rail empty.
@@ -41,6 +41,16 @@ Future<StreamResult> resolvePlay({
 }) => RustLib.instance.api.crateApiMediaResolvePlay(
   source: source,
   option: option,
+);
+
+/// Expose the HLS master playlist variants. Non-HLS streams and media
+/// playlists return an empty list; the player then keeps the adaptive stream.
+Future<List<StreamVariant>> streamVariants({
+  required String url,
+  required List<Header> headers,
+}) => RustLib.instance.api.crateApiMediaStreamVariants(
+  url: url,
+  headers: headers,
 );
 
 class EpisodeOption {
@@ -224,6 +234,9 @@ class PlayOption {
   final String url;
   final List<Header> headers;
 
+  /// Normalized content language/version: VF, VOSTFR, VO, VFQ, or empty.
+  final String language;
+
   /// Serialized Anime-Sama signed slot, if this player needs one.
   final String slotJson;
 
@@ -231,12 +244,17 @@ class PlayOption {
     required this.name,
     required this.url,
     required this.headers,
+    required this.language,
     required this.slotJson,
   });
 
   @override
   int get hashCode =>
-      name.hashCode ^ url.hashCode ^ headers.hashCode ^ slotJson.hashCode;
+      name.hashCode ^
+      url.hashCode ^
+      headers.hashCode ^
+      language.hashCode ^
+      slotJson.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -246,6 +264,7 @@ class PlayOption {
           name == other.name &&
           url == other.url &&
           headers == other.headers &&
+          language == other.language &&
           slotJson == other.slotJson;
 }
 
@@ -307,4 +326,39 @@ class StreamResult {
           runtimeType == other.runtimeType &&
           url == other.url &&
           headers == other.headers;
+}
+
+class StreamVariant {
+  final String label;
+  final int width;
+  final int height;
+  final BigInt bandwidth;
+  final String url;
+
+  const StreamVariant({
+    required this.label,
+    required this.width,
+    required this.height,
+    required this.bandwidth,
+    required this.url,
+  });
+
+  @override
+  int get hashCode =>
+      label.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      bandwidth.hashCode ^
+      url.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StreamVariant &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          width == other.width &&
+          height == other.height &&
+          bandwidth == other.bandwidth &&
+          url == other.url;
 }

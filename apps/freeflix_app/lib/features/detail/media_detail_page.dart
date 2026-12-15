@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../design/poster.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
+import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/media.dart';
 
 class MediaDetailPage extends StatefulWidget {
@@ -38,6 +39,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   bool _seasonLoading = false;
   String? _seasonError;
   int _languageIndex = 0;
+  String? _playerLanguage;
   bool _busy = false;
 
   @override
@@ -120,7 +122,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       if (mounted) setState(() => _busy = false);
     }
     if (!mounted) return;
-    _showPlayers(episode.title, players);
+    _showPlayers(
+      episode.title,
+      players,
+      subfolder: _season?.title ?? '',
+    );
   }
 
   Future<void> _play(PlayOption player, String title) async {
@@ -191,7 +197,154 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _showPlayers(String title, List<PlayOption> players) {
+  Future<void> _downloadAny(
+    List<PlayOption> players,
+    String title,
+    String subfolder,
+  ) async {
+    if (_busy || players.isEmpty) return;
+    setState(() => _busy = true);
+    StreamResult? stream;
+    try {
+      for (final player in players) {
+        try {
+          stream = await resolvePlay(
+            source: widget.source,
+            option: player,
+          );
+          break;
+        } catch (_) {
+          continue;
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (stream == null) {
+      if (mounted) _snack('Aucun lecteur de cette source ne répond pour le moment.');
+      return;
+    }
+    if (!mounted) return;
+
+    List<StreamVariant> variants = const [];
+    try {
+      variants = await streamVariants(
+        url: stream.url,
+        headers: stream.headers,
+      );
+    } catch (_) {
+      variants = const [];
+    }
+    if (!mounted) return;
+
+    if (variants.isEmpty) {
+      await _startDownload(
+        stream,
+        title,
+        subfolder,
+        quality: 'Auto',
+      );
+      return;
+    }
+    _showDownloadQuality(stream, variants, title, subfolder);
+  }
+
+  void _showDownloadQuality(
+    StreamResult stream,
+    List<StreamVariant> variants,
+    String title,
+    String subfolder,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Qualité du téléchargement',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(color: AppColors.muted),
+                ),
+                const SizedBox(height: 16),
+                for (final option in [
+                  (null, 'Auto (meilleure qualité adaptative)'),
+                  for (final variant in variants)
+                    (variant, variant.label),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        _startDownload(
+                          stream,
+                          title,
+                          subfolder,
+                          quality: option.$1?.label ?? 'Auto',
+                          variantUrl: option.$1?.url,
+                        );
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: Text(option.$2),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _startDownload(
+    StreamResult stream,
+    String title,
+    String subfolder, {
+    required String quality,
+    String? variantUrl,
+  }) async {
+    try {
+      await startDownload(
+        url: variantUrl ?? stream.url,
+        headers: stream.headers,
+        title: title,
+        subfolder: subfolder,
+        quality: quality,
+      );
+      if (!mounted) return;
+      _snack('Téléchargement lancé : $title');
+    } catch (error) {
+      if (mounted) _snack('Téléchargement impossible : $error');
+    }
+  }
+
+  String _playerLabel(PlayOption player) {
+    return player.language.isEmpty
+        ? player.name
+        : '${player.name} · ${player.language}';
+  }
+
+  void _showPlayers(String title, List<PlayOption> players, {String subfolder = ''}) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -221,13 +374,27 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                 if (players.isEmpty)
                   const Text('Aucun lecteur disponible pour cet épisode.')
                 else ...[
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.pop(sheetContext);
-                      _playAny(players, title);
-                    },
-                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                    label: const Text('Lancer la lecture'),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          _playAny(players, title);
+                        },
+                        icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                        label: const Text('Lancer la lecture'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          _downloadAny(players, title, subfolder);
+                        },
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: const Text('Télécharger'),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 14),
                   Text(
@@ -249,7 +416,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                             _play(player, title);
                           },
                           icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(player.name),
+                          label: Text(_playerLabel(player)),
                         ),
                     ],
                   ),
@@ -344,14 +511,62 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         message: 'Cette source ne propose pas de flux lisible pour ce titre.',
       );
     }
+    final languages = <String>{
+      for (final player in detail.players)
+        if (player.language.isNotEmpty) player.language,
+    }.toList()
+      ..sort();
+    final selectedLanguage = _playerLanguage != null &&
+            languages.contains(_playerLanguage)
+        ? _playerLanguage
+        : null;
+    final players = selectedLanguage == null
+        ? detail.players
+        : detail.players
+            .where((player) => player.language == selectedLanguage)
+            .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SectionHeader(title: 'Lecteurs', subtitle: 'Choisis ta source'),
-        FilledButton.icon(
-          onPressed: _busy ? null : () => _playAny(detail.players, _title),
-          icon: const Icon(Icons.play_arrow_rounded, size: 20),
-          label: const Text('Lancer la lecture'),
+        if (languages.length > 1) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('Toutes'),
+                selected: selectedLanguage == null,
+                onSelected: (_) => setState(() => _playerLanguage = null),
+                avatar: const Icon(Icons.language_rounded, size: 16),
+              ),
+              for (final language in languages)
+                ChoiceChip(
+                  label: Text(language),
+                  selected: selectedLanguage == language,
+                  onSelected: (_) => setState(() => _playerLanguage = language),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            FilledButton.icon(
+              onPressed: _busy ? null : () => _playAny(players, _title),
+              icon: const Icon(Icons.play_arrow_rounded, size: 20),
+              label: const Text('Lancer la lecture'),
+            ),
+            if (detail.kind != 'live')
+              OutlinedButton.icon(
+                onPressed:
+                    _busy ? null : () => _downloadAny(players, _title, ''),
+                icon: const Icon(Icons.download_rounded, size: 18),
+                label: const Text('Télécharger'),
+              ),
+          ],
         ),
         const SizedBox(height: 18),
         Text(
@@ -366,11 +581,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            for (final player in detail.players)
+            for (final player in players)
               OutlinedButton.icon(
                 onPressed: _busy ? null : () => _play(player, _title),
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: Text(player.name),
+                label: Text(_playerLabel(player)),
               ),
           ],
         ),

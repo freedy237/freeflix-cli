@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/downloads.dart';
 import 'api/media.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
@@ -30,10 +31,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
   PlayOption dco_decode_box_autoadd_play_option(dynamic raw);
 
   @protected
+  DownloadJob dco_decode_download_job(dynamic raw);
+
+  @protected
   EpisodeOption dco_decode_episode_option(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
 
   @protected
   Header dco_decode_header(dynamic raw);
@@ -45,7 +55,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HomeSection dco_decode_home_section(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
   LanguageEpisodes dco_decode_language_episodes(dynamic raw);
+
+  @protected
+  List<DownloadJob> dco_decode_list_download_job(dynamic raw);
 
   @protected
   List<EpisodeOption> dco_decode_list_episode_option(dynamic raw);
@@ -75,6 +91,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SeasonRef> dco_decode_list_season_ref(dynamic raw);
 
   @protected
+  List<StreamVariant> dco_decode_list_stream_variant(dynamic raw);
+
+  @protected
   MediaCard dco_decode_media_card(dynamic raw);
 
   @protected
@@ -96,6 +115,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StreamResult dco_decode_stream_result(dynamic raw);
 
   @protected
+  StreamVariant dco_decode_stream_variant(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw);
+
+  @protected
   int dco_decode_u_8(dynamic raw);
 
   @protected
@@ -108,10 +136,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
   PlayOption sse_decode_box_autoadd_play_option(SseDeserializer deserializer);
 
   @protected
+  DownloadJob sse_decode_download_job(SseDeserializer deserializer);
+
+  @protected
   EpisodeOption sse_decode_episode_option(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
   Header sse_decode_header(SseDeserializer deserializer);
@@ -123,7 +160,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HomeSection sse_decode_home_section(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
   LanguageEpisodes sse_decode_language_episodes(SseDeserializer deserializer);
+
+  @protected
+  List<DownloadJob> sse_decode_list_download_job(SseDeserializer deserializer);
 
   @protected
   List<EpisodeOption> sse_decode_list_episode_option(
@@ -157,6 +200,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SeasonRef> sse_decode_list_season_ref(SseDeserializer deserializer);
 
   @protected
+  List<StreamVariant> sse_decode_list_stream_variant(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaCard sse_decode_media_card(SseDeserializer deserializer);
 
   @protected
@@ -178,6 +226,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StreamResult sse_decode_stream_result(SseDeserializer deserializer);
 
   @protected
+  StreamVariant sse_decode_stream_variant(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer);
 
   @protected
@@ -185,9 +242,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
-
-  @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -199,13 +253,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_play_option(
     PlayOption self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_download_job(DownloadJob self, SseSerializer serializer);
+
+  @protected
   void sse_encode_episode_option(EpisodeOption self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_header(Header self, SseSerializer serializer);
@@ -217,8 +280,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_home_section(HomeSection self, SseSerializer serializer);
 
   @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
   void sse_encode_language_episodes(
     LanguageEpisodes self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_download_job(
+    List<DownloadJob> self,
     SseSerializer serializer,
   );
 
@@ -274,6 +346,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_stream_variant(
+    List<StreamVariant> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_media_card(MediaCard self, SseSerializer serializer);
 
   @protected
@@ -295,6 +373,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_stream_result(StreamResult self, SseSerializer serializer);
 
   @protected
+  void sse_encode_stream_variant(StreamVariant self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
 
   @protected
@@ -302,9 +389,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
 }
 
 // Section: wire_class
