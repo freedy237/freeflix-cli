@@ -33,6 +33,12 @@
   `CaskaydiaCove Nerd Font` (plein-cadratin) sans changer la police de texte.
   Un choix explicite d'icônes emoji n'installe pas la règle. `--doctor`
   affiche une ligne « icon fallback ».
+- **App Flutter (préversion).** Coquille `apps/freeflix_app` (thème Cinema Noir,
+  accueil, recherche, lecteur, pages d'état) avec `media_kit` et
+  `flutter_rust_bridge` 2.13. La recherche appelle le noyau Rust pour
+  **Anime-Sama, French-Stream et Coflix** (23 résultats live pour « naruto »).
+  Le lecteur lit un HLS de démonstration ; le TUI reste le client complet. Build
+  Linux validé, Android à venir.
 - **1298 tests**, ruff propre.
 
 ## 3.1.1 — FrenchStream fs26.lol, recherche robuste, lecteurs et téléchargements
