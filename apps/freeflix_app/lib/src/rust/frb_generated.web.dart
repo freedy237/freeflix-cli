@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/media.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
 
@@ -25,7 +26,46 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  PlayOption dco_decode_box_autoadd_play_option(dynamic raw);
+
+  @protected
+  EpisodeOption dco_decode_episode_option(dynamic raw);
+
+  @protected
+  Header dco_decode_header(dynamic raw);
+
+  @protected
+  HomeFeed dco_decode_home_feed(dynamic raw);
+
+  @protected
+  HomeSection dco_decode_home_section(dynamic raw);
+
+  @protected
+  LanguageEpisodes dco_decode_language_episodes(dynamic raw);
+
+  @protected
+  List<EpisodeOption> dco_decode_list_episode_option(dynamic raw);
+
+  @protected
+  List<Header> dco_decode_list_header(dynamic raw);
+
+  @protected
+  List<HomeSection> dco_decode_list_home_section(dynamic raw);
+
+  @protected
+  List<LanguageEpisodes> dco_decode_list_language_episodes(dynamic raw);
+
+  @protected
+  List<MediaCard> dco_decode_list_media_card(dynamic raw);
+
+  @protected
+  List<PlayOption> dco_decode_list_play_option(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -34,7 +74,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SearchHit> dco_decode_list_search_hit(dynamic raw);
 
   @protected
+  List<SeasonRef> dco_decode_list_season_ref(dynamic raw);
+
+  @protected
+  MediaCard dco_decode_media_card(dynamic raw);
+
+  @protected
+  MediaDetail dco_decode_media_detail(dynamic raw);
+
+  @protected
+  PlayOption dco_decode_play_option(dynamic raw);
+
+  @protected
   SearchHit dco_decode_search_hit(dynamic raw);
+
+  @protected
+  SeasonDetail dco_decode_season_detail(dynamic raw);
+
+  @protected
+  SeasonRef dco_decode_season_ref(dynamic raw);
+
+  @protected
+  StreamResult dco_decode_stream_result(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -43,7 +104,50 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  PlayOption sse_decode_box_autoadd_play_option(SseDeserializer deserializer);
+
+  @protected
+  EpisodeOption sse_decode_episode_option(SseDeserializer deserializer);
+
+  @protected
+  Header sse_decode_header(SseDeserializer deserializer);
+
+  @protected
+  HomeFeed sse_decode_home_feed(SseDeserializer deserializer);
+
+  @protected
+  HomeSection sse_decode_home_section(SseDeserializer deserializer);
+
+  @protected
+  LanguageEpisodes sse_decode_language_episodes(SseDeserializer deserializer);
+
+  @protected
+  List<EpisodeOption> sse_decode_list_episode_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Header> sse_decode_list_header(SseDeserializer deserializer);
+
+  @protected
+  List<HomeSection> sse_decode_list_home_section(SseDeserializer deserializer);
+
+  @protected
+  List<LanguageEpisodes> sse_decode_list_language_episodes(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MediaCard> sse_decode_list_media_card(SseDeserializer deserializer);
+
+  @protected
+  List<PlayOption> sse_decode_list_play_option(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -52,7 +156,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SearchHit> sse_decode_list_search_hit(SseDeserializer deserializer);
 
   @protected
+  List<SeasonRef> sse_decode_list_season_ref(SseDeserializer deserializer);
+
+  @protected
+  MediaCard sse_decode_media_card(SseDeserializer deserializer);
+
+  @protected
+  MediaDetail sse_decode_media_detail(SseDeserializer deserializer);
+
+  @protected
+  PlayOption sse_decode_play_option(SseDeserializer deserializer);
+
+  @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer);
+
+  @protected
+  SeasonDetail sse_decode_season_detail(SseDeserializer deserializer);
+
+  @protected
+  SeasonRef sse_decode_season_ref(SseDeserializer deserializer);
+
+  @protected
+  StreamResult sse_decode_stream_result(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -67,7 +192,70 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_play_option(
+    PlayOption self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_episode_option(EpisodeOption self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_header(Header self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_home_feed(HomeFeed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_home_section(HomeSection self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_language_episodes(
+    LanguageEpisodes self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_episode_option(
+    List<EpisodeOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_header(List<Header> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_home_section(
+    List<HomeSection> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_language_episodes(
+    List<LanguageEpisodes> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_media_card(
+    List<MediaCard> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_play_option(
+    List<PlayOption> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -82,7 +270,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_season_ref(
+    List<SeasonRef> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_media_card(MediaCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_media_detail(MediaDetail self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_play_option(PlayOption self, SseSerializer serializer);
+
+  @protected
   void sse_encode_search_hit(SearchHit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_season_detail(SeasonDetail self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_season_ref(SeasonRef self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stream_result(StreamResult self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

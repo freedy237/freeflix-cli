@@ -20,16 +20,24 @@ class SearchHit {
   final String url;
   final String image;
 
+  /// film | series | anime
+  final String kind;
+
   const SearchHit({
     required this.source,
     required this.title,
     required this.url,
     required this.image,
+    required this.kind,
   });
 
   @override
   int get hashCode =>
-      source.hashCode ^ title.hashCode ^ url.hashCode ^ image.hashCode;
+      source.hashCode ^
+      title.hashCode ^
+      url.hashCode ^
+      image.hashCode ^
+      kind.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -39,5 +47,6 @@ class SearchHit {
           source == other.source &&
           title == other.title &&
           url == other.url &&
-          image == other.image;
+          image == other.image &&
+          kind == other.kind;
 }

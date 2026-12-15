@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
@@ -13,10 +14,12 @@ class PlayerPage extends StatefulWidget {
     super.key,
     required this.url,
     required this.title,
+    this.headersJson = '',
   });
 
   final String url;
   final String title;
+  final String headersJson;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -27,10 +30,12 @@ class _PlayerPageState extends State<PlayerPage> {
   late final VideoController _controller;
   StreamSubscription<String>? _errorSub;
   String? _error;
+  Map<String, String> _headers = const {};
 
   @override
   void initState() {
     super.initState();
+    _headers = _parseHeaders(widget.headersJson);
     _player = Player();
     _controller = VideoController(_player);
     _errorSub = _player.stream.error.listen((message) {
@@ -41,7 +46,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _open() {
     setState(() => _error = null);
-    _player.open(Media(widget.url));
+    _player.open(Media(widget.url, httpHeaders: _headers.isEmpty ? null : _headers));
   }
 
   @override
@@ -49,6 +54,21 @@ class _PlayerPageState extends State<PlayerPage> {
     _errorSub?.cancel();
     _player.dispose();
     super.dispose();
+  }
+
+  Map<String, String> _parseHeaders(String raw) {
+    if (raw.trim().isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const {};
+      return {
+        for (final item in decoded)
+          if (item is Map && item['name'] is String && item['value'] is String)
+            item['name'] as String: item['value'] as String,
+      };
+    } catch (_) {
+      return const {};
+    }
   }
 
   @override
@@ -67,7 +87,13 @@ class _PlayerPageState extends State<PlayerPage> {
                 children: [
                   IconButton(
                     tooltip: 'Retour',
-                    onPressed: () => context.go('/'),
+                    onPressed: () {
+                      if (context.canPop()) {
+                        context.pop();
+                      } else {
+                        context.go('/');
+                      }
+                    },
                     icon: const Icon(Icons.arrow_back_rounded),
                   ),
                   const SizedBox(width: 4),
