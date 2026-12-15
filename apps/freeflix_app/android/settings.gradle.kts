@@ -12,6 +12,9 @@ pluginManagement {
 
     repositories {
         google()
+        // Maven Central rate-limits the shared GitHub runner IPs (429);
+        // Google's read-only mirror serves the same artifacts.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         gradlePluginPortal()
     }
