@@ -536,7 +536,7 @@ lib/
 - **Projet** : `apps/freeflix_app` (Linux + Android), thème Cinema Noir, navigation latérale desktop / barre basse mobile, accueil, recherche, lecteur, ma liste, téléchargements et réglages.
 - **Pont** : `flutter_rust_bridge` 2.13 + Cargokit. `search_all` interroge Anime-Sama, French-Stream et Coflix en parallèle ; **23 résultats live** pour « naruto ». Le bootstrap charge `bundle/lib/librust_lib_freeflix_app.so` (le chargeur FRB par défaut vise `rust/target/release`).
 - **Lecteur** : `media_kit` + libmpv, flux HLS de démonstration.
-- **Validé** : `flutter analyze` propre, `flutter test` (1 test), `flutter build linux --debug` et release ; première frame en Wayland natif (Impeller désactivé dans le runner Linux pour éviter le blocage sur le Xwayland de test).
+- **Validé** : `flutter analyze` propre, `flutter test` (1 test), `flutter build linux --debug` et release ; première frame en Wayland natif avec le rendu par défaut (Impeller) ; le Xwayland du banc de test ne produit pas de première frame, même pour une application Flutter minimale.
 - **Reste** : fiches détaillées et lecture d'un résultat, ma liste/téléchargements, Android (NDK, licences, `cargo-ndk`), packaging AppImage/deb.
 - **Conservé** : le TUI Python/Rich reste le client officiel et complet.
 

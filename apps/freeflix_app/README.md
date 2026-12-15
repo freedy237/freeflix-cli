@@ -61,10 +61,10 @@ est installé dans `~/.local/bin` sur la machine de développement.
 
 ## Affichage / rendu
 
-Le runner Linux désactive Impeller (`fl_dart_project_set_enable_impeller(...,
-FALSE)`) : sur le serveur Xwayland de la machine de test, Impeller empêchait la
-première frame. En Wayland natif, la première frame est validée. Lancer l'app
-depuis la session GNOME (le wayland-display est alors hérité).
+Le rendu par défaut de Flutter (Impeller) est conservé. La première frame a été
+validée en **Wayland natif**. Le serveur Xwayland de la machine de test ne
+produit pas de première frame, y compris pour une application Flutter minimale :
+lancer l'app depuis la session GNOME/Wayland (`WAYLAND_DISPLAY` hérité).
 
 ## Polices
 
