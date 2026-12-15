@@ -123,24 +123,44 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       if (mounted) setState(() => _busy = false);
     }
     if (!mounted) return;
+    final seasonTitle = _season?.title ?? _selectedSeason?.title ?? 'Saison';
     _showPlayers(
       episode.title,
       players,
-      subfolder: _season?.title ?? '',
+      subfolder: seasonTitle,
+      metadata: PlaybackMetadata(
+        seriesTitle: _detail?.title ?? widget.title,
+        seasonTitle: seasonTitle,
+        episodeTitle: episode.title,
+        seriesUrl: widget.url,
+        seasonUrl: _selectedSeason?.url ?? widget.url,
+        episodeUrl: episode.url,
+        image: _image,
+      ),
     );
   }
 
-  void _playAny(List<PlayOption> players, String title) {
-    _startPlayback(players, title, 0);
+  void _playAny(
+    List<PlayOption> players,
+    String title, {
+    PlaybackMetadata metadata = emptyPlaybackMetadata,
+  }) {
+    _startPlayback(players, title, 0, metadata: metadata);
   }
 
-  void _startPlayback(List<PlayOption> players, String title, int startIndex) {
+  void _startPlayback(
+    List<PlayOption> players,
+    String title,
+    int startIndex, {
+    PlaybackMetadata metadata = emptyPlaybackMetadata,
+  }) {
     if (players.isEmpty) return;
     final id = PlaybackSessionStore.create(
       source: widget.source,
       title: title,
       players: players,
       startIndex: startIndex,
+      metadata: metadata,
     );
     context.push(
       Uri(path: '/player', queryParameters: {'session': id}).toString(),
@@ -300,7 +320,12 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         : '${player.name} · ${player.language}';
   }
 
-  void _showPlayers(String title, List<PlayOption> players, {String subfolder = ''}) {
+  void _showPlayers(
+    String title,
+    List<PlayOption> players, {
+    String subfolder = '',
+    PlaybackMetadata metadata = emptyPlaybackMetadata,
+  }) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -337,7 +362,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                       FilledButton.icon(
                         onPressed: () {
                           Navigator.pop(sheetContext);
-                          _playAny(players, title);
+                          _playAny(players, title, metadata: metadata);
                         },
                         icon: const Icon(Icons.play_arrow_rounded, size: 20),
                         label: const Text('Lancer la lecture'),
@@ -369,7 +394,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                         OutlinedButton.icon(
                           onPressed: () {
                             Navigator.pop(sheetContext);
-                            _startPlayback(players, title, index);
+                            _startPlayback(players, title, index, metadata: metadata);
                           },
                           icon: const Icon(Icons.play_arrow_rounded, size: 18),
                           label: Text(_playerLabel(players[index])),
@@ -485,6 +510,17 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         : detail.players
             .where((player) => player.language == selectedLanguage)
             .toList();
+    final metadata = detail.kind == 'live'
+        ? emptyPlaybackMetadata
+        : PlaybackMetadata(
+            seriesTitle: _title,
+            seasonTitle: 'Movie',
+            episodeTitle: _title,
+            seriesUrl: widget.url,
+            seasonUrl: widget.url,
+            episodeUrl: widget.url,
+            image: _image,
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -515,7 +551,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           runSpacing: 10,
           children: [
             FilledButton.icon(
-              onPressed: _busy ? null : () => _playAny(players, _title),
+              onPressed: _busy ? null : () => _playAny(players, _title, metadata: metadata),
               icon: const Icon(Icons.play_arrow_rounded, size: 20),
               label: const Text('Lancer la lecture'),
             ),
@@ -545,7 +581,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
               OutlinedButton.icon(
                 onPressed: _busy
                     ? null
-                    : () => _startPlayback(players, _title, index),
+                    : () => _startPlayback(players, _title, index, metadata: metadata),
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: Text(_playerLabel(players[index])),
               ),

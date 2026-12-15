@@ -7,6 +7,7 @@ import 'api/downloads.dart';
 import 'api/media.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
+import 'api/state.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -72,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -748415043;
+  int get rustContentHash => 135925915;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -86,11 +87,22 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 abstract class RustLibApi extends BaseApi {
   Future<void> crateApiDownloadsCancelDownload({required String id});
 
+  Future<List<HistoryEntry>> crateApiStateContinueWatching({
+    required int limit,
+  });
+
   Future<List<DownloadJob>> crateApiDownloadsDownloadJobs();
 
   Future<List<PlayOption>> crateApiMediaEpisodePlayers({
     required String source,
     required String url,
+  });
+
+  Future<ResumeInfo> crateApiStateEpisodeResume({
+    required String provider,
+    required String seriesTitle,
+    required String seasonTitle,
+    required String episodeTitle,
   });
 
   String crateApiSimpleGreet({required String name});
@@ -122,6 +134,19 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiDownloadsResumeDownload({required String id});
+
+  Future<ResumedEpisode> crateApiMediaResumeEpisode({
+    required String source,
+    required String seriesTitle,
+    required String seasonTitle,
+    required String episodeTitle,
+    required String seriesUrl,
+    required String seasonUrl,
+    required String episodeUrl,
+    required String image,
+  });
+
+  Future<void> crateApiStateSavePlayback({required PlaybackProgress state});
 
   Future<List<SearchHit>> crateApiSearchSearchAll({required String query});
 
@@ -176,6 +201,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "cancel_download", argNames: ["id"]);
 
   @override
+  Future<List<HistoryEntry>> crateApiStateContinueWatching({
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_history_entry,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiStateContinueWatchingConstMeta,
+        argValues: [limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStateContinueWatchingConstMeta =>
+      const TaskConstMeta(debugName: "continue_watching", argNames: ["limit"]);
+
+  @override
   Future<List<DownloadJob>> crateApiDownloadsDownloadJobs() {
     return handler.executeNormal(
       NormalTask(
@@ -184,7 +239,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -216,7 +271,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -238,13 +293,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ResumeInfo> crateApiStateEpisodeResume({
+    required String provider,
+    required String seriesTitle,
+    required String seasonTitle,
+    required String episodeTitle,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(provider, serializer);
+          sse_encode_String(seriesTitle, serializer);
+          sse_encode_String(seasonTitle, serializer);
+          sse_encode_String(episodeTitle, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_resume_info,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiStateEpisodeResumeConstMeta,
+        argValues: [provider, seriesTitle, seasonTitle, episodeTitle],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStateEpisodeResumeConstMeta => const TaskConstMeta(
+    debugName: "episode_resume",
+    argNames: ["provider", "seriesTitle", "seasonTitle", "episodeTitle"],
+  );
+
+  @override
   String crateApiSimpleGreet({required String name}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -269,7 +362,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 7,
             port: port_,
           );
         },
@@ -296,7 +389,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -328,7 +421,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 9,
             port: port_,
           );
         },
@@ -360,7 +453,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 10,
             port: port_,
           );
         },
@@ -390,7 +483,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 11,
             port: port_,
           );
         },
@@ -422,7 +515,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 12,
             port: port_,
           );
         },
@@ -457,7 +550,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 13,
             port: port_,
           );
         },
@@ -487,7 +580,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 14,
             port: port_,
           );
         },
@@ -506,6 +599,98 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "resume_download", argNames: ["id"]);
 
   @override
+  Future<ResumedEpisode> crateApiMediaResumeEpisode({
+    required String source,
+    required String seriesTitle,
+    required String seasonTitle,
+    required String episodeTitle,
+    required String seriesUrl,
+    required String seasonUrl,
+    required String episodeUrl,
+    required String image,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(source, serializer);
+          sse_encode_String(seriesTitle, serializer);
+          sse_encode_String(seasonTitle, serializer);
+          sse_encode_String(episodeTitle, serializer);
+          sse_encode_String(seriesUrl, serializer);
+          sse_encode_String(seasonUrl, serializer);
+          sse_encode_String(episodeUrl, serializer);
+          sse_encode_String(image, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_resumed_episode,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiMediaResumeEpisodeConstMeta,
+        argValues: [
+          source,
+          seriesTitle,
+          seasonTitle,
+          episodeTitle,
+          seriesUrl,
+          seasonUrl,
+          episodeUrl,
+          image,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMediaResumeEpisodeConstMeta => const TaskConstMeta(
+    debugName: "resume_episode",
+    argNames: [
+      "source",
+      "seriesTitle",
+      "seasonTitle",
+      "episodeTitle",
+      "seriesUrl",
+      "seasonUrl",
+      "episodeUrl",
+      "image",
+    ],
+  );
+
+  @override
+  Future<void> crateApiStateSavePlayback({required PlaybackProgress state}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_playback_progress(state, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiStateSavePlaybackConstMeta,
+        argValues: [state],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStateSavePlaybackConstMeta =>
+      const TaskConstMeta(debugName: "save_playback", argNames: ["state"]);
+
+  @override
   Future<List<SearchHit>> crateApiSearchSearchAll({required String query}) {
     return handler.executeNormal(
       NormalTask(
@@ -515,7 +700,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 17,
             port: port_,
           );
         },
@@ -553,7 +738,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 18,
             port: port_,
           );
         },
@@ -588,7 +773,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 19,
             port: port_,
           );
         },
@@ -631,6 +816,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlayOption dco_decode_box_autoadd_play_option(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_play_option(raw);
+  }
+
+  @protected
+  PlaybackProgress dco_decode_box_autoadd_playback_progress(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_playback_progress(raw);
   }
 
   @protected
@@ -681,6 +872,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return Header(
       name: dco_decode_String(arr[0]),
       value: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  HistoryEntry dco_decode_history_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    return HistoryEntry(
+      source: dco_decode_String(arr[0]),
+      seriesTitle: dco_decode_String(arr[1]),
+      seasonTitle: dco_decode_String(arr[2]),
+      episodeTitle: dco_decode_String(arr[3]),
+      seriesUrl: dco_decode_String(arr[4]),
+      seasonUrl: dco_decode_String(arr[5]),
+      episodeUrl: dco_decode_String(arr[6]),
+      image: dco_decode_String(arr[7]),
+      lastWatched: dco_decode_String(arr[8]),
+      position: dco_decode_f_64(arr[9]),
+      duration: dco_decode_f_64(arr[10]),
+      watched: dco_decode_bool(arr[11]),
     );
   }
 
@@ -745,6 +958,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<Header> dco_decode_list_header(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_header).toList();
+  }
+
+  @protected
+  List<HistoryEntry> dco_decode_list_history_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_history_entry).toList();
   }
 
   @protected
@@ -867,6 +1086,58 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlaybackProgress dco_decode_playback_progress(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return PlaybackProgress(
+      provider: dco_decode_String(arr[0]),
+      seriesTitle: dco_decode_String(arr[1]),
+      seasonTitle: dco_decode_String(arr[2]),
+      episodeTitle: dco_decode_String(arr[3]),
+      seriesUrl: dco_decode_String(arr[4]),
+      seasonUrl: dco_decode_String(arr[5]),
+      episodeUrl: dco_decode_String(arr[6]),
+      image: dco_decode_String(arr[7]),
+      position: dco_decode_f_64(arr[8]),
+      duration: dco_decode_f_64(arr[9]),
+    );
+  }
+
+  @protected
+  ResumeInfo dco_decode_resume_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ResumeInfo(
+      position: dco_decode_f_64(arr[0]),
+      duration: dco_decode_f_64(arr[1]),
+      watched: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  ResumedEpisode dco_decode_resumed_episode(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return ResumedEpisode(
+      source: dco_decode_String(arr[0]),
+      seriesTitle: dco_decode_String(arr[1]),
+      seasonTitle: dco_decode_String(arr[2]),
+      episodeTitle: dco_decode_String(arr[3]),
+      seriesUrl: dco_decode_String(arr[4]),
+      seasonUrl: dco_decode_String(arr[5]),
+      episodeUrl: dco_decode_String(arr[6]),
+      image: dco_decode_String(arr[7]),
+      players: dco_decode_list_play_option(arr[8]),
+    );
+  }
+
+  @protected
   SearchHit dco_decode_search_hit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -984,6 +1255,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlaybackProgress sse_decode_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_playback_progress(deserializer));
+  }
+
+  @protected
   DownloadJob sse_decode_download_job(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -1031,6 +1310,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_value = sse_decode_String(deserializer);
     return Header(name: var_name, value: var_value);
+  }
+
+  @protected
+  HistoryEntry sse_decode_history_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_source = sse_decode_String(deserializer);
+    var var_seriesTitle = sse_decode_String(deserializer);
+    var var_seasonTitle = sse_decode_String(deserializer);
+    var var_episodeTitle = sse_decode_String(deserializer);
+    var var_seriesUrl = sse_decode_String(deserializer);
+    var var_seasonUrl = sse_decode_String(deserializer);
+    var var_episodeUrl = sse_decode_String(deserializer);
+    var var_image = sse_decode_String(deserializer);
+    var var_lastWatched = sse_decode_String(deserializer);
+    var var_position = sse_decode_f_64(deserializer);
+    var var_duration = sse_decode_f_64(deserializer);
+    var var_watched = sse_decode_bool(deserializer);
+    return HistoryEntry(
+      source: var_source,
+      seriesTitle: var_seriesTitle,
+      seasonTitle: var_seasonTitle,
+      episodeTitle: var_episodeTitle,
+      seriesUrl: var_seriesUrl,
+      seasonUrl: var_seasonUrl,
+      episodeUrl: var_episodeUrl,
+      image: var_image,
+      lastWatched: var_lastWatched,
+      position: var_position,
+      duration: var_duration,
+      watched: var_watched,
+    );
   }
 
   @protected
@@ -1108,6 +1418,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <Header>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_header(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<HistoryEntry> sse_decode_list_history_entry(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <HistoryEntry>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_history_entry(deserializer));
     }
     return ans_;
   }
@@ -1298,6 +1622,71 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlaybackProgress sse_decode_playback_progress(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_provider = sse_decode_String(deserializer);
+    var var_seriesTitle = sse_decode_String(deserializer);
+    var var_seasonTitle = sse_decode_String(deserializer);
+    var var_episodeTitle = sse_decode_String(deserializer);
+    var var_seriesUrl = sse_decode_String(deserializer);
+    var var_seasonUrl = sse_decode_String(deserializer);
+    var var_episodeUrl = sse_decode_String(deserializer);
+    var var_image = sse_decode_String(deserializer);
+    var var_position = sse_decode_f_64(deserializer);
+    var var_duration = sse_decode_f_64(deserializer);
+    return PlaybackProgress(
+      provider: var_provider,
+      seriesTitle: var_seriesTitle,
+      seasonTitle: var_seasonTitle,
+      episodeTitle: var_episodeTitle,
+      seriesUrl: var_seriesUrl,
+      seasonUrl: var_seasonUrl,
+      episodeUrl: var_episodeUrl,
+      image: var_image,
+      position: var_position,
+      duration: var_duration,
+    );
+  }
+
+  @protected
+  ResumeInfo sse_decode_resume_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_position = sse_decode_f_64(deserializer);
+    var var_duration = sse_decode_f_64(deserializer);
+    var var_watched = sse_decode_bool(deserializer);
+    return ResumeInfo(
+      position: var_position,
+      duration: var_duration,
+      watched: var_watched,
+    );
+  }
+
+  @protected
+  ResumedEpisode sse_decode_resumed_episode(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_source = sse_decode_String(deserializer);
+    var var_seriesTitle = sse_decode_String(deserializer);
+    var var_seasonTitle = sse_decode_String(deserializer);
+    var var_episodeTitle = sse_decode_String(deserializer);
+    var var_seriesUrl = sse_decode_String(deserializer);
+    var var_seasonUrl = sse_decode_String(deserializer);
+    var var_episodeUrl = sse_decode_String(deserializer);
+    var var_image = sse_decode_String(deserializer);
+    var var_players = sse_decode_list_play_option(deserializer);
+    return ResumedEpisode(
+      source: var_source,
+      seriesTitle: var_seriesTitle,
+      seasonTitle: var_seasonTitle,
+      episodeTitle: var_episodeTitle,
+      seriesUrl: var_seriesUrl,
+      seasonUrl: var_seasonUrl,
+      episodeUrl: var_episodeUrl,
+      image: var_image,
+      players: var_players,
+    );
+  }
+
+  @protected
   SearchHit sse_decode_search_hit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_source = sse_decode_String(deserializer);
@@ -1416,6 +1805,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_playback_progress(self, serializer);
+  }
+
+  @protected
   void sse_encode_download_job(DownloadJob self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -1449,6 +1847,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.value, serializer);
+  }
+
+  @protected
+  void sse_encode_history_entry(HistoryEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.seriesTitle, serializer);
+    sse_encode_String(self.seasonTitle, serializer);
+    sse_encode_String(self.episodeTitle, serializer);
+    sse_encode_String(self.seriesUrl, serializer);
+    sse_encode_String(self.seasonUrl, serializer);
+    sse_encode_String(self.episodeUrl, serializer);
+    sse_encode_String(self.image, serializer);
+    sse_encode_String(self.lastWatched, serializer);
+    sse_encode_f_64(self.position, serializer);
+    sse_encode_f_64(self.duration, serializer);
+    sse_encode_bool(self.watched, serializer);
   }
 
   @protected
@@ -1519,6 +1934,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_header(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_history_entry(
+    List<HistoryEntry> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_history_entry(item, serializer);
     }
   }
 
@@ -1665,6 +2092,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_header(self.headers, serializer);
     sse_encode_String(self.language, serializer);
     sse_encode_String(self.slotJson, serializer);
+  }
+
+  @protected
+  void sse_encode_playback_progress(
+    PlaybackProgress self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.provider, serializer);
+    sse_encode_String(self.seriesTitle, serializer);
+    sse_encode_String(self.seasonTitle, serializer);
+    sse_encode_String(self.episodeTitle, serializer);
+    sse_encode_String(self.seriesUrl, serializer);
+    sse_encode_String(self.seasonUrl, serializer);
+    sse_encode_String(self.episodeUrl, serializer);
+    sse_encode_String(self.image, serializer);
+    sse_encode_f_64(self.position, serializer);
+    sse_encode_f_64(self.duration, serializer);
+  }
+
+  @protected
+  void sse_encode_resume_info(ResumeInfo self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_64(self.position, serializer);
+    sse_encode_f_64(self.duration, serializer);
+    sse_encode_bool(self.watched, serializer);
+  }
+
+  @protected
+  void sse_encode_resumed_episode(
+    ResumedEpisode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.seriesTitle, serializer);
+    sse_encode_String(self.seasonTitle, serializer);
+    sse_encode_String(self.episodeTitle, serializer);
+    sse_encode_String(self.seriesUrl, serializer);
+    sse_encode_String(self.seasonUrl, serializer);
+    sse_encode_String(self.episodeUrl, serializer);
+    sse_encode_String(self.image, serializer);
+    sse_encode_list_play_option(self.players, serializer);
   }
 
   @protected

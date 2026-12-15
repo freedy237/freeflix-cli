@@ -10,6 +10,7 @@ import '../../core/playback_session.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/media.dart';
+import '../../src/rust/api/state.dart';
 
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
@@ -33,7 +34,10 @@ class _PlayerPageState extends State<PlayerPage> {
   late final Player _player;
   late final VideoController _controller;
   StreamSubscription<String>? _errorSub;
+  StreamSubscription<bool>? _completedSub;
   Timer? _advanceTimer;
+  Timer? _progressTimer;
+  bool _savingProgress = false;
   String? _error;
   String? _status;
   Map<String, String> _headers = const {};
@@ -49,6 +53,7 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _trying = false;
   String? _attemptError;
   Completer<String?>? _attemptWatcher;
+  PlaybackMetadata _metadata = emptyPlaybackMetadata;
 
   @override
   void initState() {
@@ -65,9 +70,13 @@ class _PlayerPageState extends State<PlayerPage> {
     _player = Player();
     _controller = VideoController(_player);
     _errorSub = _player.stream.error.listen(_handleStreamError);
+    _completedSub = _player.stream.completed.listen((completed) {
+      if (completed) _saveProgress();
+    });
     if (session != null) {
       _players = session.players;
       _source = session.source;
+      _metadata = session.metadata;
       _playSession(start: session.startIndex);
     } else if (widget.sessionId.isNotEmpty) {
       _error = 'Session de lecture introuvable. Reviens à la fiche pour relancer.';
@@ -150,6 +159,7 @@ class _PlayerPageState extends State<PlayerPage> {
             _selectedQuality = 'Auto';
           });
           _loadVariants();
+          _startTracking();
           return;
         }
         lastError = failure;
@@ -165,6 +175,74 @@ class _PlayerPageState extends State<PlayerPage> {
       _error =
           lastError ?? 'Aucun lecteur de cette source ne répond pour le moment.';
     });
+  }
+
+  Future<void> _startTracking() async {
+    _progressTimer?.cancel();
+    if (!_metadata.resumable ||
+        _source == 'Live TV' ||
+        _source == 'live') {
+      return;
+    }
+    ResumeInfo? resume;
+    try {
+      resume = await episodeResume(
+        provider: _source,
+        seriesTitle: _metadata.seriesTitle,
+        seasonTitle: _metadata.seasonTitle,
+        episodeTitle: _metadata.episodeTitle,
+      ).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      resume = null;
+    }
+    if (!mounted) return;
+    if (resume != null &&
+        resume.position > 30 &&
+        (resume.duration <= 0 ||
+            resume.position / resume.duration < 0.95)) {
+      await _player.seek(
+        Duration(milliseconds: (resume.position * 1000).round()),
+      );
+    }
+    await _saveProgress(
+      positionOverride: resume?.position,
+      durationOverride: resume?.duration,
+    );
+    _progressTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      _saveProgress();
+    });
+  }
+
+  Future<void> _saveProgress({
+    double? positionOverride,
+    double? durationOverride,
+  }) async {
+    if (!_metadata.resumable || _savingProgress) return;
+    _savingProgress = true;
+    try {
+      final positionSeconds = positionOverride ??
+          _player.state.position.inMilliseconds / 1000.0;
+      final durationSeconds = durationOverride ??
+          _player.state.duration.inMilliseconds / 1000.0;
+      await savePlayback(
+        state: PlaybackProgress(
+          provider: _source,
+          seriesTitle: _metadata.seriesTitle,
+          seasonTitle: _metadata.seasonTitle,
+          episodeTitle: _metadata.episodeTitle,
+          seriesUrl: _metadata.seriesUrl,
+          seasonUrl: _metadata.seasonUrl,
+          episodeUrl: _metadata.episodeUrl,
+          image: _metadata.image,
+          position: positionSeconds,
+          duration: durationSeconds,
+        ),
+      );
+    } catch (_) {
+      // Progress persistence must never interrupt playback.
+    } finally {
+      _savingProgress = false;
+    }
   }
 
   Future<void> _openDirect() async {
@@ -296,6 +374,11 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   void dispose() {
     _advanceTimer?.cancel();
+    _progressTimer?.cancel();
+    if (_metadata.resumable) {
+      unawaited(_saveProgress());
+    }
+    _completedSub?.cancel();
     _errorSub?.cancel();
     _player.dispose();
     super.dispose();

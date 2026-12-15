@@ -90,6 +90,19 @@ pub struct MediaDetail {
 }
 
 #[derive(Clone, Debug)]
+pub struct ResumedEpisode {
+    pub source: String,
+    pub series_title: String,
+    pub season_title: String,
+    pub episode_title: String,
+    pub series_url: String,
+    pub season_url: String,
+    pub episode_url: String,
+    pub image: String,
+    pub players: Vec<PlayOption>,
+}
+
+#[derive(Clone, Debug)]
 pub struct EpisodeOption {
     pub title: String,
     pub url: String,
@@ -518,6 +531,110 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
         }
         _ => bail!("source inconnue: {source}"),
     }
+}
+
+/// Re-open the exact history entry: load the matching season/episode, fetch
+/// its players and return everything the player needs. The history key uses
+/// the same series/season/episode titles, so resume positions stay shared.
+pub async fn resume_episode(
+    source: String,
+    series_title: String,
+    season_title: String,
+    episode_title: String,
+    series_url: String,
+    season_url: String,
+    episode_url: String,
+    image: String,
+) -> Result<ResumedEpisode> {
+    tokio::task::spawn_blocking(move || -> Result<ResumedEpisode> {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        runtime.block_on(resume_episode_inner(
+            source,
+            series_title,
+            season_title,
+            episode_title,
+            series_url,
+            season_url,
+            episode_url,
+            image,
+        ))
+    })
+    .await?
+}
+
+async fn resume_episode_inner(
+    source: String,
+    series_title: String,
+    season_title: String,
+    episode_title: String,
+    series_url: String,
+    season_url: String,
+    episode_url: String,
+    image: String,
+) -> Result<ResumedEpisode> {
+    let movie = season_title.eq_ignore_ascii_case("movie")
+        || (source == "Coflix" && series_url.contains("/film/"));
+    if movie {
+        let detail = open_media_inner(source.clone(), series_url.clone()).await?;
+        if detail.players.is_empty() {
+            bail!("ce film n'a plus de lecteur disponible");
+        }
+        return Ok(ResumedEpisode {
+            source,
+            series_title,
+            season_title,
+            episode_title,
+            series_url,
+            season_url,
+            episode_url,
+            image: if image.is_empty() { detail.image } else { image },
+            players: detail.players,
+        });
+    }
+
+    let season_url_to_use = if source == "Coflix" && !season_url.contains("#panel=") {
+        let detail = open_media_inner(source.clone(), series_url.clone()).await?;
+        detail
+            .seasons
+            .iter()
+            .find(|season| season.title == season_title)
+            .or_else(|| detail.seasons.first())
+            .map(|season| season.url.clone())
+            .unwrap_or(season_url.clone())
+    } else {
+        season_url.clone()
+    };
+
+    let season = open_season_inner(source.clone(), season_url_to_use.clone()).await?;
+    let mut found: Option<EpisodeOption> = None;
+    for group in &season.groups {
+        if let Some(episode) = group.episodes.iter().find(|episode| episode.title == episode_title) {
+            found = Some(episode.clone());
+            break;
+        }
+    }
+    let Some(episode) = found else {
+        bail!("épisode introuvable dans cette saison");
+    };
+    let players = if episode.players.is_empty() {
+        episode_players_inner(source.clone(), episode.url.clone()).await?
+    } else {
+        episode.players
+    };
+    if players.is_empty() {
+        bail!("aucun lecteur pour cet épisode");
+    }
+    Ok(ResumedEpisode {
+        source,
+        series_title,
+        season_title,
+        episode_title,
+        series_url,
+        season_url: season_url_to_use,
+        episode_url,
+        image,
+        players,
+    })
 }
 
 /// Load one season and its episodes. Coflix episodes have no players yet and

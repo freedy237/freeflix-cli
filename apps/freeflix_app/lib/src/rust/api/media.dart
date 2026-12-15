@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `episode_players_inner`, `header_list`, `home_feed_inner`, `infer_player_language`, `media_card`, `media_info`, `normalize_language`, `open_media_inner`, `open_season_inner`, `parse_hls_variants`, `play_option_with_language`, `play_option`, `resolve_play_inner`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `episode_players_inner`, `header_list`, `home_feed_inner`, `infer_player_language`, `media_card`, `media_info`, `normalize_language`, `open_media_inner`, `open_season_inner`, `parse_hls_variants`, `play_option_with_language`, `play_option`, `resolve_play_inner`, `resume_episode_inner`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Home rails: films and series from the Coflix catalogue, live matches from
 /// YacineTV. A source that fails simply leaves its rail empty.
@@ -18,6 +18,29 @@ Future<HomeFeed> homeFeed() => RustLib.instance.api.crateApiMediaHomeFeed();
 /// are loaded lazily with `open_season`.
 Future<MediaDetail> openMedia({required String source, required String url}) =>
     RustLib.instance.api.crateApiMediaOpenMedia(source: source, url: url);
+
+/// Re-open the exact history entry: load the matching season/episode, fetch
+/// its players and return everything the player needs. The history key uses
+/// the same series/season/episode titles, so resume positions stay shared.
+Future<ResumedEpisode> resumeEpisode({
+  required String source,
+  required String seriesTitle,
+  required String seasonTitle,
+  required String episodeTitle,
+  required String seriesUrl,
+  required String seasonUrl,
+  required String episodeUrl,
+  required String image,
+}) => RustLib.instance.api.crateApiMediaResumeEpisode(
+  source: source,
+  seriesTitle: seriesTitle,
+  seasonTitle: seasonTitle,
+  episodeTitle: episodeTitle,
+  seriesUrl: seriesUrl,
+  seasonUrl: seasonUrl,
+  episodeUrl: episodeUrl,
+  image: image,
+);
 
 /// Load one season and its episodes. Coflix episodes have no players yet and
 /// need `episode_players`; Anime-Sama and French-Stream already carry them.
@@ -333,6 +356,57 @@ class PlayOption {
           headers == other.headers &&
           language == other.language &&
           slotJson == other.slotJson;
+}
+
+class ResumedEpisode {
+  final String source;
+  final String seriesTitle;
+  final String seasonTitle;
+  final String episodeTitle;
+  final String seriesUrl;
+  final String seasonUrl;
+  final String episodeUrl;
+  final String image;
+  final List<PlayOption> players;
+
+  const ResumedEpisode({
+    required this.source,
+    required this.seriesTitle,
+    required this.seasonTitle,
+    required this.episodeTitle,
+    required this.seriesUrl,
+    required this.seasonUrl,
+    required this.episodeUrl,
+    required this.image,
+    required this.players,
+  });
+
+  @override
+  int get hashCode =>
+      source.hashCode ^
+      seriesTitle.hashCode ^
+      seasonTitle.hashCode ^
+      episodeTitle.hashCode ^
+      seriesUrl.hashCode ^
+      seasonUrl.hashCode ^
+      episodeUrl.hashCode ^
+      image.hashCode ^
+      players.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ResumedEpisode &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          seriesTitle == other.seriesTitle &&
+          seasonTitle == other.seasonTitle &&
+          episodeTitle == other.episodeTitle &&
+          seriesUrl == other.seriesUrl &&
+          seasonUrl == other.seasonUrl &&
+          episodeUrl == other.episodeUrl &&
+          image == other.image &&
+          players == other.players;
 }
 
 class SeasonDetail {

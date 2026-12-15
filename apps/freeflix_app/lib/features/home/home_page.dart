@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../design/brand_mark.dart';
 import '../../design/poster.dart';
 import '../../design/tokens.dart';
+import '../../core/playback_session.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/media.dart';
+import '../../src/rust/api/state.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -16,6 +20,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   HomeFeed? _feed;
+  List<HistoryEntry> _history = const [];
   bool _loading = true;
   String? _error;
 
@@ -23,6 +28,15 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  Future<List<HistoryEntry>> _loadHistory() async {
+    try {
+      return await continueWatching(limit: 12)
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<void> _load() async {
@@ -33,10 +47,13 @@ class _HomePageState extends State<HomePage> {
       });
     }
     try {
+      final historyFuture = _loadHistory();
       final feed = await homeFeed().timeout(const Duration(seconds: 50));
+      final history = await historyFuture;
       if (!mounted) return;
       setState(() {
         _feed = feed;
+        _history = history;
         _loading = false;
       });
     } catch (error) {
@@ -45,6 +62,67 @@ class _HomePageState extends State<HomePage> {
         _loading = false;
         _error = '$error';
       });
+    }
+  }
+
+  Future<void> _resumeHistory(HistoryEntry entry) async {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Ouverture de ${entry.episodeTitle.isEmpty ? entry.seriesTitle : entry.episodeTitle}…',
+          ),
+        ),
+      );
+    try {
+      final resumed = await resumeEpisode(
+        source: entry.source,
+        seriesTitle: entry.seriesTitle,
+        seasonTitle: entry.seasonTitle,
+        episodeTitle: entry.episodeTitle,
+        seriesUrl: entry.seriesUrl,
+        seasonUrl: entry.seasonUrl,
+        episodeUrl: entry.episodeUrl,
+        image: entry.image,
+      ).timeout(const Duration(seconds: 60));
+      if (!mounted) return;
+      final sessionId = PlaybackSessionStore.create(
+        source: entry.source,
+        title: entry.episodeTitle.isEmpty ? entry.seriesTitle : entry.episodeTitle,
+        players: resumed.players,
+        metadata: PlaybackMetadata(
+          seriesTitle: entry.seriesTitle,
+          seasonTitle: entry.seasonTitle,
+          episodeTitle: entry.episodeTitle,
+          seriesUrl: entry.seriesUrl,
+          seasonUrl: resumed.seasonUrl,
+          episodeUrl: entry.episodeUrl,
+          image: entry.image,
+        ),
+      );
+      await context.push(
+        Uri(
+          path: '/player',
+          queryParameters: {'session': sessionId},
+        ).toString(),
+      );
+      if (mounted) unawaited(_load());
+    } catch (_) {
+      if (!mounted) return;
+      await context.push(
+        Uri(
+          path: '/detail',
+          queryParameters: {
+            'source': entry.source,
+            'url': entry.seriesUrl,
+            'kind': '',
+            'title': entry.seriesTitle,
+            'image': entry.image,
+          },
+        ).toString(),
+      );
+      if (mounted) unawaited(_load());
     }
   }
 
@@ -121,6 +199,17 @@ class _HomePageState extends State<HomePage> {
                       onSearch: () => context.go('/search'),
                     ),
                     const SizedBox(height: 38),
+                    if (_history.isNotEmpty) ...[
+                      SectionHeader(
+                        title: 'Continuer à regarder',
+                        subtitle: '${_history.length} titres',
+                      ),
+                      _HistoryRail(
+                        history: _history,
+                        onTap: _resumeHistory,
+                      ),
+                      const SizedBox(height: 34),
+                    ],
                     for (final section in feed.sections) ...[
                       _Rail(section: section),
                       const SizedBox(height: 34),
@@ -159,6 +248,110 @@ String _kindLabel(String kind) => switch (kind) {
       'live' => 'Live',
       _ => kind,
     };
+
+class _HistoryRail extends StatelessWidget {
+  const _HistoryRail({required this.history, required this.onTap});
+
+  final List<HistoryEntry> history;
+  final Future<void> Function(HistoryEntry entry) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 286,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: history.length,
+        separatorBuilder: (context, index) => const SizedBox(width: 14),
+        itemBuilder: (context, index) {
+          final entry = history[index];
+          return _HistoryCard(entry: entry, onTap: () => onTap(entry));
+        },
+      ),
+    );
+  }
+}
+
+class _HistoryCard extends StatelessWidget {
+  const _HistoryCard({required this.entry, required this.onTap});
+
+  final HistoryEntry entry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final progress = entry.duration > 0
+        ? (entry.position / entry.duration).clamp(0.0, 1.0)
+        : 0.0;
+    final episode = entry.episodeTitle.isEmpty ? '' : entry.episodeTitle;
+    final subtitle = entry.seasonTitle == 'Movie' || entry.seasonTitle == 'Film'
+        ? 'Film'
+        : episode.isEmpty
+            ? entry.seasonTitle
+            : '${entry.seasonTitle} · $episode';
+    return SizedBox(
+      width: 154,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: AspectRatio(
+                aspectRatio: 2 / 3,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    PosterImage(
+                      image: entry.image,
+                      icon: Icons.play_circle_outline_rounded,
+                    ),
+                    if (progress > 0)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 4,
+                          color: AppColors.accent,
+                          backgroundColor: Colors.black.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    if (entry.watched)
+                      const Positioned(
+                        right: 8,
+                        top: 8,
+                        child: Icon(Icons.check_circle_rounded,
+                            color: AppColors.success, size: 18),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 9),
+            Text(
+              entry.seriesTitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.titleSmall,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelMedium,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _HomeLoading extends StatelessWidget {
   const _HomeLoading();
