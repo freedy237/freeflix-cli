@@ -16,13 +16,26 @@ Première coquille de l'application de bureau FreeFlix. Le client terminal
 - **Pont Rust** : crate `rust/` générée par FRB, Cargokit, chargement de la
   bibliothèque depuis `bundle/lib/` sur Linux. L'API publique est
   `rust/src/api/search.rs`.
+- **Installateurs** : `.deb` Linux (menu des applications, aucune commande),
+  APK Android universel (arm64 + armv7 + x86_64) et recettes CI pour Windows
+  (installateur Inno Setup) et macOS (DMG).
 - **Pas encore branché** : fiches détaillées, lecture d'un résultat de recherche,
-  saisons/épisodes, ma liste, téléchargements, Android. Les pages
-  correspondantes affichent un état vide explicite.
+  saisons/épisodes, ma liste, téléchargements. Les pages correspondantes
+  affichent un état vide explicite.
 
-## Lancer
+## Installer / lancer
 
-Depuis la racine du dépôt, **dans la session GNOME/Wayland** :
+- **Linux (Ubuntu/Debian)** : double-cliquer sur
+  `dist/app-linux/freeflix-app_0.1.0-1_amd64.deb`. Le paquet installe FreeFlix
+  dans le menu des applications et tire ses dépendances (dont `libmpv2`).
+- **Android** : copier `dist/app-android/freeflix-app-android-universal-debug-signed.apk`
+  sur le téléphone, autoriser les sources inconnues, l'installer. C'est une
+  préversion signée avec la clé de debug Android.
+- **Windows / macOS** : les installateurs sont produits par le workflow
+  `.github/workflows/app-installers.yml` sur des runners natifs (impossible de
+  les compiler sur Linux). Un tag `app-v*` attache les artefacts à une release.
+
+Pour développer, depuis la racine du dépôt, **dans la session GNOME/Wayland** :
 
 ```bash
 source scripts/flutter-env.sh
@@ -41,9 +54,9 @@ flutter build linux --release
 ```
 
 Le bundle de debug produit par `flutter build linux --debug` se trouve dans
-`build/linux/x64/debug/bundle/`. Sur Linux, `libmpv.so.2` est cherché via
-`LD_LIBRARY_PATH` (positionné par `scripts/flutter-env.sh`) ; il faudra le
-bundler pour une distribution AppImage/deb.
+`build/linux/x64/debug/bundle/`. En développement, `libmpv.so.2` est cherché
+via `LD_LIBRARY_PATH` (positionné par `scripts/flutter-env.sh`) ; le `.deb`
+déclare `libmpv2` en dépendance système.
 
 ## Développement du pont
 

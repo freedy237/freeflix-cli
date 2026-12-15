@@ -1,0 +1,142 @@
+name: FreeFlix app installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feat/app-rust-flutter]
+    tags: ['app-v*']
+    paths:
+      - 'apps/freeflix_app/**'
+      - 'packaging/**'
+      - 'scripts/flutter-env.sh'
+      - '.github/workflows/app-installers.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux .deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libmpv-dev
+          echo "FLUTTER_ROOT=$(dirname "$(dirname "$(command -v flutter)")")" >> "$GITHUB_ENV"
+      - name: Build the deb
+        run: packaging/build-app-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freeflix-linux-deb
+          path: |
+            dist/app-linux/freeflix-app_*.deb
+            dist/app-linux/freeflix-app_*.deb.sha256
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install NDK and Android packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build release APK
+        working-directory: apps/freeflix_app
+        run: flutter build apk --release
+      - name: Checksum
+        working-directory: apps/freeflix_app/build/app/outputs/flutter-apk
+        run: sha256sum app-release.apk > app-release.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freeflix-android-apk
+          path: |
+            apps/freeflix_app/build/app/outputs/flutter-apk/app-release.apk
+            apps/freeflix_app/build/app/outputs/flutter-apk/app-release.apk.sha256
+
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Inno Setup
+        shell: powershell
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File packaging\build-app-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freeflix-windows-setup
+          path: |
+            dist/app-windows/freeflix-app-*-windows-*-setup.exe
+            dist/app-windows/freeflix-app-*-windows-*-setup.exe.sha256
+
+  macos:
+    name: macOS DMG
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build DMG
+        run: packaging/app-macos/build-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freeflix-macos-dmg
+          path: |
+            dist/app-macos/freeflix-app-*.dmg
+            dist/app-macos/freeflix-app-*.dmg.sha256
+
+  release:
+    name: Attach installers to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/app-v')
+    needs: [linux, android, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

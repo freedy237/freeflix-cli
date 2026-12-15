@@ -537,7 +537,8 @@ lib/
 - **Pont** : `flutter_rust_bridge` 2.13 + Cargokit. `search_all` interroge Anime-Sama, French-Stream et Coflix en parallèle ; **23 résultats live** pour « naruto ». Le bootstrap charge `bundle/lib/librust_lib_freeflix_app.so` (le chargeur FRB par défaut vise `rust/target/release`).
 - **Lecteur** : `media_kit` + libmpv, flux HLS de démonstration.
 - **Validé** : `flutter analyze` propre, `flutter test` (1 test), `flutter build linux --debug` et release ; première frame en Wayland natif avec le rendu par défaut (Impeller) ; le Xwayland du banc de test ne produit pas de première frame, même pour une application Flutter minimale.
-- **Reste** : fiches détaillées et lecture d'un résultat, ma liste/téléchargements, Android (NDK, licences, `cargo-ndk`), packaging AppImage/deb.
+- **Packaging (15/12/2026)** : `.deb` Linux avec icône/entrée de menu et dépendances calculées (`libmpv2` inclus), APK Android universel signé debug. NDK 28.2 + cibles Rust Android installés. Workflow `.github/workflows/app-installers.yml` pour Linux/Android/Windows/macOS, avec release sur tag `app-v*`.
+- **Reste** : fiches détaillées et lecture d'un résultat, ma liste/téléchargements, signature Android release, builds natifs Windows/macOS via CI (non exécutés ici), AppImage/RPM.
 - **Conservé** : le TUI Python/Rich reste le client officiel et complet.
 
 ### Résultat du pont TUI (auto si extension, 14/12/2026)
