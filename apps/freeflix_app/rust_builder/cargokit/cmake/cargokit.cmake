@@ -26,6 +26,17 @@ function(apply_cargokit target manifest_dir lib_name any_symbol_name)
         set(OUTPUT_LIB "${CMAKE_CURRENT_BINARY_DIR}/${CARGOKIT_LIB_FULL_NAME}")
     endif()
     set(CARGOKIT_TEMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargokit_build")
+    if (WIN32)
+        # Reuse the crate's normal target directory. It avoids very long
+        # Windows paths under build/ and lets CI build the crate before Flutter
+        # (and Cargokit then reuses the artifacts).
+        get_filename_component(CARGOKIT_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/${manifest_dir}" ABSOLUTE)
+        set(CARGOKIT_TARGET_TEMP_DIR "${CARGOKIT_MANIFEST_DIR}/target")
+        set(CARGOKIT_TOOL_TEMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargokit_tool")
+    else()
+        set(CARGOKIT_TARGET_TEMP_DIR "${CARGOKIT_TEMP_DIR}")
+        set(CARGOKIT_TOOL_TEMP_DIR "${CARGOKIT_TEMP_DIR}/tool")
+    endif()
 
     if (FLUTTER_TARGET_PLATFORM)
         set(CARGOKIT_TARGET_PLATFORM "${FLUTTER_TARGET_PLATFORM}")
@@ -38,10 +49,10 @@ function(apply_cargokit target manifest_dir lib_name any_symbol_name)
         "CARGOKIT_CMAKE=${CMAKE_COMMAND}"
         "CARGOKIT_CONFIGURATION=$<CONFIG>"
         "CARGOKIT_MANIFEST_DIR=${CMAKE_CURRENT_SOURCE_DIR}/${manifest_dir}"
-        "CARGOKIT_TARGET_TEMP_DIR=${CARGOKIT_TEMP_DIR}"
+        "CARGOKIT_TARGET_TEMP_DIR=${CARGOKIT_TARGET_TEMP_DIR}"
         "CARGOKIT_OUTPUT_DIR=${CARGOKIT_OUTPUT_DIR}"
         "CARGOKIT_TARGET_PLATFORM=${CARGOKIT_TARGET_PLATFORM}"
-        "CARGOKIT_TOOL_TEMP_DIR=${CARGOKIT_TEMP_DIR}/tool"
+        "CARGOKIT_TOOL_TEMP_DIR=${CARGOKIT_TOOL_TEMP_DIR}"
         "CARGOKIT_ROOT_PROJECT_DIR=${CMAKE_SOURCE_DIR}"
         "CARGOKIT_OHOS_SDK_HOME=${CARGOKIT_OHOS_SDK_HOME}"
     )
