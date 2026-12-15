@@ -485,7 +485,7 @@ lib/
 ## 19. Prochaines étapes immédiates
 
 1. **Spike Rust — fait le 14/12/2026** : `rust/crates/freeflix-spike` ; `wreq` ; Anime-Sama/French-Stream/Coflix ; saisons, API signée, fallback iframe, HLS (voir le résultat ci-dessous et [rust/README.md](../rust/README.md)).
-2. **Coquille Flutter** : project `apps/freeflix_app`, thème Cinema Noir, écran de test ; intégrer `flutter_rust_bridge` et `media_kit` ; lire un flux HLS de test.
+2. **Coquille Flutter — ✅ fait le 15/12/2026** : `apps/freeflix_app`, thème Cinema Noir, `flutter_rust_bridge` + Cargokit, `media_kit`, recherche réelle des trois sources et flux HLS de test. Voir le résultat ci-dessous.
 3. **Design** : maquettes de l'onboarding, de l'accueil, de la fiche et du lecteur ; test avec 5 non-geeks.
 4. **Portage Anime-Sama — fait le 14/12/2026** : première source complète en Rust (recherche, saisons, langues, épisodes, résolveur signé + fallback), 11 tests hors ligne et exemple live. Prochaine source : French-Stream, puis Coflix.
 5. **Pont TUI — fait le 14/12/2026** : `freeflix-python`/`freeflix_engine`, wrapper `rust_engine.py`, délégation Anime-Sama, repli Python, tests de mapping. Activation auto dès que l'extension est installée ; wheel construit et installé dans l'outil `freeflix`. Reste : publication PyPI/CI multi-plateforme, migration des tests.
@@ -504,7 +504,7 @@ lib/
   - Le **cookie store** est indispensable pour l'API signée (CSRF lié à la session).
   - La compilation de `wreq`/`btls-sys` exige CMake + BoringSSL ; sans `clang`, bindgen a besoin des en-têtes GCC via `BINDGEN_EXTRA_CLANG_ARGS` (voir `rust/README.md`).
   - Le risque TLS/Cloudflare du portage Rust est **réduit** pour ces trois sources. Restent : challenge JS, cross-compilation Android, extracteurs yt-dlp/player, et la coquille Flutter.
-- **Non testé encore** : Flutter/`media_kit` (Flutter et Dart ne sont pas installés), Android NDK/`cargo-ndk`, lecture réelle HLS dans l'app.
+- **Depuis (15/12/2026)** : coquille Flutter, `media_kit` et première frame Wayland validés ; Android NDK/`cargo-ndk` et lecture réelle d'un résultat restent à faire.
 
 ### Résultat du port Anime-Sama (S1, 14/12/2026)
 
@@ -528,7 +528,17 @@ lib/
 - **Live** : recherche « naruto » → 5 résultats ; film → 13 lecteurs ; **xtremestream** résolu ; Boruto → 1 saison, 90 épisodes extraits, 7 lecteurs par épisode.
 - **Tests** : 5 tests Coflix (23 au total dans `freeflix-sources`), exemple `live_coflix`.
 - **Pont TUI** : `coflix.search`, `get_content`, `get_season`, `get_episode` passent par Rust quand l'extension est installée, avec repli Python (Cloudflare/auto-réparation conservés).
-- **Reste** : Phase 2 des sources ; app Flutter ; finitions du résolveur (filemoon mort, Dood/vidoza selon hôtes, sources Cloudflare).
+- **Reste** : Phase 2 des sources ; finitions de l'app (fiches, lecture d'un résultat, ma liste, téléchargements, Android) ; finitions du résolveur (filemoon mort, Dood/vidoza selon hôtes, sources Cloudflare).
+
+### Résultat de la coquille Flutter (15/12/2026)
+
+- **Environnement** : Flutter 3.50.3 / Dart 3.14.3 dans `~/opt/flutter` ; clang 21, Ninja 1.13 et libmpv 0.41 installés en espace utilisateur ; JDK 17 présent ; `scripts/flutter-env.sh` centralise PATH, pkg-config et `LD_LIBRARY_PATH`.
+- **Projet** : `apps/freeflix_app` (Linux + Android), thème Cinema Noir, navigation latérale desktop / barre basse mobile, accueil, recherche, lecteur, ma liste, téléchargements et réglages.
+- **Pont** : `flutter_rust_bridge` 2.13 + Cargokit. `search_all` interroge Anime-Sama, French-Stream et Coflix en parallèle ; **23 résultats live** pour « naruto ». Le bootstrap charge `bundle/lib/librust_lib_freeflix_app.so` (le chargeur FRB par défaut vise `rust/target/release`).
+- **Lecteur** : `media_kit` + libmpv, flux HLS de démonstration.
+- **Validé** : `flutter analyze` propre, `flutter test` (1 test), `flutter build linux --debug` et release ; première frame en Wayland natif (Impeller désactivé dans le runner Linux pour éviter le blocage sur le Xwayland de test).
+- **Reste** : fiches détaillées et lecture d'un résultat, ma liste/téléchargements, Android (NDK, licences, `cargo-ndk`), packaging AppImage/deb.
+- **Conservé** : le TUI Python/Rich reste le client officiel et complet.
 
 ### Résultat du pont TUI (auto si extension, 14/12/2026)
 
@@ -540,10 +550,10 @@ lib/
 
 ### Outils à installer
 - Rust (cargo/rustup) — installé sur la machine de travail (v1.100.1 au 14/12/2026) ; `rustfmt`/`clippy` installés.
-- Flutter stable (3.27+ / version stable actuelle) + Dart — **pas encore installé**.
-- Android SDK présent sur la machine (`~/Android/Sdk`, plateforme 36, build-tools 36), mais **NDK, JDK et `cargo-ndk` absents**.
-- Pour le desktop Linux : `clang`, `ninja-build`, en-têtes GTK (`libgtk-3-dev`) ; probablement via `sudo apt` (à faire avec l'utilisateur).
-- `flutter_rust_bridge_codegen` (selon version), `media_kit` libs.
+- Flutter 3.50.3 + Dart 3.14.3 installés dans `~/opt/flutter` ; `scripts/flutter-env.sh`.
+- Android SDK présent (`~/Android/Sdk`, plateforme 36, build-tools 36) et JDK 17 installé ; **NDK, `cargo-ndk` et acceptation des licences restent à faire**.
+- Desktop Linux : clang 21, Ninja 1.13, en-têtes GTK et libmpv 0.41 installés en espace utilisateur ; `media_kit` et `flutter_rust_bridge_codegen` 2.13 disponibles.
+- Pont TUI : `maturin` + headers Python ; `cargo test --workspace` inclut le crate PyO3.
 - Pont TUI : `maturin` (installé via `uv tool` sur la machine) + Python headers ; `cargo test --workspace` inclut le crate PyO3.
 - CI : prévoir `BINDGEN_EXTRA_CLANG_ARGS` (ou `clang`/`libclang-dev`) pour BoringSSL.
 

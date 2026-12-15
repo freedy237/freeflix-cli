@@ -39,6 +39,17 @@ published next to every asset.
 
 ---
 
+## New: Flutter app (preview)
+
+A desktop/mobile Flutter shell is now in proof of concept under
+[`apps/freeflix_app`](apps/freeflix_app/README.md): Cinema Noir theme, global
+search that calls the Rust core for **Anime-Sama, French-Stream and Coflix**
+through `flutter_rust_bridge`, and a `media_kit` player for a test HLS stream.
+The terminal TUI remains the official, complete client; detail pages, real
+playback from search, Android packaging and downloads are the next steps.
+
+---
+
 ## The window is WezTerm
 
 **FreeFlix would not exist as an application without

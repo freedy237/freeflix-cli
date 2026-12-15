@@ -1,0 +1,391 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../design/tokens.dart';
+import '../../design/widgets.dart';
+import '../../src/rust/api/search.dart';
+
+class SearchPage extends StatefulWidget {
+  const SearchPage({super.key});
+
+  @override
+  State<SearchPage> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends State<SearchPage> {
+  final _controller = TextEditingController();
+  String _query = '';
+  bool _loading = false;
+  String? _error;
+  List<SearchHit>? _results;
+  int _requestId = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final query = _controller.text.trim();
+    final requestId = ++_requestId;
+    if (query.isEmpty) {
+      setState(() {
+        _query = '';
+        _results = null;
+        _error = null;
+        _loading = false;
+      });
+      return;
+    }
+    setState(() {
+      _query = query;
+      _loading = true;
+      _error = null;
+      _results = null;
+    });
+    try {
+      final hits = await searchAll(query: query);
+      if (!mounted || requestId != _requestId) return;
+      setState(() {
+        _loading = false;
+        _results = hits;
+      });
+    } catch (error) {
+      if (!mounted || requestId != _requestId) return;
+      setState(() {
+        _loading = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1180),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const PageHeader(
+                  title: 'Recherche',
+                  subtitle: 'Trois sources, un seul moteur',
+                ),
+                TextField(
+                  controller: _controller,
+                  onSubmitted: (_) => _submit(),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Un film, une série, un anime…',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: IconButton(
+                      tooltip: 'Rechercher',
+                      onPressed: _submit,
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    InfoPill(label: 'Anime-Sama'),
+                    InfoPill(label: 'French-Stream'),
+                    InfoPill(label: 'Coflix'),
+                    InfoPill(label: 'Noyau Rust · parallèle'),
+                  ],
+                ),
+                const SizedBox(height: 28),
+                if (_loading)
+                  _Searching(query: _query)
+                else if (_error != null)
+                  EmptyState(
+                    icon: Icons.cloud_off_rounded,
+                    title: 'Le moteur n’a pas répondu',
+                    message: _error!,
+                    action: FilledButton.icon(
+                      onPressed: _submit,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Réessayer'),
+                    ),
+                  )
+                else if (_results == null)
+                  const EmptyState(
+                    icon: Icons.travel_explore_rounded,
+                    title: 'Que voulez-vous regarder ?',
+                    message:
+                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream et Coflix en parallèle via le noyau Rust.',
+                  )
+                else if (_results!.isEmpty)
+                  EmptyState(
+                    icon: Icons.search_off_rounded,
+                    title: 'Aucun résultat',
+                    message:
+                        'Rien trouvé pour « $_query ». Vérifiez l’orthographe ou essayez un titre plus court.',
+                  )
+                else ...[
+                  Text(
+                    '${_results!.length} résultat${_results!.length > 1 ? 's' : ''} pour « $_query »',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 18),
+                  _ResultGrid(results: _results!),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Searching extends StatelessWidget {
+  const _Searching({required this.query});
+
+  final String query;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(26),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.borderSoft),
+      ),
+      child: Column(
+        children: [
+          const LinearProgressIndicator(
+            color: AppColors.accent,
+            backgroundColor: AppColors.surfaceAlt,
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Recherche de « $query » sur les trois sources…',
+            textAlign: TextAlign.center,
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ResultGrid extends StatelessWidget {
+  const _ResultGrid({required this.results});
+
+  final List<SearchHit> results;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 1000
+            ? 5
+            : constraints.maxWidth >= 780
+                ? 4
+                : constraints.maxWidth >= 560
+                    ? 3
+                    : 2;
+        final width = (constraints.maxWidth - (columns - 1) * 16) / columns;
+        return Wrap(
+          spacing: 16,
+          runSpacing: 24,
+          children: [
+            for (final hit in results)
+              SizedBox(
+                width: width,
+                child: _SearchResultCard(hit: hit),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SearchResultCard extends StatelessWidget {
+  const _SearchResultCard({required this.hit});
+
+  final SearchHit hit;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => _showHit(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: AspectRatio(
+              aspectRatio: 2 / 3,
+              child: _Poster(hit: hit),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            hit.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Icon(_sourceIcon(hit.source), size: 13, color: AppColors.info),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  hit.source,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showHit(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 26),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(
+                        width: 96,
+                        height: 144,
+                        child: _Poster(hit: hit),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            hit.title,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 8),
+                          InfoPill(label: hit.source),
+                          const SizedBox(height: 12),
+                          SelectableText(
+                            hit.url,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(color: AppColors.info),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'La fiche détaillée et la lecture arrivent au prochain maillon du pont Rust (freeflix-api).',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(color: AppColors.muted),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+IconData _sourceIcon(String source) {
+  return switch (source) {
+    'Anime-Sama' => Icons.auto_awesome_rounded,
+    'French-Stream' => Icons.movie_filter_rounded,
+    'Coflix' => Icons.theaters_rounded,
+    _ => Icons.play_circle_outline_rounded,
+  };
+}
+
+class _Poster extends StatelessWidget {
+  const _Poster({required this.hit});
+
+  final SearchHit hit;
+
+  @override
+  Widget build(BuildContext context) {
+    if (hit.image.isEmpty) {
+      return _PosterFallback(source: hit.source);
+    }
+    return Image.network(
+      hit.image,
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) =>
+          _PosterFallback(source: hit.source),
+      loadingBuilder: (context, child, loadingProgress) {
+        if (loadingProgress == null) return child;
+        return Container(
+          color: AppColors.surfaceAlt,
+          alignment: Alignment.center,
+          child: const SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PosterFallback extends StatelessWidget {
+  const _PosterFallback({required this.source});
+
+  final String source;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.surfaceAlt, AppColors.surface],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Icon(_sourceIcon(source), color: AppColors.border, size: 36),
+    );
+  }
+}

@@ -156,8 +156,9 @@ résolus ; vidoza/dood/filemoon répondaient par une erreur/placeholder (le Pyth
 
 1. ✅ Port **Anime-Sama** (recherche, saisons, épisodes, résolveur signé).
 2. **Sources MVP portées** (Anime-Sama, French-Stream, Coflix) et **résolveur** étendu (uqload, voe, xtremestream, vidoza, Dood, fsvid/vidzy, générique) ; Phase 2 (HiAnime, GoldenMS, Papystreaming…) ensuite.
-3. Installer Flutter + `media_kit`, créer la coquille desktop, et brancher
-   `freeflix-http` via `flutter_rust_bridge`.
+3. ✅ Coquille Flutter + `media_kit` + `flutter_rust_bridge` (15/12/2026) ;
+   `search_all` live sur les trois sources. Prochaine étape : fiches et lecture
+   réelle d'un résultat.
 4. Tester `wreq` cross-compilé Android (NDK + `cargo-ndk`).
 5. Ajouter la CI (`fmt`, `clippy`, tests, `BINDGEN_EXTRA_CLANG_ARGS`).
 6. ✅ Pont TUI actif si extension ; wheel construit et extra `freeflix-cli[rust]` déclaré. Reste : publication PyPI/CI multi-plateforme.

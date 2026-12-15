@@ -360,6 +360,17 @@ HeroBanner, MediaRail, PosterCard (2:3 + progression), ContinueCard (16:9 + barr
 
 ---
 
+## 11bis. État de la coquille (15/12/2026)
+
+La coquille Flutter existe dans `apps/freeflix_app` : thème Cinema Noir,
+navigation latérale desktop / barre basse mobile, accueil, recherche, lecteur,
+ma liste, téléchargements et réglages. La recherche est réelle : elle interroge
+Anime-Sama, French-Stream et Coflix via le noyau Rust (`flutter_rust_bridge`) et
+a renvoyé 23 résultats en live pour « naruto ». Le lecteur `media_kit` joue un
+flux HLS de démonstration. Restent à brancher : fiches détaillées, lecture d'un
+résultat, ma liste et téléchargements ; Android (NDK, licences) est à préparer.
+Le TUI reste le client officiel complet.
+
 ## 12. Mobile, réseau et low-end
 
 - **Android 9+** (à valider sur l'appareil le plus bas que l'on veut supporter) ; tester 2 Go de RAM si possible.
