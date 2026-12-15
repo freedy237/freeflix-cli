@@ -1,6 +1,8 @@
 allprojects {
     repositories {
         google()
+        // Avoid Maven Central 429s on shared CI runner IPs.
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
     }
 }
