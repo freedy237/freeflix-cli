@@ -45,8 +45,10 @@ A desktop/mobile Flutter shell is now in proof of concept under
 [`apps/freeflix_app`](apps/freeflix_app/README.md): Cinema Noir theme, global
 search that calls the Rust core for **Anime-Sama, French-Stream and Coflix**
 through `flutter_rust_bridge`, and a `media_kit` player for a test HLS stream.
-The terminal TUI remains the official, complete client; detail pages, real
-playback from search, Android packaging and downloads are the next steps.
+Installers: a Linux `.deb` and an Android APK are built locally; Windows and
+macOS installers are produced by the `app-installers` GitHub Actions workflow
+on native runners. Detail pages, real playback from search, and downloads are
+the next steps. The terminal TUI remains the official, complete client.
 
 ---
 

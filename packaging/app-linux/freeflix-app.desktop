@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=FreeFlix
+GenericName=Streaming
+Comment=Films, séries et animes — gratuit, sans pub, sans abonnement
+Comment[en]=Movies, series and anime — free, no ads, no subscription
+Exec=/usr/lib/freeflix-app/freeflix_app
+TryExec=/usr/lib/freeflix-app/freeflix_app
+Icon=freeflix-app
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=anime;manga;film;serie;streaming;gratuit;free;
+StartupNotify=true
+StartupWMClass=app.freeflix.freeflix_app
