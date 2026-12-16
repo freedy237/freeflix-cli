@@ -7,6 +7,7 @@ import '../../core/playback_session.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/media.dart';
+import '../../src/rust/api/state.dart';
 
 class MediaDetailPage extends StatefulWidget {
   const MediaDetailPage({
@@ -222,6 +223,27 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       );
       return;
     }
+    try {
+      final settings = await appSettings().timeout(const Duration(seconds: 5));
+      final preferred = int.tryParse(settings.downloadQuality);
+      if (preferred != null) {
+        for (final variant in variants) {
+          if (variant.height == preferred) {
+            await _startDownload(
+              stream,
+              title,
+              subfolder,
+              quality: variant.label,
+              variantUrl: variant.url,
+            );
+            return;
+          }
+        }
+      }
+    } catch (_) {
+      // Fall back to the quality chooser.
+    }
+    if (!mounted) return;
     _showDownloadQuality(stream, variants, title, subfolder);
   }
 

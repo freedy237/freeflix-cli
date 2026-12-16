@@ -8,9 +8,9 @@ import 'media.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `current_status`, `downloads_root`, `find_output`, `find_tool`, `jobs`, `new_id`, `now_unix`, `parse_progress`, `processes`, `sanitize_file_name`, `spawn_worker`, `specs`, `update_job`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DownloadSpec`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `current_status`, `default`, `download_state_path`, `downloads_root`, `find_output`, `find_tool`, `initial_state`, `job_from_value`, `job_to_json`, `jobs`, `load_state_file`, `new_id`, `non_empty`, `normalize_loaded_state`, `now_unix`, `parse_progress`, `persist_lock`, `persist_state`, `processes`, `remove_spec`, `remove_temp_dir`, `resolve_state_path`, `safe_download_path`, `sanitize_file_name`, `snapshot_state`, `spawn_worker`, `spec_from_value`, `spec_to_json`, `specs`, `startup_state`, `state_to_json`, `text_field`, `update_job_and_persist`, `update_job`, `write_state_file`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DownloadSpec`, `LoadedState`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 /// Start a download of an already resolved stream (optionally a specific HLS
 /// variant URL). Returns the job id; progress is polled through `download_jobs`.
