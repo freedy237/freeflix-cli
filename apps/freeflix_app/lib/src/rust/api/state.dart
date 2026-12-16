@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `absolute_url`, `clean_episode_title`, `clean_season_title`, `load_progress`, `number`, `origin`, `progress_path`, `relative_url`, `resume_key`, `save_progress`, `state_dir`, `watched_set`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// History entries readable by the app, newest first. Only sources the app
 /// currently knows are returned; the rest stay in the shared file for the TUI.
@@ -17,6 +17,12 @@ Future<List<HistoryEntry>> continueWatching({required int limit}) =>
 
 Future<List<FollowedSeries>> followedSeries() =>
     RustLib.instance.api.crateApiStateFollowedSeries();
+
+Future<AppSettings> appSettings() =>
+    RustLib.instance.api.crateApiStateAppSettings();
+
+Future<void> saveAppSettings({required AppSettings settings}) =>
+    RustLib.instance.api.crateApiStateSaveAppSettings(settings: settings);
 
 Future<ResumeInfo> episodeResume({
   required String provider,
@@ -34,6 +40,30 @@ Future<ResumeInfo> episodeResume({
 /// the terminal's progress file.
 Future<void> savePlayback({required PlaybackProgress state}) =>
     RustLib.instance.api.crateApiStateSavePlayback(state: state);
+
+class AppSettings {
+  /// "fr" or "en": language used to filter subtitles, like the TUI.
+  final String animeLanguage;
+
+  /// "auto" or a height in px ("1080", "720"…).
+  final String downloadQuality;
+
+  const AppSettings({
+    required this.animeLanguage,
+    required this.downloadQuality,
+  });
+
+  @override
+  int get hashCode => animeLanguage.hashCode ^ downloadQuality.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppSettings &&
+          runtimeType == other.runtimeType &&
+          animeLanguage == other.animeLanguage &&
+          downloadQuality == other.downloadQuality;
+}
 
 class FollowedSeries {
   final String source;

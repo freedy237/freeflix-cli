@@ -8,6 +8,7 @@ import 'api/media.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
 import 'api/state.dart';
+import 'api/subtitles.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -32,7 +33,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AppSettings dco_decode_app_settings(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AppSettings dco_decode_box_autoadd_app_settings(dynamic raw);
 
   @protected
   PlayOption dco_decode_box_autoadd_play_option(dynamic raw);
@@ -116,6 +123,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StreamVariant> dco_decode_list_stream_variant(dynamic raw);
 
   @protected
+  List<SubtitleOption> dco_decode_list_subtitle_option(dynamic raw);
+
+  @protected
   MediaCard dco_decode_media_card(dynamic raw);
 
   @protected
@@ -152,6 +162,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StreamVariant dco_decode_stream_variant(dynamic raw);
 
   @protected
+  SubtitleOption dco_decode_subtitle_option(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -170,7 +183,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AppSettings sse_decode_app_settings(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AppSettings sse_decode_box_autoadd_app_settings(SseDeserializer deserializer);
 
   @protected
   PlayOption sse_decode_box_autoadd_play_option(SseDeserializer deserializer);
@@ -266,6 +285,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SubtitleOption> sse_decode_list_subtitle_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaCard sse_decode_media_card(SseDeserializer deserializer);
 
   @protected
@@ -302,6 +326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StreamVariant sse_decode_stream_variant(SseDeserializer deserializer);
 
   @protected
+  SubtitleOption sse_decode_subtitle_option(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -323,7 +350,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_settings(AppSettings self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_app_settings(
+    AppSettings self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_play_option(
@@ -455,6 +491,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_subtitle_option(
+    List<SubtitleOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_media_card(MediaCard self, SseSerializer serializer);
 
   @protected
@@ -495,6 +537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_stream_variant(StreamVariant self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_subtitle_option(
+    SubtitleOption self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

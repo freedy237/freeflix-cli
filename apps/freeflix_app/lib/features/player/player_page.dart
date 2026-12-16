@@ -10,6 +10,7 @@ import '../../core/playback_session.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/media.dart';
+import '../../src/rust/api/subtitles.dart';
 import '../../src/rust/api/state.dart';
 
 class PlayerPage extends StatefulWidget {
@@ -38,6 +39,8 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _advanceTimer;
   Timer? _progressTimer;
   bool _savingProgress = false;
+  bool _subtitleBusy = false;
+  SubtitleOption? _selectedSubtitle;
   String? _error;
   String? _status;
   Map<String, String> _headers = const {};
@@ -369,6 +372,16 @@ class _PlayerPageState extends State<PlayerPage> {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       await _player.seek(position);
     }
+    final subtitle = _selectedSubtitle;
+    if (subtitle != null) {
+      await _player.setSubtitleTrack(
+        SubtitleTrack.uri(
+          subtitle.url,
+          title: subtitle.label,
+          language: subtitle.language,
+        ),
+      );
+    }
   }
 
   @override
@@ -396,6 +409,144 @@ class _PlayerPageState extends State<PlayerPage> {
       };
     } catch (_) {
       return const {};
+    }
+  }
+
+  void _message(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  bool get _isMovieMetadata {
+    final season = _metadata.seasonTitle.toLowerCase();
+    return season == 'movie' || season == 'film';
+  }
+
+  Future<void> _chooseSubtitle() async {
+    if (!_metadata.resumable) {
+      _message('Sous-titres indisponibles pour cette lecture.');
+      return;
+    }
+    setState(() => _subtitleBusy = true);
+    try {
+      var subtitleLanguage = '';
+      try {
+        final settings = await appSettings().timeout(const Duration(seconds: 5));
+        subtitleLanguage = settings.animeLanguage;
+      } catch (_) {
+        subtitleLanguage = '';
+      }
+      final options = await findSubtitles(
+        seriesTitle: _metadata.seriesTitle,
+        seasonTitle: _metadata.seasonTitle,
+        episodeTitle: _metadata.episodeTitle,
+        isMovie: _isMovieMetadata,
+        language: subtitleLanguage,
+      ).timeout(const Duration(seconds: 45));
+      if (!mounted) return;
+      if (options.isEmpty) {
+        _message('Aucun sous-titre trouvé pour ce titre.');
+        return;
+      }
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: AppColors.surface,
+        isScrollControlled: true,
+        builder: (sheetContext) {
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(sheetContext).size.height * 0.75,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 12, 8),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.subtitles_rounded,
+                            color: AppColors.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Sous-titres',
+                            style: Theme.of(sheetContext).textTheme.titleLarge,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Fermer',
+                          onPressed: () => Navigator.pop(sheetContext),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.subtitles_off_rounded),
+                    title: const Text('Désactiver les sous-titres'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _applySubtitle(null);
+                    },
+                  ),
+                  const Divider(height: 1),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: options.length,
+                      itemBuilder: (context, index) {
+                        final option = options[index];
+                        return ListTile(
+                          leading: Icon(
+                            option.url.toLowerCase().contains('.srt')
+                                ? Icons.description_outlined
+                                : Icons.subtitles_outlined,
+                          ),
+                          title: Text(option.language),
+                          subtitle: Text(option.source),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _applySubtitle(option);
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    } catch (error) {
+      if (mounted) _message('Recherche de sous-titres impossible : $error');
+    } finally {
+      if (mounted) setState(() => _subtitleBusy = false);
+    }
+  }
+
+  Future<void> _applySubtitle(SubtitleOption? option) async {
+    try {
+      if (option == null) {
+        await _player.setSubtitleTrack(SubtitleTrack.no());
+      } else {
+        await _player.setSubtitleTrack(
+          SubtitleTrack.uri(
+            option.url,
+            title: option.label,
+            language: option.language,
+          ),
+        );
+      }
+      if (!mounted) return;
+      setState(() => _selectedSubtitle = option);
+      _message(option == null
+          ? 'Sous-titres désactivés.'
+          : 'Sous-titres chargés : ${option.label}');
+    } catch (error) {
+      if (mounted) _message('Impossible de charger ce sous-titre : $error');
     }
   }
 
@@ -433,6 +584,22 @@ class _PlayerPageState extends State<PlayerPage> {
                       style: textTheme.titleMedium,
                     ),
                   ),
+                  if (_metadata.resumable)
+                    IconButton(
+                      tooltip: 'Sous-titres',
+                      onPressed: _subtitleBusy ? null : _chooseSubtitle,
+                      icon: _subtitleBusy
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              _selectedSubtitle == null
+                                  ? Icons.subtitles_off_rounded
+                                  : Icons.subtitles_rounded,
+                            ),
+                    ),
                   if (_variants.isNotEmpty) ...[
                     PopupMenuButton<String>(
                       tooltip: 'Qualité vidéo',

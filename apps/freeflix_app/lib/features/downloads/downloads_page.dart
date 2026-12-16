@@ -298,13 +298,18 @@ class _DownloadCard extends StatelessWidget {
               style: textTheme.labelMedium,
             ),
           ],
-          if (job.status == 'error' && job.error.isNotEmpty) ...[
+          if ((job.status == 'error' || job.status == 'paused') &&
+              job.error.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(
               job.error,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: textTheme.bodyMedium?.copyWith(color: AppColors.error),
+              style: textTheme.bodyMedium?.copyWith(
+                color: job.status == 'error'
+                    ? AppColors.error
+                    : AppColors.info,
+              ),
             ),
           ],
           if (completed && job.path.isNotEmpty) ...[
@@ -363,5 +368,5 @@ String _statusLabel(String status) => switch (status) {
       'cancelled' => 'Annulé',
       'completed' => 'Terminé',
       'error' => 'Erreur',
-      _ => status,
+      _ => status.isEmpty ? 'Statut inconnu' : status,
     };

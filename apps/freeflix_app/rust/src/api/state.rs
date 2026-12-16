@@ -51,6 +51,14 @@ pub struct FollowedSeries {
 }
 
 #[derive(Clone, Debug)]
+pub struct AppSettings {
+    /// "fr" or "en": language used to filter subtitles, like the TUI.
+    pub anime_language: String,
+    /// "auto" or a height in px ("1080", "720"…).
+    pub download_quality: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct PlaybackProgress {
     pub provider: String,
     pub series_title: String,
@@ -291,6 +299,57 @@ pub fn followed_series() -> Vec<FollowedSeries> {
     entries
 }
 
+pub fn app_settings() -> AppSettings {
+    let progress = load_progress();
+    let anime_language = progress
+        .get("anime_language")
+        .and_then(Value::as_str)
+        .filter(|value| matches!(*value, "fr" | "en"))
+        .unwrap_or("en")
+        .to_string();
+    let download_quality = progress
+        .get("download_quality")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| "auto".to_string());
+    AppSettings {
+        anime_language,
+        download_quality,
+    }
+}
+
+pub fn save_app_settings(settings: AppSettings) -> Result<()> {
+    let language = if settings.anime_language == "fr" {
+        "fr"
+    } else {
+        "en"
+    };
+    let raw_quality = settings
+        .download_quality
+        .trim()
+        .to_lowercase()
+        .trim_end_matches('p')
+        .to_string();
+    let quality = if raw_quality == "auto" {
+        "auto".to_string()
+    } else if raw_quality
+        .parse::<u32>()
+        .map(|value| (144..=4320).contains(&value))
+        .unwrap_or(false)
+    {
+        raw_quality
+    } else {
+        "auto".to_string()
+    };
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    object.insert("anime_language".to_string(), json!(language));
+    object.insert("download_quality".to_string(), json!(quality));
+    save_progress(&progress)
+}
+
 pub fn episode_resume(
     provider: String,
     series_title: String,
@@ -414,6 +473,30 @@ pub fn save_playback(state: PlaybackProgress) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore]
+    fn settings_roundtrip() {
+        let dir = std::env::temp_dir().join("freeflix-settings-roundtrip");
+        let _ = fs::remove_dir_all(&dir);
+        std::env::set_var("FREEFLIX_STATE_DIR", &dir);
+        save_app_settings(AppSettings {
+            anime_language: "fr".to_string(),
+            download_quality: "720p".to_string(),
+        })
+        .expect("save settings");
+        let settings = app_settings();
+        assert_eq!(settings.anime_language, "fr");
+        assert_eq!(settings.download_quality, "720");
+        save_app_settings(AppSettings {
+            anime_language: "xx".to_string(),
+            download_quality: "bogus".to_string(),
+        })
+        .expect("invalid settings should normalize");
+        let settings = app_settings();
+        assert_eq!(settings.anime_language, "en");
+        assert_eq!(settings.download_quality, "auto");
+    }
 
     #[test]
     #[ignore]

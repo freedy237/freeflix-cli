@@ -3,3 +3,4 @@ pub mod media;
 pub mod search;
 pub mod simple;
 pub mod state;
+pub mod subtitles;
