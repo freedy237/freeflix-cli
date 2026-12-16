@@ -299,6 +299,95 @@ pub fn followed_series() -> Vec<FollowedSeries> {
     entries
 }
 
+/// True when the app/terminal already follows this series.
+pub fn is_followed(provider: String, series_title: String) -> bool {
+    let progress = load_progress();
+    let key = format!("{provider}|{series_title}");
+    progress
+        .get("followed_series")
+        .and_then(Value::as_object)
+        .map(|followed| followed.contains_key(&key))
+        .unwrap_or(false)
+}
+
+/// Follow or unfollow a series, preserving the terminal's baseline when it
+/// already exists. URLs are stored relative, like the TUI.
+pub fn set_followed(
+    provider: String,
+    series_title: String,
+    series_url: String,
+    season_url: String,
+    image: String,
+    followed: bool,
+) -> Result<()> {
+    if provider.trim().is_empty() || series_title.trim().is_empty() {
+        return Ok(());
+    }
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    if !object.contains_key("followed_series") {
+        object.insert("followed_series".to_string(), json!({}));
+    }
+    let series = object
+        .get_mut("followed_series")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| anyhow!("followed_series n'est pas un objet"))?;
+    let key = format!("{provider}|{series_title}");
+    if followed {
+        let existing = series.get(&key).and_then(Value::as_object).cloned();
+        let now = Local::now().format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+        let last_season = existing
+            .as_ref()
+            .and_then(|item| item.get("last_season"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let last_episode_title = existing
+            .as_ref()
+            .and_then(|item| item.get("last_episode_title"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let last_episode_num = existing
+            .as_ref()
+            .and_then(|item| item.get("last_episode_num"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let added_at = existing
+            .as_ref()
+            .and_then(|item| item.get("added_at"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or(now);
+        let logo = existing
+            .as_ref()
+            .and_then(|item| item.get("logo_url"))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or(image);
+        series.insert(
+            key,
+            json!({
+                "provider": provider,
+                "title": series_title,
+                "series_url": relative_url(&series_url),
+                "season_url": relative_url(&season_url),
+                "logo_url": logo,
+                "last_season": last_season,
+                "last_episode_num": last_episode_num,
+                "last_episode_title": last_episode_title,
+                "added_at": added_at,
+            }),
+        );
+    } else {
+        series.remove(&key);
+    }
+    save_progress(&progress)
+}
+
 pub fn app_settings() -> AppSettings {
     let progress = load_progress();
     let anime_language = progress
@@ -473,6 +562,38 @@ pub fn save_playback(state: PlaybackProgress) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore]
+    fn follow_roundtrip() {
+        let dir = std::env::temp_dir().join("freeflix-follow-roundtrip");
+        let _ = fs::remove_dir_all(&dir);
+        std::env::set_var("FREEFLIX_STATE_DIR", &dir);
+        assert!(!is_followed("Coflix".to_string(), "The Crown".to_string()));
+        set_followed(
+            "Coflix".to_string(),
+            "The Crown".to_string(),
+            "https://coflix.ac/serie/the-crown/".to_string(),
+            "https://coflix.ac/serie/the-crown/".to_string(),
+            "https://example.com/poster.jpg".to_string(),
+            true,
+        )
+        .expect("follow");
+        assert!(is_followed("Coflix".to_string(), "The Crown".to_string()));
+        let followed = followed_series();
+        assert_eq!(followed.len(), 1);
+        assert_eq!(followed[0].title, "The Crown");
+        set_followed(
+            "Coflix".to_string(),
+            "The Crown".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            false,
+        )
+        .expect("unfollow");
+        assert!(!is_followed("Coflix".to_string(), "The Crown".to_string()));
+    }
 
     #[test]
     #[ignore]
