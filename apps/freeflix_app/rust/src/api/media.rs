@@ -104,6 +104,13 @@ pub struct ResumedEpisode {
 }
 
 #[derive(Clone, Debug)]
+pub struct NextEpisode {
+    pub episode_title: String,
+    pub episode_url: String,
+    pub players: Vec<PlayOption>,
+}
+
+#[derive(Clone, Debug)]
 pub struct EpisodeOption {
     pub title: String,
     pub url: String,
@@ -845,6 +852,75 @@ async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOp
     }
 }
 
+/// Find the episode following `episode_title` in the same season and load its
+/// players. Returns None at the end of the season (or if the title is not
+/// found); movies simply have no next episode.
+pub async fn next_episode(
+    source: String,
+    series_title: String,
+    season_title: String,
+    source_season_url: String,
+    episode_title: String,
+    series_url: String,
+    episode_url: String,
+    image: String,
+) -> Result<Option<NextEpisode>> {
+    tokio::task::spawn_blocking(move || -> Result<Option<NextEpisode>> {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        runtime.block_on(next_episode_inner(
+            source,
+            series_title,
+            season_title,
+            source_season_url,
+            episode_title,
+            series_url,
+            episode_url,
+            image,
+        ))
+    })
+    .await?
+}
+
+async fn next_episode_inner(
+    source: String,
+    series_title: String,
+    season_title: String,
+    season_url: String,
+    episode_title: String,
+    series_url: String,
+    episode_url: String,
+    image: String,
+) -> Result<Option<NextEpisode>> {
+    if episode_title.trim().is_empty() || season_url.trim().is_empty() {
+        return Ok(None);
+    }
+    let season = open_season_inner(source.clone(), season_url.clone()).await?;
+    let mut episodes = Vec::new();
+    for group in season.groups {
+        episodes.extend(group.episodes);
+    }
+    let Some(index) = episodes.iter().position(|episode| episode.title == episode_title) else {
+        return Ok(None);
+    };
+    let Some(next) = episodes.get(index + 1).cloned() else {
+        return Ok(None);
+    };
+    let players = if next.players.is_empty() && !next.url.is_empty() {
+        episode_players_inner(source.clone(), next.url.clone()).await?
+    } else {
+        next.players
+    };
+    if players.is_empty() {
+        return Ok(None);
+    }
+    let _ = (series_title, series_url, episode_url, image);
+    Ok(Some(NextEpisode {
+        episode_title: next.title,
+        episode_url: next.url,
+        players,
+    }))
+}
+
 /// Turn a selected player into a direct playable URL.
 pub async fn resolve_play(source: String, option: PlayOption) -> Result<StreamResult> {
     tokio::task::spawn_blocking(move || -> Result<StreamResult> {
@@ -1147,6 +1223,40 @@ mod tests {
 mod other_tests {
     use super::*;
     use crate::api::search::search_all;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn next_episode_smoke() {
+        let hits = search_all("from".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "French-Stream" && hit.kind == "series")
+            .expect("series hit");
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("detail");
+        let season_ref = detail.seasons.first().cloned().expect("season");
+        let season = open_season(hit.source.clone(), season_ref.url.clone())
+            .await
+            .expect("season");
+        let first = season.groups[0].episodes.first().cloned().expect("episode");
+        let next = next_episode(
+            hit.source.clone(),
+            detail.title.clone(),
+            season.title.clone(),
+            season.url.clone(),
+            first.title.clone(),
+            detail.url.clone(),
+            first.url.clone(),
+            detail.image.clone(),
+        )
+        .await
+        .expect("next episode query")
+        .expect("a next episode");
+        eprintln!("next: {} -> {}", first.title, next.episode_title);
+        assert_ne!(next.episode_title, first.title);
+        assert!(!next.players.is_empty());
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]

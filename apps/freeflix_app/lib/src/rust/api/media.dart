@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `episode_players_inner`, `header_list`, `home_feed_inner`, `infer_player_language`, `media_card`, `media_info`, `normalize_language`, `open_media_inner`, `open_season_inner`, `parse_hls_variants`, `play_option_with_language`, `play_option`, `resolve_play_inner`, `resume_episode_inner`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `client`, `core_headers`, `enrich_media_info`, `episode_players_inner`, `header_list`, `home_feed_inner`, `infer_player_language`, `media_card`, `media_info`, `next_episode_inner`, `normalize_language`, `open_media_inner`, `open_season_inner`, `parse_hls_variants`, `play_option_with_language`, `play_option`, `resolve_play_inner`, `resume_episode_inner`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Home rails: films and series from the Coflix catalogue, live matches from
 /// YacineTV. A source that fails simply leaves its rail empty.
@@ -56,6 +56,29 @@ Future<List<PlayOption>> episodePlayers({
   required String url,
 }) =>
     RustLib.instance.api.crateApiMediaEpisodePlayers(source: source, url: url);
+
+/// Find the episode following `episode_title` in the same season and load its
+/// players. Returns None at the end of the season (or if the title is not
+/// found); movies simply have no next episode.
+Future<NextEpisode?> nextEpisode({
+  required String source,
+  required String seriesTitle,
+  required String seasonTitle,
+  required String sourceSeasonUrl,
+  required String episodeTitle,
+  required String seriesUrl,
+  required String episodeUrl,
+  required String image,
+}) => RustLib.instance.api.crateApiMediaNextEpisode(
+  source: source,
+  seriesTitle: seriesTitle,
+  seasonTitle: seasonTitle,
+  sourceSeasonUrl: sourceSeasonUrl,
+  episodeTitle: episodeTitle,
+  seriesUrl: seriesUrl,
+  episodeUrl: episodeUrl,
+  image: image,
+);
 
 /// Turn a selected player into a direct playable URL.
 Future<StreamResult> resolvePlay({
@@ -317,6 +340,31 @@ class MediaInfo {
           trailerUrl == other.trailerUrl &&
           quality == other.quality &&
           languages == other.languages;
+}
+
+class NextEpisode {
+  final String episodeTitle;
+  final String episodeUrl;
+  final List<PlayOption> players;
+
+  const NextEpisode({
+    required this.episodeTitle,
+    required this.episodeUrl,
+    required this.players,
+  });
+
+  @override
+  int get hashCode =>
+      episodeTitle.hashCode ^ episodeUrl.hashCode ^ players.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NextEpisode &&
+          runtimeType == other.runtimeType &&
+          episodeTitle == other.episodeTitle &&
+          episodeUrl == other.episodeUrl &&
+          players == other.players;
 }
 
 class PlayOption {

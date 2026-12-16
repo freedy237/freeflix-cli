@@ -44,6 +44,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings dco_decode_box_autoadd_app_settings(dynamic raw);
 
   @protected
+  NextEpisode dco_decode_box_autoadd_next_episode(dynamic raw);
+
+  @protected
   PlayOption dco_decode_box_autoadd_play_option(dynamic raw);
 
   @protected
@@ -137,6 +140,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaInfo dco_decode_media_info(dynamic raw);
 
   @protected
+  NextEpisode dco_decode_next_episode(dynamic raw);
+
+  @protected
+  NextEpisode? dco_decode_opt_box_autoadd_next_episode(dynamic raw);
+
+  @protected
   PlayOption dco_decode_play_option(dynamic raw);
 
   @protected
@@ -192,6 +201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppSettings sse_decode_box_autoadd_app_settings(SseDeserializer deserializer);
+
+  @protected
+  NextEpisode sse_decode_box_autoadd_next_episode(SseDeserializer deserializer);
 
   @protected
   PlayOption sse_decode_box_autoadd_play_option(SseDeserializer deserializer);
@@ -301,6 +313,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaInfo sse_decode_media_info(SseDeserializer deserializer);
 
   @protected
+  NextEpisode sse_decode_next_episode(SseDeserializer deserializer);
+
+  @protected
+  NextEpisode? sse_decode_opt_box_autoadd_next_episode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlayOption sse_decode_play_option(SseDeserializer deserializer);
 
   @protected
@@ -360,6 +380,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_app_settings(
     AppSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_next_episode(
+    NextEpisode self,
     SseSerializer serializer,
   );
 
@@ -506,6 +532,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_media_info(MediaInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_next_episode(NextEpisode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_next_episode(
+    NextEpisode? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_play_option(PlayOption self, SseSerializer serializer);
