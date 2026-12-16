@@ -40,7 +40,9 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _progressTimer;
   bool _savingProgress = false;
   bool _subtitleBusy = false;
+  bool _nextLookup = false;
   SubtitleOption? _selectedSubtitle;
+  NextEpisode? _nextEpisode;
   String? _error;
   String? _status;
   Map<String, String> _headers = const {};
@@ -74,7 +76,10 @@ class _PlayerPageState extends State<PlayerPage> {
     _controller = VideoController(_player);
     _errorSub = _player.stream.error.listen(_handleStreamError);
     _completedSub = _player.stream.completed.listen((completed) {
-      if (completed) _saveProgress();
+      if (completed) {
+        _saveProgress();
+        unawaited(_prepareNextEpisode());
+      }
     });
     if (session != null) {
       _players = session.players;
@@ -412,6 +417,54 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  Future<void> _prepareNextEpisode() async {
+    if (_nextLookup || _nextEpisode != null || !_metadata.resumable) return;
+    final season = _metadata.seasonTitle.toLowerCase();
+    if (season == 'movie' || season == 'film') return;
+    _nextLookup = true;
+    try {
+      final next = await nextEpisode(
+        source: _source,
+        seriesTitle: _metadata.seriesTitle,
+        seasonTitle: _metadata.seasonTitle,
+        sourceSeasonUrl: _metadata.seasonUrl,
+        episodeTitle: _metadata.episodeTitle,
+        seriesUrl: _metadata.seriesUrl,
+        episodeUrl: _metadata.episodeUrl,
+        image: _metadata.image,
+      ).timeout(const Duration(seconds: 45));
+      if (!mounted || next == null) return;
+      setState(() => _nextEpisode = next);
+    } catch (_) {
+      // No next episode is not an error.
+    } finally {
+      _nextLookup = false;
+    }
+  }
+
+  Future<void> _playNextEpisode() async {
+    final next = _nextEpisode;
+    if (next == null) return;
+    _progressTimer?.cancel();
+    setState(() {
+      _players = next.players;
+      _attemptIndex = -1;
+      _title = next.episodeTitle;
+      _metadata = PlaybackMetadata(
+        seriesTitle: _metadata.seriesTitle,
+        seasonTitle: _metadata.seasonTitle,
+        episodeTitle: next.episodeTitle,
+        seriesUrl: _metadata.seriesUrl,
+        seasonUrl: _metadata.seasonUrl,
+        episodeUrl: next.episodeUrl,
+        image: _metadata.image,
+      );
+      _selectedSubtitle = null;
+      _nextEpisode = null;
+    });
+    await _playSession();
+  }
+
   void _message(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -728,23 +781,38 @@ class _PlayerPageState extends State<PlayerPage> {
             Container(
               color: Colors.black,
               padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.hd_rounded,
-                      color: AppColors.muted, size: 16),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Lecteur intégré · HLS/MP4 · libmpv',
-                      style: textTheme.labelMedium,
+                  Row(
+                    children: [
+                      const Icon(Icons.hd_rounded,
+                          color: AppColors.muted, size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Lecteur intégré · HLS/MP4 · libmpv',
+                          style: textTheme.labelMedium,
+                        ),
+                      ),
+                      Text(
+                        'Qualité : $_selectedQuality',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelMedium,
+                      ),
+                    ],
+                  ),
+                  if (_nextEpisode != null) ...[
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _playNextEpisode,
+                      icon: const Icon(Icons.skip_next_rounded, size: 18),
+                      label: Text(
+                        'Épisode suivant : ${_nextEpisode!.episodeTitle}',
+                      ),
                     ),
-                  ),
-                  Text(
-                    'Qualité : $_selectedQuality',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelMedium,
-                  ),
+                  ],
                 ],
               ),
             ),
