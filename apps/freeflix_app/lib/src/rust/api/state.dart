@@ -18,6 +18,33 @@ Future<List<HistoryEntry>> continueWatching({required int limit}) =>
 Future<List<FollowedSeries>> followedSeries() =>
     RustLib.instance.api.crateApiStateFollowedSeries();
 
+/// True when the app/terminal already follows this series.
+Future<bool> isFollowed({
+  required String provider,
+  required String seriesTitle,
+}) => RustLib.instance.api.crateApiStateIsFollowed(
+  provider: provider,
+  seriesTitle: seriesTitle,
+);
+
+/// Follow or unfollow a series, preserving the terminal's baseline when it
+/// already exists. URLs are stored relative, like the TUI.
+Future<void> setFollowed({
+  required String provider,
+  required String seriesTitle,
+  required String seriesUrl,
+  required String seasonUrl,
+  required String image,
+  required bool followed,
+}) => RustLib.instance.api.crateApiStateSetFollowed(
+  provider: provider,
+  seriesTitle: seriesTitle,
+  seriesUrl: seriesUrl,
+  seasonUrl: seasonUrl,
+  image: image,
+  followed: followed,
+);
+
 Future<AppSettings> appSettings() =>
     RustLib.instance.api.crateApiStateAppSettings();
 

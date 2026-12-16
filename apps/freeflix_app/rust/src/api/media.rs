@@ -11,6 +11,7 @@ use freeflix_sources::coflix::{Coflix, Content as CoflixContent};
 use freeflix_sources::french_stream::{Content as FrenchContent, FrenchStream};
 
 use crate::live;
+use super::subtitles::cinemeta_meta;
 
 const ANIME_ORIGIN: &str = "https://animes-sama.fr";
 const FRENCH_ORIGIN: &str = "https://fs26.lol";
@@ -399,6 +400,73 @@ async fn home_feed_inner() -> HomeFeed {
     HomeFeed { sections }
 }
 
+async fn enrich_media_info(http: &Arc<dyn HttpClient>, title: &str, kind: &str, info: &mut MediaInfo) {
+    if kind == "live" || title.trim().is_empty() {
+        return;
+    }
+    if !info.year.is_empty()
+        && !info.cast.is_empty()
+        && !info.directors.is_empty()
+        && !info.runtime.is_empty()
+        && !info.rating.is_empty()
+    {
+        return;
+    }
+    let Some(meta) = cinemeta_meta(http, title, kind == "movie").await else {
+        return;
+    };
+    let string_field = |name: &str| {
+        meta.get(name).and_then(|value| match value {
+            serde_json::Value::String(text) => Some(text.clone()),
+            serde_json::Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        })
+    };
+    let list_field = |name: &str| -> Vec<String> {
+        match meta.get(name) {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect(),
+            Some(serde_json::Value::String(text)) if !text.trim().is_empty() => vec![text.clone()],
+            _ => Vec::new(),
+        }
+    };
+    if info.synopsis.is_empty() {
+        info.synopsis = string_field("description").unwrap_or_default();
+    }
+    if info.genres.is_empty() {
+        info.genres = list_field("genres");
+    }
+    if info.year.is_empty() {
+        if let Some(release) = string_field("releaseInfo") {
+            let year: String = release
+                .chars()
+                .skip_while(|character| !character.is_ascii_digit())
+                .take(4)
+                .collect();
+            if year.len() == 4 {
+                info.year = year;
+            }
+        }
+    }
+    if info.cast.is_empty() {
+        info.cast = list_field("cast");
+    }
+    if info.directors.is_empty() {
+        info.directors = list_field("director");
+    }
+    if info.runtime.is_empty() {
+        info.runtime = string_field("runtime").unwrap_or_default();
+    }
+    if info.rating.is_empty() {
+        info.rating = string_field("imdbRating").unwrap_or_default();
+    }
+    if info.status.is_empty() {
+        info.status = string_field("status").unwrap_or_default();
+    }
+}
+
 /// Load one movie/series/live event. Movie players are inline; series seasons
 /// are loaded lazily with `open_season`.
 pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
@@ -413,10 +481,10 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
     let http = client()?;
     match source.as_str() {
         "Anime-Sama" => {
-            let anime = AnimeSama::new(http, ANIME_ORIGIN);
+            let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
             let series = anime.series(&url).await?;
             let info = media_info(&series.metadata);
-            Ok(MediaDetail {
+            let mut detail = MediaDetail {
                 source,
                 title: series.title,
                 url,
@@ -432,14 +500,16 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                         url: season.url,
                     })
                     .collect(),
-            })
+            };
+            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+            Ok(detail)
         }
         "French-Stream" => {
-            let french = FrenchStream::new(http, FRENCH_ORIGIN);
+            let french = FrenchStream::new(http.clone(), FRENCH_ORIGIN);
             match french.content(&url).await? {
                 FrenchContent::Movie(movie) => {
                     let info = media_info(&movie.metadata);
-                    Ok(MediaDetail {
+                    let mut detail = MediaDetail {
                         source,
                         title: movie.title,
                         url,
@@ -448,11 +518,13 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                         info,
                         players: movie.players.into_iter().map(play_option).collect(),
                         seasons: Vec::new(),
-                    })
+                    };
+                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+                    Ok(detail)
                 }
                 FrenchContent::Season(season) => {
                     let info = media_info(&season.metadata);
-                    Ok(MediaDetail {
+                    let mut detail = MediaDetail {
                         source,
                         title: season.title.clone(),
                         url: url.clone(),
@@ -464,16 +536,18 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                             title: season.title,
                             url,
                         }],
-                    })
+                    };
+                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+                    Ok(detail)
                 }
             }
         }
         "Coflix" => {
-            let coflix = Coflix::new(http, COFLIX_ORIGIN);
+            let coflix = Coflix::new(http.clone(), COFLIX_ORIGIN);
             match coflix.content(&url).await? {
                 CoflixContent::Movie(movie) => {
                     let info = media_info(&movie.metadata);
-                    Ok(MediaDetail {
+                    let mut detail = MediaDetail {
                         source,
                         title: movie.title,
                         url,
@@ -482,11 +556,13 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                         info,
                         players: movie.players.into_iter().map(play_option).collect(),
                         seasons: Vec::new(),
-                    })
+                    };
+                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+                    Ok(detail)
                 }
                 CoflixContent::Series(series) => {
                     let info = media_info(&series.metadata);
-                    Ok(MediaDetail {
+                    let mut detail = MediaDetail {
                         source,
                         title: series.title,
                         url,
@@ -502,7 +578,9 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                                 url: season.url,
                             })
                             .collect(),
-                    })
+                    };
+                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+                    Ok(detail)
                 }
             }
         }
@@ -1083,8 +1161,9 @@ mod other_tests {
             let detail = open_media(hit.source.clone(), hit.url.clone())
                 .await
                 .unwrap_or_else(|e| panic!("{source} detail: {e}"));
-            eprintln!("  detail {} kind={} seasons={} players={} synopsis={} genres={:?}", detail.title, detail.kind, detail.seasons.len(), detail.players.len(), detail.info.synopsis.chars().take(50).collect::<String>(), detail.info.genres);
+            eprintln!("  detail {} kind={} seasons={} players={} synopsis={} genres={:?} year={} cast={:?} directors={:?} runtime={} rating={}", detail.title, detail.kind, detail.seasons.len(), detail.players.len(), detail.info.synopsis.chars().take(50).collect::<String>(), detail.info.genres, detail.info.year, detail.info.cast, detail.info.directors, detail.info.runtime, detail.info.rating);
             assert!(!detail.info.synopsis.is_empty());
+            assert!(!detail.info.year.is_empty(), "{source}: missing year");
             let mut players = detail.players;
             if !detail.seasons.is_empty() {
                 let season = open_season(hit.source.clone(), detail.seasons[0].url.clone())

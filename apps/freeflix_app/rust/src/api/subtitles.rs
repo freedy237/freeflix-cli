@@ -119,6 +119,55 @@ async fn cinemeta_id(
     None
 }
 
+/// Raw Cinemeta entry for a title (used to fill missing metadata in fiches).
+pub(crate) async fn cinemeta_meta(
+    http: &Arc<dyn HttpClient>,
+    title: &str,
+    is_movie: bool,
+) -> Option<Value> {
+    let kinds: &[(&str, bool)] = if is_movie {
+        &[("movie", true), ("series", false)]
+    } else {
+        &[("series", false), ("movie", true)]
+    };
+    for candidate in [clean_title(title), title.trim().to_string()] {
+        if candidate.is_empty() {
+            continue;
+        }
+        let query = encoded(&candidate);
+        for (kind, _) in kinds {
+            let url = format!("https://v3-cinemeta.strem.io/catalog/{kind}/top/search={query}.json");
+            let Ok(response) = http.get(&url).await else {
+                continue;
+            };
+            if response.status != 200 {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(&response.body) else {
+                continue;
+            };
+            if let Some(meta) = value.get("metas").and_then(|metas| metas.get(0)) {
+                let imdb = meta.get("imdb_id").and_then(|id| id.as_str()).unwrap_or("");
+                if imdb.is_empty() {
+                    return Some(meta.clone());
+                }
+                let detail_url = format!("https://v3-cinemeta.strem.io/meta/{kind}/{imdb}.json");
+                if let Ok(detail) = http.get(&detail_url).await {
+                    if detail.status == 200 {
+                        if let Ok(detail_value) = serde_json::from_str::<Value>(&detail.body) {
+                            if let Some(full) = detail_value.get("meta") {
+                                return Some(full.clone());
+                            }
+                        }
+                    }
+                }
+                return Some(meta.clone());
+            }
+        }
+    }
+    None
+}
+
 fn stremio_url(base: &str, imdb: &str, season: Option<u32>, episode: Option<u32>) -> String {
     match (season, episode) {
         (Some(season), Some(episode)) => {

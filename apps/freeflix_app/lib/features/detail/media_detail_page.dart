@@ -41,6 +41,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   int _languageIndex = 0;
   String? _playerLanguage;
   bool _busy = false;
+  bool _following = false;
 
   @override
   void initState() {
@@ -56,9 +57,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     try {
       final detail = await openMedia(source: widget.source, url: widget.url)
           .timeout(const Duration(seconds: 50));
+      var following = false;
+      try {
+        following = await isFollowed(
+          provider: widget.source,
+          seriesTitle: detail.title,
+        ).timeout(const Duration(seconds: 5));
+      } catch (_) {
+        following = false;
+      }
       if (!mounted) return;
       setState(() {
         _detail = detail;
+        _following = following;
         _loading = false;
       });
     } catch (error) {
@@ -104,6 +115,29 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         _seasonLoading = false;
         _seasonError = '$error';
       });
+    }
+  }
+
+  Future<void> _toggleFollowing() async {
+    if (_kind == 'live' || _kind == 'movie') return;
+    final next = !_following;
+    setState(() => _following = next);
+    try {
+      await setFollowed(
+        provider: widget.source,
+        seriesTitle: _title,
+        seriesUrl: widget.url,
+        seasonUrl: _selectedSeason?.url ?? _season?.url ?? widget.url,
+        image: _image,
+        followed: next,
+      ).timeout(const Duration(seconds: 10));
+      if (mounted) {
+        _snack(next ? 'Série suivie.' : 'Série retirée des suivis.');
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _following = !next);
+      _snack('Impossible de mettre à jour le suivi : $error');
     }
   }
 
@@ -451,6 +485,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           icon: const Icon(Icons.arrow_back_rounded),
         ),
         title: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (_detail != null && _kind != 'live' && _kind != 'movie')
+            IconButton(
+              tooltip: _following ? 'Ne plus suivre' : 'Suivre cette série',
+              onPressed: _toggleFollowing,
+              icon: Icon(
+                _following
+                    ? Icons.bookmark_rounded
+                    : Icons.bookmark_add_outlined,
+                color: _following ? AppColors.accent : null,
+              ),
+            ),
+        ],
       ),
       body: SafeArea(
         child: _loading
