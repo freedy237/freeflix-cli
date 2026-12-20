@@ -19,6 +19,8 @@ const SUPPORTED_SOURCES: &[&str] = &[
     "HiAnime",
     "GoldenAnime",
     "French-Manga",
+    "GoldenMS",
+    "Papystreaming",
 ];
 
 #[derive(Clone, Debug)]
@@ -132,6 +134,8 @@ fn origin(source: &str) -> Option<&'static str> {
         "Coflix" => Some("https://coflix.ac"),
         "HiAnime" => Some("https://hianime.at"),
         "French-Manga" => Some("https://w16.french-manga.net"),
+        // Synthetic URLs (Cinemeta IMDb / Papystreaming TMDB): no HTTP origin.
+        "GoldenMS" | "Papystreaming" => None,
         _ => None,
     }
 }

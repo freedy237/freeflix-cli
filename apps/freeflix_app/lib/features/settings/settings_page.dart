@@ -232,6 +232,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         title: 'French-Manga',
                         subtitle: 'Animes VF/VOSTFR — noyau Rust',
                       ),
+                      _SettingsRow(
+                        icon: Icons.star_rounded,
+                        title: 'GoldenMS',
+                        subtitle: 'Films et séries EN via Cinemeta — noyau Rust',
+                      ),
+                      _SettingsRow(
+                        icon: Icons.local_movies_rounded,
+                        title: 'Papystreaming',
+                        subtitle: 'Films et séries FR via Cinemeta — noyau Rust',
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),
