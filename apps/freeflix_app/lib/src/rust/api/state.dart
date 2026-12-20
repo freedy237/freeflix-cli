@@ -45,6 +45,21 @@ Future<void> setFollowed({
   followed: followed,
 );
 
+Future<List<String>> searchHistory() =>
+    RustLib.instance.api.crateApiStateSearchHistory();
+
+Future<void> rememberSearch({required String query}) =>
+    RustLib.instance.api.crateApiStateRememberSearch(query: query);
+
+/// Remove one history row and clear last_watched_global if it points to it.
+Future<void> removeHistoryEntry({
+  required String provider,
+  required String seriesTitle,
+}) => RustLib.instance.api.crateApiStateRemoveHistoryEntry(
+  provider: provider,
+  seriesTitle: seriesTitle,
+);
+
 Future<AppSettings> appSettings() =>
     RustLib.instance.api.crateApiStateAppSettings();
 

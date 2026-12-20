@@ -222,6 +222,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         title: 'HiAnime',
                         subtitle: 'Animes VO sub/dub — noyau Rust',
                       ),
+                      _SettingsRow(
+                        icon: Icons.auto_awesome_rounded,
+                        title: 'GoldenAnime',
+                        subtitle: 'Animes VO via AniList — noyau Rust',
+                      ),
+                      _SettingsRow(
+                        icon: Icons.menu_book_rounded,
+                        title: 'French-Manga',
+                        subtitle: 'Animes VF/VOSTFR — noyau Rust',
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),

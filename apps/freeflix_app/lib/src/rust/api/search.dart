@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
-/// Search the three MVP sources in parallel. A source that fails is ignored so
-/// one broken mirror never hides the results of the others.
+/// Search the supported sources in parallel. A source that fails is ignored
+/// so one broken mirror never hides the results of the others.
 Future<List<SearchHit>> searchAll({required String query}) =>
     RustLib.instance.api.crateApiSearchSearchAll(query: query);
 

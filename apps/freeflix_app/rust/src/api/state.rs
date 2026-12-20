@@ -12,7 +12,14 @@ use chrono::Local;
 use md5::{Digest, Md5};
 use serde_json::{json, Value};
 
-const SUPPORTED_SOURCES: &[&str] = &["Anime-Sama", "French-Stream", "Coflix", "HiAnime"];
+const SUPPORTED_SOURCES: &[&str] = &[
+    "Anime-Sama",
+    "French-Stream",
+    "Coflix",
+    "HiAnime",
+    "GoldenAnime",
+    "French-Manga",
+];
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -124,6 +131,7 @@ fn origin(source: &str) -> Option<&'static str> {
         "French-Stream" => Some("https://fs26.lol"),
         "Coflix" => Some("https://coflix.ac"),
         "HiAnime" => Some("https://hianime.at"),
+        "French-Manga" => Some("https://w16.french-manga.net"),
         _ => None,
     }
 }
@@ -385,6 +393,60 @@ pub fn set_followed(
         );
     } else {
         series.remove(&key);
+    }
+    save_progress(&progress)
+}
+
+pub fn search_history() -> Vec<String> {
+    load_progress()
+        .get("search_history")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn remember_search(query: String) -> Result<()> {
+    let query = query.trim();
+    if query.is_empty() || query.eq_ignore_ascii_case("exit") {
+        return Ok(());
+    }
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    let mut history = search_history();
+    history.retain(|item| !item.eq_ignore_ascii_case(query));
+    history.insert(0, query.to_string());
+    history.truncate(12);
+    object.insert("search_history".to_string(), json!(history));
+    save_progress(&progress)
+}
+
+/// Remove one history row and clear last_watched_global if it points to it.
+pub fn remove_history_entry(provider: String, series_title: String) -> Result<()> {
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    if let Some(history) = object.get_mut("history").and_then(Value::as_object_mut) {
+        history.remove(&format!("{provider}|{series_title}"));
+    }
+    let clear_global = object
+        .get("last_watched_global")
+        .and_then(Value::as_object)
+        .map(|entry| {
+            entry.get("provider").and_then(Value::as_str) == Some(provider.as_str())
+                && entry.get("series_title").and_then(Value::as_str)
+                    == Some(series_title.as_str())
+        })
+        .unwrap_or(false);
+    if clear_global {
+        object.insert("last_watched_global".to_string(), Value::Null);
     }
     save_progress(&progress)
 }

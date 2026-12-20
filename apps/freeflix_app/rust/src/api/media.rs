@@ -6,9 +6,12 @@ use anyhow::{anyhow, bail, Result};
 use freeflix_core::{MediaMetadata as CoreMetadata, Player, Slot};
 use freeflix_http::{HttpClient, WreqHttpClient};
 use freeflix_resolver::PlayerResolver;
+use freeflix_sources::anilist;
 use freeflix_sources::anime_sama::AnimeSama;
 use freeflix_sources::coflix::{Coflix, Content as CoflixContent};
+use freeflix_sources::french_manga::FrenchManga;
 use freeflix_sources::french_stream::{Content as FrenchContent, FrenchStream};
+use freeflix_sources::goldenanime::GoldenAnime;
 use freeflix_sources::hianime::HiAnime;
 
 use crate::live;
@@ -18,6 +21,7 @@ const ANIME_ORIGIN: &str = "https://animes-sama.fr";
 const FRENCH_ORIGIN: &str = "https://fs26.lol";
 const COFLIX_ORIGIN: &str = "https://coflix.ac";
 const HIANIME_ORIGIN: &str = "https://hianime.at";
+const FRENCH_MANGA_ORIGIN: &str = "https://w16.french-manga.net";
 const HOME_LIMIT: usize = 10;
 
 #[derive(Clone, Debug)]
@@ -233,6 +237,13 @@ fn play_option_with_language(player: Player, language: Option<&str>) -> PlayOpti
 
 fn play_option(player: Player) -> PlayOption {
     play_option_with_language(player, None)
+}
+
+fn anilist_url(url: &str) -> Option<(i64, Option<u32>)> {
+    let mut parts = url.strip_prefix("anilist:")?.split(':');
+    let id = parts.next()?.parse::<i64>().ok()?;
+    let episode = parts.next().and_then(|value| value.parse::<u32>().ok());
+    Some((id, episode))
 }
 
 fn client() -> Result<Arc<dyn HttpClient>> {
@@ -637,6 +648,68 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
             enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
             Ok(detail)
         }
+        "French-Manga" => {
+            let source_client = FrenchManga::new(http.clone(), FRENCH_MANGA_ORIGIN);
+            let show = source_client.show(&url).await?;
+            let info = media_info(&show.metadata);
+            let episodes = show.languages.values().map(Vec::len).sum::<usize>();
+            let mut detail = MediaDetail {
+                source,
+                title: show.title,
+                url: url.clone(),
+                image: show.image,
+                kind: "anime".to_string(),
+                info,
+                players: Vec::new(),
+                seasons: if episodes == 0 {
+                    Vec::new()
+                } else {
+                    vec![SeasonRef {
+                        title: "Saison 1".to_string(),
+                        url,
+                    }]
+                },
+            };
+            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+            Ok(detail)
+        }
+        "GoldenAnime" => {
+            let Some((id, _)) = anilist_url(&url) else {
+                bail!("identifiant AniList invalide");
+            };
+            let Some(media) = anilist::media(&http, id).await else {
+                bail!("média AniList introuvable");
+            };
+            let info = MediaInfo {
+                synopsis: media.synopsis,
+                genres: media.genres,
+                year: media.year,
+                original_title: media.title_native,
+                cast: Vec::new(),
+                directors: media.studios,
+                runtime: String::new(),
+                rating: media.rating,
+                status: media.status,
+                trailer_url: String::new(),
+                quality: String::new(),
+                languages: vec!["VO".to_string(), "SUB".to_string(), "DUB".to_string()],
+            };
+            let mut detail = MediaDetail {
+                source,
+                title: media.title,
+                url: url.clone(),
+                image: media.image,
+                kind: "anime".to_string(),
+                info,
+                players: Vec::new(),
+                seasons: vec![SeasonRef {
+                    title: "Saison 1".to_string(),
+                    url,
+                }],
+            };
+            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+            Ok(detail)
+        }
         "Live TV" | "live" => {
             let streams = live::streams(&http, &url).await?;
             let players = streams
@@ -872,6 +945,54 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                 }],
             })
         }
+        "French-Manga" => {
+            let source_client = FrenchManga::new(http.clone(), FRENCH_MANGA_ORIGIN);
+            let show = source_client.show(&url).await?;
+            let groups = show
+                .languages
+                .into_iter()
+                .map(|(language, episodes)| LanguageEpisodes {
+                    language,
+                    episodes: episodes
+                        .into_iter()
+                        .map(|episode| EpisodeOption {
+                            title: episode.title,
+                            url: String::new(),
+                            players: episode.players.into_iter().map(play_option).collect(),
+                        })
+                        .collect(),
+                })
+                .collect();
+            Ok(SeasonDetail {
+                title: "Saison 1".to_string(),
+                url,
+                groups,
+            })
+        }
+        "GoldenAnime" => {
+            let Some((id, _)) = anilist_url(&url) else {
+                bail!("identifiant AniList invalide");
+            };
+            let media = anilist::media(&http, id)
+                .await
+                .ok_or_else(|| anyhow!("média AniList introuvable"))?;
+            let count = media.episodes.max(1);
+            let episodes = (1..=count)
+                .map(|episode| EpisodeOption {
+                    title: format!("Episode {episode}"),
+                    url: format!("anilist:{id}:{episode}"),
+                    players: Vec::new(),
+                })
+                .collect();
+            Ok(SeasonDetail {
+                title: "Saison 1".to_string(),
+                url,
+                groups: vec![LanguageEpisodes {
+                    language: "VO / SUB / DUB".to_string(),
+                    episodes,
+                }],
+            })
+        }
         "Coflix" => {
             let coflix = Coflix::new(http, COFLIX_ORIGIN);
             let season = coflix.season(&url).await?;
@@ -913,6 +1034,22 @@ async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOp
         "HiAnime" => {
             let hianime = HiAnime::new(http, HIANIME_ORIGIN);
             let players = hianime.episode_players(&url).await?;
+            Ok(players.into_iter().map(play_option).collect())
+        }
+        "GoldenAnime" => {
+            let Some((id, episode)) = anilist_url(&url) else {
+                bail!("identifiant AniList invalide");
+            };
+            let media = anilist::media(&http, id)
+                .await
+                .ok_or_else(|| anyhow!("média AniList introuvable"))?;
+            let golden = GoldenAnime::new(http);
+            let players = golden
+                .extract_vo(Some(&media.title), Some(id), episode.unwrap_or(1))
+                .await;
+            if players.is_empty() {
+                bail!("aucun lecteur GoldenAnime pour cet épisode");
+            }
             Ok(players.into_iter().map(play_option).collect())
         }
         "Coflix" => {
@@ -1045,6 +1182,7 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
         "French-Stream" => FRENCH_ORIGIN,
         "Coflix" => COFLIX_ORIGIN,
         "HiAnime" => HIANIME_ORIGIN,
+        "French-Manga" => FRENCH_MANGA_ORIGIN,
         _ => "",
     };
     let mut headers = option.headers;
@@ -1297,6 +1435,70 @@ mod tests {
 mod other_tests {
     use super::*;
     use crate::api::search::search_all;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn goldenanime_smoke() {
+        let hits = search_all("naruto".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "GoldenAnime")
+            .expect("GoldenAnime hit");
+        eprintln!("GoldenAnime hit: {} | {}", hit.title, hit.url);
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("GoldenAnime detail");
+        eprintln!("detail {} seasons={} year={} rating={}", detail.title, detail.seasons.len(), detail.info.year, detail.info.rating);
+        assert!(!detail.title.is_empty());
+        let season = open_season(
+            hit.source.clone(),
+            detail.seasons.first().expect("season").url.clone(),
+        )
+        .await
+        .expect("GoldenAnime season");
+        let episode = season.groups[0]
+            .episodes
+            .first()
+            .cloned()
+            .expect("GoldenAnime episode");
+        let players = episode_players(hit.source.clone(), episode.url.clone())
+            .await
+            .expect("GoldenAnime players");
+        eprintln!("episode {} players={}", episode.title, players.len());
+        assert!(!players.is_empty());
+        let stream = resolve_play(hit.source.clone(), players[0].clone())
+            .await
+            .expect("GoldenAnime stream");
+        eprintln!("resolved -> {}", stream.url);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn frenchmanga_smoke() {
+        let hits = search_all("naruto".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "French-Manga")
+            .expect("French-Manga hit");
+        eprintln!("French-Manga hit: {} | {}", hit.title, hit.url);
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("French-Manga detail");
+        eprintln!("detail {} seasons={} year={}", detail.title, detail.seasons.len(), detail.info.year);
+        assert!(!detail.title.is_empty());
+        let season = open_season(
+            hit.source.clone(),
+            detail.seasons.first().expect("season").url.clone(),
+        )
+        .await
+        .expect("French-Manga season");
+        let episode = season.groups[0]
+            .episodes
+            .first()
+            .cloned()
+            .expect("French-Manga episode");
+        eprintln!("episode {} players={}", episode.title, episode.players.len());
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]

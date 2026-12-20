@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use freeflix_http::{HttpClient, WreqHttpClient};
+use freeflix_sources::anilist;
 use freeflix_sources::anime_sama::AnimeSama;
 use freeflix_sources::coflix::Coflix;
+use freeflix_sources::french_manga::FrenchManga;
 use freeflix_sources::french_stream::FrenchStream;
 use freeflix_sources::hianime::HiAnime;
 
@@ -32,16 +34,37 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
     let anime = AnimeSama::new(http.clone(), "https://animes-sama.fr");
     let french = FrenchStream::new(http.clone(), "https://fs26.lol");
     let coflix = Coflix::new(http.clone(), "https://coflix.ac");
-    let hianime = HiAnime::new(http, "https://hianime.at");
+    let hianime = HiAnime::new(http.clone(), "https://hianime.at");
+    let french_manga = FrenchManga::new(http.clone(), "https://w16.french-manga.net");
 
-    let (anime_results, french_results, coflix_results, hianime_results) = tokio::join!(
+    let (anime_results, french_results, coflix_results, hianime_results, anilist_results, manga_results) = tokio::join!(
         anime.search(&query),
         french.search(&query),
         coflix.search(&query),
-        hianime.search(&query)
+        hianime.search(&query),
+        anilist::search(&http, &query),
+        french_manga.search(&query)
     );
 
     let mut hits = Vec::new();
+    for result in manga_results.unwrap_or_default() {
+        hits.push(SearchHit {
+            source: "French-Manga".to_string(),
+            title: result.title,
+            url: result.url,
+            image: result.image,
+            kind: "anime".to_string(),
+        });
+    }
+    for media in anilist_results {
+        hits.push(SearchHit {
+            source: "GoldenAnime".to_string(),
+            title: media.title,
+            url: format!("anilist:{}", media.id),
+            image: media.image,
+            kind: "anime".to_string(),
+        });
+    }
     for (source, results) in [
         ("Anime-Sama", anime_results),
         ("French-Stream", french_results),
