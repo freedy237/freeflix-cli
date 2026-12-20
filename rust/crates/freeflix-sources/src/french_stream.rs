@@ -707,6 +707,7 @@ pub fn parse_film_players(value: &Value, origin: &str) -> Vec<Player> {
                 name: format!("{name} {lang}"),
                 url: link,
                 language: lang.to_string(),
+                headers: Vec::new(),
                 slot: None,
             });
         }
@@ -763,6 +764,7 @@ fn parse_language_episodes(payload: &Value, _origin: &str) -> Vec<Episode> {
                 name: name.clone(),
                 url: link,
                 language: String::new(),
+                headers: Vec::new(),
                 slot: None,
             });
         }

@@ -92,7 +92,7 @@ class _SearchPageState extends State<SearchPage> {
               children: [
                 const PageHeader(
                   title: 'Recherche',
-                  subtitle: 'Trois sources, un seul moteur',
+                  subtitle: 'Quatre sources, un seul moteur',
                 ),
                 TextField(
                   controller: _controller,
@@ -116,6 +116,7 @@ class _SearchPageState extends State<SearchPage> {
                     InfoPill(label: 'Anime-Sama'),
                     InfoPill(label: 'French-Stream'),
                     InfoPill(label: 'Coflix'),
+                    InfoPill(label: 'HiAnime'),
                     InfoPill(label: 'Noyau Rust · parallèle'),
                   ],
                 ),
@@ -138,7 +139,7 @@ class _SearchPageState extends State<SearchPage> {
                     icon: Icons.travel_explore_rounded,
                     title: 'Que voulez-vous regarder ?',
                     message:
-                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream et Coflix en parallèle via le noyau Rust.',
+                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream, Coflix et HiAnime en parallèle via le noyau Rust.',
                   )
                 else if (_results!.isEmpty)
                   EmptyState(

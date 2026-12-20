@@ -12,7 +12,7 @@ use chrono::Local;
 use md5::{Digest, Md5};
 use serde_json::{json, Value};
 
-const SUPPORTED_SOURCES: &[&str] = &["Anime-Sama", "French-Stream", "Coflix"];
+const SUPPORTED_SOURCES: &[&str] = &["Anime-Sama", "French-Stream", "Coflix", "HiAnime"];
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -123,6 +123,7 @@ fn origin(source: &str) -> Option<&'static str> {
         "Anime-Sama" => Some("https://animes-sama.fr"),
         "French-Stream" => Some("https://fs26.lol"),
         "Coflix" => Some("https://coflix.ac"),
+        "HiAnime" => Some("https://hianime.at"),
         _ => None,
     }
 }

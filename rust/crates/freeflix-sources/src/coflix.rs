@@ -784,6 +784,7 @@ fn parse_cfservers(body: &str) -> Vec<Player> {
             name,
             url: url.to_string(),
             language,
+            headers: Vec::new(),
             slot: None,
         });
     }
@@ -830,6 +831,7 @@ fn parse_aggregator_players(body: &str) -> Vec<Player> {
             name,
             url,
             language: String::new(),
+            headers: Vec::new(),
             slot: None,
         });
     }
