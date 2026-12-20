@@ -154,6 +154,9 @@ pub struct Player {
     /// Language/version advertised by the source (VF, VOSTFR, VO…), if any.
     #[serde(default)]
     pub language: String,
+    /// Headers required by the stream host (Referer, Origin…).
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
     /// Present for indirect Anime-Sama slots.
     #[serde(default)]
     pub slot: Option<Slot>,

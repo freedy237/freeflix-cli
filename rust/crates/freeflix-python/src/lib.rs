@@ -69,6 +69,7 @@ fn anime_sama_resolve_signed(
         name: format!("Lecteur {lecteur}"),
         url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
         language: String::new(),
+        headers: Vec::new(),
         slot: Some(Slot {
             ep: episode,
             lecteur,

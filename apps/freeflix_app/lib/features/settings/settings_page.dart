@@ -217,6 +217,11 @@ class _SettingsPageState extends State<SettingsPage> {
                         title: 'Coflix',
                         subtitle: 'Films, séries, épisodes — noyau Rust',
                       ),
+                      _SettingsRow(
+                        icon: Icons.play_circle_filled_rounded,
+                        title: 'HiAnime',
+                        subtitle: 'Animes VO sub/dub — noyau Rust',
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),

@@ -9,6 +9,7 @@ use freeflix_resolver::PlayerResolver;
 use freeflix_sources::anime_sama::AnimeSama;
 use freeflix_sources::coflix::{Coflix, Content as CoflixContent};
 use freeflix_sources::french_stream::{Content as FrenchContent, FrenchStream};
+use freeflix_sources::hianime::HiAnime;
 
 use crate::live;
 use super::subtitles::cinemeta_meta;
@@ -16,6 +17,7 @@ use super::subtitles::cinemeta_meta;
 const ANIME_ORIGIN: &str = "https://animes-sama.fr";
 const FRENCH_ORIGIN: &str = "https://fs26.lol";
 const COFLIX_ORIGIN: &str = "https://coflix.ac";
+const HIANIME_ORIGIN: &str = "https://hianime.at";
 const HOME_LIMIT: usize = 10;
 
 #[derive(Clone, Debug)]
@@ -219,7 +221,11 @@ fn play_option_with_language(player: Player, language: Option<&str>) -> PlayOpti
     PlayOption {
         name: player.name,
         url: player.url,
-        headers: Vec::new(),
+        headers: player
+            .headers
+            .into_iter()
+            .map(|(name, value)| Header { name, value })
+            .collect(),
         language,
         slot_json,
     }
@@ -285,10 +291,12 @@ async fn home_feed_inner() -> HomeFeed {
     };
     let coflix = Coflix::new(http.clone(), COFLIX_ORIGIN);
     let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
-    let (movies, series, anime_planning, live_events) = tokio::join!(
+    let hianime = HiAnime::new(http.clone(), HIANIME_ORIGIN);
+    let (movies, series, anime_planning, hianime_popular, live_events) = tokio::join!(
         coflix.catalog("movies", HOME_LIMIT),
         coflix.catalog("series", HOME_LIMIT),
         anime.planning(),
+        hianime.popular(HOME_LIMIT),
         live::events(&http),
     );
 
@@ -368,6 +376,20 @@ async fn home_feed_inner() -> HomeFeed {
         if !cards.is_empty() {
             sections.push(HomeSection {
                 title: "Animes".to_string(),
+                items: cards,
+            });
+        }
+    }
+
+    if let Ok(results) = hianime_popular {
+        let cards: Vec<MediaCard> = results
+            .into_iter()
+            .take(HOME_LIMIT)
+            .map(|result| media_card("HiAnime", result, "anime", "HiAnime · Populaire"))
+            .collect();
+        if !cards.is_empty() {
+            sections.push(HomeSection {
+                title: "Animes VO".to_string(),
                 items: cards,
             });
         }
@@ -591,6 +613,30 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                 }
             }
         }
+        "HiAnime" => {
+            let hianime = HiAnime::new(http.clone(), HIANIME_ORIGIN);
+            let show = hianime.show(&url).await?;
+            let info = media_info(&show.metadata);
+            let mut detail = MediaDetail {
+                source,
+                title: show.title,
+                url: url.clone(),
+                image: show.image,
+                kind: "anime".to_string(),
+                info,
+                players: Vec::new(),
+                seasons: if show.episodes.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![SeasonRef {
+                        title: "Saison 1".to_string(),
+                        url,
+                    }]
+                },
+            };
+            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
+            Ok(detail)
+        }
         "Live TV" | "live" => {
             let streams = live::streams(&http, &url).await?;
             let players = streams
@@ -805,6 +851,27 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                 groups,
             })
         }
+        "HiAnime" => {
+            let hianime = HiAnime::new(http, HIANIME_ORIGIN);
+            let show = hianime.show(&url).await?;
+            let episodes = show
+                .episodes
+                .into_iter()
+                .map(|episode| EpisodeOption {
+                    title: episode.title,
+                    url: episode.url,
+                    players: Vec::new(),
+                })
+                .collect();
+            Ok(SeasonDetail {
+                title: "Saison 1".to_string(),
+                url,
+                groups: vec![LanguageEpisodes {
+                    language: "SUB / DUB".to_string(),
+                    episodes,
+                }],
+            })
+        }
         "Coflix" => {
             let coflix = Coflix::new(http, COFLIX_ORIGIN);
             let season = coflix.season(&url).await?;
@@ -843,6 +910,11 @@ pub async fn episode_players(source: String, url: String) -> Result<Vec<PlayOpti
 async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOption>> {
     let http = client()?;
     match source.as_str() {
+        "HiAnime" => {
+            let hianime = HiAnime::new(http, HIANIME_ORIGIN);
+            let players = hianime.episode_players(&url).await?;
+            Ok(players.into_iter().map(play_option).collect())
+        }
         "Coflix" => {
             let coflix = Coflix::new(http, COFLIX_ORIGIN);
             let episode = coflix.episode(&url).await?;
@@ -947,6 +1019,7 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
                 name: option.name,
                 url: option.url,
                 language: option.language.clone(),
+                headers: Vec::new(),
                 slot: Some(slot),
             })
             .await?;
@@ -971,6 +1044,7 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
         "Anime-Sama" => ANIME_ORIGIN,
         "French-Stream" => FRENCH_ORIGIN,
         "Coflix" => COFLIX_ORIGIN,
+        "HiAnime" => HIANIME_ORIGIN,
         _ => "",
     };
     let mut headers = option.headers;
@@ -1223,6 +1297,61 @@ mod tests {
 mod other_tests {
     use super::*;
     use crate::api::search::search_all;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn home_feed_smoke() {
+        let feed = home_feed().await;
+        for section in &feed.sections {
+            eprintln!("rail {} ({} items)", section.title, section.items.len());
+        }
+        assert!(feed.sections.iter().any(|section| section.title == "Animes VO"));
+        assert!(feed
+            .sections
+            .iter()
+            .any(|section| section.items.iter().any(|card| card.source == "HiAnime")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn hianime_smoke() {
+        let hits = search_all("naruto".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "HiAnime")
+            .expect("HiAnime hit");
+        eprintln!("HiAnime hit: {} | {}", hit.title, hit.url);
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("HiAnime detail");
+        eprintln!(
+            "detail {} kind={} seasons={} synopsis={}",
+            detail.title,
+            detail.kind,
+            detail.seasons.len(),
+            detail.info.synopsis.chars().take(60).collect::<String>()
+        );
+        assert!(!detail.title.is_empty());
+        assert!(!detail.seasons.is_empty());
+        let season = open_season(hit.source.clone(), detail.seasons[0].url.clone())
+            .await
+            .expect("HiAnime season");
+        let episode = season.groups[0]
+            .episodes
+            .first()
+            .cloned()
+            .expect("HiAnime episode");
+        let players = episode_players(hit.source.clone(), episode.url.clone())
+            .await
+            .expect("HiAnime players");
+        eprintln!("episode {} players={}", episode.title, players.len());
+        assert!(!players.is_empty());
+        let stream = resolve_play(hit.source.clone(), players[0].clone())
+            .await
+            .expect("HiAnime stream");
+        eprintln!("resolved -> {}", stream.url);
+        assert!(stream.url.contains("m3u8") || stream.url.contains("http"));
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]

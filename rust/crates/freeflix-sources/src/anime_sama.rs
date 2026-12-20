@@ -1013,6 +1013,7 @@ fn parse_episodes_from_js(
                             name: format!("Lecteur {lecteur}"),
                             url: url.clone(),
                             language: String::new(),
+                            headers: Vec::new(),
                             slot: None,
                         });
                     }
@@ -1043,6 +1044,7 @@ fn parse_episodes_from_js(
                         name: format!("Lecteur {lecteur}"),
                         url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
                         language: String::new(),
+                        headers: Vec::new(),
                         slot: Some(slot),
                     });
                 }
@@ -1352,6 +1354,7 @@ mod tests {
             name: "Lecteur 3".to_string(),
             url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
             language: String::new(),
+            headers: Vec::new(),
             slot: Some(signed_slot(season)),
         };
         let resolved = source.resolve_player(&player).await.unwrap();
@@ -1389,6 +1392,7 @@ mod tests {
             name: "Lecteur 1".to_string(),
             url: ANIME_SAMA_SIGNED_SENTINEL.to_string(),
             language: String::new(),
+            headers: Vec::new(),
             slot: Some(signed_slot(season)),
         };
         let resolved = source.resolve_player(&player).await.unwrap();
