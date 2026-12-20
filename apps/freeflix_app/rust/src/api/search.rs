@@ -9,6 +9,10 @@ use freeflix_sources::coflix::Coflix;
 use freeflix_sources::french_manga::FrenchManga;
 use freeflix_sources::french_stream::FrenchStream;
 use freeflix_sources::hianime::HiAnime;
+use freeflix_sources::papystreaming;
+
+use super::cinemeta;
+use super::media::{goldenms_media_url, papystreaming_url};
 
 #[derive(Clone, Debug)]
 pub struct SearchHit {
@@ -37,13 +41,26 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
     let hianime = HiAnime::new(http.clone(), "https://hianime.at");
     let french_manga = FrenchManga::new(http.clone(), "https://w16.french-manga.net");
 
-    let (anime_results, french_results, coflix_results, hianime_results, anilist_results, manga_results) = tokio::join!(
+    let (
+        anime_results,
+        french_results,
+        coflix_results,
+        hianime_results,
+        anilist_results,
+        manga_results,
+        goldenms_movies,
+        goldenms_series,
+        papystreaming_results,
+    ) = tokio::join!(
         anime.search(&query),
         french.search(&query),
         coflix.search(&query),
         hianime.search(&query),
         anilist::search(&http, &query),
-        french_manga.search(&query)
+        french_manga.search(&query),
+        cinemeta::search(&http, &query, true),
+        cinemeta::search(&http, &query, false),
+        papystreaming::search(&http, &query)
     );
 
     let mut hits = Vec::new();
@@ -102,6 +119,50 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
                 });
             }
         }
+    }
+    for item in goldenms_movies {
+        if item.id.is_empty() || item.name.is_empty() {
+            continue;
+        }
+        hits.push(SearchHit {
+            source: "GoldenMS".to_string(),
+            title: item.name,
+            url: goldenms_media_url("movie", &item.id),
+            image: item.poster,
+            kind: "movie".to_string(),
+        });
+    }
+    for item in goldenms_series {
+        if item.id.is_empty() || item.name.is_empty() {
+            continue;
+        }
+        hits.push(SearchHit {
+            source: "GoldenMS".to_string(),
+            title: item.name,
+            url: goldenms_media_url("series", &item.id),
+            image: item.poster,
+            kind: "series".to_string(),
+        });
+    }
+    for result in papystreaming_results {
+        let kind = if result.media_type == "movie" {
+            "movie"
+        } else {
+            "series"
+        };
+        let url = papystreaming_url(
+            &result.media_type,
+            result.tmdb_id,
+            &result.title,
+            &result.year,
+        );
+        hits.push(SearchHit {
+            source: "Papystreaming".to_string(),
+            title: result.title,
+            url,
+            image: result.poster,
+            kind: kind.to_string(),
+        });
     }
     hits
 }

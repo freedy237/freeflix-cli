@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
+use base64::Engine as _;
 use freeflix_core::{MediaMetadata as CoreMetadata, Player, Slot};
 use freeflix_http::{HttpClient, WreqHttpClient};
 use freeflix_resolver::PlayerResolver;
@@ -12,10 +13,13 @@ use freeflix_sources::coflix::{Coflix, Content as CoflixContent};
 use freeflix_sources::french_manga::FrenchManga;
 use freeflix_sources::french_stream::{Content as FrenchContent, FrenchStream};
 use freeflix_sources::goldenanime::GoldenAnime;
+use freeflix_sources::goldenms::GoldenMs;
 use freeflix_sources::hianime::HiAnime;
+use serde_json::Value;
 
-use crate::live;
+use super::cinemeta::{self, CinemetaItem};
 use super::subtitles::cinemeta_meta;
+use crate::live;
 
 const ANIME_ORIGIN: &str = "https://animes-sama.fr";
 const FRENCH_ORIGIN: &str = "https://fs26.lol";
@@ -250,6 +254,289 @@ fn client() -> Result<Arc<dyn HttpClient>> {
     Ok(Arc::new(WreqHttpClient::new()?))
 }
 
+// ── GoldenMS / Papystreaming synthetic URLs ──────────────────────────────
+
+pub(crate) fn goldenms_media_url(kind: &str, imdb_id: &str) -> String {
+    format!("goldenms:{kind}:{imdb_id}")
+}
+
+fn goldenms_season_url(imdb_id: &str, season: u32) -> String {
+    format!("goldenms:season:{imdb_id}:{season}")
+}
+
+fn goldenms_episode_url(imdb_id: &str, season: u32, episode: u32) -> String {
+    format!("goldenms:episode:{imdb_id}:{season}:{episode}")
+}
+
+#[derive(Clone, Debug)]
+enum GoldenMsUrl {
+    Movie {
+        imdb_id: String,
+    },
+    Series {
+        imdb_id: String,
+    },
+    Season {
+        imdb_id: String,
+        season: u32,
+    },
+    Episode {
+        imdb_id: String,
+        season: u32,
+        episode: u32,
+    },
+}
+
+fn parse_goldenms_url(url: &str) -> Option<GoldenMsUrl> {
+    let rest = url.trim().strip_prefix("goldenms:")?;
+    let parts: Vec<&str> = rest.split(':').collect();
+    match parts.as_slice() {
+        ["movie", imdb_id] if !imdb_id.is_empty() => Some(GoldenMsUrl::Movie {
+            imdb_id: (*imdb_id).to_string(),
+        }),
+        ["series", imdb_id] if !imdb_id.is_empty() => Some(GoldenMsUrl::Series {
+            imdb_id: (*imdb_id).to_string(),
+        }),
+        ["season", imdb_id, season] if !imdb_id.is_empty() => Some(GoldenMsUrl::Season {
+            imdb_id: (*imdb_id).to_string(),
+            season: season.parse().ok()?,
+        }),
+        ["episode", imdb_id, season, episode] if !imdb_id.is_empty() => {
+            Some(GoldenMsUrl::Episode {
+                imdb_id: (*imdb_id).to_string(),
+                season: season.parse().ok()?,
+                episode: episode.parse().ok()?,
+            })
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PapyUrl {
+    media_type: String,
+    tmdb_id: String,
+    title: String,
+    year: String,
+    season: Option<u32>,
+    episode: Option<u32>,
+}
+
+impl PapyUrl {
+    fn base_url(&self) -> String {
+        let title = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.title.as_bytes());
+        let year = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.year.as_bytes());
+        format!(
+            "papystreaming:{}:{}:{}:{}",
+            self.media_type, self.tmdb_id, title, year
+        )
+    }
+
+    fn season_url(&self, season: u32) -> String {
+        format!("{}:season:{season}", self.base_url())
+    }
+
+    fn episode_url(&self, season: u32, episode: u32) -> String {
+        format!("{}:episode:{season}:{episode}", self.base_url())
+    }
+
+    fn is_movie(&self) -> bool {
+        self.media_type == "movie"
+    }
+}
+
+pub(crate) fn papystreaming_url(media_type: &str, tmdb_id: i64, title: &str, year: &str) -> String {
+    PapyUrl {
+        media_type: media_type.to_string(),
+        tmdb_id: tmdb_id.to_string(),
+        title: title.to_string(),
+        year: year.to_string(),
+        season: None,
+        episode: None,
+    }
+    .base_url()
+}
+
+fn decode_base64_url(value: &str) -> Option<String> {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(value)
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn parse_papystreaming_url(url: &str) -> Option<PapyUrl> {
+    let rest = url.trim().strip_prefix("papystreaming:")?;
+    let fields: Vec<&str> = rest.split(':').collect();
+    if fields.len() < 4 {
+        return None;
+    }
+    let media_type = fields[0];
+    if media_type != "movie" && media_type != "tv" {
+        return None;
+    }
+    let tmdb_id = fields[1];
+    if tmdb_id.is_empty() || !tmdb_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let title = decode_base64_url(fields[2])?;
+    let year = decode_base64_url(fields[3])?;
+
+    let mut season = None;
+    let mut episode = None;
+    match &fields[4..] {
+        [] => {}
+        [marker, season_value] if *marker == "season" => {
+            season = Some(season_value.parse().ok()?);
+        }
+        [marker, season_value, episode_value] if *marker == "episode" => {
+            season = Some(season_value.parse().ok()?);
+            episode = Some(episode_value.parse().ok()?);
+        }
+        _ => return None,
+    }
+    Some(PapyUrl {
+        media_type: media_type.to_string(),
+        tmdb_id: tmdb_id.to_string(),
+        title,
+        year,
+        season,
+        episode,
+    })
+}
+
+fn cinemeta_info(meta: &Value) -> MediaInfo {
+    MediaInfo {
+        synopsis: cinemeta::string_field(meta, "description"),
+        genres: cinemeta::list_field(meta, "genres"),
+        year: cinemeta::year(meta),
+        original_title: cinemeta::string_field(meta, "original_title"),
+        cast: cinemeta::list_field(meta, "cast"),
+        directors: cinemeta::list_field(meta, "director"),
+        runtime: cinemeta::string_field(meta, "runtime"),
+        rating: cinemeta::string_field(meta, "imdbRating"),
+        status: cinemeta::string_field(meta, "status"),
+        trailer_url: cinemeta::string_field(meta, "trailer"),
+        quality: String::new(),
+        languages: Vec::new(),
+    }
+}
+
+fn grouped_cinemeta_videos(
+    meta: &Value,
+) -> std::collections::BTreeMap<u32, Vec<cinemeta::CinemetaVideo>> {
+    let mut grouped: std::collections::BTreeMap<u32, Vec<cinemeta::CinemetaVideo>> =
+        std::collections::BTreeMap::new();
+    for video in cinemeta::videos(meta) {
+        grouped.entry(video.season).or_default().push(video);
+    }
+    for videos in grouped.values_mut() {
+        videos.sort_by_key(|video| video.episode);
+    }
+    grouped
+}
+
+fn goldenms_seasons(imdb_id: &str, meta: &Value) -> Vec<SeasonRef> {
+    grouped_cinemeta_videos(meta)
+        .into_keys()
+        .map(|season| SeasonRef {
+            title: format!("Season {season}"),
+            url: goldenms_season_url(imdb_id, season),
+        })
+        .collect()
+}
+
+fn papy_seasons(parts: &PapyUrl, meta: &Value) -> Vec<SeasonRef> {
+    grouped_cinemeta_videos(meta)
+        .into_keys()
+        .map(|season| SeasonRef {
+            title: format!("Season {season}"),
+            url: parts.season_url(season),
+        })
+        .collect()
+}
+
+async fn papy_cinemeta(
+    http: &Arc<dyn HttpClient>,
+    parts: &PapyUrl,
+) -> (Option<Value>, Option<CinemetaItem>) {
+    let items = cinemeta::search(http, &parts.title, parts.is_movie()).await;
+    if items.is_empty() {
+        return (None, None);
+    }
+    let chosen = items
+        .iter()
+        .find(|item| !parts.year.is_empty() && item.release_info.contains(&parts.year))
+        .cloned()
+        .unwrap_or_else(|| items[0].clone());
+    let meta = cinemeta::detail(http, &chosen.id, parts.is_movie()).await;
+    (meta, Some(chosen))
+}
+
+fn legacy_goldenms_ids(series_url: &str) -> (Option<String>, Option<String>) {
+    fn token_after(value: &str, marker: &str, digits_only: bool) -> Option<String> {
+        let index = value.find(marker)?;
+        let rest = &value[index + marker.len()..];
+        let length = rest
+            .chars()
+            .position(|character| {
+                if digits_only {
+                    !character.is_ascii_digit()
+                } else {
+                    !character.is_ascii_alphanumeric()
+                }
+            })
+            .unwrap_or(rest.len());
+        if length == 0 {
+            None
+        } else {
+            Some(rest[..length].to_string())
+        }
+    }
+    let tmdb = token_after(series_url, "tmdb:", true).or_else(|| {
+        let trimmed = series_url.trim();
+        let length = trimmed
+            .chars()
+            .position(|character| !character.is_ascii_digit())
+            .unwrap_or(trimmed.len());
+        if length == 0 {
+            None
+        } else {
+            Some(trimmed[..length].to_string())
+        }
+    });
+    let imdb = token_after(series_url, "imdb:", false);
+    (tmdb, imdb)
+}
+
+fn last_number(value: &str) -> Option<u32> {
+    value
+        .split(|character: char| !character.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u32>().ok())
+        .last()
+}
+
+fn leading_episode_number(value: &str) -> Option<u32> {
+    let lower = value.trim().to_ascii_lowercase();
+    let rest = lower.strip_prefix("episode")?;
+    let digits: String = rest
+        .trim_start()
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+fn episode_title(video: &cinemeta::CinemetaVideo) -> String {
+    let fallback = format!("Episode {}", video.episode);
+    let name = video.name.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case(&fallback) {
+        fallback
+    } else {
+        format!("{fallback} - {name}")
+    }
+}
+
 fn media_info(metadata: &CoreMetadata) -> MediaInfo {
     MediaInfo {
         synopsis: metadata.synopsis.clone(),
@@ -287,18 +574,27 @@ fn media_card(
 /// YacineTV. A source that fails simply leaves its rail empty.
 pub async fn home_feed() -> HomeFeed {
     tokio::task::spawn_blocking(|| {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-            return HomeFeed { sections: Vec::new() };
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return HomeFeed {
+                sections: Vec::new(),
+            };
         };
         runtime.block_on(home_feed_inner())
     })
     .await
-    .unwrap_or_else(|_| HomeFeed { sections: Vec::new() })
+    .unwrap_or_else(|_| HomeFeed {
+        sections: Vec::new(),
+    })
 }
 
 async fn home_feed_inner() -> HomeFeed {
     let Ok(http) = client() else {
-        return HomeFeed { sections: Vec::new() };
+        return HomeFeed {
+            sections: Vec::new(),
+        };
     };
     let coflix = Coflix::new(http.clone(), COFLIX_ORIGIN);
     let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
@@ -440,7 +736,12 @@ async fn home_feed_inner() -> HomeFeed {
     HomeFeed { sections }
 }
 
-async fn enrich_media_info(http: &Arc<dyn HttpClient>, title: &str, kind: &str, info: &mut MediaInfo) {
+async fn enrich_media_info(
+    http: &Arc<dyn HttpClient>,
+    title: &str,
+    kind: &str,
+    info: &mut MediaInfo,
+) {
     if kind == "live" || title.trim().is_empty() {
         return;
     }
@@ -673,6 +974,134 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
             enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
             Ok(detail)
         }
+        "GoldenMS" => {
+            let parsed =
+                parse_goldenms_url(&url).ok_or_else(|| anyhow!("URL GoldenMS invalide"))?;
+            let (imdb_id, is_movie) = match parsed {
+                GoldenMsUrl::Movie { imdb_id } => (imdb_id, true),
+                GoldenMsUrl::Series { imdb_id } => (imdb_id, false),
+                _ => bail!("URL GoldenMS de fiche invalide"),
+            };
+            let Some(meta) = cinemeta::detail(&http, &imdb_id, is_movie).await else {
+                bail!("métadonnées Cinemeta introuvables pour {imdb_id}");
+            };
+            let title = cinemeta::title(&meta);
+            let year = cinemeta::year(&meta);
+            let tmdb_id = cinemeta::tmdb_id(&meta);
+            let info = cinemeta_info(&meta);
+            let seasons = if is_movie {
+                Vec::new()
+            } else {
+                goldenms_seasons(&imdb_id, &meta)
+            };
+            let mut detail = MediaDetail {
+                source,
+                title: title.clone(),
+                url,
+                image: cinemeta::poster(&meta),
+                kind: if is_movie { "movie" } else { "series" }.to_string(),
+                info,
+                players: Vec::new(),
+                seasons,
+            };
+            if is_movie && !title.is_empty() {
+                let extractor = GoldenMs::new(http.clone());
+                let players = extractor
+                    .extract(
+                        &title,
+                        tmdb_id.as_deref(),
+                        Some(&imdb_id),
+                        if year.is_empty() {
+                            None
+                        } else {
+                            Some(year.as_str())
+                        },
+                        None,
+                        None,
+                        true,
+                    )
+                    .await;
+                detail.players = players.into_iter().map(play_option).collect();
+            }
+            Ok(detail)
+        }
+        "Papystreaming" => {
+            let parts = parse_papystreaming_url(&url)
+                .ok_or_else(|| anyhow!("URL Papystreaming invalide"))?;
+            let (meta, cinemeta_item) = papy_cinemeta(&http, &parts).await;
+            let title = meta
+                .as_ref()
+                .map(cinemeta::title)
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    cinemeta_item
+                        .as_ref()
+                        .map(|item| item.name.clone())
+                        .filter(|value| !value.is_empty())
+                })
+                .unwrap_or_else(|| parts.title.clone());
+            let image = meta
+                .as_ref()
+                .map(cinemeta::poster)
+                .filter(|value| !value.is_empty())
+                .or_else(|| cinemeta_item.as_ref().map(|item| item.poster.clone()))
+                .unwrap_or_default();
+            let mut info = match &meta {
+                Some(meta) => cinemeta_info(meta),
+                None => {
+                    let mut info = media_info(&CoreMetadata::default());
+                    info.year = parts.year.clone();
+                    info
+                }
+            };
+            if info.year.is_empty() {
+                info.year = parts.year.clone();
+            }
+            let seasons = if parts.is_movie() {
+                Vec::new()
+            } else {
+                meta.as_ref()
+                    .map(|meta| papy_seasons(&parts, meta))
+                    .unwrap_or_default()
+            };
+            let mut detail = MediaDetail {
+                source,
+                title,
+                url,
+                image,
+                kind: if parts.is_movie() { "movie" } else { "series" }.to_string(),
+                info,
+                players: Vec::new(),
+                seasons,
+            };
+            if parts.is_movie() {
+                let extract_title = if parts.title.trim().is_empty() {
+                    detail.title.as_str()
+                } else {
+                    parts.title.as_str()
+                };
+                if !extract_title.is_empty() {
+                    let extractor = GoldenMs::new(http.clone());
+                    let players = extractor
+                        .extract(
+                            extract_title,
+                            Some(parts.tmdb_id.as_str()),
+                            None,
+                            if parts.year.is_empty() {
+                                None
+                            } else {
+                                Some(parts.year.as_str())
+                            },
+                            None,
+                            None,
+                            true,
+                        )
+                        .await;
+                    detail.players = players.into_iter().map(play_option).collect();
+                }
+            }
+            Ok(detail)
+        }
         "GoldenAnime" => {
             let Some((id, _)) = anilist_url(&url) else {
                 bail!("identifiant AniList invalide");
@@ -766,6 +1195,97 @@ pub async fn resume_episode(
     .await?
 }
 
+async fn resume_goldenms_legacy(
+    http: Arc<dyn HttpClient>,
+    series_title: String,
+    season_title: String,
+    episode_title: String,
+    series_url: String,
+    episode_url: String,
+    image: String,
+) -> Result<ResumedEpisode> {
+    let (mut tmdb_id, mut imdb_id) = legacy_goldenms_ids(&series_url);
+    let extractor = GoldenMs::new(http.clone());
+    if season_title.eq_ignore_ascii_case("movie") {
+        let players = extractor
+            .extract(
+                &series_title,
+                tmdb_id.as_deref(),
+                imdb_id.as_deref(),
+                None,
+                None,
+                None,
+                true,
+            )
+            .await;
+        if players.is_empty() {
+            bail!("ce film n'a plus de lecteur disponible");
+        }
+        return Ok(ResumedEpisode {
+            source: "GoldenMS".to_string(),
+            series_title,
+            season_title,
+            episode_title,
+            series_url,
+            season_url: String::new(),
+            episode_url,
+            image,
+            players: players.into_iter().map(play_option).collect(),
+        });
+    }
+
+    let season = last_number(&season_title).unwrap_or(1);
+    let episode = leading_episode_number(&episode_title)
+        .or_else(|| last_number(&episode_title))
+        .unwrap_or(1);
+    if imdb_id.is_none() {
+        let items = cinemeta::search(&http, &series_title, false).await;
+        let chosen = items
+            .iter()
+            .find(|item| item.name.eq_ignore_ascii_case(&series_title))
+            .or_else(|| items.first())
+            .cloned();
+        if let Some(item) = chosen {
+            imdb_id = Some(item.id.clone());
+            if tmdb_id.is_none() {
+                if let Some(meta) = cinemeta::detail(&http, &item.id, false).await {
+                    tmdb_id = cinemeta::tmdb_id(&meta);
+                }
+            }
+        }
+    }
+
+    let players = extractor
+        .extract(
+            &series_title,
+            tmdb_id.as_deref(),
+            imdb_id.as_deref(),
+            None,
+            Some(season),
+            Some(episode),
+            false,
+        )
+        .await;
+    if players.is_empty() {
+        bail!("aucun lecteur GoldenMS pour cet épisode");
+    }
+    let season_url = imdb_id
+        .as_deref()
+        .map(|imdb_id| goldenms_season_url(imdb_id, season))
+        .unwrap_or_default();
+    Ok(ResumedEpisode {
+        source: "GoldenMS".to_string(),
+        series_title,
+        season_title,
+        episode_title,
+        series_url,
+        season_url,
+        episode_url,
+        image,
+        players: players.into_iter().map(play_option).collect(),
+    })
+}
+
 async fn resume_episode_inner(
     source: String,
     series_title: String,
@@ -776,6 +1296,19 @@ async fn resume_episode_inner(
     episode_url: String,
     image: String,
 ) -> Result<ResumedEpisode> {
+    if source == "GoldenMS" && !series_url.starts_with("goldenms:") {
+        let http = client()?;
+        return resume_goldenms_legacy(
+            http,
+            series_title,
+            season_title,
+            episode_title,
+            series_url,
+            episode_url,
+            image,
+        )
+        .await;
+    }
     let movie = season_title.eq_ignore_ascii_case("movie")
         || (source == "Coflix" && series_url.contains("/film/"));
     if movie {
@@ -875,7 +1408,9 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                                 players: episode
                                     .players
                                     .into_iter()
-                                    .map(|player| play_option_with_language(player, Some(&language)))
+                                    .map(|player| {
+                                        play_option_with_language(player, Some(&language))
+                                    })
                                     .collect(),
                             })
                             .collect(),
@@ -911,7 +1446,9 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                                 players: episode
                                     .players
                                     .into_iter()
-                                    .map(|player| play_option_with_language(player, Some(&language)))
+                                    .map(|player| {
+                                        play_option_with_language(player, Some(&language))
+                                    })
                                     .collect(),
                             })
                             .collect(),
@@ -967,6 +1504,68 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                 title: "Saison 1".to_string(),
                 url,
                 groups,
+            })
+        }
+        "GoldenMS" => {
+            let parsed =
+                parse_goldenms_url(&url).ok_or_else(|| anyhow!("URL GoldenMS invalide"))?;
+            let (imdb_id, season) = match parsed {
+                GoldenMsUrl::Season { imdb_id, season } => (imdb_id, season),
+                GoldenMsUrl::Series { imdb_id } => (imdb_id, 1),
+                _ => bail!("URL GoldenMS de saison invalide"),
+            };
+            let meta = cinemeta::detail(&http, &imdb_id, false)
+                .await
+                .ok_or_else(|| anyhow!("métadonnées Cinemeta introuvables pour {imdb_id}"))?;
+            let episodes = grouped_cinemeta_videos(&meta)
+                .remove(&season)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|video| EpisodeOption {
+                    title: episode_title(&video),
+                    url: goldenms_episode_url(&imdb_id, season, video.episode),
+                    players: Vec::new(),
+                })
+                .collect();
+            Ok(SeasonDetail {
+                title: format!("Season {season}"),
+                url,
+                groups: vec![LanguageEpisodes {
+                    language: "default".to_string(),
+                    episodes,
+                }],
+            })
+        }
+        "Papystreaming" => {
+            let parts = parse_papystreaming_url(&url)
+                .ok_or_else(|| anyhow!("URL Papystreaming invalide"))?;
+            if parts.is_movie() {
+                bail!("Papystreaming : cette URL n'est pas une série");
+            }
+            let season = parts.season.unwrap_or(1);
+            let (meta, _) = papy_cinemeta(&http, &parts).await;
+            let episodes = meta
+                .as_ref()
+                .map(|meta| {
+                    grouped_cinemeta_videos(meta)
+                        .remove(&season)
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(|video| EpisodeOption {
+                    title: episode_title(&video),
+                    url: parts.episode_url(season, video.episode),
+                    players: Vec::new(),
+                })
+                .collect();
+            Ok(SeasonDetail {
+                title: format!("Season {season}"),
+                url,
+                groups: vec![LanguageEpisodes {
+                    language: "default".to_string(),
+                    episodes,
+                }],
             })
         }
         "GoldenAnime" => {
@@ -1052,6 +1651,71 @@ async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOp
             }
             Ok(players.into_iter().map(play_option).collect())
         }
+        "GoldenMS" => {
+            let parsed =
+                parse_goldenms_url(&url).ok_or_else(|| anyhow!("URL GoldenMS invalide"))?;
+            let GoldenMsUrl::Episode {
+                imdb_id,
+                season,
+                episode,
+            } = parsed
+            else {
+                bail!("URL GoldenMS d'épisode invalide");
+            };
+            let meta = cinemeta::detail(&http, &imdb_id, false)
+                .await
+                .ok_or_else(|| anyhow!("métadonnées Cinemeta introuvables pour {imdb_id}"))?;
+            let title = cinemeta::title(&meta);
+            if title.is_empty() {
+                bail!("titre Cinemeta introuvable pour {imdb_id}");
+            }
+            let tmdb_id = cinemeta::tmdb_id(&meta);
+            let extractor = GoldenMs::new(http);
+            let players = extractor
+                .extract(
+                    &title,
+                    tmdb_id.as_deref(),
+                    Some(&imdb_id),
+                    None,
+                    Some(season),
+                    Some(episode),
+                    false,
+                )
+                .await;
+            if players.is_empty() {
+                bail!("aucun lecteur GoldenMS pour cet épisode");
+            }
+            Ok(players.into_iter().map(play_option).collect())
+        }
+        "Papystreaming" => {
+            let parts = parse_papystreaming_url(&url)
+                .ok_or_else(|| anyhow!("URL Papystreaming invalide"))?;
+            if parts.is_movie() {
+                bail!("Papystreaming : cette URL n'est pas un épisode");
+            }
+            let (Some(season), Some(episode)) = (parts.season, parts.episode) else {
+                bail!("URL Papystreaming d'épisode incomplète");
+            };
+            if parts.title.trim().is_empty() {
+                bail!("titre Papystreaming manquant");
+            }
+            let extractor = GoldenMs::new(http);
+            let players = extractor
+                .extract(
+                    &parts.title,
+                    Some(parts.tmdb_id.as_str()),
+                    None,
+                    None,
+                    Some(season),
+                    Some(episode),
+                    false,
+                )
+                .await;
+            if players.is_empty() {
+                bail!("aucun lecteur Papystreaming pour cet épisode");
+            }
+            Ok(players.into_iter().map(play_option).collect())
+        }
         "Coflix" => {
             let coflix = Coflix::new(http, COFLIX_ORIGIN);
             let episode = coflix.episode(&url).await?;
@@ -1108,7 +1772,21 @@ async fn next_episode_inner(
     for group in season.groups {
         episodes.extend(group.episodes);
     }
-    let Some(index) = episodes.iter().position(|episode| episode.title == episode_title) else {
+    let mut index = episodes
+        .iter()
+        .position(|episode| episode.title == episode_title);
+    if index.is_none() && (source == "GoldenMS" || source == "Papystreaming") {
+        // History entries written by the terminal use "Episode N" while the
+        // app display includes the Cinemeta episode name.
+        if let Some(number) =
+            leading_episode_number(&episode_title).or_else(|| last_number(&episode_title))
+        {
+            index = episodes
+                .iter()
+                .position(|episode| leading_episode_number(&episode.title) == Some(number));
+        }
+    }
+    let Some(index) = index else {
         return Ok(None);
     };
     let Some(next) = episodes.get(index + 1).cloned() else {
@@ -1141,6 +1819,22 @@ pub async fn resolve_play(source: String, option: PlayOption) -> Result<StreamRe
 
 async fn resolve_play_inner(source: String, option: PlayOption) -> Result<StreamResult> {
     if source == "Live TV" || source == "live" {
+        return Ok(StreamResult {
+            url: option.url,
+            headers: option.headers,
+        });
+    }
+    // The generic resolver passes HLS/MP4 links through but does not know
+    // about DASH manifests. GoldenMS/Vidlink returns direct `.mpd` files
+    // (with signed playlist headers); hand them to the player as-is.
+    let direct_path = option
+        .url
+        .to_ascii_lowercase()
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    if direct_path.ends_with(".mpd") {
         return Ok(StreamResult {
             url: option.url,
             headers: option.headers,
@@ -1638,5 +2332,359 @@ mod other_tests {
             }
             assert!(found, "{source}: no playable player");
         }
+    }
+}
+
+#[cfg(test)]
+mod goldenms_papystreaming_tests {
+    use super::*;
+    use crate::api::search::search_all;
+
+    #[test]
+    fn goldenms_synthetic_urls_roundtrip() {
+        let series = goldenms_media_url("series", "tt0903747");
+        assert_eq!(series, "goldenms:series:tt0903747");
+        match parse_goldenms_url(&series) {
+            Some(GoldenMsUrl::Series { imdb_id }) => assert_eq!(imdb_id, "tt0903747"),
+            other => panic!("unexpected parse: {other:?}"),
+        }
+        let movie = goldenms_media_url("movie", "tt1375666");
+        assert!(matches!(
+            parse_goldenms_url(&movie),
+            Some(GoldenMsUrl::Movie { imdb_id }) if imdb_id == "tt1375666"
+        ));
+        let season = goldenms_season_url("tt0903747", 2);
+        assert!(matches!(
+            parse_goldenms_url(&season),
+            Some(GoldenMsUrl::Season { imdb_id, season })
+                if imdb_id == "tt0903747" && season == 2
+        ));
+        let episode = goldenms_episode_url("tt0903747", 2, 7);
+        assert!(matches!(
+            parse_goldenms_url(&episode),
+            Some(GoldenMsUrl::Episode { imdb_id, season, episode })
+                if imdb_id == "tt0903747" && season == 2 && episode == 7
+        ));
+        assert!(parse_goldenms_url("goldenms:series:").is_none());
+        assert!(parse_goldenms_url("goldenms:episode:tt1:x:2").is_none());
+        assert!(parse_goldenms_url("anilist:1").is_none());
+    }
+
+    #[test]
+    fn papystreaming_synthetic_urls_roundtrip() {
+        let title = "Breaking Bad : l'été / 100%";
+        let base = papystreaming_url("tv", 1396, title, "2008");
+        assert!(base.starts_with("papystreaming:tv:1396:"));
+        let parts = parse_papystreaming_url(&base).expect("base url");
+        assert_eq!(parts.media_type, "tv");
+        assert_eq!(parts.tmdb_id, "1396");
+        assert_eq!(parts.title, title);
+        assert_eq!(parts.year, "2008");
+        assert!(parts.season.is_none());
+        assert!(parts.episode.is_none());
+
+        let season = parse_papystreaming_url(&parts.season_url(2)).expect("season url");
+        assert_eq!(season.season, Some(2));
+        assert!(season.episode.is_none());
+        assert_eq!(season.title, title);
+
+        let episode = parse_papystreaming_url(&parts.episode_url(2, 7)).expect("episode url");
+        assert_eq!(episode.season, Some(2));
+        assert_eq!(episode.episode, Some(7));
+        assert_eq!(episode.year, "2008");
+
+        let movie = papystreaming_url("movie", 603, "", "");
+        assert_eq!(parse_papystreaming_url(&movie).unwrap().title, "");
+        assert!(parse_papystreaming_url("papystreaming:tv:x::::").is_none());
+        assert!(parse_papystreaming_url("papystreaming:anime:1::").is_none());
+        assert!(parse_papystreaming_url("goldenms:movie:tt1").is_none());
+    }
+
+    #[test]
+    fn legacy_goldenms_ids_and_numbers_parse() {
+        let (tmdb, imdb) = legacy_goldenms_ids("tmdb:1396|imdb:tt0903747");
+        assert_eq!(tmdb.as_deref(), Some("1396"));
+        assert_eq!(imdb.as_deref(), Some("tt0903747"));
+        let (tmdb, imdb) = legacy_goldenms_ids("12345");
+        assert_eq!(tmdb.as_deref(), Some("12345"));
+        assert!(imdb.is_none());
+        let (tmdb, imdb) = legacy_goldenms_ids("tmdb:42|imdb:");
+        assert_eq!(tmdb.as_deref(), Some("42"));
+        assert!(imdb.is_none());
+
+        assert_eq!(last_number("Season 3"), Some(3));
+        assert_eq!(last_number("Saison 12"), Some(12));
+        assert_eq!(last_number("Episode 5"), Some(5));
+        assert_eq!(last_number("S01E05"), Some(5));
+        assert_eq!(last_number("Movie"), None);
+        assert_eq!(leading_episode_number("Episode 5"), Some(5));
+        assert_eq!(leading_episode_number("Episode 5 - 9 Crimes"), Some(5));
+        assert_eq!(leading_episode_number("Pilot"), None);
+    }
+
+    #[test]
+    fn cinemeta_videos_are_grouped_and_sorted() {
+        let meta = serde_json::json!({
+            "videos": [
+                {"season": 1, "episode": 2, "name": "Second"},
+                {"season": 1, "episode": 1, "name": "First"},
+                {"season": 2, "episode": 1, "name": "S2E1"},
+                {"season": 2, "episode": 0}
+            ]
+        });
+        let grouped = grouped_cinemeta_videos(&meta);
+        assert_eq!(grouped.keys().copied().collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(grouped[&1][0].episode, 1);
+        assert_eq!(grouped[&1][1].episode, 2);
+        assert_eq!(grouped[&2].len(), 1);
+        assert_eq!(
+            goldenms_seasons("tt0903747", &meta)
+                .iter()
+                .map(|season| season.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Season 1", "Season 2"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: Cinemeta + GoldenMS extractors"]
+    async fn goldenms_series_smoke() {
+        let hits = search_all("Breaking Bad".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "GoldenMS" && hit.kind == "series")
+            .expect("GoldenMS series hit");
+        assert_eq!(hit.url, "goldenms:series:tt0903747");
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("GoldenMS detail");
+        eprintln!(
+            "GoldenMS series detail: {} image={} seasons={} synopsis={}",
+            detail.title,
+            detail.image,
+            detail.seasons.len(),
+            detail.info.synopsis.chars().take(60).collect::<String>()
+        );
+        assert_eq!(detail.kind, "series");
+        assert!(!detail.title.is_empty());
+        assert!(!detail.seasons.is_empty());
+        let season = open_season(hit.source.clone(), detail.seasons[0].url.clone())
+            .await
+            .expect("GoldenMS season");
+        assert!(!season.groups.is_empty());
+        let episode = season
+            .groups
+            .iter()
+            .flat_map(|group| group.episodes.iter())
+            .next()
+            .cloned()
+            .expect("GoldenMS episode");
+        assert!(episode.url.starts_with("goldenms:episode:"));
+        let players = match episode_players(hit.source.clone(), episode.url.clone()).await {
+            Ok(players) => players,
+            Err(error) => {
+                eprintln!("GoldenMS {}: no players this run: {}", episode.title, error);
+                return;
+            }
+        };
+        eprintln!("GoldenMS {} players={}", episode.title, players.len());
+        assert!(!players.is_empty());
+        let mut resolved = false;
+        for player in players.iter().take(8) {
+            match resolve_play(hit.source.clone(), player.clone()).await {
+                Ok(stream) => {
+                    eprintln!("GoldenMS resolved {} -> {}", player.name, stream.url);
+                    assert!(stream.url.starts_with("http"));
+                    resolved = true;
+                    break;
+                }
+                Err(error) => eprintln!("GoldenMS failed {}: {}", player.name, error),
+            }
+        }
+        if !resolved {
+            eprintln!("GoldenMS series: upstream returned no playable player for this episode");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: Cinemeta + GoldenMS extractors"]
+    async fn goldenms_movie_smoke() {
+        let hits = search_all("Inception".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "GoldenMS" && hit.kind == "movie")
+            .expect("GoldenMS movie hit");
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("GoldenMS movie detail");
+        eprintln!(
+            "GoldenMS movie detail: {} image={} players={} year={} rating={}",
+            detail.title,
+            detail.image,
+            detail.players.len(),
+            detail.info.year,
+            detail.info.rating
+        );
+        assert_eq!(detail.kind, "movie");
+        assert!(!detail.title.is_empty());
+        assert!(!detail.players.is_empty());
+        let mut resolved = false;
+        for player in detail.players.iter().take(8) {
+            match resolve_play(hit.source.clone(), player.clone()).await {
+                Ok(stream) => {
+                    eprintln!("GoldenMS resolved {} -> {}", player.name, stream.url);
+                    assert!(stream.url.starts_with("http"));
+                    resolved = true;
+                    break;
+                }
+                Err(error) => eprintln!("GoldenMS failed {}: {}", player.name, error),
+            }
+        }
+        assert!(resolved, "GoldenMS: no playable player");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: Cinemeta + GoldenMS extractors (Papystreaming series URL)"]
+    async fn papystreaming_series_smoke() {
+        let source = "Papystreaming".to_string();
+        let url = papystreaming_url("tv", 1399, "Game of Thrones", "2011");
+        let detail = open_media(source.clone(), url)
+            .await
+            .expect("Papystreaming series detail");
+        assert_eq!(detail.kind, "series");
+        assert!(!detail.title.is_empty());
+        assert!(!detail.seasons.is_empty());
+        let season_ref = detail
+            .seasons
+            .iter()
+            .find(|season| season.title == "Season 1")
+            .or_else(|| detail.seasons.first())
+            .cloned()
+            .expect("Papystreaming season");
+        let season = open_season(source.clone(), season_ref.url)
+            .await
+            .expect("Papystreaming season");
+        let episode = season
+            .groups
+            .iter()
+            .flat_map(|group| group.episodes.iter())
+            .find(|episode| episode.title.starts_with("Episode 1"))
+            .or_else(|| {
+                season
+                    .groups
+                    .iter()
+                    .flat_map(|group| group.episodes.iter())
+                    .next()
+            })
+            .cloned()
+            .expect("Papystreaming episode");
+        assert!(episode.url.starts_with("papystreaming:"));
+        let players = match episode_players(source.clone(), episode.url).await {
+            Ok(players) => players,
+            Err(error) => {
+                eprintln!(
+                    "Papystreaming series: {} / {} {}: no players this run: {}",
+                    detail.title, season.title, episode.title, error
+                );
+                return;
+            }
+        };
+        eprintln!(
+            "Papystreaming series: {} / {} {} players={}",
+            detail.title,
+            season.title,
+            episode.title,
+            players.len()
+        );
+        assert!(!players.is_empty());
+        let mut resolved = false;
+        for player in players.iter().take(8) {
+            match resolve_play(source.clone(), player.clone()).await {
+                Ok(stream) => {
+                    eprintln!(
+                        "Papystreaming series resolved {} -> {}",
+                        player.name, stream.url
+                    );
+                    assert!(stream.url.starts_with("http"));
+                    resolved = true;
+                    break;
+                }
+                Err(error) => eprintln!("Papystreaming series failed {}: {}", player.name, error),
+            }
+        }
+        assert!(resolved, "Papystreaming series: no playable player");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: Papystreaming (Cloudflare) + Cinemeta + GoldenMS extractors"]
+    async fn papystreaming_smoke() {
+        let hits = search_all("matrix".to_string()).await;
+        let (source, url) = match hits.iter().find(|hit| hit.source == "Papystreaming") {
+            Some(hit) => {
+                assert!(hit.url.starts_with("papystreaming:"));
+                (hit.source.clone(), hit.url.clone())
+            }
+            None => {
+                // papystreaming.fr is Cloudflare-protected (403 right now).
+                // Exercise the fiche/playback integration with the same
+                // synthetic URL search would have produced.
+                eprintln!(
+                    "Papystreaming search returned no hit (Cloudflare?); using known synthetic URL"
+                );
+                (
+                    "Papystreaming".to_string(),
+                    papystreaming_url("movie", 603, "The Matrix", "1999"),
+                )
+            }
+        };
+        let detail = open_media(source.clone(), url.clone())
+            .await
+            .expect("Papystreaming detail");
+        eprintln!(
+            "Papystreaming detail: {} kind={} seasons={} year={}",
+            detail.title,
+            detail.kind,
+            detail.seasons.len(),
+            detail.info.year
+        );
+        assert!(!detail.title.is_empty());
+        let players = if detail.kind == "movie" {
+            detail.players.clone()
+        } else {
+            let season_ref = detail
+                .seasons
+                .first()
+                .expect("Papystreaming season")
+                .clone();
+            let season = open_season(source.clone(), season_ref.url.clone())
+                .await
+                .expect("Papystreaming season");
+            let episode = season
+                .groups
+                .iter()
+                .flat_map(|group| group.episodes.iter())
+                .next()
+                .cloned()
+                .expect("Papystreaming episode");
+            assert!(episode.url.starts_with("papystreaming:"));
+            episode_players(source.clone(), episode.url.clone())
+                .await
+                .expect("Papystreaming episode players")
+        };
+        eprintln!("Papystreaming players={}", players.len());
+        assert!(!players.is_empty());
+        let mut resolved = false;
+        for player in players.iter().take(8) {
+            match resolve_play(source.clone(), player.clone()).await {
+                Ok(stream) => {
+                    eprintln!("Papystreaming resolved {} -> {}", player.name, stream.url);
+                    assert!(stream.url.starts_with("http"));
+                    resolved = true;
+                    break;
+                }
+                Err(error) => eprintln!("Papystreaming failed {}: {}", player.name, error),
+            }
+        }
+        assert!(resolved, "Papystreaming: no playable player");
     }
 }

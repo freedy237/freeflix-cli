@@ -1,3 +1,4 @@
+pub mod cinemeta;
 pub mod downloads;
 pub mod media;
 pub mod search;
