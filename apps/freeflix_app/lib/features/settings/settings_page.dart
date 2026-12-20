@@ -242,6 +242,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         title: 'Papystreaming',
                         subtitle: 'Films et séries FR via Cinemeta — noyau Rust',
                       ),
+                      _SettingsRow(
+                        icon: Icons.movie_rounded,
+                        title: 'YTS',
+                        subtitle: 'Films EN via l’API YTS et GoldenMS — noyau Rust',
+                      ),
+                      _SettingsRow(
+                        icon: Icons.waves_rounded,
+                        title: 'Nyaa',
+                        subtitle: 'Animes via RSS Nyaa et GoldenAnime — noyau Rust',
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),

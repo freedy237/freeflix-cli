@@ -135,7 +135,7 @@ class _SearchPageState extends State<SearchPage> {
               children: [
                 const PageHeader(
                   title: 'Recherche',
-                  subtitle: 'Huit sources, un seul moteur',
+                  subtitle: 'Dix sources, un seul moteur',
                 ),
                 TextField(
                   controller: _controller,
@@ -164,6 +164,8 @@ class _SearchPageState extends State<SearchPage> {
                     InfoPill(label: 'French-Manga'),
                     InfoPill(label: 'GoldenMS'),
                     InfoPill(label: 'Papystreaming'),
+                    InfoPill(label: 'YTS'),
+                    InfoPill(label: 'Nyaa'),
                     InfoPill(label: 'Noyau Rust · parallèle'),
                   ],
                 ),
@@ -208,7 +210,7 @@ class _SearchPageState extends State<SearchPage> {
                     icon: Icons.travel_explore_rounded,
                     title: 'Que voulez-vous regarder ?',
                     message:
-                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream, Coflix, HiAnime, GoldenAnime, French-Manga, GoldenMS et Papystreaming en parallèle via le noyau Rust.',
+                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream, Coflix, HiAnime, GoldenAnime, French-Manga, GoldenMS, Papystreaming, YTS et Nyaa en parallèle via le noyau Rust.',
                   )
                 else if (_results!.isEmpty)
                   EmptyState(
@@ -466,6 +468,8 @@ IconData _sourceIcon(String source) {
     'Coflix' => Icons.theaters_rounded,
     'GoldenMS' => Icons.star_rounded,
     'Papystreaming' => Icons.local_movies_rounded,
+    'YTS' => Icons.movie_rounded,
+    'Nyaa' => Icons.waves_rounded,
     _ => Icons.play_circle_outline_rounded,
   };
 }

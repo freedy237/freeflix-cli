@@ -15,6 +15,7 @@ use freeflix_sources::french_stream::{Content as FrenchContent, FrenchStream};
 use freeflix_sources::goldenanime::GoldenAnime;
 use freeflix_sources::goldenms::GoldenMs;
 use freeflix_sources::hianime::HiAnime;
+use freeflix_sources::yts;
 use serde_json::Value;
 
 use super::cinemeta::{self, CinemetaItem};
@@ -404,6 +405,341 @@ fn parse_papystreaming_url(url: &str) -> Option<PapyUrl> {
     })
 }
 
+// ── YTS / Nyaa synthetic URLs ────────────────────────────────────────────
+
+fn encode_url_field(value: &str) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.as_bytes())
+}
+
+/// Synthetic YTS movie URL: `yts:<imdb>:<base64(title)>:<base64(year)>`.
+/// The title/year fields are URL-safe base64 so titles with separators
+/// (`:`, `-`, unicode…) round-trip without ambiguity.
+pub(crate) fn yts_url(imdb_id: &str, title: &str, year: &str) -> String {
+    format!(
+        "yts:{}:{}:{}",
+        imdb_id.trim(),
+        encode_url_field(title),
+        encode_url_field(year)
+    )
+}
+
+#[derive(Clone, Debug)]
+struct YtsUrl {
+    imdb: String,
+    title: String,
+    year: String,
+}
+
+fn parse_yts_url(url: &str) -> Option<YtsUrl> {
+    let rest = url.trim().strip_prefix("yts:")?;
+    let fields: Vec<&str> = rest.split(':').collect();
+    let [imdb, title, year] = fields.as_slice() else {
+        return None;
+    };
+    if !imdb.is_empty() && !imdb.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let title = decode_base64_url(title)?;
+    let year = decode_base64_url(year)?;
+    if imdb.is_empty() && title.trim().is_empty() {
+        return None;
+    }
+    Some(YtsUrl {
+        imdb: (*imdb).to_string(),
+        title,
+        year,
+    })
+}
+
+/// Synthetic Nyaa release URL:
+/// `nyaa:<base64(release title)>:<base64(magnet)>`.
+pub(crate) fn nyaa_url(title: &str, magnet: &str) -> String {
+    format!(
+        "nyaa:{}:{}",
+        encode_url_field(title),
+        encode_url_field(magnet)
+    )
+}
+
+#[derive(Clone, Debug)]
+struct NyaaUrl {
+    title: String,
+    magnet: String,
+}
+
+fn parse_nyaa_url(url: &str) -> Option<NyaaUrl> {
+    let rest = url.trim().strip_prefix("nyaa:")?;
+    let fields: Vec<&str> = rest.split(':').collect();
+    let [title, magnet] = fields.as_slice() else {
+        return None;
+    };
+    let title = decode_base64_url(title)?;
+    if title.trim().is_empty() {
+        return None;
+    }
+    let magnet = decode_base64_url(magnet)?;
+    Some(NyaaUrl { title, magnet })
+}
+
+// ── Nyaa release title parsing (terminal `_guess_show` port) ─────────────
+
+fn remove_delimited(text: &str, open: char, close: char) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for character in text.chars() {
+        if character == open {
+            depth += 1;
+            if depth == 1 {
+                out.push(' ');
+            }
+            continue;
+        }
+        if character == close && depth > 0 {
+            depth -= 1;
+            continue;
+        }
+        if depth == 0 {
+            out.push(character);
+        }
+    }
+    out
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+}
+
+fn find_sxxexx(text: &str) -> Option<(usize, usize, u32, u32)> {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b's' && bytes[index] != b'S' {
+            index += 1;
+            continue;
+        }
+        let mut cursor = index + 1;
+        let season_start = cursor;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() && cursor - season_start < 2 {
+            cursor += 1;
+        }
+        if cursor == season_start {
+            index += 1;
+            continue;
+        }
+        let season = text[season_start..cursor].parse::<u32>().ok();
+        if cursor >= bytes.len() || (bytes[cursor] != b'e' && bytes[cursor] != b'E') {
+            index += 1;
+            continue;
+        }
+        let episode_marker = cursor;
+        cursor += 1;
+        let episode_start = cursor;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() && cursor - episode_start < 4 {
+            cursor += 1;
+        }
+        if cursor == episode_start {
+            index += 1;
+            continue;
+        }
+        let episode = text[episode_start..cursor].parse::<u32>().ok();
+        if let (Some(season), Some(episode)) = (season, episode) {
+            return Some((index, cursor, season, episode));
+        }
+        // Skip past this malformed marker and keep scanning.
+        index = episode_marker.max(index + 1);
+    }
+    None
+}
+
+fn find_marked_number(text: &str, marker: u8, max_digits: usize) -> Option<u32> {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte != marker && byte != marker.to_ascii_uppercase() {
+            index += 1;
+            continue;
+        }
+        if index > 0 && is_word_byte(bytes[index - 1]) {
+            index += 1;
+            continue;
+        }
+        let mut cursor = index + 1;
+        let start = cursor;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() && cursor - start < max_digits
+        {
+            cursor += 1;
+        }
+        if cursor == start {
+            index += 1;
+            continue;
+        }
+        if cursor < bytes.len() && is_word_byte(bytes[cursor]) {
+            index += 1;
+            continue;
+        }
+        if let Ok(number) = text[start..cursor].parse::<u32>() {
+            return Some(number);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Recognize the `EP1164` / `EP.1164` release suffix (not handled by the
+/// terminal `_guess_show`, but common on Nyaa).
+fn find_ep_marker(text: &str) -> Option<(usize, u32)> {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index + 1 < bytes.len() {
+        let byte = bytes[index];
+        if (byte == b'e' || byte == b'E')
+            && (bytes[index + 1] == b'p' || bytes[index + 1] == b'P')
+        {
+            if index > 0 && is_word_byte(bytes[index - 1]) {
+                index += 1;
+                continue;
+            }
+            let mut cursor = index + 2;
+            if cursor < bytes.len() && bytes[cursor] == b'.' {
+                cursor += 1;
+            }
+            let start = cursor;
+            while cursor < bytes.len()
+                && bytes[cursor].is_ascii_digit()
+                && cursor - start < 4
+            {
+                cursor += 1;
+            }
+            if cursor == start || (cursor < bytes.len() && is_word_byte(bytes[cursor])) {
+                index += 1;
+                continue;
+            }
+            if let Ok(episode) = text[start..cursor].parse::<u32>() {
+                return Some((index, episode));
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn find_bare_episode(text: &str) -> Option<u32> {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_digit() {
+            index += 1;
+            continue;
+        }
+        if index > 0 {
+            let previous = bytes[index - 1];
+            if !previous.is_ascii_whitespace() && previous != b'-' {
+                index += 1;
+                continue;
+            }
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() && index - start < 4 {
+            index += 1;
+        }
+        let count = index - start;
+        let followed_by_boundary = index >= bytes.len() || bytes[index].is_ascii_whitespace();
+        if count >= 3 && followed_by_boundary {
+            if let Ok(episode) = text[start..index].parse::<u32>() {
+                return Some(episode);
+            }
+        }
+    }
+    None
+}
+
+fn is_bad_title_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+}
+
+/// Remove one "word" (case-insensitive, word-boundary aware) like Python's
+/// `re.sub(r"\bword\b", " ", text, flags=re.I)`.
+fn remove_title_word(text: &str, word: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0usize;
+    while let Some(offset) = lower[index..].find(word) {
+        let start = index + offset;
+        let end = start + word.len();
+        let before_ok = start == 0 || !is_bad_title_word(lower.as_bytes()[start - 1]);
+        let after_ok = end >= lower.len() || !is_bad_title_word(lower.as_bytes()[end]);
+        out.push_str(&text[index..start]);
+        if before_ok && after_ok {
+            out.push(' ');
+        } else {
+            out.push_str(&text[start..end]);
+        }
+        index = end;
+    }
+    out.push_str(&text[index..]);
+    out
+}
+
+fn remove_title_words(text: &str, words: &[&str]) -> String {
+    let mut out = text.to_string();
+    for word in words {
+        out = remove_title_word(&out, word);
+    }
+    out
+}
+
+const RELEASE_WORDS: [&str; 28] = [
+    "1080p", "720p", "480p", "2160p", "4k", "uhd", "bd", "hevc", "x265", "x264", "av1", "opus",
+    "aac", "multi", "dual", "audio", "sub", "subs", "vostfr", "vf", "vo", "web", "bluray", "hdtv",
+    "remux", "repack", "v2", "v3",
+];
+
+/// Port of `_guess_show` in `src/freeflix_cli/handlers/yts.py`: derive a
+/// searchable show title, season (when present) and episode from a release
+/// name such as `[SubsPlease] One Piece - 1090 (1080p)`.
+fn guess_show(release: &str) -> (String, Option<u32>, u32) {
+    let without_brackets = remove_delimited(release, '[', ']');
+    let mut text = remove_delimited(&without_brackets, '(', ')');
+
+    let (season, episode, marker_start) =
+        if let Some((start, _end, season, episode)) = find_sxxexx(&text) {
+            (Some(season), episode, Some(start))
+        } else {
+            let season = find_marked_number(&text, b's', 2);
+            if let Some((start, episode)) = find_ep_marker(&text) {
+                (season, episode, Some(start))
+            } else {
+                (
+                    season,
+                    find_marked_number(&text, b'e', 4)
+                        .or_else(|| find_bare_episode(&text))
+                        .unwrap_or(1),
+                    None,
+                )
+            }
+        };
+    if let Some(start) = marker_start {
+        text.truncate(start);
+    }
+
+    let text = remove_title_words(&text, &RELEASE_WORDS);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = text
+        .trim_matches(|character| {
+            matches!(
+                character,
+                ' ' | '-' | '–' | '—' | ':' | ';' | ',' | '.' | '!' | '?'
+            )
+        })
+        .to_string();
+    if cleaned.is_empty() {
+        (release.to_string(), season, episode)
+    } else {
+        (cleaned, season, episode)
+    }
+}
+
 fn cinemeta_info(meta: &Value) -> MediaInfo {
     MediaInfo {
         synopsis: cinemeta::string_field(meta, "description"),
@@ -709,7 +1045,11 @@ async fn home_feed_inner() -> HomeFeed {
             .into_iter()
             .take(HOME_LIMIT)
             .map(|event| {
-                let status = if event.is_live() { "EN DIRECT" } else { "À VENIR" };
+                let status = if event.is_live() {
+                    "EN DIRECT"
+                } else {
+                    "À VENIR"
+                };
                 let right = if event.channel.is_empty() {
                     event.championship.clone()
                 } else {
@@ -812,7 +1152,9 @@ async fn enrich_media_info(
 /// are loaded lazily with `open_season`.
 pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
     tokio::task::spawn_blocking(move || -> Result<MediaDetail> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         runtime.block_on(open_media_inner(source, url))
     })
     .await?
@@ -1102,6 +1444,185 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
             }
             Ok(detail)
         }
+        "YTS" => {
+            let parts = parse_yts_url(&url).ok_or_else(|| anyhow!("URL YTS invalide"))?;
+            let mut yts_movie: Option<yts::YtsMovie> = None;
+            if !parts.title.trim().is_empty() {
+                let results = yts::search(&http, parts.title.trim()).await;
+                yts_movie = results.into_iter().find(|movie| {
+                    (!parts.imdb.is_empty() && movie.imdb.eq_ignore_ascii_case(parts.imdb.as_str()))
+                        || (movie.title.eq_ignore_ascii_case(parts.title.trim())
+                            && (parts.year.is_empty() || movie.year == parts.year))
+                });
+            }
+            let imdb_id = yts_movie
+                .as_ref()
+                .map(|movie| movie.imdb.clone())
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| parts.imdb.clone());
+            let meta = if imdb_id.is_empty() {
+                None
+            } else {
+                cinemeta::detail(&http, &imdb_id, true).await
+            };
+            let mut info = if let Some(movie) = &yts_movie {
+                let mut labels: Vec<String> = Vec::new();
+                for quality in &movie.qualities {
+                    let label = quality.quality.trim();
+                    if !label.is_empty()
+                        && !labels
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(label))
+                    {
+                        labels.push(label.to_string());
+                    }
+                }
+                MediaInfo {
+                    synopsis: movie.synopsis.clone(),
+                    genres: movie.genres.clone(),
+                    year: movie.year.clone(),
+                    original_title: String::new(),
+                    cast: Vec::new(),
+                    directors: Vec::new(),
+                    runtime: if movie.runtime > 0 {
+                        format!("{} min", movie.runtime)
+                    } else {
+                        String::new()
+                    },
+                    rating: if movie.rating > 0.0 {
+                        format!("{:.1}", movie.rating)
+                    } else {
+                        String::new()
+                    },
+                    status: String::new(),
+                    trailer_url: String::new(),
+                    quality: labels.join(" · "),
+                    languages: Vec::new(),
+                }
+            } else if let Some(meta) = &meta {
+                cinemeta_info(meta)
+            } else {
+                let mut fallback = media_info(&CoreMetadata::default());
+                fallback.year = parts.year.clone();
+                fallback
+            };
+            if let Some(meta) = &meta {
+                let cinemeta = cinemeta_info(meta);
+                if info.cast.is_empty() {
+                    info.cast = cinemeta.cast;
+                }
+                if info.directors.is_empty() {
+                    info.directors = cinemeta.directors;
+                }
+                if info.status.is_empty() {
+                    info.status = cinemeta.status;
+                }
+                if info.trailer_url.is_empty() {
+                    info.trailer_url = cinemeta.trailer_url;
+                }
+            }
+            let title = yts_movie
+                .as_ref()
+                .map(|movie| movie.title.clone())
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    meta.as_ref()
+                        .map(cinemeta::title)
+                        .filter(|value| !value.is_empty())
+                })
+                .unwrap_or_else(|| parts.title.clone());
+            let image = yts_movie
+                .as_ref()
+                .map(|movie| movie.poster.clone())
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    meta.as_ref()
+                        .map(cinemeta::poster)
+                        .filter(|value| !value.is_empty())
+                })
+                .unwrap_or_default();
+            let year = yts_movie
+                .as_ref()
+                .map(|movie| movie.year.clone())
+                .filter(|value| !value.is_empty())
+                .or_else(|| Some(info.year.clone()).filter(|value| !value.is_empty()))
+                .unwrap_or_else(|| parts.year.clone());
+            if info.year.is_empty() {
+                info.year = year.clone();
+            }
+            let mut players = Vec::new();
+            if !title.trim().is_empty() {
+                let tmdb_id = meta.as_ref().and_then(cinemeta::tmdb_id);
+                let imdb_filtered = if imdb_id.is_empty() {
+                    None
+                } else {
+                    Some(imdb_id.as_str())
+                };
+                let year_filtered = if year.is_empty() {
+                    None
+                } else {
+                    Some(year.as_str())
+                };
+                let extractor = GoldenMs::new(http.clone());
+                let extracted = extractor
+                    .extract(
+                        &title,
+                        tmdb_id.as_deref(),
+                        imdb_filtered,
+                        year_filtered,
+                        None,
+                        None,
+                        true,
+                    )
+                    .await;
+                players = extracted.into_iter().map(play_option).collect();
+            }
+            Ok(MediaDetail {
+                source,
+                title,
+                url,
+                image,
+                kind: "movie".to_string(),
+                info,
+                players,
+                seasons: Vec::new(),
+            })
+        }
+        "Nyaa" => {
+            // Nyaa releases are streamed through GoldenAnime after extracting
+            // the show title/episode from the release name. The magnet stays
+            // in the synthetic URL for a future aria2c bridge; the app's
+            // download pipeline is yt-dlp/HTTP and does not fetch torrents.
+            let parts = parse_nyaa_url(&url).ok_or_else(|| anyhow!("URL Nyaa invalide"))?;
+            let (clean, _season, _episode) = guess_show(&parts.title);
+            let title = if clean.trim().is_empty() {
+                parts.title.clone()
+            } else {
+                clean
+            };
+            let mut info = media_info(&CoreMetadata::default());
+            info.original_title = parts.title.clone();
+            let lower = parts.title.to_ascii_lowercase();
+            info.quality = ["2160p", "1080p", "720p", "480p"]
+                .iter()
+                .find(|quality| lower.contains(**quality))
+                .map(|quality| (*quality).to_string())
+                .unwrap_or_default();
+            info.languages = vec!["VO".to_string(), "SUB".to_string(), "DUB".to_string()];
+            Ok(MediaDetail {
+                source,
+                title,
+                url: url.clone(),
+                image: String::new(),
+                kind: "anime".to_string(),
+                info,
+                players: Vec::new(),
+                seasons: vec![SeasonRef {
+                    title: "Saison 1".to_string(),
+                    url,
+                }],
+            })
+        }
         "GoldenAnime" => {
             let Some((id, _)) = anilist_url(&url) else {
                 bail!("identifiant AniList invalide");
@@ -1180,7 +1701,9 @@ pub async fn resume_episode(
     image: String,
 ) -> Result<ResumedEpisode> {
     tokio::task::spawn_blocking(move || -> Result<ResumedEpisode> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         runtime.block_on(resume_episode_inner(
             source,
             series_title,
@@ -1324,7 +1847,11 @@ async fn resume_episode_inner(
             series_url,
             season_url,
             episode_url,
-            image: if image.is_empty() { detail.image } else { image },
+            image: if image.is_empty() {
+                detail.image
+            } else {
+                image
+            },
             players: detail.players,
         });
     }
@@ -1345,7 +1872,11 @@ async fn resume_episode_inner(
     let season = open_season_inner(source.clone(), season_url_to_use.clone()).await?;
     let mut found: Option<EpisodeOption> = None;
     for group in &season.groups {
-        if let Some(episode) = group.episodes.iter().find(|episode| episode.title == episode_title) {
+        if let Some(episode) = group
+            .episodes
+            .iter()
+            .find(|episode| episode.title == episode_title)
+        {
             found = Some(episode.clone());
             break;
         }
@@ -1378,7 +1909,9 @@ async fn resume_episode_inner(
 /// need `episode_players`; Anime-Sama and French-Stream already carry them.
 pub async fn open_season(source: String, url: String) -> Result<SeasonDetail> {
     tokio::task::spawn_blocking(move || -> Result<SeasonDetail> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         runtime.block_on(open_season_inner(source, url))
     })
     .await?
@@ -1592,6 +2125,22 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
                 }],
             })
         }
+        "Nyaa" => {
+            let parts = parse_nyaa_url(&url).ok_or_else(|| anyhow!("URL Nyaa invalide"))?;
+            let (_clean, _season, episode) = guess_show(&parts.title);
+            Ok(SeasonDetail {
+                title: "Saison 1".to_string(),
+                url: url.clone(),
+                groups: vec![LanguageEpisodes {
+                    language: "VO / SUB / DUB".to_string(),
+                    episodes: vec![EpisodeOption {
+                        title: format!("Episode {episode}"),
+                        url: nyaa_url(&parts.title, &parts.magnet),
+                        players: Vec::new(),
+                    }],
+                }],
+            })
+        }
         "Coflix" => {
             let coflix = Coflix::new(http, COFLIX_ORIGIN);
             let season = coflix.season(&url).await?;
@@ -1621,7 +2170,9 @@ async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> 
 /// in their season payload.
 pub async fn episode_players(source: String, url: String) -> Result<Vec<PlayOption>> {
     tokio::task::spawn_blocking(move || -> Result<Vec<PlayOption>> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         runtime.block_on(episode_players_inner(source, url))
     })
     .await?
@@ -1648,6 +2199,19 @@ async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOp
                 .await;
             if players.is_empty() {
                 bail!("aucun lecteur GoldenAnime pour cet épisode");
+            }
+            Ok(players.into_iter().map(play_option).collect())
+        }
+        "Nyaa" => {
+            let parts = parse_nyaa_url(&url).ok_or_else(|| anyhow!("URL Nyaa invalide"))?;
+            let (clean, _season, episode) = guess_show(&parts.title);
+            if clean.trim().is_empty() {
+                bail!("titre Nyaa introuvable");
+            }
+            let golden = GoldenAnime::new(http);
+            let players = golden.extract_vo(Some(&clean), None, episode).await;
+            if players.is_empty() {
+                bail!("aucun lecteur GoldenAnime pour cette release Nyaa");
             }
             Ok(players.into_iter().map(play_option).collect())
         }
@@ -1739,7 +2303,9 @@ pub async fn next_episode(
     image: String,
 ) -> Result<Option<NextEpisode>> {
     tokio::task::spawn_blocking(move || -> Result<Option<NextEpisode>> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         runtime.block_on(next_episode_inner(
             source,
             series_title,
@@ -1811,7 +2377,9 @@ async fn next_episode_inner(
 /// Turn a selected player into a direct playable URL.
 pub async fn resolve_play(source: String, option: PlayOption) -> Result<StreamResult> {
     tokio::task::spawn_blocking(move || -> Result<StreamResult> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
         runtime.block_on(resolve_play_inner(source, option))
     })
     .await?
@@ -1857,10 +2425,7 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
         // Signed Anime-Sama rows can end on an embed/fallback page. Run the
         // result through the shared resolver; native HLS/MP4 URLs pass through.
         let resolver = PlayerResolver::new(http);
-        if let Ok(stream) = resolver
-            .resolve(&resolved.url, &resolved.headers)
-            .await
-        {
+        if let Ok(stream) = resolver.resolve(&resolved.url, &resolved.headers).await {
             return Ok(StreamResult {
                 url: stream.url,
                 headers: header_list(stream.headers),
@@ -1880,14 +2445,20 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
         _ => "",
     };
     let mut headers = option.headers;
-    if !origin.is_empty() && !headers.iter().any(|h| h.name.eq_ignore_ascii_case("Referer")) {
+    if !origin.is_empty()
+        && !headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("Referer"))
+    {
         headers.push(Header {
             name: "Referer".to_string(),
             value: format!("{origin}/"),
         });
     }
     let resolver = PlayerResolver::new(http);
-    let resolved = resolver.resolve(&option.url, &core_headers(&headers)).await?;
+    let resolved = resolver
+        .resolve(&option.url, &core_headers(&headers))
+        .await?;
     Ok(StreamResult {
         url: resolved.url,
         headers: header_list(resolved.headers),
@@ -2023,10 +2594,15 @@ mod tests {
         .expect("variants");
         eprintln!("variants: {}", variants.len());
         for variant in variants.iter().take(8) {
-            eprintln!("  {} | {}x{} | {} | {}", variant.label, variant.width, variant.height, variant.bandwidth, variant.url);
+            eprintln!(
+                "  {} | {}x{} | {} | {}",
+                variant.label, variant.width, variant.height, variant.bandwidth, variant.url
+            );
         }
         assert!(!variants.is_empty());
-        assert!(variants.iter().all(|variant| variant.url.starts_with("http")));
+        assert!(variants
+            .iter()
+            .all(|variant| variant.url.starts_with("http")));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2054,7 +2630,12 @@ mod tests {
             .next()
             .expect("episode")
             .clone();
-        eprintln!("season {} episodes group={} first={}", season.title, season.groups.len(), episode.title);
+        eprintln!(
+            "season {} episodes group={} first={}",
+            season.title,
+            season.groups.len(),
+            episode.title
+        );
         let players = if episode.players.is_empty() {
             episode_players(series.source.clone(), episode.url.clone())
                 .await
@@ -2102,7 +2683,13 @@ mod tests {
         let detail = open_media(film.source.clone(), film.url.clone())
             .await
             .expect("movie detail");
-        eprintln!("detail {} players={} synopsis={} genres={:?}", detail.title, detail.players.len(), detail.info.synopsis.chars().take(60).collect::<String>(), detail.info.genres);
+        eprintln!(
+            "detail {} players={} synopsis={} genres={:?}",
+            detail.title,
+            detail.players.len(),
+            detail.info.synopsis.chars().take(60).collect::<String>(),
+            detail.info.genres
+        );
         assert!(!detail.players.is_empty());
         assert!(!detail.info.synopsis.is_empty());
         assert!(!detail.info.genres.is_empty());
@@ -2142,7 +2729,13 @@ mod other_tests {
         let detail = open_media(hit.source.clone(), hit.url.clone())
             .await
             .expect("GoldenAnime detail");
-        eprintln!("detail {} seasons={} year={} rating={}", detail.title, detail.seasons.len(), detail.info.year, detail.info.rating);
+        eprintln!(
+            "detail {} seasons={} year={} rating={}",
+            detail.title,
+            detail.seasons.len(),
+            detail.info.year,
+            detail.info.rating
+        );
         assert!(!detail.title.is_empty());
         let season = open_season(
             hit.source.clone(),
@@ -2178,7 +2771,12 @@ mod other_tests {
         let detail = open_media(hit.source.clone(), hit.url.clone())
             .await
             .expect("French-Manga detail");
-        eprintln!("detail {} seasons={} year={}", detail.title, detail.seasons.len(), detail.info.year);
+        eprintln!(
+            "detail {} seasons={} year={}",
+            detail.title,
+            detail.seasons.len(),
+            detail.info.year
+        );
         assert!(!detail.title.is_empty());
         let season = open_season(
             hit.source.clone(),
@@ -2191,7 +2789,11 @@ mod other_tests {
             .first()
             .cloned()
             .expect("French-Manga episode");
-        eprintln!("episode {} players={}", episode.title, episode.players.len());
+        eprintln!(
+            "episode {} players={}",
+            episode.title,
+            episode.players.len()
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2201,7 +2803,10 @@ mod other_tests {
         for section in &feed.sections {
             eprintln!("rail {} ({} items)", section.title, section.items.len());
         }
-        assert!(feed.sections.iter().any(|section| section.title == "Animes VO"));
+        assert!(feed
+            .sections
+            .iter()
+            .any(|section| section.title == "Animes VO"));
         assert!(feed
             .sections
             .iter()
@@ -2311,7 +2916,11 @@ mod other_tests {
                     .flat_map(|group| group.episodes.iter())
                     .next()
                     .unwrap_or_else(|| panic!("{source} no episode"));
-                eprintln!("  episode {} players={}", episode.title, episode.players.len());
+                eprintln!(
+                    "  episode {} players={}",
+                    episode.title,
+                    episode.players.len()
+                );
                 players = episode.players.clone();
                 if players.is_empty() {
                     players = episode_players(hit.source.clone(), episode.url.clone())
@@ -2332,6 +2941,192 @@ mod other_tests {
             }
             assert!(found, "{source}: no playable player");
         }
+    }
+}
+
+#[cfg(test)]
+mod yts_nyaa_tests {
+    use super::*;
+
+    #[test]
+    fn yts_synthetic_urls_roundtrip() {
+        let url = yts_url("tt0133093", "The Matrix: Reloaded", "1999");
+        assert!(url.starts_with("yts:tt0133093:"));
+        let parsed = parse_yts_url(&url).expect("YTS url");
+        assert_eq!(parsed.imdb, "tt0133093");
+        assert_eq!(parsed.title, "The Matrix: Reloaded");
+        assert_eq!(parsed.year, "1999");
+
+        let unicode = yts_url("tt0211915", "Amélie — Le Fabuleux Destin", "2001");
+        let parsed = parse_yts_url(&unicode).expect("unicode YTS url");
+        assert_eq!(parsed.title, "Amélie — Le Fabuleux Destin");
+        assert_eq!(parsed.year, "2001");
+
+        let empty_imdb = yts_url("", "Some Film", "");
+        let parsed = parse_yts_url(&empty_imdb).expect("empty imdb url");
+        assert_eq!(parsed.imdb, "");
+        assert_eq!(parsed.title, "Some Film");
+        assert_eq!(parsed.year, "");
+
+        assert!(parse_yts_url("yts:tt1:notbase64?:1999").is_none());
+        assert!(parse_yts_url("yts:movie:tt1").is_none());
+        assert!(parse_yts_url("goldenms:movie:tt1").is_none());
+        assert!(parse_yts_url(&yts_url("bad id", "x", "2000")).is_none());
+    }
+
+    #[test]
+    fn nyaa_synthetic_urls_roundtrip() {
+        let title = "[SubsPlease] One Piece - 1090 (1080p) [ABCD]";
+        let magnet = "magnet:?xt=urn:btih:abc123&dn=One%20Piece&tr=udp%3A%2F%2Ftracker";
+        let url = nyaa_url(title, magnet);
+        assert!(url.starts_with("nyaa:"));
+        let parsed = parse_nyaa_url(&url).expect("Nyaa url");
+        assert_eq!(parsed.title, title);
+        assert_eq!(parsed.magnet, magnet);
+
+        let no_magnet = parse_nyaa_url(&nyaa_url(title, "")).expect("Nyaa url without magnet");
+        assert_eq!(no_magnet.title, title);
+        assert_eq!(no_magnet.magnet, "");
+
+        assert!(parse_nyaa_url("nyaa:").is_none());
+        assert!(parse_nyaa_url("nyaa:only-one-field").is_none());
+        assert!(parse_nyaa_url("yts:tt1:YQ:1999").is_none());
+    }
+
+    #[test]
+    fn guess_show_matches_terminal_examples() {
+        assert_eq!(
+            guess_show("[Breeze] Solo Leveling S01 v2 1080p"),
+            ("Solo Leveling S01".to_string(), Some(1), 1)
+        );
+        assert_eq!(
+            guess_show("[SubsPlease] One Piece - 1090 (1080p) [ABCD]"),
+            ("One Piece - 1090".to_string(), None, 1090)
+        );
+        assert_eq!(
+            guess_show("[SubsPlease] Frieren S01E12 1080p WEB-DL x265"),
+            ("Frieren".to_string(), Some(1), 12)
+        );
+        assert_eq!(
+            guess_show("[Group] Show Name - E07 [720p]"),
+            ("Show Name - E07".to_string(), None, 7)
+        );
+        assert_eq!(
+            guess_show("[ToonsHub] One Piece EP1164 1080p CR WEB-DL DUAL AAC2.0 H.264"),
+            ("One Piece".to_string(), None, 1164)
+        );
+    }
+}
+
+#[cfg(test)]
+mod yts_nyaa_live_tests {
+    use super::*;
+    use crate::api::search::search_all;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: YTS API + Cinemeta + GoldenMS extractors"]
+    async fn yts_smoke() {
+        let hits = search_all("matrix".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "YTS")
+            .expect("YTS hit");
+        eprintln!("YTS hit: {} | {}", hit.title, hit.url);
+        assert_eq!(hit.kind, "movie");
+        assert!(hit.url.starts_with("yts:"));
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("YTS detail");
+        eprintln!(
+            "YTS detail: {} year={} rating={} runtime={} genres={:?} qualities={} image={}",
+            detail.title,
+            detail.info.year,
+            detail.info.rating,
+            detail.info.runtime,
+            detail.info.genres,
+            detail.info.quality,
+            detail.image
+        );
+        assert_eq!(detail.kind, "movie");
+        assert!(!detail.title.is_empty());
+        assert!(!detail.info.year.is_empty());
+        assert!(!detail.info.synopsis.is_empty());
+        assert!(!detail.info.genres.is_empty());
+        assert!(!detail.image.is_empty());
+        assert!(!detail.players.is_empty(), "YTS: no GoldenMS players");
+        let source = hit.source.clone();
+        let mut resolved = false;
+        for player in detail.players.iter().take(8) {
+            match resolve_play(source.clone(), player.clone()).await {
+                Ok(stream) => {
+                    eprintln!("YTS resolved {} -> {}", player.name, stream.url);
+                    assert!(stream.url.starts_with("http"));
+                    resolved = true;
+                    break;
+                }
+                Err(error) => eprintln!("YTS failed {}: {}", player.name, error),
+            }
+        }
+        assert!(resolved, "YTS: no playable player");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: Nyaa RSS + GoldenAnime extractors"]
+    async fn nyaa_smoke() {
+        let hits = search_all("one piece".to_string()).await;
+        let hit = hits
+            .iter()
+            .find(|hit| hit.source == "Nyaa")
+            .expect("Nyaa hit");
+        eprintln!("Nyaa hit: {} | {}", hit.title, hit.url);
+        assert_eq!(hit.kind, "anime");
+        assert!(hit.url.starts_with("nyaa:"));
+        let detail = open_media(hit.source.clone(), hit.url.clone())
+            .await
+            .expect("Nyaa detail");
+        eprintln!(
+            "Nyaa detail: {} year={} original={} seasons={}",
+            detail.title,
+            detail.info.year,
+            detail.info.original_title,
+            detail.seasons.len()
+        );
+        assert_eq!(detail.kind, "anime");
+        assert!(!detail.title.is_empty());
+        let season_ref = detail.seasons.first().expect("Nyaa season").clone();
+        let season = open_season(hit.source.clone(), season_ref.url.clone())
+            .await
+            .expect("Nyaa season");
+        let episode = season
+            .groups
+            .iter()
+            .flat_map(|group| group.episodes.iter())
+            .next()
+            .cloned()
+            .expect("Nyaa episode");
+        eprintln!("Nyaa episode: {}", episode.title);
+        assert!(episode.title.starts_with("Episode "));
+
+        // GoldenAnime title-only extraction for a stable release title.
+        let release = nyaa_url("[SubsPlease] One Piece - 1090 (1080p)", "");
+        let players = episode_players("Nyaa".to_string(), release)
+            .await
+            .expect("Nyaa episode players");
+        eprintln!("Nyaa players={}", players.len());
+        assert!(!players.is_empty());
+        let mut resolved = false;
+        for player in players.iter().take(8) {
+            match resolve_play("Nyaa".to_string(), player.clone()).await {
+                Ok(stream) => {
+                    eprintln!("Nyaa resolved {} -> {}", player.name, stream.url);
+                    assert!(stream.url.starts_with("http"));
+                    resolved = true;
+                    break;
+                }
+                Err(error) => eprintln!("Nyaa failed {}: {}", player.name, error),
+            }
+        }
+        assert!(resolved, "Nyaa: no playable player");
     }
 }
 
