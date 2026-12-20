@@ -72,6 +72,21 @@ def test_candidates_skip_troll_decoy(monkeypatch):
     assert got == [real]
 
 
+def test_vidzy_js_escaped_uppercase_src_is_parsed():
+    """2026-12 vidzy layout: `SRC="https:\\/\\/...master.m3u8"` in a JS string.
+
+    The assignment is uppercase and every slash is escaped; the candidate
+    extractor must unescape it and still reject the `/troll/` decoy.
+    """
+    real = "https://u14.vidzy.org/px/cbt4hwdx45ke/master.m3u8"
+    body = (
+        '<script>var C="cbt4hwdx45ke",'
+        'SRC="https:\\/\\/u14.vidzy.org\\/px\\/cbt4hwdx45ke\\/master.m3u8",'
+        'ST="https:\\/\\/u14.vidzy.org\\/px\\/cbt4hwdx45ke\\/stat";</script>'
+    )
+    assert pl._fsvid_candidates(body, "vidzy.org") == [real]
+
+
 def test_vidzy_packed_embed_resolves(monkeypatch):
     # Realistic signed URL: no bare word characters glued to a number, which
     # is what the packer actually produces for vidzy.

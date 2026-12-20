@@ -143,8 +143,10 @@ DEFAULT_PLAYERS = {
     "lulust": {"type": "voe"},
     # voe.sx : same Voe software on its own domain (served by Coflix).
     "voe": {"type": "voe"},
-    # lulustream.com : alias that 302-redirects to luluvdo.com (same player).
+    # lulustream.com : alias that now 302-redirects lulustream.com -> lplaygo
+    # -> luplaylu.com (same Voe software). luluvdo.com no longer resolves.
     "lulustream": {"type": "voe"},
+    "luplaylu": {"type": "voe"},
     # Anime-Sama serves the SAME Voe player under a rotating set of random
     # domains (…/e/<id>). Each host 302s through one or two more throwaway
     # hostnames before landing on the page that carries the stream, so they
@@ -171,7 +173,8 @@ DEFAULT_PLAYERS = {
 }
 
 DEFAULT_NEW_URL = {
-    "lulustream": "luluvdo",
+    "lulustream": "luplaylu",
+    "luluvdo": "luplaylu",
     "vidoza.net": "videzz.net",
     "oneupload.to": "oneupload.net",
     "uqload.cx": "uqload.is",
@@ -207,7 +210,7 @@ DEFAULT_SOURCE_PORTAL = {
     "allanime-base": "https://allanime.day",
     "anizone": "https://anizone.to",
     "hianime": "https://hianime.at",
-    "papystreaming": "https://papystreaming.fr",
+    "papystreaming": "https://papystreaming.group",
     "yts": "https://yts.lt",
     "videasy": "https://api.videasy.net",
     "videasy-referer": "https://cineby.gd",

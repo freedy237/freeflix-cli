@@ -115,11 +115,31 @@ def test_search_retries_a_transient_challenge(monkeypatch):
 
 
 def test_search_reports_blocked_instead_of_empty(monkeypatch):
-    """A persistent challenge raises, and the legacy helper stays empty."""
+    """A persistent challenge raises in search_page; search() uses the
+    sitemap fallback instead of pretending the catalogue is empty."""
     monkeypatch.setattr(fs, "website_origin", "https://fs26.lol")
     monkeypatch.setattr(fs, "KNOWN_ORIGINS", ("https://fs26.lol",))
     monkeypatch.setattr(fs, "_post", lambda *a, **k: _Resp(CHALLENGE))
     monkeypatch.setattr(fs, "_recover_session", lambda *a, **k: None)
     with pytest.raises(fs.FrenchStreamUnavailable):
         fs.search_page("from", 1)
-    assert fs.search("from") == []
+    fallback = fs.SearchResult("From", "https://fs26.lol/1511-from.html", "", [])
+    monkeypatch.setattr(fs, "sitemap_search", lambda q: [fallback])
+    assert fs.search("from") == [fallback]
+
+
+def test_sitemap_fallback_groups_seasons_and_filters_tokens(monkeypatch):
+    urls = [
+        "https://french-stream.net/1-from-saison-1.html",
+        "https://french-stream.net/2-from-saison-2-2022.html",
+        "https://french-stream.net/3-matrix-reloaded-film-streaming-complet-vf.html",
+        "https://french-stream.net/4-unrelated-title.html",
+    ]
+    monkeypatch.setattr(fs, "_sitemap_page_urls", lambda origin: urls)
+    # The query must match whole title tokens (mathematrix must not match).
+    assert fs.sitemap_search("mathematrix") == []
+    rows = fs.sitemap_search("from")
+    assert len(rows) == 1
+    assert rows[0].title == "from"
+    assert [s["n"] for s in rows[0].seasons] == [1, 2]
+    assert rows[0].url.endswith("/1-from-saison-1.html")

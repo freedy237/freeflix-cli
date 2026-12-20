@@ -789,8 +789,12 @@ class TestSearchDiagnostics:
         def boom(*a, **k):
             raise ConnectionError("dns fail")
 
+        orig_sitemap = french_stream.sitemap_search
         french_stream._post = boom
         french_stream._recover_session = lambda *a, **k: None
+        # The HTTP search failed; the sitemap fallback is a separate path
+        # (it still works when the AJAX endpoint is down), so isolate it here.
+        french_stream.sitemap_search = lambda q: []
         try:
             out = []
             msgs = self._logged(lambda: out.append(french_stream.search("matrix")))
@@ -799,6 +803,7 @@ class TestSearchDiagnostics:
         finally:
             french_stream._post = orig
             french_stream._recover_session = orig_rec
+            french_stream.sitemap_search = orig_sitemap
 
     def test_search_challenge_logged(self):
         from freeflix_cli.scraping import french_stream
