@@ -131,7 +131,7 @@ pub(crate) fn save_progress(value: &Value) -> Result<()> {
 
 fn origin(source: &str) -> Option<&'static str> {
     match source {
-        "Anime-Sama" => Some("https://animes-sama.fr"),
+        "Anime-Sama" => Some("https://anime-sama.tv"),
         "French-Stream" => Some("https://fs26.lol"),
         "Coflix" => Some("https://coflix.ac"),
         "HiAnime" => Some("https://hianime.at"),

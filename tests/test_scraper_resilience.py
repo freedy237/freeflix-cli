@@ -876,3 +876,17 @@ class TestFrenchStreamGetFsschal:
         assert not cloudflare.is_blocked(resp)
         # _get() doit maintenant set le cookie et retry au lieu de laisser passer
         # (testé indirectement via get_content qui ne crash plus)
+
+
+def test_later_portal_candidate_overrides_earlier(tmp_path, monkeypatch):
+    """The user-level file must beat the bundled one (documented final word)."""
+    from freeflix_cli.scraping import config as cfg
+    first = tmp_path / "a.json"
+    first.write_text('{"anime-sama": "https://animes-sama.fr", "coflix": "https://coflix.ac"}')
+    second = tmp_path / "b.json"
+    second.write_text('{"anime-sama": "https://anime-sama.tv"}')
+    monkeypatch.setattr(cfg, "_LOCAL_CANDIDATES", [str(first), str(second)])
+    out = cfg._find_local_override()
+    assert out["anime-sama"] == "https://anime-sama.tv"
+    assert out["coflix"] == "https://coflix.ac"
+    assert cfg._local_portal_path == str(second)
