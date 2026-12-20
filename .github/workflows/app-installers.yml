@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   linux:
-    name: Linux .deb
+    name: Linux .deb + .rpm
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -31,16 +31,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config \
-            libgtk-3-dev liblzma-dev libmpv-dev
+            libgtk-3-dev liblzma-dev libmpv-dev rpm
           echo "FLUTTER_ROOT=$(dirname "$(dirname "$(command -v flutter)")")" >> "$GITHUB_ENV"
+      - name: Install fpm
+        run: sudo gem install --no-document fpm
       - name: Build the deb
         run: packaging/build-app-linux.sh
+      - name: Build the rpm
+        run: packaging/build-app-rpm.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: freeflix-linux-deb
+          name: freeflix-linux-packages
           path: |
             dist/app-linux/freeflix-app_*.deb
             dist/app-linux/freeflix-app_*.deb.sha256
+            dist/app-linux/freeflix-app-*.rpm
+            dist/app-linux/freeflix-app-*.rpm.sha256
 
   android:
     name: Android APK
