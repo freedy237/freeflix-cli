@@ -826,18 +826,24 @@ impl GoldenMs {
             }
         }
 
-        // Deduplicate by URL, preserving the terminal's job order.
-        let mut seen = HashSet::new();
-        let mut players = Vec::new();
-        for slot in slots {
-            for player in slot {
-                if !player.url.is_empty() && seen.insert(player.url.clone()) {
-                    players.push(player);
-                }
+        finalize_players(slots)
+    }
+}
+
+/// Drop relative URLs and placeholder endpoints, trim URLs and deduplicate by
+/// URL while preserving the extractor job order.
+fn finalize_players(slots: Vec<Vec<Player>>) -> Vec<Player> {
+    let mut seen = HashSet::new();
+    let mut players = Vec::new();
+    for slot in slots {
+        for mut player in slot {
+            player.url = player.url.trim().to_string();
+            if is_playable_url(&player.url) && seen.insert(player.url.clone()) {
+                players.push(player);
             }
         }
-        players
     }
+    players
 }
 
 // ── Pure helpers ────────────────────────────────────────────────────────
@@ -859,6 +865,31 @@ fn quote(text: &str) -> String {
 
 fn season_episode(season: Option<u32>, episode: Option<u32>) -> (u32, u32) {
     (season.unwrap_or(1), episode.unwrap_or(1))
+}
+
+/// True when a player URL is an absolute HTTP(S) URL and not one of the
+/// placeholder endpoints some providers return when they have no stream.
+/// XPass answers `/video/error` (relative, no host) in that case.
+fn is_playable_url(url: &str) -> bool {
+    let url = url.trim();
+    if url.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return false;
+    }
+    if parsed.host_str().map(str::is_empty).unwrap_or(true) {
+        return false;
+    }
+    parsed.path().split('/').all(|segment| {
+        !matches!(
+            segment.to_ascii_lowercase().as_str(),
+            "error" | "notfound" | "not-found" | "invalid"
+        )
+    })
 }
 
 fn unix_millis() -> f64 {
@@ -1140,6 +1171,59 @@ mod tests {
         assert_eq!(headers[2].0, "Cookie");
     }
 
+    #[test]
+    fn filters_relative_and_placeholder_urls() {
+        assert!(is_playable_url("https://cdn.example/master.m3u8"));
+        assert!(is_playable_url("http://cdn.example/video.mp4?token=1"));
+        assert!(is_playable_url("https://cdn.example/video/error.mp4"));
+        assert!(is_playable_url("https://cdn.example/errors/movie.m3u8"));
+        assert!(!is_playable_url(""));
+        assert!(!is_playable_url("  "));
+        assert!(!is_playable_url("/video/error"));
+        assert!(!is_playable_url("/mdata/x/playlist.json"));
+        assert!(!is_playable_url("video/error"));
+        assert!(!is_playable_url("https://cdn.example/video/error"));
+        assert!(!is_playable_url("https://cdn.example/video/error?token=1"));
+        assert!(!is_playable_url("https://cdn.example/video/error/"));
+        assert!(!is_playable_url("https://cdn.example/notfound"));
+        assert!(!is_playable_url("https://cdn.example/invalid"));
+        assert!(!is_playable_url("javascript:alert(1)"));
+        assert!(!is_playable_url("ftp://cdn.example/file.m3u8"));
+        assert!(!is_playable_url("https://"));
+        assert!(!is_playable_url("//cdn.example/master.m3u8"));
+    }
+
+    #[test]
+    fn finalize_players_filters_placeholders_and_keeps_order() {
+        let player = |name: &str, url: &str| Player {
+            name: name.to_string(),
+            url: url.to_string(),
+            language: String::new(),
+            headers: Vec::new(),
+            slot: None,
+        };
+        let slots = vec![
+            vec![
+                player("Vidlink", " https://cdn.example/master.m3u8 "),
+                player("Xpass (VXR 1)", "/video/error"),
+            ],
+            vec![
+                player("Xpass", "https://cdn.example/video.mp4"),
+                player("Vidlink duplicate", "https://cdn.example/master.m3u8"),
+                player("Xpass error", "https://cdn.example/video/error"),
+                player("relative", "video/error"),
+            ],
+        ];
+        let players = finalize_players(slots);
+        assert_eq!(
+            players.iter().map(|player| player.name.as_str()).collect::<Vec<_>>(),
+            vec!["Vidlink", "Xpass"]
+        );
+        assert_eq!(players[0].url, "https://cdn.example/master.m3u8");
+        assert!(players.iter().all(|player| is_playable_url(&player.url)));
+        assert!(finalize_players(vec![vec![player("bad", "/video/error")]]).is_empty());
+    }
+
     #[tokio::test]
     #[ignore = "network: hits the GoldenMS providers"]
     async fn live_extract_smoke() {
@@ -1147,16 +1231,25 @@ mod tests {
         let extractor = GoldenMs::new(http);
         let players = extractor
             .extract(
-                "Breaking Bad",
-                Some("1396"),
-                None,
-                Some("2008"),
+                "Game of Thrones",
+                Some("1399"),
+                Some("tt0944947"),
+                Some("2011"),
                 Some(1),
                 Some(1),
                 false,
             )
             .await;
+        for player in &players {
+            eprintln!("GoldenMS player: {} | {}", player.name, player.url);
+        }
         assert!(!players.is_empty(), "expected at least one player");
-        assert!(players.iter().all(|player| !player.url.is_empty()));
+        assert!(
+            players.iter().all(|player| is_playable_url(&player.url)),
+            "GoldenMS returned a relative or placeholder player URL"
+        );
+        assert!(players
+            .iter()
+            .all(|player| !player.url.to_ascii_lowercase().contains("/video/error")));
     }
 }
