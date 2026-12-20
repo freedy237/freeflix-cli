@@ -45,6 +45,7 @@ Future<void> resumeHistoryEntry(
         seasonUrl: resumed.seasonUrl,
         episodeUrl: entry.episodeUrl,
         image: entry.image,
+        genres: const [],
       ),
     );
     await context.push(

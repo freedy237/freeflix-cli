@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1387979001;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -581525038;
 
 // Section: executor
 
@@ -787,6 +787,47 @@ fn wire__crate__api__downloads__pause_download_impl(
         },
     )
 }
+fn wire__crate__api__stats__record_watch_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "record_watch",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_provider = <String>::sse_decode(&mut deserializer);
+            let api_series_title = <String>::sse_decode(&mut deserializer);
+            let api_genres = <Vec<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::stats::record_watch(
+                            api_provider,
+                            api_series_title,
+                            api_genres,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__state__remember_search_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1129,6 +1170,42 @@ fn wire__crate__api__state__save_playback_impl(
         },
     )
 }
+fn wire__crate__api__notifications__scan_new_episodes_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "scan_new_episodes",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let output_ok =
+                            Ok::<_, ()>(crate::api::notifications::scan_new_episodes().await)?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__search__search_all_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1290,6 +1367,38 @@ fn wire__crate__api__downloads__start_download_impl(
         },
     )
 }
+fn wire__crate__api__stats__stats_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "stats",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::stats::stats())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__media__stream_variants_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1445,6 +1554,18 @@ impl SseDecode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_u8().unwrap() != 0
+    }
+}
+
+impl SseDecode for crate::api::stats::DayStat {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_day = <String>::sse_decode(deserializer);
+        let mut var_count = <u32>::sse_decode(deserializer);
+        return crate::api::stats::DayStat {
+            day: var_day,
+            count: var_count,
+        };
     }
 }
 
@@ -1655,6 +1776,18 @@ impl SseDecode for Vec<crate::api::anilist::AniListMediaItem> {
     }
 }
 
+impl SseDecode for Vec<crate::api::stats::DayStat> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::stats::DayStat>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::downloads::DownloadJob> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1757,6 +1890,20 @@ impl SseDecode for Vec<crate::api::media::MediaCard> {
     }
 }
 
+impl SseDecode for Vec<crate::api::notifications::NewEpisode> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::notifications::NewEpisode>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::media::PlayOption> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1800,6 +1947,18 @@ impl SseDecode for Vec<crate::api::media::SeasonRef> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::media::SeasonRef>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::stats::StatEntry> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::stats::StatEntry>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -1903,6 +2062,22 @@ impl SseDecode for crate::api::media::MediaInfo {
             trailer_url: var_trailerUrl,
             quality: var_quality,
             languages: var_languages,
+        };
+    }
+}
+
+impl SseDecode for crate::api::notifications::NewEpisode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_series = <String>::sse_decode(deserializer);
+        let mut var_season = <String>::sse_decode(deserializer);
+        let mut var_current = <u32>::sse_decode(deserializer);
+        let mut var_available = <u32>::sse_decode(deserializer);
+        return crate::api::notifications::NewEpisode {
+            series: var_series,
+            season: var_season,
+            current: var_current,
+            available: var_available,
         };
     }
 }
@@ -2062,6 +2237,18 @@ impl SseDecode for crate::api::media::SeasonRef {
     }
 }
 
+impl SseDecode for crate::api::stats::StatEntry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_count = <u32>::sse_decode(deserializer);
+        return crate::api::stats::StatEntry {
+            label: var_label,
+            count: var_count,
+        };
+    }
+}
+
 impl SseDecode for crate::api::media::StreamResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2134,6 +2321,32 @@ impl SseDecode for () {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
+impl SseDecode for crate::api::stats::WatchStats {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_total = <u32>::sse_decode(deserializer);
+        let mut var_today = <u32>::sse_decode(deserializer);
+        let mut var_thisWeek = <u32>::sse_decode(deserializer);
+        let mut var_thisMonth = <u32>::sse_decode(deserializer);
+        let mut var_streak = <u32>::sse_decode(deserializer);
+        let mut var_byProvider = <Vec<crate::api::stats::StatEntry>>::sse_decode(deserializer);
+        let mut var_byGenre = <Vec<crate::api::stats::StatEntry>>::sse_decode(deserializer);
+        let mut var_byDay = <Vec<crate::api::stats::DayStat>>::sse_decode(deserializer);
+        let mut var_topSeries = <Vec<crate::api::stats::StatEntry>>::sse_decode(deserializer);
+        return crate::api::stats::WatchStats {
+            total: var_total,
+            today: var_today,
+            this_week: var_thisWeek,
+            this_month: var_thisMonth,
+            streak: var_streak,
+            by_provider: var_byProvider,
+            by_genre: var_byGenre,
+            by_day: var_byDay,
+            top_series: var_topSeries,
+        };
+    }
+}
+
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -2167,22 +2380,30 @@ fn pde_ffi_dispatcher_primary_impl(
         18 => wire__crate__api__media__open_media_impl(port, ptr, rust_vec_len, data_len),
         19 => wire__crate__api__media__open_season_impl(port, ptr, rust_vec_len, data_len),
         20 => wire__crate__api__downloads__pause_download_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__state__remember_search_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__downloads__remove_download_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__state__remove_history_entry_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__media__resolve_play_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__downloads__resume_download_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__media__resume_episode_impl(port, ptr, rust_vec_len, data_len),
-        27 => {
+        21 => wire__crate__api__stats__record_watch_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__state__remember_search_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__downloads__remove_download_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__state__remove_history_entry_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__media__resolve_play_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__downloads__resume_download_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__media__resume_episode_impl(port, ptr, rust_vec_len, data_len),
+        28 => {
             wire__crate__api__anilist__save_ani_list_token_impl(port, ptr, rust_vec_len, data_len)
         }
-        28 => wire__crate__api__state__save_app_settings_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__state__save_playback_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__search__search_all_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__state__search_history_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__state__set_followed_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__downloads__start_download_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__media__stream_variants_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__state__save_app_settings_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__state__save_playback_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__notifications__scan_new_episodes_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        32 => wire__crate__api__search__search_all_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__state__search_history_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__state__set_followed_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__downloads__start_download_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__stats__stats_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__media__stream_variants_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2306,6 +2527,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::state::AppSettings>
     for crate::api::state::AppSettings
 {
     fn into_into_dart(self) -> crate::api::state::AppSettings {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::stats::DayStat {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.day.into_into_dart().into_dart(),
+            self.count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::stats::DayStat {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::stats::DayStat> for crate::api::stats::DayStat {
+    fn into_into_dart(self) -> crate::api::stats::DayStat {
         self
     }
 }
@@ -2569,6 +2806,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::media::MediaInfo>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::notifications::NewEpisode {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.series.into_into_dart().into_dart(),
+            self.season.into_into_dart().into_dart(),
+            self.current.into_into_dart().into_dart(),
+            self.available.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::notifications::NewEpisode
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::notifications::NewEpisode>
+    for crate::api::notifications::NewEpisode
+{
+    fn into_into_dart(self) -> crate::api::notifications::NewEpisode {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::media::NextEpisode {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2749,6 +3009,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::media::SeasonRef>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::stats::StatEntry {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.label.into_into_dart().into_dart(),
+            self.count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::stats::StatEntry {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::stats::StatEntry>
+    for crate::api::stats::StatEntry
+{
+    fn into_into_dart(self) -> crate::api::stats::StatEntry {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::media::StreamResult {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2813,6 +3091,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::subtitles::SubtitleOption>
     for crate::api::subtitles::SubtitleOption
 {
     fn into_into_dart(self) -> crate::api::subtitles::SubtitleOption {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::stats::WatchStats {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.total.into_into_dart().into_dart(),
+            self.today.into_into_dart().into_dart(),
+            self.this_week.into_into_dart().into_dart(),
+            self.this_month.into_into_dart().into_dart(),
+            self.streak.into_into_dart().into_dart(),
+            self.by_provider.into_into_dart().into_dart(),
+            self.by_genre.into_into_dart().into_dart(),
+            self.by_day.into_into_dart().into_dart(),
+            self.top_series.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::stats::WatchStats {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::stats::WatchStats>
+    for crate::api::stats::WatchStats
+{
+    fn into_into_dart(self) -> crate::api::stats::WatchStats {
         self
     }
 }
@@ -2890,6 +3193,14 @@ impl SseEncode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_u8(self as _).unwrap();
+    }
+}
+
+impl SseEncode for crate::api::stats::DayStat {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.day, serializer);
+        <u32>::sse_encode(self.count, serializer);
     }
 }
 
@@ -3033,6 +3344,16 @@ impl SseEncode for Vec<crate::api::anilist::AniListMediaItem> {
     }
 }
 
+impl SseEncode for Vec<crate::api::stats::DayStat> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::stats::DayStat>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::downloads::DownloadJob> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3113,6 +3434,16 @@ impl SseEncode for Vec<crate::api::media::MediaCard> {
     }
 }
 
+impl SseEncode for Vec<crate::api::notifications::NewEpisode> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::notifications::NewEpisode>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::media::PlayOption> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3149,6 +3480,16 @@ impl SseEncode for Vec<crate::api::media::SeasonRef> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::media::SeasonRef>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::stats::StatEntry> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::stats::StatEntry>::sse_encode(item, serializer);
         }
     }
 }
@@ -3214,6 +3555,16 @@ impl SseEncode for crate::api::media::MediaInfo {
         <String>::sse_encode(self.trailer_url, serializer);
         <String>::sse_encode(self.quality, serializer);
         <Vec<String>>::sse_encode(self.languages, serializer);
+    }
+}
+
+impl SseEncode for crate::api::notifications::NewEpisode {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.series, serializer);
+        <String>::sse_encode(self.season, serializer);
+        <u32>::sse_encode(self.current, serializer);
+        <u32>::sse_encode(self.available, serializer);
     }
 }
 
@@ -3315,6 +3666,14 @@ impl SseEncode for crate::api::media::SeasonRef {
     }
 }
 
+impl SseEncode for crate::api::stats::StatEntry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.label, serializer);
+        <u32>::sse_encode(self.count, serializer);
+    }
+}
+
 impl SseEncode for crate::api::media::StreamResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3368,6 +3727,21 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for crate::api::stats::WatchStats {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.total, serializer);
+        <u32>::sse_encode(self.today, serializer);
+        <u32>::sse_encode(self.this_week, serializer);
+        <u32>::sse_encode(self.this_month, serializer);
+        <u32>::sse_encode(self.streak, serializer);
+        <Vec<crate::api::stats::StatEntry>>::sse_encode(self.by_provider, serializer);
+        <Vec<crate::api::stats::StatEntry>>::sse_encode(self.by_genre, serializer);
+        <Vec<crate::api::stats::DayStat>>::sse_encode(self.by_day, serializer);
+        <Vec<crate::api::stats::StatEntry>>::sse_encode(self.top_series, serializer);
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

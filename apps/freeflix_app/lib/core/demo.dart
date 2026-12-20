@@ -3,4 +3,4 @@ const demoStreamUrl =
     'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
 const demoStreamTitle = 'Big Buck Bunny — flux HLS de démonstration';
 
-const appVersionLabel = '0.1.0-dev';
+const appVersionLabel = '0.2.0-preview';
