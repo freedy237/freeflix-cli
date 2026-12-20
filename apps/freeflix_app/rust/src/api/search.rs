@@ -29,6 +29,20 @@ pub struct SearchHit {
 /// Search the supported sources in parallel. A source that fails is ignored
 /// so one broken mirror never hides the results of the others.
 pub async fn search_all(query: String) -> Vec<SearchHit> {
+    tokio::task::spawn_blocking(move || {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return Vec::new();
+        };
+        runtime.block_on(search_all_inner(query))
+    })
+    .await
+    .unwrap_or_default()
+}
+
+async fn search_all_inner(query: String) -> Vec<SearchHit> {
     let query = query.trim().to_string();
     if query.is_empty() {
         return Vec::new();
@@ -38,9 +52,9 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
     };
     let http: Arc<dyn HttpClient> = Arc::new(client);
     let anime = AnimeSama::new(http.clone(), "https://animes-sama.fr");
-    let french = FrenchStream::new(http.clone(), "https://fs26.lol");
     let coflix = Coflix::new(http.clone(), "https://coflix.ac");
     let hianime = HiAnime::new(http.clone(), "https://hianime.at");
+    let french = FrenchStream::new(http.clone(), "https://fs26.lol");
     let french_manga = FrenchManga::new(http.clone(), "https://w16.french-manga.net");
 
     let (
@@ -68,7 +82,6 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
         yts::search(&http, &query),
         nyaa::search(&http, &query)
     );
-
     let mut hits = Vec::new();
     for result in manga_results.unwrap_or_default() {
         hits.push(SearchHit {
