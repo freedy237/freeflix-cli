@@ -37,6 +37,15 @@ def _utf8_console() -> None:
 
 
 def _version() -> str:
+    # A frozen build carries the version baked into the code: copying the
+    # build environment's dist-info can ship a stale number in the installer.
+    if getattr(sys, "frozen", False):
+        try:
+            from .install_health import CODE_VERSION
+
+            return str(CODE_VERSION)
+        except Exception:
+            pass
     try:
         import importlib.metadata as _im
         return _im.version("freeflix-cli")
@@ -85,7 +94,11 @@ def main():
     _utf8_console()
     # Packaged app: if an engine-only update was installed, run it instead of
     # the bundled engine (Linux/macOS; Windows uses the native launcher).
-    if getattr(sys, "frozen", False):
+    # Never for the fast diagnostic flags: `--version` must describe THIS
+    # binary, not whatever override happens to be on the machine.
+    _fast_flags = {"--version", "-V", "--help", "-h", "--doctor", "-D",
+                   "--migrate"}
+    if getattr(sys, "frozen", False) and not (set(sys.argv[1:]) & _fast_flags):
         try:
             from .engine_update import maybe_reexec_user_engine
 

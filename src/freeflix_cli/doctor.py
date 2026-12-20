@@ -28,6 +28,15 @@ def _os() -> str:
 
 
 def _version() -> str:
+    # Frozen: use the version baked into the code, never the build env's
+    # dist-info (a stale copy made the installer report an old release).
+    if getattr(sys, "frozen", False):
+        try:
+            from .install_health import CODE_VERSION
+
+            return str(CODE_VERSION)
+        except Exception:
+            pass
     try:
         import importlib.metadata as _im
 
