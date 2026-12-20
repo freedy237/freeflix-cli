@@ -78,7 +78,7 @@ class _SearchPageState extends State<SearchPage> {
       // A history write must never block the search.
     }
     try {
-      final hits = await searchAll(query: query).timeout(const Duration(seconds: 50));
+      final hits = await searchAll(query: query).timeout(const Duration(seconds: 90));
       if (!mounted || requestId != _requestId) return;
       setState(() {
         _loading = false;
