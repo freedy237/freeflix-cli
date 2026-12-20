@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.1.5 — affiches French-Stream et Coflix réparées
+
+**Les listes de résultats affichent enfin les posters de toutes les sources de films.**
+
+- **French-Stream** : la recherche par sitemap ne transportait aucune image. Chaque carte sans poster lit désormais sa page (affiche `dvd-thumbnail`, cache 6 h) ; les saisons héritent aussi de l'affiche.
+- **Coflix** : l'index REST complet (séries, pages `/anime/`) n'a pas de posters. Les cartes sans image lisent leur page, en parallèle et avec cache ; les résultats HTML gardent leur affiche.
+- **Application Flutter** : la recherche utilise ces résultats enrichis et l'écran de saison French-Stream affiche désormais l'affiche de la série.
+- Audit à froid : Anime-Sama, Coflix, French-Manga, French-Stream, GoldenAnime, GoldenMS, HiAnime, Papystreaming et YTS ont 100 % de posters sur les requêtes testées. Les torrents Nyaa restent sans affiche (aucune métadonnée d'affiche dans le flux).
+- **1300+ tests** passent ; ruff propre.
+
 ## 3.1.4 — lecture CLI réparée, sources bloquées contournées
 
 **Plusieurs causes empêchaient les utilisateurs de lancer un film ; les chemins de repli sont réparés.**

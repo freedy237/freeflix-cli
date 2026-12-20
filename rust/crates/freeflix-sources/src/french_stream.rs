@@ -29,6 +29,11 @@ pub const KNOWN_ORIGINS: &[&str] = &[
     "https://french-stream.one",
 ];
 
+/// Poster cache shared across searches. French-Stream pages expose the
+/// poster as `img.dvd-thumbnail`; the sitemap fallback only has titles, so we
+/// fetch each result page once instead of leaving every card imageless.
+static POSTER_CACHE: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+
 const PROTECT_HOSTS: &[&str] = &["fsprotect.link", "fsprotect.net", "fsprotect.xyz"];
 const DEAD_PLAYER_HOSTS: &[&str] = &[
     "trakx.lol",
@@ -277,6 +282,74 @@ impl FrenchStream {
         Ok(self.search_page(query, 1).await?.results)
     }
 
+    /// Search and fill missing posters by reading each content page.
+    ///
+    /// The AJAX endpoint already returns the poster on every card; the public
+    /// sitemap fallback does not. This method keeps both paths consistent,
+    /// with a 6-worker bound and a process-wide cache so scrolling/searching
+    /// again does not re-download the same page.
+    pub async fn search_with_posters(&self, query: &str) -> Result<Vec<SearchResult>> {
+        let mut results = self.search(query).await?;
+        self.enrich_posters(&mut results).await;
+        Ok(results)
+    }
+
+    async fn page_cover(&self, url: &str) -> String {
+        if url.is_empty() {
+            return String::new();
+        }
+        if let Some(cache) = POSTER_CACHE.get() {
+            if let Ok(guard) = cache.lock() {
+                if let Some(cover) = guard.get(url) {
+                    return cover.clone();
+                }
+            }
+        }
+        let cover = match self
+            .request_get(url, &format!("{}/", self.origin))
+            .await
+        {
+            Ok(resp) if resp.status == 200 => page_image(&resp.body, &self.origin),
+            _ => String::new(),
+        };
+        if !cover.is_empty() {
+            let cache = POSTER_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(url.to_string(), cover.clone());
+            }
+        }
+        cover
+    }
+
+    async fn enrich_posters(&self, results: &mut [SearchResult]) {
+        let pending: Vec<(usize, String)> = results
+            .iter()
+            .enumerate()
+            .filter(|(_, result)| result.image.is_empty() && !result.url.is_empty())
+            .map(|(index, result)| (index, result.url.clone()))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let fetched: Vec<(usize, String)> = futures::stream::iter(pending)
+            .map(|(index, url)| async move { (index, self.page_cover(&url).await) })
+            .buffer_unordered(6)
+            .collect()
+            .await;
+        for (index, cover) in fetched {
+            if cover.is_empty() {
+                continue;
+            }
+            let result = &mut results[index];
+            result.image = cover.clone();
+            if let Some(first) = result.seasons.first_mut() {
+                if first.poster.is_empty() {
+                    first.poster = cover;
+                }
+            }
+        }
+    }
+
     /// Local title search over the public catalogue sitemaps.
     pub async fn sitemap_search(&self, query: &str) -> Vec<SearchResult> {
         let urls = self.sitemap_urls().await;
@@ -485,6 +558,7 @@ impl FrenchStream {
         Ok(Content::Season(Season {
             title,
             url: url.to_string(),
+            image: page_image(page, &self.origin),
             metadata,
             languages,
             episodes,

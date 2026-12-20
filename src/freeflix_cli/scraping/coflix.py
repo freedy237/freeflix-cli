@@ -14,6 +14,7 @@ from .utils import (cacheable_body, clean_text, load_origin as resilient_origin,
 import base64
 import json
 import re
+import threading
 import urllib.parse
 from ..net_config import DNS_OPTIONS
 
@@ -347,10 +348,74 @@ def _has_network_error(exc: Exception) -> bool:
     ))
 
 
-def search(query: str) -> list[SearchResult]:
+_coflix_poster_local = threading.local()
+
+
+def _coflix_poster_session():
+    session = getattr(_coflix_poster_local, "session", None)
+    if session is None:
+        session = cffi_requests.Session(
+            impersonate="chrome", curl_options=DNS_OPTIONS
+        )
+        _coflix_poster_local.session = session
+    return session
+
+
+def _page_cover(url: str) -> str:
+    """Return the poster URL for a Coflix search result.
+
+    The HTML results page carries posters for its own cards, but the complete
+    WordPress REST index (series, /anime/ pages) does not. Reading those pages
+    fills the gap; the cover is cached for 6 h like the other Coflix pages.
+    """
+    if not url:
+        return ""
+    key = f"coflix:poster-v1:{url}"
+    cached = httpcache.get(key, 6 * 3600)
+    if cached is not None:
+        try:
+            payload = json.loads(cached)
+            if isinstance(payload, dict):
+                return str(payload.get("cover") or "")
+        except Exception:
+            pass
+    cover = ""
+    try:
+        resp = cloudflare.cf_get(_coflix_poster_session(), url, timeout=15)
+        if getattr(resp, "status_code", 0) == 200:
+            body = resp.text or ""
+            cover = _extract_cover(parse_html(body), body)
+    except Exception:
+        cover = ""
+    try:
+        httpcache.store(key, json.dumps({"cover": cover}))
+    except Exception:
+        pass
+    return cover
+
+
+def enrich_posters(results: list[SearchResult]) -> list[SearchResult]:
+    """Fill missing Coflix posters in place, concurrently (best effort)."""
+    pending = [r for r in results if not getattr(r, "img", "")]
+    if not pending:
+        return results
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(6, len(pending))) as pool:
+            covers = list(pool.map(lambda r: _page_cover(r.url), pending))
+    except Exception:
+        covers = []
+    for result, cover in zip(pending, covers):
+        if cover:
+            result.img = cover
+    return results
+
+
+def search(query: str, with_posters: bool = False) -> list[SearchResult]:
     if _rust.enabled() and website_origin:
         try:
-            return _rust.coflix_search(query, website_origin)
+            rows = _rust.coflix_search(query, website_origin)
+            return enrich_posters(rows) if with_posters else rows
         except Exception as e:
             _rust_fallback("search", e)
     """
@@ -376,8 +441,9 @@ def search(query: str) -> list[SearchResult]:
             import json as _json
             rows = _json.loads(cached)
             if isinstance(rows, list) and rows:
-                return [SearchResult(r[0], r[1], r[2], list(r[3] or []))
-                        for r in rows]
+                cards = [SearchResult(r[0], r[1], r[2], list(r[3] or []))
+                         for r in rows]
+                return enrich_posters(cards) if with_posters else cards
         except Exception:
             pass
 
@@ -416,6 +482,8 @@ def search(query: str) -> list[SearchResult]:
 
     if not results:
         return []
+    if with_posters:
+        results = enrich_posters(results)
     try:
         import json as _json
         httpcache.store(ckey, _json.dumps(

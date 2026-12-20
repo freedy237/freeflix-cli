@@ -172,6 +172,9 @@ pub struct Episode {
 pub struct Season {
     pub title: String,
     pub url: String,
+    /// Poster shown above the episode list (empty when the source has none).
+    #[serde(default)]
+    pub image: String,
     #[serde(default)]
     pub metadata: MediaMetadata,
     /// Languages in display order.

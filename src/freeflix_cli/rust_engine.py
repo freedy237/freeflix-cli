@@ -183,6 +183,7 @@ def _french_stream_content_from_json(payload: str):
             data.get("title", ""),
             data.get("url", ""),
             _episodes_from_raw(data),
+            data.get("image", ""),
         )
     raise ValueError(f"unknown French-Stream content kind: {kind!r}")
 

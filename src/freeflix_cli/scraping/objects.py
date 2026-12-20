@@ -189,10 +189,12 @@ class FrenchStreamMovie:
 
 
 class FrenchStreamSeason:
-    def __init__(self, title: str, url: str, episodes: dict[str, list[Episode]]):
+    def __init__(self, title: str, url: str, episodes: dict[str, list[Episode]],
+                 img: str = ""):
         self.title = title
         self.url = url
         self.episodes = episodes
+        self.img = img
 
     def __str__(self):
         return f"FrenchStreamSeason(title='{self.title}', url='{self.url}', episodes={self.episodes})"

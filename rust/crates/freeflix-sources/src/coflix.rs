@@ -6,9 +6,10 @@
 //! extractors. Player URLs are returned to the app/resolver; the TUI bridge
 //! still uses the Python player resolution for now.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use futures::StreamExt;
 use base64::Engine as _;
 use freeflix_core::{
     clean_text, Episode, EpisodeAccess, Error, MediaMetadata, Player, Result, SearchResult,
@@ -19,6 +20,11 @@ use regex::Regex;
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Poster cache shared across searches. The HTML results page has posters
+/// for its cards; the complete REST index does not. Page reads fill those
+/// gaps once and are reused for the rest of the process.
+static POSTER_CACHE: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Movie {
@@ -128,6 +134,67 @@ impl Coflix {
             return Err(html_result.err().unwrap());
         }
         Ok(merge_results(html_cards, rest_cards))
+    }
+
+    /// Search and fill the REST-only cards with their page poster.
+    ///
+    /// The HTML result page carries posters, but the complete WordPress
+    /// index (notably series and `/anime/` pages) has none. Reading only the
+    /// missing cards keeps the common case fast, and the cache makes a
+    /// repeated search free.
+    pub async fn search_with_posters(&self, query: &str) -> Result<Vec<SearchResult>> {
+        let mut results = self.search(query).await?;
+        self.enrich_posters(&mut results).await;
+        Ok(results)
+    }
+
+    async fn page_cover(&self, url: &str) -> String {
+        if url.is_empty() {
+            return String::new();
+        }
+        if let Some(cache) = POSTER_CACHE.get() {
+            if let Ok(guard) = cache.lock() {
+                if let Some(cover) = guard.get(url) {
+                    return cover.clone();
+                }
+            }
+        }
+        let cover = match self.get(url).await {
+            Ok(resp) => {
+                let html = Html::parse_document(&resp.body);
+                extract_cover(&html, &resp.body, &self.origin)
+            }
+            Err(_) => String::new(),
+        };
+        if !cover.is_empty() {
+            let cache = POSTER_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(url.to_string(), cover.clone());
+            }
+        }
+        cover
+    }
+
+    async fn enrich_posters(&self, results: &mut [SearchResult]) {
+        let pending: Vec<(usize, String)> = results
+            .iter()
+            .enumerate()
+            .filter(|(_, result)| result.image.is_empty() && !result.url.is_empty())
+            .map(|(index, result)| (index, result.url.clone()))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let fetched: Vec<(usize, String)> = futures::stream::iter(pending)
+            .map(|(index, url)| async move { (index, self.page_cover(&url).await) })
+            .buffer_unordered(6)
+            .collect()
+            .await;
+        for (index, cover) in fetched {
+            if !cover.is_empty() {
+                results[index].image = cover;
+            }
+        }
     }
 
     pub async fn latest(&self, limit: usize) -> Result<Vec<SearchResult>> {
