@@ -266,7 +266,6 @@ def _cinemeta_lookup(title: str, year: str):
 
 def _enrich_dle(rows: list[tuple[str, str, str]]) -> list[dict]:
     """Attach tmdb_id/media_type to DLE rows, dropping unplayable ones."""
-    import json  # local: keeps module import light
     from concurrent.futures import ThreadPoolExecutor
     rows = rows[:8]
     with ThreadPoolExecutor(max_workers=min(4, max(1, len(rows)))) as pool:

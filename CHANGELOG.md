@@ -9,8 +9,7 @@
 - Papystreaming : le domaine principal est derrière Cloudflare ; fallback sur les miroirs DLE vivants (`papystreaming.group` / `papystreaminghd.net`) avec résolution TMDB/Cinemeta.
 - LuluStream : chaîne de redirection mise à jour (`lulustream` → `luplaylu`) au lieu de l'ancien `luluvdo` mort.
 - Doctor : `player: not set` n'est plus un avertissement bloquant lorsque mpv est présent.
-- English pages and all existing Anime-Sama 3.1.3 tests are preserved.
-- Tests : 196 tests passent sur le périmètre lecture/sources.
+- Tests : 1300 tests passent (7 ignorés).
 
 ## 3.1.3 — Anime-Sama sur son domaine officiel anime-sama.tv
 

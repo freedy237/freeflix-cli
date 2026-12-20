@@ -117,7 +117,7 @@ def test_season_mapping_keeps_language_order_and_slots():
 
 
 def test_tui_search_uses_rust_when_enabled(monkeypatch):
-    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(a, "website_origin", "https://anime-sama.tv")
     monkeypatch.setattr(rust_engine, "enabled", lambda: True)
     monkeypatch.setattr(
         rust_engine,
@@ -129,7 +129,7 @@ def test_tui_search_uses_rust_when_enabled(monkeypatch):
 
 
 def test_tui_series_and_season_use_rust(monkeypatch):
-    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(a, "website_origin", "https://anime-sama.tv")
     monkeypatch.setattr(rust_engine, "enabled", lambda: True)
 
     series = SamaSeries("RustSeries", "https://x", "", [], [])
@@ -145,7 +145,7 @@ def test_tui_series_and_season_use_rust(monkeypatch):
 
 
 def test_tui_resolve_signed_uses_rust(monkeypatch):
-    monkeypatch.setattr(a, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(a, "website_origin", "https://anime-sama.tv")
     monkeypatch.setattr(rust_engine, "enabled", lambda: True)
     seen = {}
 
@@ -162,7 +162,7 @@ def test_tui_resolve_signed_uses_rust(monkeypatch):
         "season_url": "https://x/saison1/vostfr",
         "episode": 2,
         "lecteur": 3,
-        "origin": "https://animes-sama.fr",
+        "origin": "https://anime-sama.tv",
     }
 
 
