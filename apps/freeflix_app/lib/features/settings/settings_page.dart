@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/demo.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
+import '../../src/rust/api/anilist.dart';
 import '../../src/rust/api/state.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -13,9 +14,12 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final TextEditingController _tokenController = TextEditingController();
   AppSettings? _settings;
+  AniListStatus? _anilistStatus;
   bool _loading = true;
   bool _saving = false;
+  bool _anilistBusy = false;
   String? _error;
 
   @override
@@ -24,16 +28,33 @@ class _SettingsPageState extends State<SettingsPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _tokenController.dispose();
+    super.dispose();
+  }
+
+  Future<AniListStatus?> _fetchAniListStatus() async {
+    try {
+      return await anilistStatus().timeout(const Duration(seconds: 25));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
+      final statusFuture = _fetchAniListStatus();
       final settings = await appSettings().timeout(const Duration(seconds: 10));
+      final status = await statusFuture;
       if (!mounted) return;
       setState(() {
         _settings = settings;
+        _anilistStatus = status;
         _loading = false;
       });
     } catch (error) {
@@ -42,6 +63,65 @@ class _SettingsPageState extends State<SettingsPage> {
         _loading = false;
         _error = '$error';
       });
+    }
+  }
+
+  void _message(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _saveAndTestAniListToken() async {
+    if (_anilistBusy) return;
+    final entered = _tokenController.text.trim();
+    final hasStoredToken = _anilistStatus?.hasToken ?? false;
+    if (entered.isEmpty && !hasStoredToken) {
+      _message('Colle un token personnel AniList avant de tester.');
+      return;
+    }
+    setState(() => _anilistBusy = true);
+    try {
+      if (entered.isNotEmpty) {
+        await saveAniListToken(token: entered)
+            .timeout(const Duration(seconds: 10));
+      }
+      final status = await anilistStatus().timeout(const Duration(seconds: 25));
+      if (!mounted) return;
+      setState(() {
+        _anilistStatus = status;
+        _anilistBusy = false;
+      });
+      if (status.connected) {
+        _tokenController.clear();
+        _message('Connecté à AniList en tant que ${status.username}.');
+      } else {
+        _message(status.message);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _anilistBusy = false);
+      _message('AniList : $error');
+    }
+  }
+
+  Future<void> _clearAniListToken() async {
+    if (_anilistBusy) return;
+    setState(() => _anilistBusy = true);
+    try {
+      await saveAniListToken(token: '').timeout(const Duration(seconds: 10));
+      final status = await anilistStatus().timeout(const Duration(seconds: 25));
+      if (!mounted) return;
+      _tokenController.clear();
+      setState(() {
+        _anilistStatus = status;
+        _anilistBusy = false;
+      });
+      _message('Token AniList supprimé.');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _anilistBusy = false);
+      _message('Token AniList non supprimé : $error');
     }
   }
 
@@ -182,6 +262,80 @@ class _SettingsPageState extends State<SettingsPage> {
                                       },
                               ),
                           ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _SettingsPanel(
+                    title: 'Compte AniList',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Connecte ton compte pour afficher ta liste « En cours » sur l’accueil et synchroniser la progression des animes GoldenAnime. Le token reste local dans progress.json, partagé avec le terminal, et n’est jamais journalisé.',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(color: AppColors.muted),
+                        ),
+                        const SizedBox(height: 14),
+                        _AniListStatusView(status: _anilistStatus),
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: _tokenController,
+                          obscureText: true,
+                          enableSuggestions: false,
+                          autocorrect: false,
+                          onSubmitted: (_) => _saveAndTestAniListToken(),
+                          decoration: InputDecoration(
+                            labelText: 'Token AniList',
+                            hintText: (_anilistStatus?.hasToken ?? false)
+                                ? 'Token enregistré — colle un nouveau token pour le remplacer'
+                                : 'Colle ton token personnel AniList',
+                            prefixIcon: const Icon(Icons.key_rounded),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _anilistBusy
+                                  ? null
+                                  : _saveAndTestAniListToken,
+                              icon: _anilistBusy
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.verified_user_rounded,
+                                      size: 18,
+                                    ),
+                              label: const Text('Enregistrer et tester'),
+                            ),
+                            if (_anilistStatus?.hasToken ?? false)
+                              TextButton.icon(
+                                onPressed: _anilistBusy
+                                    ? null
+                                    : _clearAniListToken,
+                                icon: const Icon(Icons.link_off_rounded, size: 18),
+                                label: const Text('Supprimer le token'),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Le champ est masqué. Le token est écrit dans progress.json sous la clé anilist_token, sans modifier les autres clés.',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelMedium
+                              ?.copyWith(color: AppColors.muted),
                         ),
                       ],
                     ),
@@ -370,6 +524,74 @@ class _SettingsCard extends StatelessWidget {
           Text(title, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
           ...rows,
+        ],
+      ),
+    );
+  }
+}
+
+class _AniListStatusView extends StatelessWidget {
+  const _AniListStatusView({required this.status});
+
+  final AniListStatus? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = this.status;
+    final IconData icon;
+    final Color color;
+    final String title;
+    final String subtitle;
+    if (status == null) {
+      icon = Icons.cloud_off_rounded;
+      color = AppColors.muted;
+      title = 'État AniList indisponible';
+      subtitle = 'Le moteur Rust n’a pas répondu. Réessaie dans un instant.';
+    } else if (status.connected) {
+      icon = Icons.check_circle_rounded;
+      color = AppColors.success;
+      title = 'Connecté : ${status.username.isEmpty ? 'compte AniList' : status.username}';
+      subtitle = 'Les animes en cours peuvent apparaître sur l’accueil.';
+    } else if (status.hasToken) {
+      icon = Icons.error_outline_rounded;
+      color = AppColors.error;
+      title = 'Token enregistré, non validé';
+      subtitle = status.message;
+    } else {
+      icon = Icons.link_off_rounded;
+      color = AppColors.muted;
+      title = 'Aucun compte AniList connecté';
+      subtitle = status.message;
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.borderSoft),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(color: AppColors.muted),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

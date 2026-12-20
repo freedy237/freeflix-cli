@@ -1,3 +1,4 @@
+pub mod anilist;
 pub mod cinemeta;
 pub mod downloads;
 pub mod media;

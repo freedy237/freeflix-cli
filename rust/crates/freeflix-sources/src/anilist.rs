@@ -150,6 +150,57 @@ query ($mediaId: Int) {
 }
 "#;
 
+const VIEWER_QUERY: &str = r#"
+query {
+  Viewer {
+    id
+    name
+    avatar {
+      large
+    }
+  }
+}
+"#;
+
+const WATCHING_QUERY: &str = r#"
+query ($userId: Int) {
+  MediaListCollection(userId: $userId, type: ANIME, status: CURRENT, sort: UPDATED_TIME_DESC) {
+    lists {
+      entries {
+        mediaId
+        progress
+        media {
+          id
+          title {
+            romaji
+            english
+            native
+          }
+          coverImage {
+            extraLarge
+            large
+            medium
+          }
+          episodes
+          format
+          seasonYear
+        }
+      }
+    }
+  }
+}
+"#;
+
+const SAVE_PROGRESS_MUTATION: &str = r#"
+mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus) {
+  SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) {
+    id
+    progress
+    status
+  }
+}
+"#;
+
 /// One AniList anime entry, normalized for the GUI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AniListMedia {
@@ -204,6 +255,93 @@ pub async fn media(http: &Arc<dyn HttpClient>, id: i64) -> Option<AniListMedia> 
     parse_single_media(&body)
 }
 
+/// The authenticated AniList viewer (id, display name, avatar URL).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AniListViewer {
+    pub id: i64,
+    pub name: String,
+    pub avatar: String,
+}
+
+/// One `CURRENT` entry from the user's AniList anime list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AniListWatchingEntry {
+    pub media_id: i64,
+    /// Episodes watched so far, as stored by AniList.
+    pub progress: u32,
+    pub title: String,
+    pub image: String,
+    pub episodes: u32,
+    pub format: String,
+    pub year: String,
+}
+
+/// Validate a bearer token and return the authenticated viewer.
+///
+/// Public data is never requested with the token. An empty token makes no
+/// network request and returns `None`; an invalid/expired token yields `None`
+/// (AniList answers 400/401 with GraphQL errors). The token is only placed in
+/// the `Authorization` header and is never logged.
+pub async fn viewer(http: &Arc<dyn HttpClient>, token: &str) -> Option<AniListViewer> {
+    if token.trim().is_empty() {
+        return None;
+    }
+    let body = request_body_with_token(http, VIEWER_QUERY, Value::Null, Some(token)).await?;
+    parse_viewer(&body)
+}
+
+/// The user's `CURRENT` anime list (`MediaListCollection`), newest update first.
+///
+/// Flattens AniList's list groups and skips entries without a media id. An
+/// empty token makes no network request and returns an empty vector.
+pub async fn user_watching(
+    http: &Arc<dyn HttpClient>,
+    token: &str,
+    user_id: i64,
+) -> Vec<AniListWatchingEntry> {
+    if token.trim().is_empty() || user_id <= 0 {
+        return Vec::new();
+    }
+    let Some(body) = request_body_with_token(
+        http,
+        WATCHING_QUERY,
+        json!({ "userId": user_id }),
+        Some(token),
+    )
+    .await
+    else {
+        return Vec::new();
+    };
+    parse_watching(&body)
+}
+
+/// Save an episode progress on the user's list (`SaveMediaListEntry`).
+///
+/// Mirrors the Python client: the entry is forced to `CURRENT`. An empty
+/// token makes no network request and returns `false`; AniList errors (for
+/// example an expired token) also return `false`. The token is never logged.
+pub async fn update_progress(
+    http: &Arc<dyn HttpClient>,
+    token: &str,
+    media_id: i64,
+    progress: u32,
+) -> bool {
+    if token.trim().is_empty() || media_id <= 0 {
+        return false;
+    }
+    let variables = json!({
+        "mediaId": media_id,
+        "progress": progress,
+        "status": "CURRENT",
+    });
+    let Some(body) =
+        request_body_with_token(http, SAVE_PROGRESS_MUTATION, variables, Some(token)).await
+    else {
+        return false;
+    };
+    parse_save_progress(&body)
+}
+
 fn is_transient(status: u16) -> bool {
     matches!(status, 429 | 500 | 502 | 503 | 504)
 }
@@ -222,12 +360,23 @@ async fn backoff(attempt: usize) {
     let _ = rx.await;
 }
 
-/// Send one GraphQL query and return the raw response body.
+/// Send one public GraphQL query and return the raw response body.
+async fn request_body(http: &Arc<dyn HttpClient>, query: &str, variables: Value) -> Option<String> {
+    request_body_with_token(http, query, variables, None).await
+}
+
+/// Send one GraphQL query, optionally authenticated, and return the raw body.
 ///
 /// Retries transient HTTP statuses and transport errors up to
 /// [`MAX_ATTEMPTS`]; other HTTP errors return `None`. GraphQL-level errors
-/// are handled by the parsers (they still have an HTTP 200/400 body).
-async fn request_body(http: &Arc<dyn HttpClient>, query: &str, variables: Value) -> Option<String> {
+/// are handled by the parsers (they still have an HTTP 200/400 body). Only
+/// the caller-selected queries pass a token; the public ones pass `None`.
+async fn request_body_with_token(
+    http: &Arc<dyn HttpClient>,
+    query: &str,
+    variables: Value,
+    token: Option<&str>,
+) -> Option<String> {
     let payload = if variables.is_null() {
         json!({ "query": query })
     } else {
@@ -235,8 +384,17 @@ async fn request_body(http: &Arc<dyn HttpClient>, query: &str, variables: Value)
     };
     let body = serde_json::to_string(&payload).ok()?;
 
+    let authorization = token
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("Bearer {value}"));
+    let mut headers = REQUEST_HEADERS.to_vec();
+    if let Some(value) = authorization.as_deref() {
+        headers.push(("Authorization", value));
+    }
+
     for attempt in 0..MAX_ATTEMPTS {
-        match http.post_json(API_URL, REQUEST_HEADERS, &body).await {
+        match http.post_json(API_URL, &headers, &body).await {
             Ok(response) => {
                 if is_transient(response.status) {
                     if attempt + 1 < MAX_ATTEMPTS {
@@ -282,6 +440,56 @@ struct DataPayload {
 struct PagePayload {
     #[serde(default)]
     media: Vec<RawMedia>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct ViewerPayload {
+    #[serde(rename = "Viewer", default)]
+    viewer: Option<RawViewer>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawViewer {
+    #[serde(default)]
+    id: i64,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    avatar: Option<RawAvatar>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawAvatar {
+    #[serde(default)]
+    large: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct MediaListPayload {
+    #[serde(rename = "MediaListCollection", default)]
+    collection: Option<RawMediaListCollection>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawMediaListCollection {
+    #[serde(default)]
+    lists: Vec<RawMediaList>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawMediaList {
+    #[serde(default)]
+    entries: Vec<RawListEntry>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawListEntry {
+    #[serde(default, rename = "mediaId")]
+    media_id: Option<i64>,
+    #[serde(default)]
+    progress: Option<u32>,
+    #[serde(default)]
+    media: Option<RawMedia>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -393,6 +601,66 @@ fn parse_single_media(body: &str) -> Option<AniListMedia> {
     let data = graphql_data(body)?;
     let payload: DataPayload = serde_json::from_value(data).ok()?;
     payload.media.map(AniListMedia::from)
+}
+
+fn parse_viewer(body: &str) -> Option<AniListViewer> {
+    let data = graphql_data(body)?;
+    let payload: ViewerPayload = serde_json::from_value(data).ok()?;
+    let viewer = payload.viewer?;
+    Some(AniListViewer {
+        id: viewer.id,
+        name: viewer.name.unwrap_or_default(),
+        avatar: viewer
+            .avatar
+            .and_then(|avatar| avatar.large)
+            .unwrap_or_default(),
+    })
+}
+
+fn parse_watching(body: &str) -> Vec<AniListWatchingEntry> {
+    let Some(data) = graphql_data(body) else {
+        return Vec::new();
+    };
+    let Ok(payload) = serde_json::from_value::<MediaListPayload>(data) else {
+        return Vec::new();
+    };
+    let Some(collection) = payload.collection else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for list in collection.lists {
+        for entry in list.entries {
+            let media = entry.media.unwrap_or_default();
+            let media_id = entry
+                .media_id
+                .filter(|id| *id > 0)
+                .or_else(|| (media.id > 0).then_some(media.id))
+                .unwrap_or(0);
+            if media_id <= 0 {
+                continue;
+            }
+            let media = AniListMedia::from(media);
+            entries.push(AniListWatchingEntry {
+                media_id,
+                progress: entry.progress.unwrap_or(0),
+                title: media.title,
+                image: media.image,
+                episodes: media.episodes,
+                format: media.format,
+                year: media.year,
+            });
+        }
+    }
+    entries
+}
+
+fn parse_save_progress(body: &str) -> bool {
+    let Some(data) = graphql_data(body) else {
+        return false;
+    };
+    data.get("SaveMediaListEntry")
+        .map(|entry| !entry.is_null())
+        .unwrap_or(false)
 }
 
 impl From<RawMedia> for AniListMedia {
@@ -614,6 +882,151 @@ mod tests {
         assert_eq!(media.season, "FALL");
     }
 
+    const VIEWER_BODY: &str = r#"
+    {
+      "data": {
+        "Viewer": {
+          "id": 777,
+          "name": "TestUser",
+          "avatar": { "large": "https://img.example/avatar.jpg" }
+        }
+      }
+    }
+    "#;
+
+    const WATCHING_BODY: &str = r#"
+    {
+      "data": {
+        "MediaListCollection": {
+          "lists": [
+            {
+              "entries": [
+                {
+                  "mediaId": 154587,
+                  "progress": 7,
+                  "media": {
+                    "id": 154587,
+                    "title": {
+                      "romaji": "Sousou no Frieren",
+                      "english": "Frieren: Beyond Journey's End",
+                      "native": "葬送のフリーレン"
+                    },
+                    "coverImage": {
+                      "extraLarge": "https://img.example/frieren-xl.jpg",
+                      "large": "https://img.example/frieren-l.jpg",
+                      "medium": "https://img.example/frieren-m.jpg"
+                    },
+                    "episodes": 28,
+                    "format": "TV",
+                    "seasonYear": 2023
+                  }
+                },
+                {
+                  "mediaId": 21,
+                  "progress": 1100,
+                  "media": {
+                    "id": 21,
+                    "title": {
+                      "romaji": "One Piece",
+                      "english": null,
+                      "native": "ワンピース"
+                    },
+                    "coverImage": {
+                      "extraLarge": null,
+                      "large": null,
+                      "medium": "https://img.example/one-piece-m.jpg"
+                    },
+                    "episodes": 1100,
+                    "format": "TV",
+                    "seasonYear": 1999
+                  }
+                }
+              ]
+            },
+            {
+              "entries": [
+                {
+                  "mediaId": 5,
+                  "progress": 2,
+                  "media": {
+                    "id": 5,
+                    "title": { "romaji": "Another" },
+                    "coverImage": {},
+                    "episodes": null,
+                    "format": null,
+                    "seasonYear": null
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+    "#;
+
+    const SAVE_BODY: &str = r#"
+    {
+      "data": {
+        "SaveMediaListEntry": {
+          "id": 123,
+          "progress": 8,
+          "status": "CURRENT"
+        }
+      }
+    }
+    "#;
+
+    #[test]
+    fn parses_viewer() {
+        let viewer = parse_viewer(VIEWER_BODY).expect("viewer payload");
+        assert_eq!(viewer.id, 777);
+        assert_eq!(viewer.name, "TestUser");
+        assert_eq!(viewer.avatar, "https://img.example/avatar.jpg");
+        assert!(parse_viewer(r#"{"data": {}}"#).is_none());
+        assert!(
+            parse_viewer(r#"{"data": null, "errors": [{"message": "Invalid token"}]}"#).is_none()
+        );
+    }
+
+    #[test]
+    fn parses_current_watching_across_lists() {
+        let entries = parse_watching(WATCHING_BODY);
+        assert_eq!(entries.len(), 3);
+
+        assert_eq!(entries[0].media_id, 154587);
+        assert_eq!(entries[0].progress, 7);
+        assert_eq!(entries[0].title, "Frieren: Beyond Journey's End");
+        assert_eq!(entries[0].image, "https://img.example/frieren-xl.jpg");
+        assert_eq!(entries[0].episodes, 28);
+        assert_eq!(entries[0].format, "TV");
+        assert_eq!(entries[0].year, "2023");
+
+        assert_eq!(entries[1].media_id, 21);
+        assert_eq!(entries[1].progress, 1100);
+        assert_eq!(entries[1].title, "One Piece");
+        assert_eq!(entries[1].image, "https://img.example/one-piece-m.jpg");
+
+        // Missing mediaId falls back to media.id; missing optional fields are safe.
+        assert_eq!(entries[2].media_id, 5);
+        assert_eq!(entries[2].progress, 2);
+        assert_eq!(entries[2].title, "Another");
+        assert_eq!(entries[2].episodes, 0);
+        assert_eq!(entries[2].format, "");
+        assert_eq!(entries[2].year, "");
+    }
+
+    #[test]
+    fn parses_save_progress_result() {
+        assert!(parse_save_progress(SAVE_BODY));
+        assert!(!parse_save_progress(
+            r#"{"data": {"SaveMediaListEntry": null}}"#
+        ));
+        assert!(!parse_save_progress(
+            r#"{"data": null, "errors": [{"message": "Invalid token"}]}"#
+        ));
+    }
+
     #[test]
     fn graphql_errors_and_missing_data_are_failures() {
         let error_body = r#"{
@@ -685,6 +1098,85 @@ mod tests {
 
         assert_eq!(results.len(), 3);
         assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+    }
+
+    struct AuthMock;
+
+    #[async_trait]
+    impl HttpClient for AuthMock {
+        async fn get(&self, _url: &str) -> Result<HttpResponse, HttpError> {
+            Err(HttpError::Request("unused".into()))
+        }
+
+        async fn get_with_headers(
+            &self,
+            _url: &str,
+            _headers: &[(&str, &str)],
+        ) -> Result<HttpResponse, HttpError> {
+            Err(HttpError::Request("unused".into()))
+        }
+
+        async fn post_json(
+            &self,
+            url: &str,
+            headers: &[(&str, &str)],
+            body: &str,
+        ) -> Result<HttpResponse, HttpError> {
+            assert_eq!(url, API_URL);
+            let authorization = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                .map(|(_, value)| *value);
+            assert_eq!(authorization, Some("Bearer test-secret-token"));
+
+            let payload: Value = serde_json::from_str(body).expect("JSON payload");
+            let query = payload["query"].as_str().expect("GraphQL query");
+            let response_body = if query.contains("Viewer") {
+                VIEWER_BODY
+            } else if query.contains("MediaListCollection") {
+                assert_eq!(payload["variables"]["userId"], 777);
+                WATCHING_BODY
+            } else if query.contains("SaveMediaListEntry") {
+                assert_eq!(payload["variables"]["mediaId"], 154587);
+                assert_eq!(payload["variables"]["progress"], 8);
+                assert_eq!(payload["variables"]["status"], "CURRENT");
+                SAVE_BODY
+            } else {
+                panic!("unexpected GraphQL query: {query}");
+            };
+            Ok(HttpResponse {
+                status: 200,
+                final_url: url.to_string(),
+                body: response_body.to_string(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn authenticated_requests_send_bearer_and_parse_responses() {
+        let http: Arc<dyn HttpClient> = Arc::new(AuthMock);
+
+        let viewer = viewer(&http, "test-secret-token").await.expect("viewer");
+        assert_eq!(viewer.id, 777);
+        assert_eq!(viewer.name, "TestUser");
+
+        let watching = user_watching(&http, "test-secret-token", 777).await;
+        assert_eq!(watching.len(), 3);
+        assert_eq!(watching[0].media_id, 154587);
+        assert_eq!(watching[0].progress, 7);
+
+        assert!(update_progress(&http, "test-secret-token", 154587, 8).await);
+    }
+
+    #[tokio::test]
+    async fn empty_token_never_sends_a_request() {
+        let http: Arc<dyn HttpClient> = Arc::new(AuthMock);
+
+        assert!(viewer(&http, " ").await.is_none());
+        assert!(user_watching(&http, "", 777).await.is_empty());
+        assert!(!update_progress(&http, "", 154587, 8).await);
+        // AuthMock panics on any call without the expected bearer header, so
+        // reaching this line proves the token guard short-circuited them.
     }
 
     #[tokio::test]
