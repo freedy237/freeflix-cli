@@ -4182,6 +4182,15 @@ def play_video(
             player_executable = None
         else:
             player_pref = tracker.get_player()
+            # A fresh install starts with no saved player (progress.json has
+            # "player": null). mpv is the recommended engine and already
+            # installed on most machines: use it straight away instead of
+            # stopping the playback flow to ask again. The interactive picker
+            # is still shown whenever mpv is missing, when the user saved
+            # "manual", or after a playback failure ("Try another player").
+            if (not player_pref and not force_manual_mode
+                    and not _ON_ANDROID and get_mpv_path()):
+                player_pref = "mpv"
             if force_manual_mode or not player_pref or player_pref == "manual":
                 # Separate display labels from the internal values so the
                 # "(recommended)" tag on mpv doesn't leak into player_name.

@@ -1443,6 +1443,16 @@ def _fsvid_candidates(body: str, host: str = "fsvid.lol") -> list[str]:
             text or "",
         ):
             urls.append(m.group(1))
+        # Vidzy's 2026-12 layout is a plain `var C="id",SRC="https:\/\/...master.m3u8"`
+        # (uppercase var, JSON-escaped slashes). Match it case-insensitively
+        # and unescape before the decoy filter below runs.
+        for m in re.finditer(
+            r'\b(?:src|SRC)\s*[:=]\s*"([^"]+)"', text or "",
+        ):
+            cand = (m.group(1).replace("\\/", "/")
+                    .replace("\\u002F", "/").replace("\\u002f", "/"))
+            if ".m3u8" in cand:
+                urls.append(cand)
         hit = extract_hls_url(text or "")
         if hit:
             urls.append(hit)

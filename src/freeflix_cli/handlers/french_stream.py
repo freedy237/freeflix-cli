@@ -69,12 +69,17 @@ def handle_french_stream():
             with skeleton(f"{t('Searching for')} {query}…"):
                 results, has_more = french_stream.search_page(query, 1)
         except french_stream.FrenchStreamUnavailable:
-            # The site answered its anti-robot page on every attempt: say so,
-            # instead of pretending the catalogue has no results.
-            print_warning(t(
-                "French-Stream may be unreachable or blocking the request."))
-            pause()
-            continue
+            # The AJAX search endpoint is blocked (403), but the public
+            # sitemap still lists the catalogue. Search titles locally so the
+            # provider keeps working instead of pretending it has no results.
+            with spinner(f"{t('Searching for')} {query}…"):
+                results = french_stream.sitemap_search(query)
+            has_more = False
+            if not results:
+                print_warning(t(
+                    "French-Stream may be unreachable or blocking the request."))
+                pause()
+                continue
         # Live counter: an empty/short list must never look like a silent
         # failure.
         print_info(f"{icon('search')} {len(results)} "

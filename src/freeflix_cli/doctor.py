@@ -1065,9 +1065,23 @@ def _settings_entries() -> list:
 
     player = data.get("player")
     if not player:
-        out.append(_entry(
-            "config", "player", WARN, "not chosen yet",
-            "freeflix --setup   (or pick a player in Settings)"))
+        # A fresh install has no saved player. Playback now falls back to
+        # mpv automatically when it is installed, so that is not a warning.
+        auto_mpv = None
+        try:
+            from .player_manager import get_mpv_path
+            auto_mpv = get_mpv_path()
+        except Exception:
+            pass
+        if auto_mpv:
+            out.append(_entry(
+                "config", "player", PASS,
+                "not set — mpv is selected automatically when available",
+                "freeflix --setup   (optional: save a different default)"))
+        else:
+            out.append(_entry(
+                "config", "player", WARN, "not chosen yet",
+                "freeflix --setup   (or pick a player in Settings)"))
     else:
         known = set()
         try:
@@ -1367,8 +1381,14 @@ def collect_players() -> list:
         out.append(_entry("players", "configured player", INFO,
                           f"player mode: {chosen}"))
     elif not chosen:
-        out.append(_entry("players", "configured player", WARN,
-                          "no player chosen yet", _setup_hint()))
+        if resolved.get("mpv"):
+            out.append(_entry(
+                "players", "configured player", PASS,
+                "not set — mpv used automatically",
+                "freeflix --setup   (optional: save a default player)"))
+        else:
+            out.append(_entry("players", "configured player", WARN,
+                              "no player chosen yet", _setup_hint()))
     else:
         out.append(_entry("players", "configured player", WARN,
                           f"unknown code {chosen!r}", _setup_hint()))

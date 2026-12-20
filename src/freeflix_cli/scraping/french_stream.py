@@ -358,6 +358,7 @@ def search_page(query: str, page: int = 1):
     # turned into a "blocked" error).
     global _last_search_at
     for attempt in range(2):
+        hard_403 = True
         for origin in origins:
             try:
                 wait = _MIN_SEARCH_INTERVAL - (time.monotonic() - _last_search_at)
@@ -371,6 +372,7 @@ def search_page(query: str, page: int = 1):
                     timeout=15,
                 )
                 candidate.raise_for_status()
+                hard_403 = False
                 candidate_body = candidate.text or ""
                 if _is_challenge_page(candidate_body):
                     last_error = f"blocked at {origin} ({len(candidate_body)} B)"
@@ -383,8 +385,16 @@ def search_page(query: str, page: int = 1):
                 break
             except Exception as e:
                 last_error = f"{type(e).__name__}: {e}"
+                # A plain 403 from every mirror is a blocked endpoint: retrying
+                # the same requests only makes the user wait. Fall through to
+                # the caller's sitemap fallback immediately.
+                if "403" not in str(e) and getattr(
+                        getattr(e, "response", None), "status_code", None) != 403:
+                    hard_403 = False
                 continue
         if response is not None:
+            break
+        if hard_403:
             break
         if attempt == 0:
             # Fresh session + challenge GET before the second full pass.
@@ -425,12 +435,182 @@ def search_page(query: str, page: int = 1):
 
 
 def search(query: str) -> list[SearchResult]:
-    """Backward-compatible helper: the FIRST page, [] when blocked/dead."""
+    """Backward-compatible helper: the FIRST page, [] when blocked/dead.
+
+    The site's AJAX search endpoint has started answering HTTP 403 even to a
+    real browser (the public sitemaps still answer 200). In that case fall
+    back to a local title search over the sitemap URLs so the source keeps
+    listing titles instead of a misleading "0 results".
+    """
     try:
         cards, _has_more = search_page(query, 1)
     except FrenchStreamUnavailable:
-        return []
+        return sitemap_search(query)
     return cards
+
+
+# ── Sitemap fallback ──────────────────────────────────────────────────
+# Used only when the AJAX search is blocked. The three sitemap files carry
+# roughly 50k catalogue URLs; parsing them once and caching the URL list
+# makes the fallback cheap on the next search. Titles are derived from the
+# slug, which is enough to pick a result: get_content() loads the real page
+# (title, poster, players) once the user selects it.
+_SITEMAP_TTL = 6 * 3600
+_SITEMAP_MAX_FILES = 12
+_SITEMAP_MAX_RESULTS = 40
+_SLUG_JUNK = {
+    "film", "films", "streaming", "complet", "complete", "gratuit",
+    "vf", "vostfr", "vfq", "hd", "1080p", "720p", "4k", "en", "ligne",
+    "regarder", "voir", "series", "serie", "saison",
+}
+
+
+def _slug_norm(text: str) -> str:
+    import unicodedata
+    text = unicodedata.normalize("NFKD", text or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _sitemap_page_urls(origin: str) -> list[str]:
+    """All content URLs from the sitemap index, cached for a few hours."""
+    host = _host_of(origin)
+    key = f"french-stream:sitemap-pages-v1:{host}"
+    cached = httpcache.get(key, _SITEMAP_TTL)
+    if cached:
+        try:
+            data = json.loads(cached)
+            if isinstance(data, list) and data:
+                return data
+        except Exception:
+            pass
+    urls: list[str] = []
+    try:
+        base = origin.rstrip("/")
+        index = _get(base + "/sitemap.xml", timeout=20)
+        if getattr(index, "status_code", 0) == 200:
+            locs = [
+                sm for sm in re.findall(r"<loc>([^<]+)</loc>", index.text or "")
+                if sm.startswith("http")
+            ][:_SITEMAP_MAX_FILES]
+            if locs:
+                # Fetch the sitemap shards concurrently: they are several MB
+                # each and a first fallback should not take 10+ seconds.
+                from concurrent.futures import ThreadPoolExecutor
+                import threading as _threading
+                tls = _threading.local()
+
+                def _fetch(sm):
+                    s = getattr(tls, "sess", None)
+                    if s is None:
+                        s = cffi_requests.Session(
+                            impersonate="chrome", curl_options=DNS_OPTIONS)
+                        tls.sess = s
+                    try:
+                        r = s.get(sm, timeout=30)
+                        return r.text if r.status_code == 200 else ""
+                    except Exception:
+                        return ""
+
+                with ThreadPoolExecutor(max_workers=min(4, len(locs))) as pool:
+                    for text in pool.map(_fetch, locs):
+                        if text:
+                            urls.extend(re.findall(r"<loc>([^<]+)</loc>", text))
+    except Exception:
+        urls = []
+    # Only real content pages: /<numeric id>-<slug>.html
+    urls = [
+        u for u in dict.fromkeys(urls)
+        if re.search(r"/\d+-[^/]*\.html(?:$|\?)", u)
+    ]
+    if urls:
+        try:
+            httpcache.store(key, json.dumps(urls))
+        except Exception:
+            pass
+    return urls
+
+
+def _slug_of(url: str) -> str:
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except Exception:
+        return ""
+    name = path.rstrip("/").rsplit("/", 1)[-1]
+    if name.endswith(".html"):
+        name = name[:-5]
+    m = re.match(r"^\d+-(.*)$", name)
+    return m.group(1) if m else name
+
+
+def _display_title(slug: str) -> str:
+    parts = [p for p in slug.split("-") if p]
+    while parts and (parts[-1].lower() in _SLUG_JUNK
+                     or re.fullmatch(r"(?:19|20)\d{2}", parts[-1])):
+        parts.pop()
+    return " ".join(parts).strip() or slug.replace("-", " ").strip()
+
+
+def sitemap_search(query: str) -> list[SearchResult]:
+    """Title search over the catalogue sitemap (AJAX search blocked)."""
+    q = _slug_norm(query)
+    q_tokens = [t for t in q.split() if t]
+    if not q_tokens:
+        return []
+    origins = [website_origin] + [
+        o for o in KNOWN_ORIGINS
+        if o.rstrip("/") != website_origin.rstrip("/")
+    ]
+    urls: list[str] = []
+    for origin in origins:
+        urls = _sitemap_page_urls(origin)
+        if urls:
+            break
+    if not urls:
+        return []
+
+    movies: list[tuple[str, str]] = []
+    series: dict[str, dict[int, str]] = {}
+    for url in urls:
+        slug = _slug_of(url)
+        if not slug:
+            continue
+        words = _slug_norm(slug).split()
+        if not all(tok in words for tok in q_tokens):
+            continue
+        m = re.match(r"^(.+?)-saison-(\d+)(?:-.*)?$", slug, re.I)
+        if m:
+            base = m.group(1)
+            seasons = series.setdefault(base.lower(), {})
+            seasons.setdefault(int(m.group(2)), url)
+        else:
+            movies.append((slug, url))
+
+    out: list[tuple[int, int, str, SearchResult]] = []
+    for slug, url in movies:
+        title = _display_title(slug)
+        norm = _slug_norm(title)
+        score = 0 if norm == " ".join(q_tokens) else (
+            1 if norm.startswith(" ".join(q_tokens)) else 2)
+        out.append((score, len(title), title, SearchResult(
+            title, url, "", [],
+        )))
+    for base, seasons in series.items():
+        if not seasons:
+            continue
+        title = _display_title(base)
+        ordered = [
+            {"n": n, "url": seasons[n], "poster": ""}
+            for n in sorted(seasons)
+        ]
+        norm = _slug_norm(title)
+        score = 0 if norm == " ".join(q_tokens) else (
+            1 if norm.startswith(" ".join(q_tokens)) else 2)
+        out.append((score, len(title), title, SearchResult(
+            title, ordered[0]["url"], "", [], ordered,
+        )))
+    out.sort(key=lambda row: (row[0], row[1], row[2].lower()))
+    return [row[3] for row in out[:_SITEMAP_MAX_RESULTS]]
 
 
 def _parse_search_cards(body: str) -> list[SearchResult]:

@@ -276,3 +276,16 @@ def test_uqload_stream_keeps_its_referer(monkeypatch):
     h = pl.get_stream_headers(out)
     assert h["Referer"] == "https://uqload.vc/"
     assert h["Origin"] == "https://uqload.vc"
+
+
+def test_vidzy_2026_plain_src_layout():
+    """Vidzy now exposes ``var C=...,SRC="https:\\/\\/...master.m3u8"``
+    (uppercase, JSON-escaped slashes) instead of the packed sources array."""
+    body = (
+        '<script>var C="yti6xqjp2ulr",'
+        'SRC="https:\\/\\/u14.vidzy.org\\/px\\/yti6xqjp2ulr\\/master.m3u8",'
+        'ST="https:\\/\\/u14.vidzy.org\\/px\\/yti6xqjp2ulr\\/stat";</script>'
+    )
+    assert player._fsvid_candidates(body, "vidzy.org") == [
+        "https://u14.vidzy.org/px/yti6xqjp2ulr/master.m3u8"
+    ]
