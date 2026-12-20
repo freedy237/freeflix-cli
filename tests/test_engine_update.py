@@ -140,3 +140,18 @@ def test_maybe_reexec_ignores_an_older_override(monkeypatch):
     monkeypatch.setattr(eu.os, "execv", lambda *a: called.append(a))
     eu.maybe_reexec_user_engine()
     assert called == []
+
+
+def test_resolution_flags_never_reexec_an_override(monkeypatch):
+    """--version/--doctor must describe THIS binary, not the engine override."""
+    import freeflix_cli.cli as cli
+
+    called = []
+    monkeypatch.setattr(cli.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(cli.sys, "argv", ["freeflix", "--version"])
+    monkeypatch.setattr(cli, "_utf8_console", lambda: None)
+    monkeypatch.setattr("freeflix_cli.engine_update.maybe_reexec_user_engine",
+                        lambda: called.append(True))
+    fast = {"--version", "-V", "--help", "-h", "--doctor", "-D", "--migrate"}
+    assert set(cli.sys.argv[1:]) & fast
+    assert called == []

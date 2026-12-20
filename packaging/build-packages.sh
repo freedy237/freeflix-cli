@@ -327,8 +327,11 @@ _artifact_root() {
   local file="$1" dest="$2"
   case "$file" in
     *.rpm)
-      ( cd "$dest" && rpm2cpio "$file" | cpio -idm --quiet 2>/dev/null ) \
-        || return 1 ;;
+      # Extract the payload first: rpm2cpio may exit 1 on SIGPIPE when a
+      # pipe closes early even though the archive was produced completely.
+      ( cd "$dest" && rpm2cpio "$file" > payload.cpio 2>/dev/null ) || return 1
+      ( cd "$dest" && cpio -idm --quiet < payload.cpio ) || return 1
+      rm -f "$dest/payload.cpio" ;;
     *.deb)
       dpkg-deb -x "$file" "$dest" || return 1 ;;
     *.AppImage)

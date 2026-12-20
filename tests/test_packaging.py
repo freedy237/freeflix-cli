@@ -1117,3 +1117,14 @@ def test_engine_only_updates_are_published():
     # ... and the bundled engine is still the fallback.
     assert r"%ls\\freeflix-engine.exe" in launcher
     assert "freeflix-engine" in _workflow()
+
+
+def test_frozen_build_reports_the_baked_version(monkeypatch):
+    """A frozen binary must report CODE_VERSION, not a stale build-env dist-info."""
+    from freeflix_cli import cli, doctor, install_health
+
+    monkeypatch.setattr(install_health, "CODE_VERSION", "9.9.9")
+    monkeypatch.setattr(cli.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(doctor.sys, "frozen", True, raising=False)
+    assert cli._version() == "9.9.9"
+    assert doctor._version() == "9.9.9"
