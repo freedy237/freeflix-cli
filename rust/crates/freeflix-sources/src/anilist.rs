@@ -68,7 +68,7 @@ query ($search: String) {
         large
         medium
       }
-      synopsis
+      description
       genres
       format
       episodes
@@ -101,7 +101,7 @@ query {
         large
         medium
       }
-      synopsis
+      description
       genres
       format
       episodes
@@ -133,7 +133,7 @@ query ($mediaId: Int) {
       large
       medium
     }
-    synopsis
+    description
     genres
     format
     episodes
@@ -292,7 +292,9 @@ struct RawMedia {
     title: Option<RawTitle>,
     #[serde(default, rename = "coverImage")]
     cover_image: Option<RawCoverImage>,
-    #[serde(default)]
+    // AniList exposes the synopsis as `description`; `synopsis` is kept as a
+    // tolerant alias for older/fixture payloads.
+    #[serde(default, rename = "description", alias = "synopsis")]
     synopsis: Option<String>,
     #[serde(default)]
     genres: Vec<String>,
@@ -475,7 +477,7 @@ mod tests {
                 "large": "https://img.example/frieren-l.jpg",
                 "medium": "https://img.example/frieren-m.jpg"
               },
-              "synopsis": "A mage remembers her journey.",
+              "description": "A mage remembers her journey.",
               "genres": ["Adventure", "Drama"],
               "format": "TV",
               "episodes": 28,
@@ -502,7 +504,7 @@ mod tests {
                 "large": null,
                 "medium": "https://img.example/medium.jpg"
               },
-              "synopsis": null,
+              "description": null,
               "genres": [],
               "format": null,
               "episodes": null,
@@ -543,7 +545,7 @@ mod tests {
             "large": "https://img.example/onepiece-l.jpg",
             "medium": "https://img.example/onepiece-m.jpg"
           },
-          "synopsis": "Pirates search for treasure.",
+          "description": "Pirates search for treasure.",
           "genres": ["Action", "Adventure"],
           "format": "TV",
           "episodes": 1100,
@@ -683,6 +685,28 @@ mod tests {
 
         assert_eq!(results.len(), 3);
         assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    #[ignore = "diagnostic: hits the real public AniList API and prints the HTTP status/body"]
+    async fn network_search_diagnostic() {
+        let http = freeflix_http::WreqHttpClient::new().expect("http client");
+        let payload = json!({ "query": SEARCH_QUERY, "variables": { "search": "Frieren" } });
+        let body = serde_json::to_string(&payload).expect("serialize payload");
+        let response = http
+            .post_json(API_URL, REQUEST_HEADERS, &body)
+            .await
+            .expect("AniList request");
+        let preview: String = response.body.chars().take(1_000).collect();
+        println!(
+            "status={} final_url={} body[..1000]={}",
+            response.status, response.final_url, preview
+        );
+        assert_eq!(
+            response.status, 200,
+            "AniList rejected the query: {}",
+            response.body
+        );
     }
 
     #[tokio::test]
