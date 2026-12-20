@@ -25,9 +25,9 @@ dix sources que le terminal, avec un noyau Rust partagé et un lecteur
 Télécharger la préversion **0.2.0** ou les suivantes sur la page
 [App releases](https://github.com/freedy237/freeflix-cli/releases).
 
-- Linux : `.deb`, `.rpm` ou `.AppImage`
-- Windows : installateur `.exe`
-- macOS : `.dmg`
+- Linux : `.deb` (amd64)
+- Windows : installateur `.exe` (x86_64)
+- macOS : `.dmg` (Apple Silicon)
 - Android : `.apk` de préversion
 
 Les paquets ne demandent aucune commande. Les données partagées avec le CLI
