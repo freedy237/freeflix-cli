@@ -7,8 +7,10 @@
 //! dead-player filter. Player extraction itself lives in `freeflix-resolver`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use futures::StreamExt;
 
 use base64::Engine as _;
 use freeflix_core::{
@@ -44,6 +46,7 @@ const DEAD_PLAYER_PATHS: &[&str] = &["chamber_go.php"];
 const SITEMAP_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const SITEMAP_MAX_FILES: usize = 12;
 const SITEMAP_MAX_RESULTS: usize = 40;
+const SITEMAP_CONCURRENCY: usize = 4;
 const SLUG_JUNK: &[&str] = &[
     "film",
     "films",
@@ -73,6 +76,16 @@ struct SitemapCacheEntry {
     urls: Vec<String>,
 }
 
+/// Process-wide sitemap cache, keyed by mirror host. `search_all` builds a
+/// fresh `FrenchStream` per query, so a per-instance cache would refetch the
+/// ~50k-URL catalogue on every search. Shared across instances and bounded by
+/// the six-hour TTL.
+static SITEMAP_CACHE: OnceLock<Mutex<BTreeMap<String, SitemapCacheEntry>>> = OnceLock::new();
+
+fn sitemap_cache() -> &'static Mutex<BTreeMap<String, SitemapCacheEntry>> {
+    SITEMAP_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchPage {
     pub results: Vec<SearchResult>,
@@ -100,7 +113,6 @@ pub struct FrenchStream {
     http: Arc<dyn HttpClient>,
     origin: String,
     fsschal: Mutex<Option<String>>,
-    sitemap_cache: Mutex<BTreeMap<String, SitemapCacheEntry>>,
 }
 
 impl FrenchStream {
@@ -109,7 +121,6 @@ impl FrenchStream {
             http,
             origin: origin.into().trim_end_matches('/').to_string(),
             fsschal: Mutex::new(None),
-            sitemap_cache: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -312,29 +323,37 @@ impl FrenchStream {
             Ok(resp) if resp.status == 200 => resp,
             _ => return Vec::new(),
         };
-        let mut urls = Vec::new();
-        for sitemap in sitemap_locs(&index.body)
+        let sitemaps: Vec<String> = sitemap_locs(&index.body)
             .into_iter()
             .take(SITEMAP_MAX_FILES)
-        {
-            if !sitemap.starts_with("http") {
-                continue;
-            }
-            if let Ok(resp) = self.request_get(&sitemap, &referer).await {
-                if resp.status == 200 {
-                    urls.extend(sitemap_locs(&resp.body));
+            .filter(|sitemap| sitemap.starts_with("http"))
+            .collect();
+        // The mirror can expose a dozen large sitemap files; fetching them
+        // concurrently (bounded) cuts the first-search latency drastically.
+        let batches: Vec<Vec<String>> = futures::stream::iter(sitemaps)
+            .map(|sitemap| {
+                let referer = referer.clone();
+                async move {
+                    match self.request_get(&sitemap, &referer).await {
+                        Ok(resp) if resp.status == 200 => sitemap_locs(&resp.body),
+                        _ => Vec::new(),
+                    }
                 }
-            }
-        }
+            })
+            .buffered(SITEMAP_CONCURRENCY)
+            .collect()
+            .await;
         let mut seen = BTreeSet::new();
-        urls.into_iter()
+        batches
+            .into_iter()
+            .flatten()
             .filter(|url| is_sitemap_content_url(url) && seen.insert(url.clone()))
             .collect()
     }
 
     fn cached_sitemap(&self, origin: &str) -> Option<Vec<String>> {
         let host = origin_host(origin);
-        let cache = self.sitemap_cache.lock().ok()?;
+        let cache = sitemap_cache().lock().ok()?;
         let entry = cache.get(&host)?;
         if entry.fetched_at.elapsed() < SITEMAP_TTL {
             Some(entry.urls.clone())
@@ -344,7 +363,7 @@ impl FrenchStream {
     }
 
     fn store_sitemap(&self, origin: &str, urls: &[String]) {
-        if let Ok(mut cache) = self.sitemap_cache.lock() {
+        if let Ok(mut cache) = sitemap_cache().lock() {
             cache.insert(
                 origin_host(origin),
                 SitemapCacheEntry {
@@ -1452,9 +1471,9 @@ mod tests {
                 let mut counter = self.calls.lock().unwrap();
                 *counter += 1;
                 let body = if url.ends_with("/sitemap.xml") {
-                    r#"<sitemapindex><sitemap><loc>https://fs26.lol/sitemap-movies.xml</loc></sitemap></sitemapindex>"#
+                    r#"<sitemapindex><sitemap><loc>https://sitemap-fallback.invalid/sitemap-movies.xml</loc></sitemap></sitemapindex>"#
                 } else if url.ends_with("/sitemap-movies.xml") {
-                    r#"<urlset><url><loc>https://fs26.lol/1511-arrival-2016.html</loc></url><url><loc>https://fs26.lol/1512-arrival-saison-1.html</loc></url></urlset>"#
+                    r#"<urlset><url><loc>https://sitemap-fallback.invalid/1511-arrival-2016.html</loc></url><url><loc>https://sitemap-fallback.invalid/1512-arrival-saison-1.html</loc></url></urlset>"#
                 } else {
                     r#"<div class="search-item"><div class="search-title">unused</div></div>"#
                 };
@@ -1472,7 +1491,8 @@ mod tests {
             ) -> std::result::Result<HttpResponse, freeflix_http::HttpError> {
                 Ok(HttpResponse {
                     status: 403,
-                    final_url: "https://fs26.lol/engine/ajax/search.php".to_string(),
+                    final_url: "https://sitemap-fallback.invalid/engine/ajax/search.php"
+                        .to_string(),
                     body: "Forbidden".to_string(),
                 })
             }
@@ -1482,7 +1502,7 @@ mod tests {
             Arc::new(Mock {
                 calls: calls.clone(),
             }),
-            "https://fs26.lol",
+            "https://sitemap-fallback.invalid",
         );
         let page = source.search_page("arrival", 1).await.unwrap();
         assert!(!page.has_more);
@@ -1497,15 +1517,88 @@ mod tests {
         assert_eq!(series.seasons[0].n, 1);
         assert_eq!(
             series.seasons[0].url,
-            "https://fs26.lol/1512-arrival-saison-1.html"
+            "https://sitemap-fallback.invalid/1512-arrival-saison-1.html"
         );
 
-        // The second search reuses the in-memory sitemap cache (6 h TTL)
+        // The second search reuses the process-wide sitemap cache (6 h TTL)
         // instead of downloading the sitemaps again.
         let cached_calls = *calls.lock().unwrap();
         let page = source.search_page("arrival", 1).await.unwrap();
         assert_eq!(page.results.len(), 2);
         assert_eq!(*calls.lock().unwrap(), cached_calls);
+    }
+
+    #[tokio::test]
+    async fn sitemap_cache_is_shared_between_instances() {
+        struct Mock {
+            calls: std::sync::Arc<Mutex<u32>>,
+        }
+        #[async_trait::async_trait]
+        impl HttpClient for Mock {
+            async fn get(
+                &self,
+                _url: &str,
+            ) -> std::result::Result<HttpResponse, freeflix_http::HttpError> {
+                Err(freeflix_http::HttpError::Request("unused".into()))
+            }
+            async fn get_with_headers(
+                &self,
+                url: &str,
+                _headers: &[(&str, &str)],
+            ) -> std::result::Result<HttpResponse, freeflix_http::HttpError> {
+                *self.calls.lock().unwrap() += 1;
+                let body: String = if url.ends_with("/sitemap.xml") {
+                    r#"<sitemapindex><sitemap><loc>https://sitemap-shared-cache.invalid/sitemap-movies.xml</loc></sitemap></sitemapindex>"#.to_string()
+                } else if url.ends_with("/sitemap-movies.xml") {
+                    r#"<urlset><url><loc>https://sitemap-shared-cache.invalid/1500-inception-2010.html</loc></url></urlset>"#.to_string()
+                } else {
+                    String::new()
+                };
+                Ok(HttpResponse {
+                    status: 200,
+                    final_url: url.to_string(),
+                    body,
+                })
+            }
+            async fn post_json(
+                &self,
+                _url: &str,
+                _headers: &[(&str, &str)],
+                _body: &str,
+            ) -> std::result::Result<HttpResponse, freeflix_http::HttpError> {
+                Ok(HttpResponse {
+                    status: 403,
+                    final_url: "https://sitemap-shared-cache.invalid/engine/ajax/search.php"
+                        .to_string(),
+                    body: "Forbidden".to_string(),
+                })
+            }
+        }
+        let calls = std::sync::Arc::new(Mutex::new(0u32));
+        let origin = "https://sitemap-shared-cache.invalid";
+
+        // `search_all` creates a new FrenchStream for each query: the second
+        // instance must reuse the first instance's sitemap download.
+        let first = FrenchStream::new(
+            Arc::new(Mock {
+                calls: calls.clone(),
+            }),
+            origin,
+        );
+        let page = first.search_page("inception", 1).await.unwrap();
+        assert_eq!(page.results.len(), 1);
+        assert_eq!(page.results[0].title, "inception");
+        assert_eq!(*calls.lock().unwrap(), 2);
+
+        let second = FrenchStream::new(
+            Arc::new(Mock {
+                calls: calls.clone(),
+            }),
+            origin,
+        );
+        let page = second.search_page("inception", 1).await.unwrap();
+        assert_eq!(page.results.len(), 1);
+        assert_eq!(*calls.lock().unwrap(), 2);
     }
 
     #[tokio::test]
