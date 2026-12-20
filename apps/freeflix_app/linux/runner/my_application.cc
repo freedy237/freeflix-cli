@@ -36,6 +36,9 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_title(window, "FreeFlix");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  // Impeller's Linux GLES backend can be unstable on some Intel/Wayland
+  // setups. Stay on the mature Skia renderer for smooth video playback.
+  fl_dart_project_set_enable_impeller(project, FALSE);
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

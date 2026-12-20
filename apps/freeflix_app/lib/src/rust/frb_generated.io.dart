@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/anilist.dart';
 import 'api/downloads.dart';
 import 'api/media.dart';
 import 'api/search.dart';
@@ -31,6 +32,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String dco_decode_String(dynamic raw);
+
+  @protected
+  AniListContinueEntry dco_decode_ani_list_continue_entry(dynamic raw);
+
+  @protected
+  AniListMediaItem dco_decode_ani_list_media_item(dynamic raw);
+
+  @protected
+  AniListStatus dco_decode_ani_list_status(dynamic raw);
 
   @protected
   AppSettings dco_decode_app_settings(dynamic raw);
@@ -85,6 +95,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AniListContinueEntry> dco_decode_list_ani_list_continue_entry(
+    dynamic raw,
+  );
+
+  @protected
+  List<AniListMediaItem> dco_decode_list_ani_list_media_item(dynamic raw);
 
   @protected
   List<DownloadJob> dco_decode_list_download_job(dynamic raw);
@@ -192,6 +210,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AniListContinueEntry sse_decode_ani_list_continue_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AniListMediaItem sse_decode_ani_list_media_item(SseDeserializer deserializer);
+
+  @protected
+  AniListStatus sse_decode_ani_list_status(SseDeserializer deserializer);
+
+  @protected
   AppSettings sse_decode_app_settings(SseDeserializer deserializer);
 
   @protected
@@ -246,6 +275,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AniListContinueEntry> sse_decode_list_ani_list_continue_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AniListMediaItem> sse_decode_list_ani_list_media_item(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<DownloadJob> sse_decode_list_download_job(SseDeserializer deserializer);
@@ -370,6 +409,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_ani_list_continue_entry(
+    AniListContinueEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ani_list_media_item(
+    AniListMediaItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ani_list_status(AniListStatus self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_settings(AppSettings self, SseSerializer serializer);
 
   @protected
@@ -440,6 +494,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_ani_list_continue_entry(
+    List<AniListContinueEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ani_list_media_item(
+    List<AniListMediaItem> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_download_job(

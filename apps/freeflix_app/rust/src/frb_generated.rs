@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1579077321;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1387979001;
 
 // Section: executor
 
@@ -47,6 +47,156 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__anilist__anilist_continue_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "anilist_continue",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let output_ok = Ok::<_, ()>(crate::api::anilist::anilist_continue().await)?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__anilist__anilist_status_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "anilist_status",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let output_ok = Ok::<_, ()>(crate::api::anilist::anilist_status().await)?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__anilist__anilist_trending_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "anilist_trending",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_limit = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let output_ok =
+                            Ok::<_, ()>(crate::api::anilist::anilist_trending(api_limit).await)?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__anilist__anilist_update_progress_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "anilist_update_progress",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_media_id = <i64>::sse_decode(&mut deserializer);
+            let api_progress = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let output_ok = Ok::<_, ()>(
+                            crate::api::anilist::anilist_update_progress(
+                                api_media_id,
+                                api_progress,
+                            )
+                            .await,
+                        )?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__state__app_settings_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -874,6 +1024,41 @@ fn wire__crate__api__media__resume_episode_impl(
         },
     )
 }
+fn wire__crate__api__anilist__save_ani_list_token_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "save_ani_list_token",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_token = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::anilist::save_ani_list_token(api_token)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__state__save_app_settings_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1162,6 +1347,88 @@ impl SseDecode for String {
     }
 }
 
+impl SseDecode for crate::api::anilist::AniListContinueEntry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_mediaId = <i64>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_image = <String>::sse_decode(deserializer);
+        let mut var_progress = <u32>::sse_decode(deserializer);
+        let mut var_nextEpisode = <u32>::sse_decode(deserializer);
+        let mut var_episodes = <u32>::sse_decode(deserializer);
+        let mut var_format = <String>::sse_decode(deserializer);
+        let mut var_year = <String>::sse_decode(deserializer);
+        return crate::api::anilist::AniListContinueEntry {
+            media_id: var_mediaId,
+            title: var_title,
+            image: var_image,
+            progress: var_progress,
+            next_episode: var_nextEpisode,
+            episodes: var_episodes,
+            format: var_format,
+            year: var_year,
+        };
+    }
+}
+
+impl SseDecode for crate::api::anilist::AniListMediaItem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <i64>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_titleRomaji = <String>::sse_decode(deserializer);
+        let mut var_titleEnglish = <String>::sse_decode(deserializer);
+        let mut var_titleNative = <String>::sse_decode(deserializer);
+        let mut var_image = <String>::sse_decode(deserializer);
+        let mut var_synopsis = <String>::sse_decode(deserializer);
+        let mut var_genres = <Vec<String>>::sse_decode(deserializer);
+        let mut var_year = <String>::sse_decode(deserializer);
+        let mut var_episodes = <u32>::sse_decode(deserializer);
+        let mut var_format = <String>::sse_decode(deserializer);
+        let mut var_status = <String>::sse_decode(deserializer);
+        let mut var_rating = <String>::sse_decode(deserializer);
+        let mut var_studios = <Vec<String>>::sse_decode(deserializer);
+        let mut var_season = <String>::sse_decode(deserializer);
+        return crate::api::anilist::AniListMediaItem {
+            id: var_id,
+            title: var_title,
+            title_romaji: var_titleRomaji,
+            title_english: var_titleEnglish,
+            title_native: var_titleNative,
+            image: var_image,
+            synopsis: var_synopsis,
+            genres: var_genres,
+            year: var_year,
+            episodes: var_episodes,
+            format: var_format,
+            status: var_status,
+            rating: var_rating,
+            studios: var_studios,
+            season: var_season,
+        };
+    }
+}
+
+impl SseDecode for crate::api::anilist::AniListStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_connected = <bool>::sse_decode(deserializer);
+        let mut var_hasToken = <bool>::sse_decode(deserializer);
+        let mut var_userId = <i64>::sse_decode(deserializer);
+        let mut var_username = <String>::sse_decode(deserializer);
+        let mut var_avatar = <String>::sse_decode(deserializer);
+        let mut var_message = <String>::sse_decode(deserializer);
+        return crate::api::anilist::AniListStatus {
+            connected: var_connected,
+            has_token: var_hasToken,
+            user_id: var_userId,
+            username: var_username,
+            avatar: var_avatar,
+            message: var_message,
+        };
+    }
+}
+
 impl SseDecode for crate::api::state::AppSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1355,6 +1622,34 @@ impl SseDecode for Vec<String> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::anilist::AniListContinueEntry> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::anilist::AniListContinueEntry>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::anilist::AniListMediaItem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::anilist::AniListMediaItem>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -1848,34 +2143,46 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__state__app_settings_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__downloads__cancel_download_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__state__continue_watching_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__downloads__download_jobs_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__media__episode_players_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__state__episode_resume_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__subtitles__find_subtitles_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__state__followed_series_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__media__home_feed_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__state__is_followed_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__media__next_episode_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__media__open_media_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__media__open_season_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__downloads__pause_download_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__state__remember_search_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__downloads__remove_download_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__state__remove_history_entry_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__media__resolve_play_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__downloads__resume_download_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__media__resume_episode_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__state__save_app_settings_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__state__save_playback_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__search__search_all_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__state__search_history_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__state__set_followed_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__downloads__start_download_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__media__stream_variants_impl(port, ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__anilist__anilist_continue_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__anilist__anilist_status_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__anilist__anilist_trending_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__anilist__anilist_update_progress_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        5 => wire__crate__api__state__app_settings_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__downloads__cancel_download_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__state__continue_watching_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__downloads__download_jobs_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__media__episode_players_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__state__episode_resume_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__subtitles__find_subtitles_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__state__followed_series_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__media__home_feed_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__state__is_followed_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__media__next_episode_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__media__open_media_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__media__open_season_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__downloads__pause_download_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__state__remember_search_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__downloads__remove_download_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__state__remove_history_entry_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__media__resolve_play_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__downloads__resume_download_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__media__resume_episode_impl(port, ptr, rust_vec_len, data_len),
+        27 => {
+            wire__crate__api__anilist__save_ani_list_token_impl(port, ptr, rust_vec_len, data_len)
+        }
+        28 => wire__crate__api__state__save_app_settings_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__state__save_playback_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__search__search_all_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__state__search_history_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__state__set_followed_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__downloads__start_download_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__media__stream_variants_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1888,13 +2195,99 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        9 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
 
 // Section: rust2dart
 
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::anilist::AniListContinueEntry {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.media_id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.image.into_into_dart().into_dart(),
+            self.progress.into_into_dart().into_dart(),
+            self.next_episode.into_into_dart().into_dart(),
+            self.episodes.into_into_dart().into_dart(),
+            self.format.into_into_dart().into_dart(),
+            self.year.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::anilist::AniListContinueEntry
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::anilist::AniListContinueEntry>
+    for crate::api::anilist::AniListContinueEntry
+{
+    fn into_into_dart(self) -> crate::api::anilist::AniListContinueEntry {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::anilist::AniListMediaItem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.title_romaji.into_into_dart().into_dart(),
+            self.title_english.into_into_dart().into_dart(),
+            self.title_native.into_into_dart().into_dart(),
+            self.image.into_into_dart().into_dart(),
+            self.synopsis.into_into_dart().into_dart(),
+            self.genres.into_into_dart().into_dart(),
+            self.year.into_into_dart().into_dart(),
+            self.episodes.into_into_dart().into_dart(),
+            self.format.into_into_dart().into_dart(),
+            self.status.into_into_dart().into_dart(),
+            self.rating.into_into_dart().into_dart(),
+            self.studios.into_into_dart().into_dart(),
+            self.season.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::anilist::AniListMediaItem
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::anilist::AniListMediaItem>
+    for crate::api::anilist::AniListMediaItem
+{
+    fn into_into_dart(self) -> crate::api::anilist::AniListMediaItem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::anilist::AniListStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.connected.into_into_dart().into_dart(),
+            self.has_token.into_into_dart().into_dart(),
+            self.user_id.into_into_dart().into_dart(),
+            self.username.into_into_dart().into_dart(),
+            self.avatar.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::anilist::AniListStatus
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::anilist::AniListStatus>
+    for crate::api::anilist::AniListStatus
+{
+    fn into_into_dart(self) -> crate::api::anilist::AniListStatus {
+        self
+    }
+}
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::state::AppSettings {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -2438,6 +2831,53 @@ impl SseEncode for String {
     }
 }
 
+impl SseEncode for crate::api::anilist::AniListContinueEntry {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.media_id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.image, serializer);
+        <u32>::sse_encode(self.progress, serializer);
+        <u32>::sse_encode(self.next_episode, serializer);
+        <u32>::sse_encode(self.episodes, serializer);
+        <String>::sse_encode(self.format, serializer);
+        <String>::sse_encode(self.year, serializer);
+    }
+}
+
+impl SseEncode for crate::api::anilist::AniListMediaItem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.title_romaji, serializer);
+        <String>::sse_encode(self.title_english, serializer);
+        <String>::sse_encode(self.title_native, serializer);
+        <String>::sse_encode(self.image, serializer);
+        <String>::sse_encode(self.synopsis, serializer);
+        <Vec<String>>::sse_encode(self.genres, serializer);
+        <String>::sse_encode(self.year, serializer);
+        <u32>::sse_encode(self.episodes, serializer);
+        <String>::sse_encode(self.format, serializer);
+        <String>::sse_encode(self.status, serializer);
+        <String>::sse_encode(self.rating, serializer);
+        <Vec<String>>::sse_encode(self.studios, serializer);
+        <String>::sse_encode(self.season, serializer);
+    }
+}
+
+impl SseEncode for crate::api::anilist::AniListStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.connected, serializer);
+        <bool>::sse_encode(self.has_token, serializer);
+        <i64>::sse_encode(self.user_id, serializer);
+        <String>::sse_encode(self.username, serializer);
+        <String>::sse_encode(self.avatar, serializer);
+        <String>::sse_encode(self.message, serializer);
+    }
+}
+
 impl SseEncode for crate::api::state::AppSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2569,6 +3009,26 @@ impl SseEncode for Vec<String> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::anilist::AniListContinueEntry> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::anilist::AniListContinueEntry>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::anilist::AniListMediaItem> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::anilist::AniListMediaItem>::sse_encode(item, serializer);
         }
     }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.1.2 — lecture CLI réparée, sources bloquées contournées
+
+**Plusieurs causes empêchaient les utilisateurs de lancer un film ; les chemins de repli sont réparés.**
+
+- Aucun lecteur configuré : mpv est choisi automatiquement s'il est installé ; le menu interactif reste disponible sinon (ou si `manual` est forcé).
+- French-Stream : l'endpoint de recherche AJAX renvoie 403 ; ajout d'un fallback local sur les sitemaps (cache 6 h) et résolution Vidzy au nouveau format `SRC="https:\/\/..."`.
+- Papystreaming : le domaine principal est derrière Cloudflare ; fallback sur les miroirs DLE vivants (`papystreaming.group` / `papystreaminghd.net`) avec résolution TMDB/Cinemeta.
+- LuluStream : chaîne de redirection mise à jour (`lulustream` → `luplaylu`) au lieu de l'ancien `luluvdo` mort.
+- Doctor : `player: not set` n'est plus un avertissement bloquant lorsque mpv est présent.
+- Tests : 196 tests passent sur le périmètre lecture/sources.
+
 ## Non publié
 
 - **Anime-Sama de retour.** Le portail `anime-sama.pw` ne sert plus que des

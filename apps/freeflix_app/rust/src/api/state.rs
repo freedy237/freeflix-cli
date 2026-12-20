@@ -102,7 +102,7 @@ fn progress_path() -> Result<PathBuf> {
     Ok(state_dir()?.join("progress.json"))
 }
 
-fn load_progress() -> Value {
+pub(crate) fn load_progress() -> Value {
     let Ok(path) = progress_path() else {
         return json!({});
     };
@@ -113,7 +113,7 @@ fn load_progress() -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-fn save_progress(value: &Value) -> Result<()> {
+pub(crate) fn save_progress(value: &Value) -> Result<()> {
     let path = progress_path()?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

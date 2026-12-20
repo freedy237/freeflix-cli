@@ -11,6 +11,15 @@ import '../../design/widgets.dart';
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/state.dart';
 
+String _heroImageUrl(String image) {
+  // TMDB serves the same poster at multiple widths. Use a sharper file for
+  // the hero backdrop instead of stretching the w500 thumbnail.
+  return image.replaceFirst(
+    RegExp(r'image\.tmdb\.org/t/p/(w\d+|original)/'),
+    'image.tmdb.org/t/p/w780/',
+  );
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -359,13 +368,24 @@ class _Hero extends StatelessWidget {
           children: [
             if (card != null && card.image.isNotEmpty)
               Image.network(
-                card.image,
+                _heroImageUrl(card.image),
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
                 errorBuilder: (context, error, stackTrace) => const SizedBox(),
               ),
             const DecoratedBox(
-              decoration: BoxDecoration(gradient: AppGradients.hero),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    Color(0xF20B0B0F),
+                    Color(0x990B0B0F),
+                    Color(0x22000000),
+                  ],
+                ),
+              ),
             ),
             const DecoratedBox(
               decoration: BoxDecoration(
@@ -374,8 +394,8 @@ class _Hero extends StatelessWidget {
                   end: Alignment.bottomCenter,
                   colors: [
                     Color(0x22000000),
-                    Color(0x660B0B0F),
-                    Color(0xEE0B0B0F),
+                    Color(0x550B0B0F),
+                    Color(0xDD0B0B0F),
                   ],
                 ),
               ),

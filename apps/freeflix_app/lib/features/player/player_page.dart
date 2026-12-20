@@ -72,7 +72,11 @@ class _PlayerPageState extends State<PlayerPage> {
     _headers = _parseHeaders(widget.headersJson);
     _masterUrl = widget.url;
     _currentUrl = widget.url;
-    _player = Player();
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 64 * 1024 * 1024,
+      ),
+    );
     _controller = VideoController(_player);
     _errorSub = _player.stream.error.listen(_handleStreamError);
     _completedSub = _player.stream.completed.listen((completed) {
