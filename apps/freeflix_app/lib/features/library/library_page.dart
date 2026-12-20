@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/history_actions.dart';
 import '../../design/poster.dart';
@@ -33,8 +34,9 @@ class _LibraryPageState extends State<LibraryPage> {
     try {
       final history = await continueWatching(limit: 100)
           .timeout(const Duration(seconds: 10));
-      final followed = await followedSeries()
-          .timeout(const Duration(seconds: 10));
+      final followed = await followedSeries().timeout(
+        const Duration(seconds: 10),
+      );
       if (!mounted) return;
       setState(() {
         _history = history;
@@ -92,9 +94,7 @@ class _LibraryPageState extends State<LibraryPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Retrait impossible : $error')),
-        );
+        ..showSnackBar(SnackBar(content: Text('Retrait impossible : $error')));
     }
   }
 
@@ -114,9 +114,14 @@ class _LibraryPageState extends State<LibraryPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const PageHeader(
+                  PageHeader(
                     title: 'Ma liste',
                     subtitle: 'Reprendre, suivre et retrouver',
+                    trailing: OutlinedButton.icon(
+                      onPressed: () => context.go('/stats'),
+                      icon: const Icon(Icons.insights_rounded, size: 18),
+                      label: const Text('Statistiques'),
+                    ),
                   ),
                   if (_loading)
                     const Center(
@@ -140,8 +145,7 @@ class _LibraryPageState extends State<LibraryPage> {
                     const EmptyState(
                       icon: Icons.bookmark_add_outlined,
                       title: 'Votre liste est encore vide',
-                      message:
-                          'Les séries suivies et les lectures en cours du terminal apparaîtront ici.',
+                      message: 'Les séries suivies et les lectures en cours du terminal apparaîtront ici.',
                     )
                   else ...[
                     if (_followed.isNotEmpty) ...[
@@ -236,8 +240,9 @@ class _FollowedTile extends StatelessWidget {
                       entry.lastEpisodeTitle.isNotEmpty
                           ? 'Dernier épisode : ${entry.lastEpisodeTitle}'
                           : 'Série suivie',
-                      style:
-                          textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: AppColors.muted,
+                      ),
                     ),
                   ],
                 ),
@@ -312,8 +317,9 @@ class _HistoryTile extends StatelessWidget {
                           .trim(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style:
-                          textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: AppColors.muted,
+                      ),
                     ),
                     if (entry.position > 0) ...[
                       const SizedBox(height: 9),

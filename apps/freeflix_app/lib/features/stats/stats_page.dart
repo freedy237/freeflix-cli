@@ -1,0 +1,419 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../design/tokens.dart';
+import '../../design/widgets.dart';
+import '../../src/rust/api/stats.dart';
+
+class StatsPage extends StatefulWidget {
+  const StatsPage({super.key});
+
+  @override
+  State<StatsPage> createState() => _StatsPageState();
+}
+
+class _StatsPageState extends State<StatsPage> {
+  WatchStats? _stats;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final snapshot = await stats().timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      setState(() {
+        _stats = snapshot;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = _stats;
+    return SafeArea(
+      child: RefreshIndicator(
+        color: AppColors.accent,
+        backgroundColor: AppColors.surface,
+        onRefresh: _load,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1100),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  PageHeader(
+                    title: 'Statistiques',
+                    subtitle: 'Activité partagée avec le terminal',
+                    trailing: IconButton(
+                      tooltip: 'Actualiser',
+                      onPressed: _loading ? null : _load,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ),
+                  if (_loading)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(34),
+                        child: CircularProgressIndicator(),
+                      ),
+                    )
+                  else if (_error != null)
+                    EmptyState(
+                      icon: Icons.cloud_off_rounded,
+                      title: 'Statistiques indisponibles',
+                      message: _error!,
+                      action: FilledButton.icon(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('Réessayer'),
+                      ),
+                    )
+                  else if (snapshot == null || snapshot.total == 0)
+                    const EmptyState(
+                      icon: Icons.insights_rounded,
+                      title: 'Aucune statistique pour le moment',
+                      message: 'Regarde un épisode dans l’application ou dans FreeFlix CLI : les deux clients partagent le même journal de visionnage.',
+                    )
+                  else ...[
+                    _StatGrid(stats: snapshot),
+                    const SizedBox(height: 28),
+                    _BreakdownGrid(stats: snapshot),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatGrid extends StatelessWidget {
+  const _StatGrid({required this.stats});
+
+  final WatchStats stats;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = [
+      _StatData(
+        label: 'Total',
+        value: stats.total,
+        icon: Icons.play_circle_fill_rounded,
+        color: AppColors.accent,
+      ),
+      _StatData(
+        label: 'Aujourd’hui',
+        value: stats.today,
+        icon: Icons.today_rounded,
+        color: AppColors.info,
+      ),
+      _StatData(
+        label: 'Cette semaine',
+        value: stats.thisWeek,
+        icon: Icons.calendar_view_week_rounded,
+        color: AppColors.success,
+      ),
+      _StatData(
+        label: 'Ce mois',
+        value: stats.thisMonth,
+        icon: Icons.calendar_month_rounded,
+        color: AppColors.warning,
+      ),
+      _StatData(
+        label: 'Jours d’affilée',
+        value: stats.streak,
+        icon: Icons.local_fire_department_rounded,
+        color: AppColors.error,
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 930
+            ? 5
+            : constraints.maxWidth >= 610
+            ? 3
+            : 2;
+        const spacing = 12.0;
+        final width =
+            (constraints.maxWidth - spacing * (columns - 1)) / columns;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (final item in items)
+              SizedBox(
+                width: width,
+                child: _StatCard(data: item),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _StatData {
+  const _StatData({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  final String label;
+  final int value;
+  final IconData icon;
+  final Color color;
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({required this.data});
+
+  final _StatData data;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Semantics(
+      label: '${data.label}: ${data.value}',
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.borderSoft),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(data.icon, color: data.color, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    data.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              '${data.value}',
+              style: textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BreakdownGrid extends StatelessWidget {
+  const _BreakdownGrid({required this.stats});
+
+  final WatchStats stats;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 760;
+        final width = wide
+            ? (constraints.maxWidth - 16) / 2
+            : constraints.maxWidth;
+        return Column(
+          children: [
+            Wrap(
+              spacing: 16,
+              runSpacing: 16,
+              children: [
+                SizedBox(
+                  width: width,
+                  child: _BreakdownPanel(
+                    title: 'Par fournisseur',
+                    icon: Icons.movie_filter_rounded,
+                    entries: stats.byProvider,
+                    emptyMessage: 'Aucune source enregistrée.',
+                  ),
+                ),
+                SizedBox(
+                  width: width,
+                  child: _BreakdownPanel(
+                    title: 'Genres favoris',
+                    icon: Icons.local_offer_rounded,
+                    entries: stats.byGenre,
+                    emptyMessage: 'Aucun genre enregistré.',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _BreakdownPanel(
+              title: 'Séries les plus regardées',
+              icon: Icons.tv_rounded,
+              entries: stats.topSeries,
+              emptyMessage: 'Aucune série enregistrée.',
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _BreakdownPanel extends StatelessWidget {
+  const _BreakdownPanel({
+    required this.title,
+    required this.icon,
+    required this.entries,
+    required this.emptyMessage,
+  });
+
+  final String title;
+  final IconData icon;
+  final List<StatEntry> entries;
+  final String emptyMessage;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final visible = entries.take(5).toList();
+    final maxCount = visible.fold<int>(
+      0,
+      (current, entry) => entry.count > current ? entry.count : current,
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.borderSoft),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.borderSoft),
+                ),
+                child: Icon(icon, color: AppColors.accent, size: 19),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(title, style: textTheme.titleMedium)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (visible.isEmpty)
+            Text(
+              emptyMessage,
+              style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+            )
+          else
+            for (var index = 0; index < visible.length; index++) ...[
+              _BreakdownRow(
+                entry: visible[index],
+                maxCount: maxCount,
+                rank: index + 1,
+              ),
+              if (index < visible.length - 1) const SizedBox(height: 12),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BreakdownRow extends StatelessWidget {
+  const _BreakdownRow({
+    required this.entry,
+    required this.maxCount,
+    required this.rank,
+  });
+
+  final StatEntry entry;
+  final int maxCount;
+  final int rank;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final fraction = maxCount <= 0 ? 0.0 : entry.count / maxCount;
+    return Semantics(
+      label: '$rank. ${entry.label}: ${entry.count}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 20,
+                child: Text(
+                  '$rank',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: AppColors.muted,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  entry.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodyLarge,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                '${entry.count}',
+                style: textTheme.titleSmall?.copyWith(color: AppColors.accent),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          LinearProgressIndicator(
+            value: fraction.clamp(0.0, 1.0),
+            minHeight: 5,
+            color: AppColors.accent,
+            backgroundColor: AppColors.surfaceAlt,
+          ),
+        ],
+      ),
+    );
+  }
+}

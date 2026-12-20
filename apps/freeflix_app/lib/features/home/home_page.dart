@@ -8,6 +8,7 @@ import '../../design/poster.dart';
 import '../../design/tokens.dart';
 import '../../core/history_actions.dart';
 import '../../design/widgets.dart';
+import '../../src/rust/api/anilist.dart' as anilist;
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/state.dart';
 
@@ -30,6 +31,8 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   HomeFeed? _feed;
   List<HistoryEntry> _history = const [];
+  List<anilist.AniListContinueEntry> _anilistContinue = const [];
+  List<anilist.AniListMediaItem> _anilistTrending = const [];
   bool _loading = true;
   String? _error;
 
@@ -65,6 +68,9 @@ class _HomePageState extends State<HomePage> {
         _history = history;
         _loading = false;
       });
+      // AniList is an optional network rail: load it after the home feed so
+      // a slow/expired AniList token can never delay the catalogue.
+      unawaited(_loadAniList());
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -74,9 +80,62 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _loadAniList() async {
+    final continueFuture = anilist
+        .anilistContinue()
+        .timeout(const Duration(seconds: 12));
+    final trendingFuture = anilist
+        .anilistTrending(limit: 12)
+        .timeout(const Duration(seconds: 12));
+    List<anilist.AniListContinueEntry> continueEntries = const [];
+    List<anilist.AniListMediaItem> trending = const [];
+    try {
+      continueEntries = await continueFuture;
+    } catch (_) {
+      // No token, invalid token or network outage: hide the rail.
+    }
+    try {
+      trending = await trendingFuture;
+    } catch (_) {
+      // Public trending is optional.
+    }
+    if (!mounted) return;
+    setState(() {
+      _anilistContinue = continueEntries;
+      _anilistTrending = trending;
+    });
+  }
+
   Future<void> _resumeHistory(HistoryEntry entry) async {
     await resumeHistoryEntry(context, entry);
     if (mounted) unawaited(_load());
+  }
+
+  void _openAniList(_AniListItem item) {
+    context.push(
+      Uri(
+        path: '/detail',
+        queryParameters: {
+          'source': 'GoldenAnime',
+          'url': 'anilist:${item.id}',
+          'kind': 'anime',
+          'title': item.title,
+          'image': item.image,
+        },
+      ).toString(),
+    );
+  }
+
+  String _anilistProgress(anilist.AniListContinueEntry entry) {
+    if (entry.episodes > 0 && entry.progress >= entry.episodes) {
+      return 'Terminé · ${entry.progress}/${entry.episodes}';
+    }
+    final next = entry.nextEpisode > 0
+        ? entry.nextEpisode
+        : entry.progress + 1;
+    return entry.episodes > 0
+        ? 'Épisode $next/${entry.episodes}'
+        : 'Épisode $next';
   }
 
   MediaCard? _heroCard() {
@@ -163,8 +222,51 @@ class _HomePageState extends State<HomePage> {
                       ),
                       const SizedBox(height: 34),
                     ],
+                    if (_anilistContinue.isNotEmpty) ...[
+                      SectionHeader(
+                        title: 'Continuer depuis AniList',
+                        subtitle: '${_anilistContinue.length} animes',
+                      ),
+                      _AniListRail(
+                        items: [
+                          for (final entry in _anilistContinue)
+                            _AniListItem(
+                              id: entry.mediaId.toString(),
+                              title: entry.title,
+                              image: entry.image,
+                              subtitle: _anilistProgress(entry),
+                            ),
+                        ],
+                        onTap: _openAniList,
+                      ),
+                      const SizedBox(height: 34),
+                    ],
                     for (final section in feed.sections) ...[
                       _Rail(section: section),
+                      const SizedBox(height: 34),
+                    ],
+                    if (_anilistTrending.isNotEmpty) ...[
+                      SectionHeader(
+                        title: 'Tendances AniList',
+                        subtitle: '${_anilistTrending.length} animes',
+                      ),
+                      _AniListRail(
+                        items: [
+                          for (final media in _anilistTrending)
+                            _AniListItem(
+                              id: media.id.toString(),
+                              title: media.title,
+                              image: media.image,
+                              subtitle: [
+                                if (media.format.isNotEmpty) media.format,
+                                if (media.year.isNotEmpty) media.year,
+                                if (media.rating.isNotEmpty)
+                                  '★ ${media.rating}',
+                              ].join(' · '),
+                            ),
+                        ],
+                        onTap: _openAniList,
+                      ),
                       const SizedBox(height: 34),
                     ],
                     _TuiNotice(),
@@ -707,6 +809,79 @@ class _TuiNotice extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+
+class _AniListItem {
+  const _AniListItem({
+    required this.id,
+    required this.title,
+    required this.image,
+    required this.subtitle,
+  });
+
+  final String id;
+  final String title;
+  final String image;
+  final String subtitle;
+}
+
+class _AniListRail extends StatelessWidget {
+  const _AniListRail({required this.items, required this.onTap});
+
+  final List<_AniListItem> items;
+  final void Function(_AniListItem item) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 286,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (context, index) => const SizedBox(width: 14),
+        itemBuilder: (context, index) {
+          final item = items[index];
+          return SizedBox(
+            width: 154,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => onTap(item),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: AspectRatio(
+                      aspectRatio: 2 / 3,
+                      child: PosterImage(
+                        image: item.image,
+                        icon: Icons.auto_awesome_rounded,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    item.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

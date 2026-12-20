@@ -21,16 +21,27 @@ const _destinations = [
 ];
 
 class AppShell extends StatelessWidget {
-  const AppShell({
-    super.key,
-    required this.location,
-    required this.child,
-  });
+  const AppShell({super.key, required this.location, required this.child});
 
   final String location;
   final Widget child;
 
   int get _selectedIndex {
+    // Statistics is reached from "Ma liste"; keep that destination highlighted
+    // instead of showing Accueil while the page is open.
+    if (location == '/stats' || location.startsWith('/stats/')) {
+      final libraryIndex = _destinations.indexWhere(
+        (destination) => destination.route == '/library',
+      );
+      if (libraryIndex >= 0) return libraryIndex;
+    }
+    if (location == '/notifications' ||
+        location.startsWith('/notifications/')) {
+      final settingsIndex = _destinations.indexWhere(
+        (destination) => destination.route == '/settings',
+      );
+      if (settingsIndex >= 0) return settingsIndex;
+    }
     for (var index = 0; index < _destinations.length; index++) {
       final route = _destinations[index].route;
       if (route == '/') {
@@ -53,10 +64,7 @@ class AppShell extends StatelessWidget {
             child: child,
           );
         }
-        return _MobileShell(
-          selectedIndex: _selectedIndex,
-          child: child,
-        );
+        return _MobileShell(selectedIndex: _selectedIndex, child: child);
       },
     );
   }
@@ -119,9 +127,7 @@ class _DesktopShell extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(26, 4, 24, 24),
                   child: Text(
                     'Le cinéma, sans abonnement.',
-                    style: Theme.of(context)
-                        .textTheme
-                        .labelMedium
+                    style: Theme.of(context).textTheme.labelMedium
                         ?.copyWith(height: 1.5),
                   ),
                 ),
@@ -148,8 +154,11 @@ class _DesktopShell extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
                   child: Row(
                     children: [
-                      const Icon(Icons.terminal_rounded,
-                          color: AppColors.muted, size: 15),
+                      const Icon(
+                        Icons.terminal_rounded,
+                        color: AppColors.muted,
+                        size: 15,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -172,10 +181,7 @@ class _DesktopShell extends StatelessWidget {
 }
 
 class _MobileShell extends StatelessWidget {
-  const _MobileShell({
-    required this.selectedIndex,
-    required this.child,
-  });
+  const _MobileShell({required this.selectedIndex, required this.child});
 
   final int selectedIndex;
   final Widget child;

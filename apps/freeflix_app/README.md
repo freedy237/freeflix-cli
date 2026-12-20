@@ -1,86 +1,67 @@
 # FreeFlix App (Flutter + Rust)
 
-Première coquille de l'application de bureau FreeFlix. Le client terminal
-(`freeflix`) reste distribué et supporté séparément.
+L’application de bureau FreeFlix : une interface Cinéma Noir pour les mêmes
+dix sources que le terminal, avec un noyau Rust partagé et un lecteur
+`media_kit`/libmpv. Version actuelle : **0.2.0 preview**.
 
-## État actuel
+## Fonctionnalités
 
-- **Interface** : thème Cinema Noir, coquille responsive (barre latérale desktop
-  / navigation basse mobile), accueil, recherche, lecteur, ma liste,
-  téléchargements, réglages.
-- **Recherche réelle** : `search_all` interroge Anime-Sama, French-Stream et
-  Coflix en parallèle via `flutter_rust_bridge` et le noyau Rust. Vérifié en
-  live : 23 résultats pour « naruto ».
-- **Lecteur** : `media_kit` + libmpv, flux HLS de démonstration depuis l'accueil
-  (Big Buck Bunny).
-- **Pont Rust** : crate `rust/` générée par FRB, Cargokit, chargement de la
-  bibliothèque depuis `bundle/lib/` sur Linux. L'API publique est
-  `rust/src/api/search.rs`.
-- **Installateurs** : `.deb` Linux (menu des applications, aucune commande),
-  APK Android universel (arm64 + armv7 + x86_64) et recettes CI pour Windows
-  (installateur Inno Setup) et macOS (DMG).
-- **Pas encore branché** : fiches détaillées, lecture d'un résultat de recherche,
-  saisons/épisodes, ma liste, téléchargements. Les pages correspondantes
-  affichent un état vide explicite.
+- **Recherche** : Anime-Sama, French-Stream, Coflix, HiAnime, GoldenAnime,
+  French-Manga, GoldenMS, Papystreaming, YTS et Nyaa, en parallèle.
+- **Fiches** : synopsis, genres, année, casting, réalisation, affiches,
+  saisons, langues et choix de lecteur.
+- **Lecture** : HLS/MP4, bascule automatique entre lecteurs, qualité,
+  sous-titres, reprise, épisode suivant.
+- **AniList** : connexion du compte, rail « Continuer depuis AniList »,
+  tendances et synchronisation de progression.
+- **Ma liste** : historique, reprises et séries suivies, partagés avec le CLI.
+- **Statistiques** : journal `watch_events` partagé avec le terminal.
+- **Nouveaux épisodes** : scan des séries Anime-Sama de l’historique.
+- **Téléchargements** : file persistante, pause/reprise, qualité par défaut.
+- **Live TV**, notifications et réglages.
 
-## Installer / lancer
+## Installer
 
-- **Linux (Ubuntu/Debian)** : double-cliquer sur
-  `dist/app-linux/freeflix-app_0.1.0-1_amd64.deb`. Le paquet installe FreeFlix
-  dans le menu des applications et tire ses dépendances (dont `libmpv2`).
-- **Android** : copier `dist/app-android/freeflix-app-android-universal-debug-signed.apk`
-  sur le téléphone, autoriser les sources inconnues, l'installer. C'est une
-  préversion signée avec la clé de debug Android.
-- **Windows / macOS** : les installateurs sont produits par le workflow
-  `.github/workflows/app-installers.yml` sur des runners natifs (impossible de
-  les compiler sur Linux). Un tag `app-v*` attache les artefacts à une release.
+Télécharger la préversion **0.2.0** ou les suivantes sur la page
+[App releases](https://github.com/freedy237/freeflix-cli/releases).
 
-Pour développer, depuis la racine du dépôt, **dans la session GNOME/Wayland** :
+- Linux : `.deb`, `.rpm` ou `.AppImage`
+- Windows : installateur `.exe`
+- macOS : `.dmg`
+- Android : `.apk` de préversion
+
+Les paquets ne demandent aucune commande. Les données partagées avec le CLI
+restent dans `~/.local/share/AutoFlixCLI/progress.json`.
+
+## Développer
+
+Depuis la racine du dépôt, dans la session GNOME/Wayland :
 
 ```bash
 source scripts/flutter-env.sh
 scripts/run-freeflix-app.sh
 ```
 
-Le script source l'environnement de développement (Flutter, JDK 17, clang/ninja
-utilisateur, libmpv) puis lance `flutter run -d linux`.
-
 Build seul :
 
 ```bash
 source scripts/flutter-env.sh
 cd apps/freeflix_app
+flutter pub get
+flutter analyze
+flutter test
 flutter build linux --release
 ```
-
-Le bundle de debug produit par `flutter build linux --debug` se trouve dans
-`build/linux/x64/debug/bundle/`. En développement, `libmpv.so.2` est cherché
-via `LD_LIBRARY_PATH` (positionné par `scripts/flutter-env.sh`) ; le `.deb`
-déclare `libmpv2` en dépendance système.
-
-## Développement du pont
 
 Après modification de `rust/src/api/*.rs` :
 
 ```bash
-source scripts/flutter-env.sh
-cd apps/freeflix_app
 flutter_rust_bridge_codegen generate
 ```
 
-Le crate FFI dépend des crates du workspace racine (`freeflix-http`,
-`freeflix-sources`) par chemins relatifs. `flutter_rust_bridge_codegen` 2.13.0
-est installé dans `~/.local/bin` sur la machine de développement.
+Le rendu Linux de `media_kit_video` est épinglé sur un correctif EGL Flutter
+3.38+ dans `pubspec.yaml` ; à retirer lorsque le correctif sera publié sur
+pub.dev.
 
-## Affichage / rendu
-
-Le rendu par défaut de Flutter (Impeller) est conservé. La première frame a été
-validée en **Wayland natif**. Le serveur Xwayland de la machine de test ne
-produit pas de première frame, y compris pour une application Flutter minimale :
-lancer l'app depuis la session GNOME/Wayland (`WAYLAND_DISPLAY` hérité).
-
-## Polices
-
-- **Fraunces** (titres) et **Inter** (interface), licences OFL incluses dans
-  `assets/fonts/` (Google Fonts).
-- Mark de marque maison sans le suffixe « CLI ».
+Voir le [README principal](../../README.md) pour l’installation, le CLI et les
+captures.

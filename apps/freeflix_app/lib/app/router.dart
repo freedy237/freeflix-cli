@@ -4,11 +4,13 @@ import '../core/demo.dart';
 import '../features/downloads/downloads_page.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
+import '../features/notifications/notifications_page.dart';
 import '../features/detail/media_detail_page.dart';
 import '../features/player/player_page.dart';
 import '../features/search/search_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/shell/app_shell.dart';
+import '../features/stats/stats_page.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/',
@@ -20,16 +22,26 @@ final appRouter = GoRouter(
       routes: [
         GoRoute(path: '/', builder: (context, state) => const HomePage()),
         GoRoute(
-            path: '/search', builder: (context, state) => const SearchPage()),
+          path: '/search',
+          builder: (context, state) => const SearchPage(),
+        ),
         GoRoute(
-            path: '/library',
-            builder: (context, state) => const LibraryPage()),
+          path: '/library',
+          builder: (context, state) => const LibraryPage(),
+        ),
         GoRoute(
-            path: '/downloads',
-            builder: (context, state) => const DownloadsPage()),
+          path: '/downloads',
+          builder: (context, state) => const DownloadsPage(),
+        ),
         GoRoute(
-            path: '/settings',
-            builder: (context, state) => const SettingsPage()),
+          path: '/settings',
+          builder: (context, state) => const SettingsPage(),
+        ),
+        GoRoute(path: '/stats', builder: (context, state) => const StatsPage()),
+        GoRoute(
+          path: '/notifications',
+          builder: (context, state) => const NotificationsPage(),
+        ),
       ],
     ),
     GoRoute(

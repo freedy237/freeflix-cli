@@ -171,6 +171,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         seasonUrl: _selectedSeason?.url ?? widget.url,
         episodeUrl: episode.url,
         image: _image,
+        genres: _detail?.info.genres ?? const [],
       ),
     );
   }
@@ -589,6 +590,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
             seasonUrl: widget.url,
             episodeUrl: widget.url,
             image: _image,
+            genres: _detail?.info.genres ?? const [],
           );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

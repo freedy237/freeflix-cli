@@ -9,9 +9,11 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../../core/playback_session.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
+import '../../src/rust/api/anilist.dart' as anilist;
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/subtitles.dart';
 import '../../src/rust/api/state.dart';
+import '../../src/rust/api/stats.dart';
 
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
@@ -56,6 +58,7 @@ class _PlayerPageState extends State<PlayerPage> {
   int _attemptIndex = -1;
   int _token = 0;
   bool _trying = false;
+  bool _watchRecorded = false;
   String? _attemptError;
   Completer<String?>? _attemptWatcher;
   PlaybackMetadata _metadata = emptyPlaybackMetadata;
@@ -82,6 +85,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _completedSub = _player.stream.completed.listen((completed) {
       if (completed) {
         _saveProgress();
+        unawaited(_syncAniListCompleted());
+        unawaited(_recordWatchOnce());
         unawaited(_prepareNextEpisode());
       }
     });
@@ -98,6 +103,68 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   String get _displayTitle => _title.isEmpty ? widget.title : _title;
+
+  /// Mirror GoldenAnime progress to the linked AniList account, if any.
+  ///
+  /// The shared TUI flow advances AniList after an episode. We do the same
+  /// here, but never rewind a progress that is already ahead (for example
+  /// when replaying an earlier episode). Any missing token, network failure
+  /// or invalid list entry is silently ignored: playback is never affected.
+  Future<void> _syncAniListCompleted() async {
+    if (_source != 'GoldenAnime') return;
+    final url = _metadata.seriesUrl;
+    if (!url.startsWith('anilist:')) return;
+    final parts = url.split(':');
+    if (parts.length < 2) return;
+    final mediaId = int.tryParse(parts[1]);
+    final episode = _episodeNumber(_metadata.episodeTitle);
+    if (mediaId == null || episode == null || episode <= 0) return;
+    try {
+      final entries = await anilist
+          .anilistContinue()
+          .timeout(const Duration(seconds: 12));
+      int? current;
+      for (final entry in entries) {
+        if (entry.mediaId == mediaId) {
+          current = entry.progress;
+          break;
+        }
+      }
+      // Completed shows are absent from CURRENT; never create a lower
+      // progress on them just because the user replayed an early episode.
+      if (current == null || episode <= current) return;
+      await anilist
+          .anilistUpdateProgress(mediaId: mediaId, progress: episode)
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      // AniList sync is best effort and must stay invisible to playback.
+    }
+  }
+
+  /// Add one viewing event to the TUI's shared statistics journal.
+  ///
+  /// Called once per episode (on completion or when leaving after playback),
+  /// never from the periodic progress timer.
+  Future<void> _recordWatchOnce() async {
+    if (_watchRecorded || !_metadata.resumable) return;
+    if (_source == 'Live TV' || _source == 'live') return;
+    _watchRecorded = true;
+    try {
+      await recordWatch(
+        provider: _source,
+        seriesTitle: _metadata.seriesTitle,
+        genres: _metadata.genres,
+      ).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Statistics must never interrupt playback.
+    }
+  }
+
+  int? _episodeNumber(String title) {
+    final matches = RegExp(r'(\d+)').allMatches(title);
+    if (matches.isEmpty) return null;
+    return int.tryParse(matches.last.group(1) ?? '');
+  }
 
   void _handleStreamError(String message) {
     if (!mounted) return;
@@ -399,6 +466,10 @@ class _PlayerPageState extends State<PlayerPage> {
     _progressTimer?.cancel();
     if (_metadata.resumable) {
       unawaited(_saveProgress());
+      if (!_watchRecorded &&
+          _player.state.position > const Duration(seconds: 10)) {
+        unawaited(_recordWatchOnce());
+      }
     }
     _completedSub?.cancel();
     _errorSub?.cancel();
@@ -462,7 +533,9 @@ class _PlayerPageState extends State<PlayerPage> {
         seasonUrl: _metadata.seasonUrl,
         episodeUrl: next.episodeUrl,
         image: _metadata.image,
+        genres: _metadata.genres,
       );
+      _watchRecorded = false;
       _selectedSubtitle = null;
       _nextEpisode = null;
     });

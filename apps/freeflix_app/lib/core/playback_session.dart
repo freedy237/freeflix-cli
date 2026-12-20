@@ -12,6 +12,7 @@ class PlaybackMetadata {
     this.seasonUrl = '',
     this.episodeUrl = '',
     this.image = '',
+    this.genres = const [],
   });
 
   final String seriesTitle;
@@ -21,6 +22,7 @@ class PlaybackMetadata {
   final String seasonUrl;
   final String episodeUrl;
   final String image;
+  final List<String> genres;
 
   bool get resumable => seriesTitle.isNotEmpty;
 }
