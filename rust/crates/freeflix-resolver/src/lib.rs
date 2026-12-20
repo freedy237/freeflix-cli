@@ -510,7 +510,21 @@ fn extract_scripts(body: &str) -> String {
     }
 }
 
+/// JS strings escape forward slashes (`SRC="https:\/\/host\/path"`). The
+/// loop also collapses JSON-doubled backslashes (`https:\\/\\/...`).
+fn unescape_js_urls(text: &str) -> String {
+    let mut out = text.to_string();
+    while out.contains("\\/") {
+        out = out.replace("\\/", "/");
+    }
+    out
+}
+
 fn extract_hls_url(text: &str) -> Option<String> {
+    // The vidzy (and some fsvid) players embed the stream URL inside a JS
+    // string, so every `/` is written `\/`. Normalise before matching.
+    let decoded = unescape_js_urls(text);
+    let text = decoded.as_str();
     let patterns = [
         r#"https?://[^"'\s\\]*master\.txt[^"'\s\\]*"#,
         r#"https?://[^"'\s\\]*master\.m3u8[^"'\s\\]*"#,
@@ -876,15 +890,17 @@ fn fsvid_candidates(body: &str, host: &str) -> Vec<String> {
     let code = unpack_dean_edwards(&js);
     let mut urls: Vec<String> = Vec::new();
     let src_re =
-        Regex::new(r#"(?:sources\s*:\s*\[?\{?\s*src|src)\s*[:=]\s*"([^"]+\.m3u8[^"]*)"#).unwrap();
+        Regex::new(r#"(?i)(?:sources\s*:\s*\[?\{?\s*src|src)\s*[:=]\s*"([^"]+\.m3u8[^"]*)"#)
+            .unwrap();
 
     for text in [code.as_str(), js.as_str()] {
-        for cap in src_re.captures_iter(text) {
+        let text = unescape_js_urls(text);
+        for cap in src_re.captures_iter(&text) {
             if let Some(m) = cap.get(1) {
                 urls.push(m.as_str().to_string());
             }
         }
-        if let Some(hit) = extract_hls_url(text) {
+        if let Some(hit) = extract_hls_url(&text) {
             urls.push(hit);
         }
     }
@@ -1105,6 +1121,18 @@ mod tests {
     }
 
     #[test]
+    fn vidzy_js_escaped_src_is_extracted() {
+        // Captured from https://vidzy.org/embed-cbt4hwdx45ke.html (French-Manga:
+        // Naruto Shippuden Kai S1). `SRC` is uppercase and every slash is
+        // escaped because it is a JS string literal.
+        let body = r#"<script>var C="cbt4hwdx45ke",SRC="https:\/\/u14.vidzy.org\/px\/cbt4hwdx45ke\/master.m3u8",ST="https:\/\/u14.vidzy.org\/px\/cbt4hwdx45ke\/stat";</script>"#;
+        assert_eq!(
+            fsvid_candidates(body, "vidzy.org"),
+            vec!["https://u14.vidzy.org/px/cbt4hwdx45ke/master.m3u8"]
+        );
+    }
+
+    #[test]
     fn placeholder_embeds_are_detected() {
         assert!(embed_is_placeholder("File was locked by administrator"));
         assert!(embed_is_placeholder("File Not Found"));
@@ -1210,6 +1238,22 @@ mod tests {
             .headers
             .iter()
             .any(|(k, v)| k == "Referer" && v == "https://fsvid.lol/"));
+    }
+
+    /// Real French-Manga episode player (Naruto Shippuden Kai S1 E1).
+    /// Run with `cargo test -p freeflix-resolver live_vidzy -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "live network: resolves a real French-Manga vidzy embed"]
+    async fn live_vidzy_js_src_resolves() {
+        let http = Arc::new(freeflix_http::WreqHttpClient::new().expect("http client"));
+        let resolver = PlayerResolver::new(http);
+        let out = resolver
+            .resolve("https://vidzy.org/embed-cbt4hwdx45ke.html", &[])
+            .await
+            .expect("vidzy resolve");
+        eprintln!("resolved vidzy -> {}", out.url);
+        assert!(out.url.ends_with("/master.m3u8"), "{}", out.url);
+        assert!(!out.url.contains("/troll/"), "{}", out.url);
     }
 
     #[test]
