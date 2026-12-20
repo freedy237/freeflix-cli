@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/search.dart';
+import '../../src/rust/api/state.dart';
 
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
@@ -20,6 +21,23 @@ class _SearchPageState extends State<SearchPage> {
   List<SearchHit>? _results;
   int _requestId = 0;
   String _typeFilter = 'all';
+  String _sourceFilter = 'all';
+  List<String> _recent = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecent();
+  }
+
+  Future<void> _loadRecent() async {
+    try {
+      final recent = await searchHistory().timeout(const Duration(seconds: 5));
+      if (mounted) setState(() => _recent = recent);
+    } catch (_) {
+      // Search still works without history.
+    }
+  }
 
   @override
   void dispose() {
@@ -37,6 +55,7 @@ class _SearchPageState extends State<SearchPage> {
         _error = null;
         _loading = false;
         _typeFilter = 'all';
+        _sourceFilter = 'all';
       });
       return;
     }
@@ -46,7 +65,18 @@ class _SearchPageState extends State<SearchPage> {
       _error = null;
       _results = null;
       _typeFilter = 'all';
+      _sourceFilter = 'all';
     });
+    final recent = [
+      query,
+      ..._recent.where((item) => item.toLowerCase() != query.toLowerCase()),
+    ].take(12).toList();
+    if (mounted) setState(() => _recent = recent);
+    try {
+      await rememberSearch(query: query).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // A history write must never block the search.
+    }
     try {
       final hits = await searchAll(query: query).timeout(const Duration(seconds: 50));
       if (!mounted || requestId != _requestId) return;
@@ -63,11 +93,24 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  List<String> _availableSources() {
+    final sources = <String>{
+      for (final hit in _results ?? const <SearchHit>[]) hit.source,
+    }.toList()
+      ..sort();
+    return sources;
+  }
+
   List<SearchHit> _visibleResults() {
     final results = _results ?? const <SearchHit>[];
+    final filtered = results
+        .where((hit) =>
+            (_typeFilter == 'all' || hit.kind == _typeFilter) &&
+            (_sourceFilter == 'all' || hit.source == _sourceFilter))
+        .toList();
     if (_typeFilter == 'all') {
       final order = {'movie': 0, 'series': 1, 'anime': 2};
-      final indexed = results.asMap().entries.toList();
+      final indexed = filtered.asMap().entries.toList();
       indexed.sort((left, right) {
         final byKind = (order[left.value.kind] ?? 9)
             .compareTo(order[right.value.kind] ?? 9);
@@ -75,7 +118,7 @@ class _SearchPageState extends State<SearchPage> {
       });
       return indexed.map((entry) => entry.value).toList();
     }
-    return results.where((hit) => hit.kind == _typeFilter).toList();
+    return filtered;
   }
 
   @override
@@ -92,7 +135,7 @@ class _SearchPageState extends State<SearchPage> {
               children: [
                 const PageHeader(
                   title: 'Recherche',
-                  subtitle: 'Quatre sources, un seul moteur',
+                  subtitle: 'Six sources, un seul moteur',
                 ),
                 TextField(
                   controller: _controller,
@@ -117,9 +160,33 @@ class _SearchPageState extends State<SearchPage> {
                     InfoPill(label: 'French-Stream'),
                     InfoPill(label: 'Coflix'),
                     InfoPill(label: 'HiAnime'),
+                    InfoPill(label: 'GoldenAnime'),
+                    InfoPill(label: 'French-Manga'),
                     InfoPill(label: 'Noyau Rust · parallèle'),
                   ],
                 ),
+                if (_results == null && _recent.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  Text(
+                    'Recherches récentes',
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final query in _recent.take(8))
+                        ActionChip(
+                          label: Text(query),
+                          onPressed: () {
+                            _controller.text = query;
+                            _submit();
+                          },
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 28),
                 if (_loading)
                   _Searching(query: _query)
@@ -139,7 +206,7 @@ class _SearchPageState extends State<SearchPage> {
                     icon: Icons.travel_explore_rounded,
                     title: 'Que voulez-vous regarder ?',
                     message:
-                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream, Coflix et HiAnime en parallèle via le noyau Rust.',
+                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream, Coflix, HiAnime, GoldenAnime et French-Manga en parallèle via le noyau Rust.',
                   )
                 else if (_results!.isEmpty)
                   EmptyState(
@@ -151,7 +218,8 @@ class _SearchPageState extends State<SearchPage> {
                 else ...[
                   Text(
                     '${visible.length} résultat${visible.length > 1 ? 's' : ''} pour « $_query »'
-                    '${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
+                    '${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}'
+                    '${_sourceFilter == 'all' ? '' : ' · $_sourceFilter'}',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 14),
@@ -179,13 +247,40 @@ class _SearchPageState extends State<SearchPage> {
                         ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Filtrer par source',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                      ChoiceChip(
+                        label: const Text('Toutes'),
+                        selected: _sourceFilter == 'all',
+                        onSelected: (_) {
+                          setState(() => _sourceFilter = 'all');
+                        },
+                      ),
+                      for (final source in _availableSources())
+                        ChoiceChip(
+                          label: Text(source),
+                          selected: _sourceFilter == source,
+                          onSelected: (_) {
+                            setState(() => _sourceFilter = source);
+                          },
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: 18),
                   if (visible.isEmpty)
                     EmptyState(
                       icon: Icons.filter_alt_off_rounded,
                       title: 'Aucun résultat de ce type',
                       message:
-                          'Réessaie avec « Tous » ou choisis un autre type pour cette recherche.',
+                          'Réessaie avec « Tous » ou choisis un autre filtre pour cette recherche.',
                     )
                   else
                     _ResultGrid(results: visible),
@@ -222,7 +317,7 @@ class _Searching extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           Text(
-            'Recherche de « $query » sur les trois sources…',
+            'Recherche de « $query » sur les sources…',
             textAlign: TextAlign.center,
             style: Theme.of(context)
                 .textTheme

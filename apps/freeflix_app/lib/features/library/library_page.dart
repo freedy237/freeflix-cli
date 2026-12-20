@@ -60,6 +60,44 @@ class _LibraryPageState extends State<LibraryPage> {
     if (mounted) await _load();
   }
 
+  Future<void> _deleteHistory(HistoryEntry entry) async {
+    try {
+      await removeHistoryEntry(
+        provider: entry.source,
+        seriesTitle: entry.seriesTitle,
+      ).timeout(const Duration(seconds: 10));
+      if (mounted) await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Suppression impossible : $error')),
+        );
+    }
+  }
+
+  Future<void> _unfollow(FollowedSeries entry) async {
+    try {
+      await setFollowed(
+        provider: entry.source,
+        seriesTitle: entry.title,
+        seriesUrl: entry.seriesUrl,
+        seasonUrl: entry.seasonUrl,
+        image: entry.image,
+        followed: false,
+      ).timeout(const Duration(seconds: 10));
+      if (mounted) await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Retrait impossible : $error')),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -117,6 +155,7 @@ class _LibraryPageState extends State<LibraryPage> {
                           child: _FollowedTile(
                             entry: entry,
                             onTap: () => _openFollowed(entry),
+                            onRemove: () => _unfollow(entry),
                           ),
                         ),
                       const SizedBox(height: 24),
@@ -132,6 +171,7 @@ class _LibraryPageState extends State<LibraryPage> {
                           child: _HistoryTile(
                             entry: entry,
                             onTap: () => _resume(entry),
+                            onDelete: () => _deleteHistory(entry),
                           ),
                         ),
                     ],
@@ -147,10 +187,15 @@ class _LibraryPageState extends State<LibraryPage> {
 }
 
 class _FollowedTile extends StatelessWidget {
-  const _FollowedTile({required this.entry, required this.onTap});
+  const _FollowedTile({
+    required this.entry,
+    required this.onTap,
+    required this.onRemove,
+  });
 
   final FollowedSeries entry;
   final VoidCallback onTap;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -197,7 +242,11 @@ class _FollowedTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+              IconButton(
+                tooltip: 'Ne plus suivre',
+                onPressed: onRemove,
+                icon: const Icon(Icons.bookmark_remove_outlined),
+              ),
             ],
           ),
         ),
@@ -207,10 +256,15 @@ class _FollowedTile extends StatelessWidget {
 }
 
 class _HistoryTile extends StatelessWidget {
-  const _HistoryTile({required this.entry, required this.onTap});
+  const _HistoryTile({
+    required this.entry,
+    required this.onTap,
+    required this.onDelete,
+  });
 
   final HistoryEntry entry;
   final VoidCallback onTap;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -273,8 +327,13 @@ class _HistoryTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 6),
               const Icon(Icons.play_arrow_rounded, color: AppColors.accent),
+              IconButton(
+                tooltip: 'Supprimer de l’historique',
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
             ],
           ),
         ),
