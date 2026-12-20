@@ -69,8 +69,8 @@ notifications de nouveaux épisodes.
 
 - **Application 0.2.0 (préversion)** :
   [release app-v0.2.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.2.0).
-  Linux (`.deb`, `.rpm`, `.AppImage`), Windows (`.exe`), macOS (`.dmg`) et
-  Android (`.apk`).
+  Linux `.deb` (amd64), Windows `.exe` (x86_64), macOS `.dmg` (Apple Silicon) et
+  Android `.apk` (préversion).
 - **CLI 3.1.5** :
   [release v3.1.5](https://github.com/freedy237/freeflix-cli/releases/tag/v3.1.5)
   ou [PyPI](https://pypi.org/project/freeflix-cli/).
