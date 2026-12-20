@@ -22,7 +22,7 @@ use super::cinemeta::{self, CinemetaItem};
 use super::subtitles::cinemeta_meta;
 use crate::live;
 
-const ANIME_ORIGIN: &str = "https://animes-sama.fr";
+const ANIME_ORIGIN: &str = "https://anime-sama.tv";
 const FRENCH_ORIGIN: &str = "https://fs26.lol";
 const COFLIX_ORIGIN: &str = "https://coflix.ac";
 const HIANIME_ORIGIN: &str = "https://hianime.at";

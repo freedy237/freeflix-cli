@@ -51,7 +51,7 @@ async fn search_all_inner(query: String) -> Vec<SearchHit> {
         return Vec::new();
     };
     let http: Arc<dyn HttpClient> = Arc::new(client);
-    let anime = AnimeSama::new(http.clone(), "https://animes-sama.fr");
+    let anime = AnimeSama::new(http.clone(), "https://anime-sama.tv");
     let coflix = Coflix::new(http.clone(), "https://coflix.ac");
     let hianime = HiAnime::new(http.clone(), "https://hianime.at");
     let french = FrenchStream::new(http.clone(), "https://fs26.lol");

@@ -6,7 +6,7 @@ import re
 import urllib.parse
 from .objects import Player, Episode
 
-# Marks a reader slot whose real URL is minted on demand by animes-sama.fr's
+# Marks a reader slot whose real URL is minted on demand by anime-sama.tv's
 # signed /api/player/sign endpoint (the site no longer exposes player URLs).
 ANIME_SAMA_SIGNED_SENTINEL = "anime-sama:signed"
 
@@ -68,7 +68,7 @@ def parse_episodes_from_js(js_code: str, host_map: dict = None) -> List[Episode]
       ``/api/lien.php?j=<page token>&l=<id>``. ``epsMeta`` (passed as
       *host_map*) maps the id to its host so the menu can still say where the
       row points.
-    * ``var eps1 = ["1","1","",…]`` — animes-sama.fr only publishes whether a
+    * ``var eps1 = ["1","1","",…]`` — anime-sama.tv only publishes whether a
       reader exists; ``/api/player/sign`` mints the URL.
 
     Both indirect formats yield ``ANIME_SAMA_SIGNED_SENTINEL`` URLs plus the

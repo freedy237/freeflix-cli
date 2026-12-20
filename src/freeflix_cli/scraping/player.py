@@ -19,13 +19,13 @@ from .utils import ANIME_SAMA_SIGNED_SENTINEL, unwrap_protect_embed
 
 # Optional callback installed by the Anime-Sama handler: given the player
 # headers (which carry the episode slot), return a freshly signed /player/…
-# URL. animes-sama.fr no longer publishes player URLs, so the slot sentinel
+# URL. anime-sama.tv no longer publishes player URLs, so the slot sentinel
 # can only be turned into something playable through the site's own API.
 _signed_resolver = None
 
 
 def set_signed_player_resolver(fn):
-    """Register the animes-sama.fr signed-URL resolver (or None)."""
+    """Register the anime-sama.tv signed-URL resolver (or None)."""
     global _signed_resolver
     _signed_resolver = fn
 
@@ -1725,7 +1725,7 @@ def get_hls_link(url: str, headers: dict = None) -> str | None:
     # French-Stream's fsprotect.link redirector hides the real embed host.
     # Unwrap it BEFORE matching, otherwise every wrapped row is unsupported.
     url = unwrap_protect_embed(url)
-    # animes-sama.fr slots: the site mints the real URL on demand. When a
+    # anime-sama.tv slots: the site mints the real URL on demand. When a
     # resolver is registered, use it now; otherwise there is nothing to fetch.
     if url == ANIME_SAMA_SIGNED_SENTINEL:
         if _signed_resolver is None:
@@ -1837,7 +1837,7 @@ def is_supported(url: str) -> bool:
         True if the player is supported, False otherwise
     """
     if url == ANIME_SAMA_SIGNED_SENTINEL:
-        # animes-sama.fr slots carry no host: supported as long as the
+        # anime-sama.tv slots carry no host: supported as long as the
         # handler registered a resolver that can mint the real URL.
         return _signed_resolver is not None
     # A wrapped French-Stream row points at fsprotect.link, which is not a

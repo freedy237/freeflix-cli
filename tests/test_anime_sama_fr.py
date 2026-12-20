@@ -1,4 +1,4 @@
-"""animes-sama.fr: the mirror that changed everything.
+"""anime-sama.tv (signed player API): the layout that changed everything.
 
 That domain (with an **s**) diverged from anime-sama.to in three ways, and all
 three broke FreeFlix silently:
@@ -83,14 +83,14 @@ def test_resolver_receives_the_slot(monkeypatch):
 
     def resolver(headers):
         seen.update(headers)
-        return "https://animes-sama.fr/player/media?t=abc"
+        return "https://anime-sama.tv/player/media?t=abc"
 
     pl.set_signed_player_resolver(resolver)
     link = pl.get_hls_link(ANIME_SAMA_SIGNED_SENTINEL,
                            {"_anime_sama_slot": {"ep": 4, "lecteur": 2}})
     assert seen.get("_anime_sama_slot") == {"ep": 4, "lecteur": 2}
     # An already-resolved media URL is returned as-is (nothing to scrape).
-    assert link == "https://animes-sama.fr/player/media?t=abc"
+    assert link == "https://anime-sama.tv/player/media?t=abc"
 
 
 def test_resolver_failure_returns_none(monkeypatch):
@@ -134,9 +134,9 @@ def test_signed_helper_reads_csrf_and_posts(monkeypatch):
             pass
 
     monkeypatch.setattr(asm, "cffi_requests", type("M", (), {"Session": _Sess}))
-    monkeypatch.setattr(asm, "website_origin", "https://animes-sama.fr")
+    monkeypatch.setattr(asm, "website_origin", "https://anime-sama.tv")
 
     out = asm.resolve_signed_player(
-        "https://animes-sama.fr/catalogue/serie/saison1/vostfr", 1, 2)
-    assert out == "https://animes-sama.fr/player/media?t=zzz"
+        "https://anime-sama.tv/catalogue/serie/saison1/vostfr", 1, 2)
+    assert out == "https://anime-sama.tv/player/media?t=zzz"
     assert calls["post"].endswith("/api/player/sign/serie/saison1/vostfr")

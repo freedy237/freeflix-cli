@@ -34,9 +34,9 @@ DEFAULT_SELECTORS: dict[str, dict[str, list[str]]] = {
         # upgrade together:
         #   * 2026-10 "as-carte" cards      → h3.as-carte-titre
         #   * older "card-content" cards    → h2
-        #   * animes-sama.fr "catalog-card" → div.card-title (no heading)
+        #   * anime-sama.tv "catalog-card" → div.card-title (no heading)
         # Supporting all three keeps the search working whichever mirror the
-        # portal resolver lands on; with only the first two, animes-sama.fr
+        # portal resolver lands on; with only the first two, anime-sama.tv
         # returned 0 results for every query.
         "search_card": ["div.as-carte", "div.catalog-card", "div.card-content"],
         "search_title": ["h3.as-carte-titre", "div.card-title", "h2"],

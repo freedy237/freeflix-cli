@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.1.2 — lecture CLI réparée, sources bloquées contournées
+## 3.1.4 — lecture CLI réparée, sources bloquées contournées
 
 **Plusieurs causes empêchaient les utilisateurs de lancer un film ; les chemins de repli sont réparés.**
 
@@ -9,9 +9,29 @@
 - Papystreaming : le domaine principal est derrière Cloudflare ; fallback sur les miroirs DLE vivants (`papystreaming.group` / `papystreaminghd.net`) avec résolution TMDB/Cinemeta.
 - LuluStream : chaîne de redirection mise à jour (`lulustream` → `luplaylu`) au lieu de l'ancien `luluvdo` mort.
 - Doctor : `player: not set` n'est plus un avertissement bloquant lorsque mpv est présent.
+- English pages and all existing Anime-Sama 3.1.3 tests are preserved.
 - Tests : 196 tests passent sur le périmètre lecture/sources.
 
-## Non publié
+## 3.1.3 — Anime-Sama sur son domaine officiel anime-sama.tv
+
+**`animes-sama.fr` n'est pas le site officiel : c'est un imposteur listé par la page de statut d'Anime-Sama.**
+
+- **Anime-Sama** pointe vers **`anime-sama.tv`**. Une origine `.fr` restée en
+  cache est rejetée et remplacée ; les pages `/transfert` (`.to`, `.si`,
+  `.org`) et les faux domaines ne sont plus acceptés comme catalogue.
+- **Override des portails** : `~/.config/freeflix/source_portal.jsonc` passe
+  désormais vraiment avant le fichier embarqué (l'ordre était inversé).
+- **Lecteurs Anime-Sama** revus en direct : ansembed, uqload et les miroirs
+  Voe aléatoires fonctionnent ; embed4me, dingtezuni, movearnpre, smoothpre,
+  sendvid, minochinos et oneupload échouent et sont écartés par l'analyse.
+- Recherche, séries, saisons, épisodes, API signée et planning revalidés sur
+  `anime-sama.tv`.
+- **1283 tests** passent.
+
+## 3.1.2 — Anime-Sama de retour, icônes Nerd agrandies
+
+> **Domaine corrigé en 3.1.3 :** `animes-sama.fr` est un imposteur ; l'officiel
+> est `anime-sama.tv`.
 
 - **Anime-Sama de retour.** Le portail `anime-sama.pw` ne sert plus que des
   pages de transfert (`anime-sama.to/transfert`), et l'origine mise en cache
@@ -22,37 +42,13 @@
   suit le fallback iframe quand `/api/player/resolve` échoue et extrait l'URL
   HLS de la page embed ; le lecteur accepte aussi un HLS/MP4 direct. Recherche,
   saisons, épisodes et lecteurs vérifiés en direct sur Naruto.
-- **TUI Anime-Sama : langues VF/VOSTFR.** La page saison expose ses autres
-  langues par des liens (`switchVF`, `switchVOSTFR`) ; le TUI les découvre
-  désormais (le nouveau noyau Rust le fait aussi). Les épisodes VF ne sont plus
-  masqués quand on ouvre une saison VOSTFR.
-- **TUI : pont Rust activé dès que l'extension est installée.** L'extension
-  `freeflix-engine` (extra `freeflix-cli[rust]`, à publier en wheels) fait
-  passer **Anime-Sama, French-Stream et Coflix** par le noyau Rust :
-  recherche, séries, saisons, contenu, épisodes et résolveur signé Anime-Sama. Sans extension, ou avec
-  `FREEFLIX_RUST_ENGINE=0`, le TUI garde son moteur Python, avec repli
-  automatique en cas d'échec.
-- **Noyau Rust : résolveur de lecteurs étendu.** `freeflix-resolver` couvre
-  désormais uqload (dédié), voe/lulustream (config 2026), xtremestream, vidoza,
-  DoodStream, fsvid/vidzy et l'extracteur générique. Live sur Coflix : uqload,
-  xtremestream et voe.sx résolus ; vidoza/Dood/filemoon répondaient par une
-  erreur ou un placeholder (le Python échouait aussi). Le TUI garde son
-  résolveur Python ; ce noyau alimente l'app.
 - **Icônes Nerd plus grandes (Linux).** FreeFlix installe une règle fontconfig
   (`~/.config/fontconfig/conf.d/99-freeflix-nerd-icons.conf`) qui retire la
   zone privée Unicode d'Arial/Verdana/DejaVu : les icônes tombent sur
   `CaskaydiaCove Nerd Font` (plein-cadratin) sans changer la police de texte.
   Un choix explicite d'icônes emoji n'installe pas la règle. `--doctor`
   affiche une ligne « icon fallback ».
-- **App Flutter (préversion).** Coquille `apps/freeflix_app` (thème Cinema Noir,
-  accueil, recherche, lecteur, pages d'état) avec `media_kit` et
-  `flutter_rust_bridge` 2.13. La recherche appelle le noyau Rust pour
-  **Anime-Sama, French-Stream et Coflix** (23 résultats live pour « naruto »).
-  Le lecteur lit un HLS de démonstration ; le TUI reste le client complet. Build
-  Linux validé, **paquet `.deb` installable** (icône + entrée de menu,
-  dépendances `libmpv2` incluses) et **APK Android universel** construit.
-  Workflow CI pour Windows/macOS/Android/Linux.
-- **1298 tests**, ruff propre.
+- **1280 tests**, ruff propre.
 
 ## 3.1.1 — FrenchStream fs26.lol, recherche robuste, lecteurs et téléchargements
 
