@@ -9,10 +9,12 @@ use freeflix_sources::coflix::Coflix;
 use freeflix_sources::french_manga::FrenchManga;
 use freeflix_sources::french_stream::FrenchStream;
 use freeflix_sources::hianime::HiAnime;
+use freeflix_sources::nyaa;
 use freeflix_sources::papystreaming;
+use freeflix_sources::yts;
 
 use super::cinemeta;
-use super::media::{goldenms_media_url, papystreaming_url};
+use super::media::{goldenms_media_url, nyaa_url, papystreaming_url, yts_url};
 
 #[derive(Clone, Debug)]
 pub struct SearchHit {
@@ -51,6 +53,8 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
         goldenms_movies,
         goldenms_series,
         papystreaming_results,
+        yts_results,
+        nyaa_results,
     ) = tokio::join!(
         anime.search(&query),
         french.search(&query),
@@ -60,7 +64,9 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
         french_manga.search(&query),
         cinemeta::search(&http, &query, true),
         cinemeta::search(&http, &query, false),
-        papystreaming::search(&http, &query)
+        papystreaming::search(&http, &query),
+        yts::search(&http, &query),
+        nyaa::search(&http, &query)
     );
 
     let mut hits = Vec::new();
@@ -162,6 +168,30 @@ pub async fn search_all(query: String) -> Vec<SearchHit> {
             url,
             image: result.poster,
             kind: kind.to_string(),
+        });
+    }
+    for movie in yts_results {
+        if movie.title.trim().is_empty() {
+            continue;
+        }
+        hits.push(SearchHit {
+            source: "YTS".to_string(),
+            title: movie.title.clone(),
+            url: yts_url(&movie.imdb, &movie.title, &movie.year),
+            image: movie.poster,
+            kind: "movie".to_string(),
+        });
+    }
+    for item in nyaa_results {
+        if item.title.trim().is_empty() {
+            continue;
+        }
+        hits.push(SearchHit {
+            source: "Nyaa".to_string(),
+            title: item.title.clone(),
+            url: nyaa_url(&item.title, &item.magnet),
+            image: String::new(),
+            kind: "anime".to_string(),
         });
     }
     hits
