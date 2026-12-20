@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.2.0">
-    <img src="https://img.shields.io/badge/App-0.2.0%20preview-E8B44A?style=flat-square" alt="FreeFlix App 0.2.0 preview">
+  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.2.1">
+    <img src="https://img.shields.io/badge/App-0.2.1%20preview-E8B44A?style=flat-square" alt="FreeFlix App 0.2.1 preview">
   </a>
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/v3.1.5">
     <img src="https://img.shields.io/badge/CLI-3.1.5-E8B44A?style=flat-square" alt="FreeFlix CLI 3.1.5">
@@ -37,7 +37,7 @@ le même fichier local.
 
 ## Deux façons de regarder
 
-| Application desktop — **0.2.0 preview** | Terminal — **CLI 3.1.5** |
+| Application desktop — **0.2.1 preview** | Terminal — **CLI 3.1.5** |
 | --- | --- |
 | Dix sources en parallèle | Les mêmes dix sources |
 | Fiches : synopsis, genres, année, casting, saisons, langues | Menu TUI complet, VF/VOSTFR/VO |
@@ -49,11 +49,11 @@ le même fichier local.
 
 ### L’application, en images
 
-![Accueil de FreeFlix App 0.2.0](docs/screenshots/home.webp)
+![Accueil de FreeFlix App 0.2.1](docs/screenshots/home.webp)
 
 ![Recherche multi-sources avec filtres et affiches](docs/screenshots/search_results.webp)
 
-L’application **0.2.0** ajoute notamment le rail « Continuer depuis AniList »,
+L’application **0.2.1** ajoute notamment le rail « Continuer depuis AniList »,
 la synchronisation de progression, les statistiques partagées, la page
 « Nouveaux épisodes » et un correctif de rendu matériel Linux pour la vidéo.
 
@@ -67,8 +67,8 @@ notifications de nouveaux épisodes.
 
 ## Télécharger
 
-- **Application 0.2.0 (préversion)** :
-  [release app-v0.2.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.2.0).
+- **Application 0.2.1 (préversion)** :
+  [release app-v0.2.1](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.2.1).
   Linux `.deb` et `.rpm` (amd64), Windows `.exe` (x86_64), macOS `.dmg` (Apple
   Silicon) et Android `.apk` (préversion). Le RPM dépend de `gtk3`,
   `mpv-libs`, `ffmpeg` et `yt-dlp` (RPM Fusion pour `mpv-libs`/`ffmpeg`).

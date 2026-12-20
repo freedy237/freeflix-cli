@@ -2,7 +2,7 @@
 
 L’application de bureau FreeFlix : une interface Cinéma Noir pour les mêmes
 dix sources que le terminal, avec un noyau Rust partagé et un lecteur
-`media_kit`/libmpv. Version actuelle : **0.2.0 preview**.
+`media_kit`/libmpv. Version actuelle : **0.2.1 preview**.
 
 ## Fonctionnalités
 
@@ -22,7 +22,7 @@ dix sources que le terminal, avec un noyau Rust partagé et un lecteur
 
 ## Installer
 
-Télécharger la préversion **0.2.0** ou les suivantes sur la page
+Télécharger la préversion **0.2.1** ou les suivantes sur la page
 [App releases](https://github.com/freedy237/freeflix-cli/releases).
 
 - Linux : `.deb` et `.rpm` (amd64)
