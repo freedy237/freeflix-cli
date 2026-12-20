@@ -71,8 +71,8 @@ async fn search_all_inner(query: String) -> Vec<SearchHit> {
         nyaa_results,
     ) = tokio::join!(
         anime.search(&query),
-        french.search(&query),
-        coflix.search(&query),
+        french.search_with_posters(&query),
+        coflix.search_with_posters(&query),
         hianime.search(&query),
         anilist::search(&http, &query),
         french_manga.search(&query),

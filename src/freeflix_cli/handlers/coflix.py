@@ -70,7 +70,7 @@ def handle_coflix():
 
         with skeleton(f"{t('Searching for')} {query}…"):
             try:
-                results = coflix.search(query)
+                results = coflix.search(query, with_posters=True)
             except Exception as e:
                 if "429" in str(e):
                     print_warning(

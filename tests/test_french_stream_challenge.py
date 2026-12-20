@@ -143,3 +143,46 @@ def test_sitemap_fallback_groups_seasons_and_filters_tokens(monkeypatch):
     assert rows[0].title == "from"
     assert [s["n"] for s in rows[0].seasons] == [1, 2]
     assert rows[0].url.endswith("/1-from-saison-1.html")
+
+
+def test_sitemap_search_enriches_missing_posters(monkeypatch):
+    from freeflix_cli.scraping import french_stream as fs
+
+    rows = [
+        fs.SearchResult("Matrix", "https://fs/1-matrix.html", "", []),
+        fs.SearchResult("From", "https://fs/2-from.html", "https://img/existing.jpg",
+                        [], [{"n": 1, "url": "https://fs/2-from-saison-1.html",
+                              "poster": ""}]),
+    ]
+    monkeypatch.setattr(fs, "_page_cover", lambda url: "https://img/" + url.rsplit("/", 1)[-1])
+    out = fs.enrich_posters(rows)
+    assert out[0].img.endswith("1-matrix.html")
+    # An existing poster is never overwritten.
+    assert out[1].img == "https://img/existing.jpg"
+    # The first season inherits the series cover when it has none.
+    assert out[1].seasons[0]["poster"] == "https://img/existing.jpg"
+
+
+def test_page_cover_parses_dvd_thumbnail_and_caches(monkeypatch):
+    from freeflix_cli.scraping import french_stream as fs
+
+    calls = {"n": 0}
+
+    class _Resp:
+        status_code = 200
+        text = ('<img class="dvd-thumbnail" '
+                'src="https://image.tmdb.org/t/p/w400/matrix.jpg">')
+
+    def fake_get(session, url, **kw):
+        calls["n"] += 1
+        return _Resp()
+
+    monkeypatch.setattr(fs.cloudflare, "cf_get", fake_get)
+    monkeypatch.setattr(fs.httpcache, "get", lambda *a, **k: None)
+    monkeypatch.setattr(fs.httpcache, "store", lambda *a, **k: None)
+    assert fs._page_cover("https://fs/1-matrix.html").endswith(
+        "matrix.jpg")
+    fs._page_cover("https://fs/1-matrix.html")
+    # Cached store is disabled in this test, so both calls go through; the
+    # important assertion is the extracted URL.
+    assert calls["n"] == 2

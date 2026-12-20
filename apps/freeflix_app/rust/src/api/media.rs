@@ -1211,7 +1211,7 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                         source,
                         title: season.title.clone(),
                         url: url.clone(),
-                        image: String::new(),
+                        image: season.image,
                         kind: "series".to_string(),
                         info,
                         players: Vec::new(),
@@ -3481,5 +3481,59 @@ mod goldenms_papystreaming_tests {
             }
         }
         assert!(resolved, "Papystreaming: no playable player");
+    }
+}
+
+#[cfg(test)]
+mod poster_audit_live_tests {
+    use super::*;
+    use crate::api::search::search_all;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: poster audit across all sources"]
+    async fn poster_audit_smoke() {
+        for query in ["matrix", "from", "naruto"] {
+            let hits = search_all(query.to_string()).await;
+            let mut sources = std::collections::BTreeMap::<String, (usize, usize)>::new();
+            for hit in &hits {
+                let entry = sources.entry(hit.source.clone()).or_insert((0, 0));
+                entry.0 += 1;
+                if !hit.image.is_empty() {
+                    entry.1 += 1;
+                }
+            }
+            for (source, (total, with_image)) in &sources {
+                eprintln!("{query}: {source}: {with_image}/{total} posters");
+                if source != "Nyaa" {
+                    assert_eq!(
+                        with_image, total,
+                        "{query}: {source} has cards without a poster"
+                    );
+                }
+            }
+            let french: Vec<_> = hits
+                .iter()
+                .filter(|hit| hit.source == "French-Stream")
+                .collect();
+            assert!(!french.is_empty(), "no French-Stream result for {query}");
+            for hit in french {
+                assert!(
+                    !hit.image.is_empty(),
+                    "French-Stream hit without poster: {} ({})",
+                    hit.title,
+                    hit.url
+                );
+            }
+            if let Some(hit) = hits
+                .iter()
+                .find(|hit| hit.source == "French-Stream" && hit.kind == "series")
+            {
+                let detail = open_media(hit.source.clone(), hit.url.clone())
+                    .await
+                    .expect("French-Stream series detail");
+                eprintln!("French-Stream series detail image={}", detail.image);
+                assert!(!detail.image.is_empty(), "French-Stream season has no image");
+            }
+        }
     }
 }

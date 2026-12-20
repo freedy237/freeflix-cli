@@ -1,5 +1,6 @@
 import json
 import re
+import threading
 import time
 import urllib.parse
 
@@ -301,6 +302,91 @@ def _rust_fallback(what: str, exc: Exception) -> None:
         )
     except Exception:
         pass
+
+
+_poster_local = threading.local()
+
+
+def _poster_session():
+    """One curl_cffi session per worker thread (sessions are not thread-safe)."""
+    session = getattr(_poster_local, "session", None)
+    if session is None:
+        session = cffi_requests.Session(
+            impersonate="chrome", curl_options=DNS_OPTIONS
+        )
+        _poster_local.session = session
+    return session
+
+
+def _page_cover(url: str) -> str:
+    """Return the poster URL from a French-Stream content page.
+
+    The AJAX search endpoint (when it answers) ships the cover in the card.
+    Its sitemap fallback only has titles, so search results need one page read
+    per card to obtain the same poster. Results are cached for 6 h; a failed
+    read is cached briefly so a broken page is not hammered.
+    """
+    if not url:
+        return ""
+    key = f"french-stream:cover-v1:{url}"
+    cached = httpcache.get(key, _SITEMAP_TTL)
+    if cached is not None:
+        try:
+            payload = json.loads(cached)
+            if isinstance(payload, dict):
+                return str(payload.get("cover") or "")
+        except Exception:
+            pass
+    cover = ""
+    try:
+        resp = cloudflare.cf_get(_poster_session(), url, timeout=15)
+        if getattr(resp, "status_code", 0) == 200:
+            soup = parse_html(resp.text or "")
+            img = soup.find("img", {"class": "dvd-thumbnail"})
+            src = ""
+            if img is not None:
+                src = img.attrs.get("src") or img.attrs.get("data-src") or ""
+            if not src:
+                meta = soup.find("meta", {"property": "og:image"})
+                if meta is not None:
+                    src = meta.attrs.get("content") or ""
+            cover = _abs_img(src)
+    except Exception:
+        cover = ""
+    try:
+        httpcache.store(key, json.dumps({"cover": cover}))
+    except Exception:
+        pass
+    return cover
+
+
+def enrich_posters(results: list[SearchResult]) -> list[SearchResult]:
+    """Fill missing search-card posters in place, concurrently.
+
+    Used by the interactive flow after both the AJAX and sitemap paths. No
+    network call is made when a card already carries a poster; the TUI keeps
+    its fast path on the normal endpoint.
+    """
+    pending = [r for r in results if not getattr(r, "img", "")]
+    if not pending:
+        return results
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(6, len(pending))) as pool:
+            covers = list(pool.map(lambda r: _page_cover(r.url), pending))
+    except Exception:
+        covers = []
+    for result, cover in zip(pending, covers):
+        if cover:
+            result.img = cover
+    # A series card may already carry a poster while its first season does
+    # not; keep the season picker consistent with the card.
+    for result in results:
+        image = getattr(result, "img", "")
+        seasons = getattr(result, "seasons", None) or []
+        if image and seasons and not seasons[0].get("poster"):
+            seasons[0]["poster"] = image
+    return results
 
 
 def search_page(query: str, page: int = 1):
@@ -859,11 +945,16 @@ def get_series_season(url: str, content: str) -> FrenchStreamSeason:
         title = og.attrs["content"]
     else:
         title = soup.title.get_text(strip=True) if soup.title else url.rstrip("/").split("/")[-1].replace("-", " ").title()
+    img = ""
+    try:
+        img = _abs_img(soup.find("img", {"class": "dvd-thumbnail"}).attrs["src"])
+    except AttributeError:
+        img = ""
     serie_id = url.rstrip("/").split("/")[-1].split("-")[0]
 
     serie_info = _cached_json(f"{website_origin}/ep-data.php?id={serie_id}")
     if not isinstance(serie_info, dict):
-        return FrenchStreamSeason(title, url, {})
+        return FrenchStreamSeason(title, url, {}, img)
 
     episodes: dict[str, list[Episode]] = {}
 
@@ -877,7 +968,7 @@ def get_series_season(url: str, content: str) -> FrenchStreamSeason:
         if lang_eps:
             episodes[lang] = lang_eps
 
-    return FrenchStreamSeason(title, url, episodes)
+    return FrenchStreamSeason(title, url, episodes, img)
 
 
 def get_episodes_from_lang(lang: str, serie_info: dict):

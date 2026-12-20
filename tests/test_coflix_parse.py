@@ -177,3 +177,17 @@ def test_latest_uses_shortlinks_and_resolves_them(monkeypatch):
     assert [r.title for r in rows] == ["The Chosen", "Lupin"]
     assert rows[0].url == "https://coflix.esq/serie/the-chosen/"
     assert rows[0].img == "https://coflix.esq/cover-a.webp"
+
+
+def test_coflix_enrich_posters_fills_rest_only_cards(monkeypatch):
+    from freeflix_cli.scraping import coflix
+
+    rows = [
+        coflix.SearchResult("With poster", "https://coflix/film/a.html",
+                            "https://image.tmdb.org/t/p/w500/a.jpg", []),
+        coflix.SearchResult("REST only", "https://coflix/serie/b/", "", []),
+    ]
+    monkeypatch.setattr(coflix, "_page_cover", lambda url: "https://image.tmdb.org/t/p/w500/b.jpg")
+    out = coflix.enrich_posters(rows)
+    assert out[0].img.endswith("/a.jpg")
+    assert out[1].img.endswith("/b.jpg")

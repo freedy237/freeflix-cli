@@ -189,6 +189,7 @@ impl AnimeSama {
         Ok(Season {
             title,
             url: url.trim_end_matches('/').to_string(),
+            image: String::new(),
             metadata: MediaMetadata::default(),
             languages: valid_languages,
             episodes,
