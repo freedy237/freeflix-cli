@@ -15,7 +15,7 @@ from ..cli_utils import (
     pause,
     spinner,
 )
-from ..player_manager import play_video
+from ..player_manager import next_episode_asked, play_video, prepare_playback
 from .playback import analyze_stream_choices
 from ..tracker import tracker
 from ..languages import get_language_label
@@ -495,6 +495,9 @@ def _flow_goldenms_stream(
         headers.setdefault("Referer", goldenms_extractor.videasy_referer + "/")
         headers.setdefault("Origin", goldenms_extractor.videasy_referer)
 
+    if not is_movie and season and episode:
+        prepare_playback("GoldenMS", title, f"Season {season}",
+                         f"Episode {episode}", has_next=True)
     success = play_video(
         final_url,
         headers=headers,
@@ -519,7 +522,7 @@ def _flow_goldenms_stream(
         print_success(t("Local progress saved."))
 
         if not is_movie:
-            if (
+            if next_episode_asked() or (
                 select_from_list(
                     [t("Yes"), t("No")],
                     f"{t('Play Next Episode')} ({t('Episode')} {episode + 1}) ?",

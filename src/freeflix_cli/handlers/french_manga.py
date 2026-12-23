@@ -14,7 +14,9 @@ from ..cli_utils import (
     spinner,
     crumb,
 )
-from .playback import play_episode_flow, download_episodes_batch, _pick_player_for_batch
+from .playback import (
+    play_episode_flow, download_episodes_batch, _pick_player_for_batch, go_to_next,
+)
 from ..i18n import t
 from ..icons import icon
 from ..tracker import tracker
@@ -55,17 +57,14 @@ def _play_episodes(series_title, series_url, lang, episodes, ep_nums, ep_idx, co
             season_url=series_url,
             logo_url=cover,
             headers=headers,
+            has_next=ep_idx + 1 < len(ep_nums),
         )
 
         if not success:
             return
         if ep_idx + 1 < len(ep_nums):
             nxt = ep_nums[ep_idx + 1]
-            if select_from_list(
-                [t("Yes"), t("No")],
-                f"{t('Play next episode:')} {t('Episode')} {nxt}?",
-                clear_on_back=False, inline=True,
-            ) == 0:
+            if go_to_next(f"{t('Play next episode:')} {t('Episode')} {nxt}?"):
                 ep_idx += 1
                 continue
         break

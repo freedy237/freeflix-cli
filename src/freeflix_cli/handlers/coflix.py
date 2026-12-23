@@ -17,7 +17,9 @@ from ..tracker import tracker
 from ..icons import icon
 from ..i18n import t
 from .. import terminal_image
-from .playback import play_episode_flow, download_episodes_batch, _pick_player_for_batch
+from .playback import (
+    play_episode_flow, download_episodes_batch, _pick_player_for_batch, go_to_next,
+)
 from ..player_manager import episode_badges
 from ..cli_utils import skeleton, spinner
 
@@ -264,13 +266,10 @@ def handle_coflix():
                                 season_url=selected_season_access.url,
                                 logo_url=content.img,
                                 headers=headers,
+                                has_next=ep_idx + 1 < len(season.episodes),
                             )
-                            if success and ep_idx + 1 < len(season.episodes) and (
-                                select_from_list(
-                                    [t("Yes"), t("No")],
-                                    f"{t('Play next episode:')} {season.episodes[ep_idx + 1].title}?",
-                                    clear_on_back=False, inline=True,
-                                ) == 0
+                            if success and ep_idx + 1 < len(season.episodes) and go_to_next(
+                                f"{t('Play next episode:')} {season.episodes[ep_idx + 1].title}?"
                             ):
                                 ep_idx += 1
                                 continue
@@ -414,6 +413,7 @@ def resume_coflix(data):
             season_url=data["season_url"],
             logo_url=data.get("logo_url"),
             headers=headers,
+            has_next=ep_idx + 1 < len(season.episodes),
         )
 
         if success:
@@ -423,13 +423,8 @@ def resume_coflix(data):
 
         if playback_success:
             if ep_idx + 1 < len(season.episodes):
-                if (
-                    select_from_list(
-                        [t("Yes"), t("No")],
-                        f"{t('Play next:')} {season.episodes[ep_idx+1].title}?",
-                        clear_on_back=False, inline=True,
-                    )
-                    == 0
+                if go_to_next(
+                    f"{t('Play next:')} {season.episodes[ep_idx+1].title}?"
                 ):
                     ep_idx += 1
                     continue

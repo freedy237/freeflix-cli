@@ -14,6 +14,8 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/device.dart';
 import '../../core/memory.dart';
 import '../../core/i18n.dart';
+import '../../core/download_names.dart';
+import '../../core/local_episodes.dart';
 import '../../core/error_text.dart';
 import '../../core/picture_in_picture.dart';
 import '../../core/playback_session.dart';
@@ -135,6 +137,12 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   bool _nextLookup = false;
   SubtitleOption? _selectedSubtitle;
   NextEpisode? _nextEpisode;
+
+  /// A downloaded video: what it is, its file, and the episodes beside it.
+  late PlaybackMetadata? _local = widget.local;
+  late String _localSource = widget.localSource;
+  late String _file = widget.url;
+  List<DownloadJob> _files = const [];
   String? _error;
   String? _status;
   Map<String, String> _headers = const {};
@@ -265,6 +273,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _completedSub = _player.stream.completed.listen((completed) {
       if (completed) {
         _saveProgress();
+        unawaited(_saveLocalPosition());
         unawaited(_syncAniList(completed: true));
         unawaited(_recordWatchOnce());
         unawaited(_prepareNextEpisode().then((_) => _startCountdown()));
@@ -281,6 +290,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         'Session de lecture introuvable. Reviens à la fiche pour relancer.',
       );
     } else {
+      unawaited(_loadFiles());
       _openDirect();
     }
   }
@@ -373,8 +383,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   /// anything over the picture; what fails is sent another time.
   Future<void> _syncAniList({bool completed = false}) async {
     // A downloaded file says itself what it is.
-    final metadata = widget.local ?? _metadata;
-    final episode = widget.local == null ? metadata.episodeUrl : widget.url;
+    final metadata = _local ?? _metadata;
+    final episode = _local == null ? metadata.episodeUrl : _file;
     if (!metadata.resumable || episode.isEmpty || episode == _anilistEpisode) {
       return;
     }
@@ -388,10 +398,10 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       }
     }
     _anilistEpisode = episode;
-    if (widget.local != null) unawaited(markDownloadWatched(path: widget.url));
+    if (_local != null) unawaited(markDownloadWatched(path: _file));
     try {
       final changed = await anilistRecordEpisode(
-        source: widget.local == null ? _source : widget.localSource,
+        source: _local == null ? _source : _localSource,
         seriesTitle: metadata.seriesTitle,
         seasonTitle: metadata.seasonTitle,
         episodeTitle: metadata.episodeTitle,
@@ -1020,9 +1030,14 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     });
     try {
       await _cacheReady;
+      final start = _isFile ? LocalPositions.of(_file) : null;
       await _player
           .open(
-            Media(widget.url, httpHeaders: _headers.isEmpty ? null : _headers),
+            Media(
+              _file,
+              httpHeaders: _headers.isEmpty ? null : _headers,
+              start: start,
+            ),
           )
           .timeout(const Duration(seconds: 20));
       if (!mounted || token != _token) return;
@@ -1037,6 +1052,14 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       if (failure == null) {
         _watchStalls();
         unawaited(_exploreQualities());
+        if (_isFile) {
+          _progressTimer?.cancel();
+          _progressTimer = Timer.periodic(
+            const Duration(seconds: 10),
+            (_) => unawaited(_saveLocalPosition()),
+          );
+        }
+        if (_local != null) unawaited(_loadSegments());
       }
     } catch (error) {
       if (mounted && token == _token) {
@@ -1496,21 +1519,20 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     }
   }
 
-  bool get _isFile =>
-      widget.sessionId.isEmpty && !widget.url.startsWith('http');
+  bool get _isFile => widget.sessionId.isEmpty && !_file.startsWith('http');
 
   Future<List<SubtitleOption>> _searchSubtitles() async {
     final beside = _isFile
-        ? localSubtitles(path: widget.url)
+        ? localSubtitles(path: _file)
         : const <SubtitleOption>[];
-    final about = widget.local ?? _metadata;
+    final about = _local ?? _metadata;
     // Those of the disk do not need the connection.
     if (beside.isNotEmpty || about.seriesTitle.isEmpty) return beside;
     return findSubtitles(
       seriesTitle: about.seriesTitle,
       seasonTitle: about.seasonTitle,
       episodeTitle: about.episodeTitle,
-      isMovie: widget.local == null && _isMovieMetadata,
+      isMovie: _local == null && _isMovieMetadata,
       language: contentLanguage.value,
     ).timeout(const Duration(seconds: 45));
   }
@@ -1576,8 +1598,10 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   Future<void> _loadSegments() async {
-    if (_segments.isNotEmpty || !_isSeries) return;
-    final episode = _metadata.episodeUrl;
+    final about = _local ?? _metadata;
+    if (_segments.isNotEmpty || (_local == null && !_isSeries)) return;
+    String playing() => _local == null ? _metadata.episodeUrl : _file;
+    final episode = playing();
     try {
       final duration = _player.state.duration > Duration.zero
           ? _player.state.duration
@@ -1588,13 +1612,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       final found = _traceEnabled && _source == 'Test'
           ? testSegments(seconds)
           : await skipSegments(
-              source: _source,
-              seriesTitle: _metadata.seriesTitle,
-              seasonTitle: _metadata.seasonTitle,
-              episodeTitle: _metadata.episodeTitle,
+              source: _local == null ? _source : _localSource,
+              seriesTitle: about.seriesTitle,
+              seasonTitle: about.seasonTitle,
+              episodeTitle: about.episodeTitle,
               duration: seconds,
             );
-      if (!mounted || episode != _metadata.episodeUrl) return;
+      if (!mounted || episode != playing()) return;
       _segments = [
         ...found,
         // Nobody described the credits: offer the next episode at the end.
@@ -1700,6 +1724,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       unawaited(updatePictureInPicture(playing: false, leave: true));
       unawaited(resetScreenBrightness());
     }
+    unawaited(_saveLocalPosition());
     if (_metadata.resumable) {
       unawaited(_saveProgress());
       if (!_watchRecorded &&
@@ -1755,6 +1780,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   bool get _isLive => _source == 'Live TV' || _source == 'live';
 
   bool get _isSeries {
+    if (_local != null) return _files.length > 1;
     final season = _metadata.seasonTitle.toLowerCase();
     return _metadata.resumable &&
         season != 'movie' &&
@@ -1767,10 +1793,52 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   /// The season is known when the video starts from its page, but not when it
   /// is resumed from the home page.
   Future<void> _loadPlaylist() {
+    if (_local != null) return _loadFiles();
     if (_metadata.playlist.length > 1 || !_isSeries) return Future.value();
     return _playlistLoading ??= _fetchPlaylist().whenComplete(
       () => _playlistLoading = null,
     );
+  }
+
+  /// Asked again each time: a download may have ended meanwhile.
+  Future<void> _loadFiles() async {
+    if (_local == null) return;
+    try {
+      final jobs = await downloadJobs();
+      final found = localEpisodes(jobs, _file)
+          .where((job) => job.path == _file || File(job.path).existsSync())
+          .toList();
+      if (mounted) setState(() => _files = found);
+    } catch (_) {
+      // The episode being watched does not need the list.
+    }
+  }
+
+  Future<void> _openFile(String path) async {
+    final job = _files.where((job) => job.path == path).firstOrNull;
+    if (job == null || path == _file) return;
+    if (_hasPlayed) unawaited(_player.pause());
+    await _saveLocalPosition();
+    if (!mounted) return;
+    setState(() {
+      _stopCountdown();
+      _file = _masterUrl = _currentUrl = path;
+      _local = localMetadata(job);
+      _localSource = sourceOf(job.source, job.image);
+      _title = job.title;
+      _nextEpisode = null;
+      _selectedSubtitle = null;
+      _segments = const [];
+      _segment.value = null;
+      _hasPlayed = false;
+    });
+    await _openDirect();
+  }
+
+  Future<void> _saveLocalPosition() async {
+    if (!_isFile || _trying || !_hasPlayed) return;
+    final state = _player.state;
+    await LocalPositions.save(_file, state.position, state.duration);
   }
 
   Future<void> _fetchPlaylist() async {
@@ -1819,6 +1887,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 
   /// Place of the current episode. Older history entries only share its number.
   int _currentEntry(List<PlaylistEntry> entries) {
+    if (_local != null) return entries.indexWhere((e) => e.url == _file);
     final url = _metadata.episodeUrl;
     if (url.isNotEmpty) {
       final index = entries.indexWhere((entry) => entry.url == url);
@@ -1836,6 +1905,21 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   Future<void> _prepareNextEpisode() async {
+    if (_local != null) {
+      await _loadFiles();
+      final entries = _playlistEntries();
+      final index = _currentEntry(entries);
+      if (!mounted || index < 0 || index + 1 >= entries.length) return;
+      final next = entries[index + 1];
+      setState(
+        () => _nextEpisode = NextEpisode(
+          episodeTitle: next.title,
+          episodeUrl: next.url,
+          players: const [],
+        ),
+      );
+      return;
+    }
     if (_nextLookup || _nextEpisode != null || !_metadata.resumable) return;
     final season = _metadata.seasonTitle.toLowerCase();
     if (season == 'movie' || season == 'film') return;
@@ -1920,6 +2004,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   Future<void> _playNextEpisode() async {
     final next = _nextEpisode;
     if (next == null) return;
+    if (_local != null) return _openFile(next.episodeUrl);
     await _startEpisode(
       next.episodeTitle,
       next.players,
@@ -1979,6 +2064,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   /// Queue shown by the playlist button : the season episodes carried by the
   /// detail page, or the current episode plus the lazily discovered next one.
   List<PlaylistEntry> _playlistEntries() {
+    if (_local != null) return localEntries(_files);
     final entries = <PlaylistEntry>[..._metadata.playlist];
     if (entries.isEmpty && _metadata.episodeUrl.isNotEmpty) {
       entries.add(
@@ -2003,6 +2089,11 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     return entries;
   }
 
+  String get _panelTitle => _local == null
+      ? trName(_metadata.seasonTitle)
+      // Only what is on the device: say so.
+      : '${_local!.seriesTitle} · ${tr('Téléchargés')}';
+
   bool get _hasNextEpisode {
     if (_nextEpisode != null) return true;
     final entries = _playlistEntries();
@@ -2011,6 +2102,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   Future<void> _playPlaylistEntry(PlaylistEntry entry) async {
+    if (_local != null) return _openFile(entry.url);
     final currentUrl = _metadata.episodeUrl;
     if (currentUrl.isNotEmpty && entry.url == currentUrl) return;
     var players = entry.players;
@@ -2883,6 +2975,8 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         if (target < Duration.zero) target = Duration.zero;
         if (target > _durationNotifier.value) target = _durationNotifier.value;
         _dragPositionNotifier.value = target;
+        // The thumbnail of a downloaded video already says it all.
+        if (widget.playerPage._isFile) return;
         _showFlash(
           _Flash(
             _FlashKind.scrub,
@@ -3314,9 +3408,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(tr('Épisodes'), style: textTheme.titleLarge),
-                    if (page._metadata.seasonTitle.isNotEmpty)
+                    if (page._panelTitle.isNotEmpty)
                       Text(
-                        trName(page._metadata.seasonTitle),
+                        page._panelTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: textTheme.labelMedium,
@@ -3989,16 +4083,14 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SeekPreview(
-                    path: widget.playerPage.widget.url,
-                    position: target,
-                  ),
+                  SeekPreview(path: widget.playerPage._file, position: target),
                   const SizedBox(height: 6),
                   Text(
-                    _formatDuration(target),
+                    _previewLabel(target),
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w700,
+                      shadows: [Shadow(blurRadius: 6)],
                     ),
                   ),
                 ],
@@ -4006,6 +4098,14 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             ),
           ),
   );
+
+  /// The time aimed at, and the jump when the finger slides on the video.
+  String _previewLabel(Duration target) {
+    final time = _formatDuration(target);
+    if (_drag != _Drag.seek) return time;
+    final jump = (target - _dragFrom).inSeconds;
+    return '$time  (${jump < 0 ? '−' : '+'}${jump.abs()} s)';
+  }
 
   Widget _buildQualityChip() {
     final page = widget.playerPage;
@@ -4739,9 +4839,17 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                 if (widget.playerPage._trying)
                   Center(child: _buildLoadingBadge()),
                 if (_visible && _onPhone && !widget.playerPage._trying)
-                  _buildCenterTransport(),
+                  // The buttons leave their place to the thumbnail.
+                  ValueListenableBuilder<Duration?>(
+                    valueListenable: _dragPositionNotifier,
+                    builder: (context, target, child) => Visibility(
+                      visible: target == null || !widget.playerPage._isFile,
+                      child: child!,
+                    ),
+                    child: _buildCenterTransport(),
+                  ),
                 if (_visible) ...[_buildTopBar(), _buildBottomBar()],
-                if (widget.playerPage.widget.local != null) _buildPreview(),
+                if (widget.playerPage._isFile) _buildPreview(),
                 _buildSkipButton(),
                 if (_notice != null)
                   Positioned(

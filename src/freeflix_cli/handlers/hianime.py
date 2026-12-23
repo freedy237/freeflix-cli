@@ -20,18 +20,23 @@ from ..cli_utils import (
     spinner,
     crumb,
 )
-from ..player_manager import play_video
+from ..player_manager import (
+    next_episode_asked, play_video, prepare_playback, stream_was_dead,
+)
 from .playback import analyze_stream_choices
 from ..tracker import tracker
 from ..icons import icon
 from ..i18n import t
 
 
-def _play_stream(provider_title, slug, episode, stream, cover_url):
+def _play_stream(provider_title, slug, episode, stream, cover_url,
+                 has_next=False, auto=False):
     """Play one resolved HiAnime stream ; save progress on success."""
     headers = dict(stream.get("headers") or {})
     subs = stream.get("subtitles") or []
     subtitle_url = subs[0]["url"] if subs else None
+    prepare_playback("HiAnime", provider_title, "", f"Episode {episode}",
+                     has_next=has_next, auto=auto)
     ok = play_video(
         stream["url"],
         headers=headers,
@@ -77,6 +82,7 @@ def handle_hianime_episode(title, slug, start_episode, cover_url=None,
                            total_eps=None):
     """Episode loop : pick a stream, play, propose the next one."""
     episode = start_episode
+    kept = None  # server (and so SUB or DUB) of the episode just watched
     while True:
         with spinner(t("Loading stream from HiAnime…")):
             streams = goldenanime.extract_hianime_episode(slug, episode)
@@ -89,15 +95,28 @@ def handle_hianime_episode(title, slug, start_episode, cover_url=None,
             if tracker.get_analyze_players() else {}
         )
         labels = _stream_labels(streams, quality_map) + [t("← Back")]
-        c_idx = select_from_list(labels, f"{icon('tv')} {t('Select Stream:')}",
-                                 clear_on_back=False, inline=True)
+        nxt = episode + 1
+        has_next = not total_eps or nxt <= total_eps
+        c_idx = next((i for i, s in enumerate(streams)
+                      if kept and s["source"] == kept), None)
+        auto = c_idx is not None
+        if not auto:
+            c_idx = select_from_list(labels, f"{icon('tv')} {t('Select Stream:')}",
+                                     clear_on_back=False, inline=True)
         if c_idx >= len(streams):
             return
-        if not _play_stream(title, slug, episode, streams[c_idx], cover_url):
+        if not _play_stream(title, slug, episode, streams[c_idx], cover_url,
+                            has_next=has_next, auto=auto):
+            if auto and stream_was_dead():
+                kept = None  # let the viewer choose another server
+                continue
             return
-        nxt = episode + 1
+        kept = streams[c_idx]["source"] if next_episode_asked() else None
         if total_eps and nxt > total_eps:
             return
+        if kept:
+            episode = nxt
+            continue
         choice = select_from_list(
             [f"{icon('play')} {t('Play Episode')} {nxt}", t("← Back")],
             f"{t('Episode')} {episode} {t('finished:')}",
