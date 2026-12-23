@@ -496,6 +496,9 @@ const english = <String, String>{
   'Matchs': 'Matches',
   'Pas de connexion : dernier programme connu.':
       'No connection: last known schedule.',
+  'Service des matchs injoignable': 'Match service unreachable',
+  'Il y a peut-être des matchs aujourd’hui, mais leur source ne répond plus.':
+      'There may be matches today, but their source no longer answers.',
   'Programme indisponible': 'Schedule unavailable',
   'Reviens un peu plus tard.': 'Come back a little later.',
   'Aucune sortie annoncée': 'No release announced',
