@@ -11,6 +11,7 @@ on:
       - 'rust/**'
       - 'scripts/flutter-env.sh'
       - '.github/workflows/app-installers.yml'
+      - '.github/gradle/**'
 
 permissions:
   contents: write
@@ -109,6 +110,11 @@ jobs:
           "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Ask Google's copy of Maven Central first
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp .github/gradle/mirror.init.gradle.kts ~/.gradle/init.d/
       - name: Signing key
         shell: bash
         env:
