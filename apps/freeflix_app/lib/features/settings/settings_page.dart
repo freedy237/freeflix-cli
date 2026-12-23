@@ -13,6 +13,7 @@ import '../../src/rust/api/anilist.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/state.dart';
 import 'connection_panel.dart';
+import 'version_panel.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -514,6 +515,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                 InfoPill(label: tr('Desktop d’abord')),
                               ],
                             ),
+                            const SizedBox(height: 14),
+                            const VersionPanel(),
                             const SizedBox(height: 14),
                             Text(
                               tr(

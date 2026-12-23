@@ -200,7 +200,7 @@ fn same_title(left: &str, right: &str) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ImdbTitle {
     pub(crate) id: String,
-    name: String,
+    pub(crate) name: String,
     image: String,
     is_movie: bool,
     year: i32,

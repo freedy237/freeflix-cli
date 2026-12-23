@@ -581,4 +581,13 @@ const english = <String, String>{
   'Plus': 'More',
   'Taille': 'Size',
   'Décalage': 'Delay',
+  '{0} sources': '{0} sources',
+  'Tu voulais peut-être dire': 'Did you mean',
+  'Tu as la dernière version connue.': 'You have the latest known version.',
+  'La version {0} est disponible.': 'Version {0} is available.',
+  'Télécharger la mise à jour': 'Download the update',
+  'Voir les nouveautés': 'See what is new',
+  'Chercher une mise à jour': 'Look for an update',
+  'Signaler un problème': 'Report a problem',
+  'Rapport copié, sans donnée personnelle. Colle-le dans la page qui s’ouvre et décris le problème.': 'Report copied, without personal data. Paste it in the page that opens and describe the problem.',
 };

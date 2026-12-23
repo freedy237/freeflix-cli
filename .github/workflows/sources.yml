@@ -1,0 +1,22 @@
+name: Sources
+
+# Once a day, ask every source for a title that never leaves. A red run says
+# that a site moved or changed: correct sources.json, the applications follow.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 5 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  search:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Search on every source
+        working-directory: apps/freeflix_app/rust
+        run: cargo test --lib every_source_answers -- --ignored --nocapture

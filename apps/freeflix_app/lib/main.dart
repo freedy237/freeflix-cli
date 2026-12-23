@@ -16,7 +16,10 @@ import 'core/platform_folders.dart';
 import 'core/poster_provider.dart';
 import 'core/releases.dart';
 import 'core/rust_bootstrap.dart';
+import 'core/updates.dart';
 import 'src/rust/api/downloads.dart';
+import 'src/rust/api/remote.dart';
+import 'src/rust/api/state.dart';
 
 Future<void> main() async {
   final clock = Stopwatch()..start();
@@ -61,6 +64,11 @@ Future<void> main() async {
   // After the first page: opening the app comes first.
   Timer(const Duration(seconds: 4), () {
     unawaited(resumeInterruptedDownloads().catchError((_) {}));
+  });
+  Timer(const Duration(seconds: 7), () {
+    unawaited(backUpHistory().catchError((_) {}));
+    unawaited(refreshAddresses().catchError((_) {}));
+    unawaited(lookForUpdate());
   });
   Timer(const Duration(seconds: 10), () {
     watchReleases();

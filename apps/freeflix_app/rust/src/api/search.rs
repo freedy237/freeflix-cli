@@ -60,6 +60,27 @@ pub async fn search_source(
     .map_err(|error| anyhow!("recherche interrompue: {error}"))?
 }
 
+/// Titles close to what is being typed, spelling mistakes included.
+pub async fn suggest_titles(query: String) -> Vec<String> {
+    let Ok(http) = new_http_client() else {
+        return Vec::new();
+    };
+    let found = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        super::language::imdb_search(&http, &query),
+    )
+    .await
+    .unwrap_or_default();
+    let mut titles: Vec<String> = Vec::new();
+    for entry in found {
+        if !titles.iter().any(|title| title.eq_ignore_ascii_case(&entry.name)) {
+            titles.push(entry.name);
+        }
+    }
+    titles.truncate(8);
+    titles
+}
+
 /// Posters of a small batch of content pages, in the order of `urls`. A page
 /// that fails or is too slow yields an empty string, the others are kept.
 pub async fn fetch_posters(source: String, urls: Vec<String>) -> Vec<String> {
@@ -118,11 +139,11 @@ fn new_http_client() -> Result<Arc<dyn HttpClient>> {
 }
 
 fn french_stream(http: &Arc<dyn HttpClient>) -> FrenchStream {
-    FrenchStream::new(http.clone(), "https://fs26.lol")
+    FrenchStream::new(http.clone(), super::remote::address("French-Stream"))
 }
 
 fn coflix(http: &Arc<dyn HttpClient>) -> Coflix {
-    Coflix::new(http.clone(), "https://coflix.ac")
+    Coflix::new(http.clone(), super::remote::address("Coflix"))
 }
 
 async fn fetch_posters_inner(source: String, urls: Vec<String>) -> Result<Vec<String>> {
@@ -215,7 +236,7 @@ async fn search_anime_sama(
     http: &Arc<dyn HttpClient>,
     query: &str,
 ) -> Result<Vec<SearchHit>> {
-    let source = AnimeSama::new(http.clone(), "https://anime-sama.tv");
+    let source = AnimeSama::new(http.clone(), super::media::anime_origin());
     let results = source
         .search(query)
         .await
@@ -302,7 +323,7 @@ async fn search_hianime(
     query: &str,
     full: bool,
 ) -> Result<Vec<SearchHit>> {
-    let source = HiAnime::new(http.clone(), "https://hianime.at");
+    let source = HiAnime::new(http.clone(), super::remote::address("HiAnime"));
     let results = if full {
         source.search(query).await
     } else {
@@ -325,7 +346,7 @@ async fn search_french_manga(
     http: &Arc<dyn HttpClient>,
     query: &str,
 ) -> Result<Vec<SearchHit>> {
-    let source = FrenchManga::new(http.clone(), "https://w16.french-manga.net");
+    let source = FrenchManga::new(http.clone(), super::remote::address("French-Manga"));
     let results = source
         .search(query)
         .await
@@ -383,6 +404,36 @@ mod live_tests {
     use super::*;
     use crate::api::media::open_media;
     use std::time::Instant;
+
+    /// Run every day by GitHub, see `.github/workflows/sources.yml`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network: health of every source"]
+    async fn every_source_answers() {
+        let mut silent = Vec::new();
+        for (source, title) in [
+            ("Anime-Sama", "naruto"),
+            ("French-Stream", "tracker"),
+            ("Coflix", "from"),
+            ("HiAnime", "naruto"),
+            ("French-Manga", "naruto"),
+            ("GoldenMS", "from"),
+        ] {
+            let mut found = 0;
+            for _ in 0..3 {
+                let hits = search_source_inner(title.into(), source.into(), false).await;
+                found = hits.map_or(0, |hits| hits.len());
+                if found > 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+            eprintln!("SOURCE {source}: {found}");
+            if found == 0 {
+                silent.push(source);
+            }
+        }
+        assert!(silent.is_empty(), "sans réponse : {silent:?}");
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "network: timing of every provider"]
