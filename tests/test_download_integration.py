@@ -222,3 +222,23 @@ def test_hls_download_with_a_missing_segment_publishes_nothing(
     # A hole in the timeline must NEVER become a published video.
     assert not list(out.glob("*.mp4"))
     assert state["hits"].get("seg3.ts", 0) >= 1
+
+
+def test_a_hole_is_seen_even_when_the_duration_looks_right(tmp_path):
+    """yt-dlp may resume past a fragment it never received."""
+    _make_hls(tmp_path)
+    src = tmp_path / "source"
+
+    def joined(name, numbers):
+        raw = tmp_path / f"{name}.ts"
+        raw.write_bytes(b"".join(
+            (src / f"seg{n}.ts").read_bytes() for n in numbers))
+        out = tmp_path / f"{name}.mp4"
+        subprocess.run([FFMPEG, "-loglevel", "error", "-copyts", "-i", str(raw),
+                        "-c", "copy", str(out)], check=True, timeout=60)
+        return str(out)
+
+    whole, holed = joined("whole", range(6)), joined("holed", (0, 1, 2, 4, 5))
+    assert pm._verify_download(holed, 6.0, None, 0.5)[0]  # fooled by the clock
+    assert pm._has_hole(holed)
+    assert not pm._has_hole(whole)

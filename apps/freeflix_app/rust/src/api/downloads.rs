@@ -1385,8 +1385,10 @@ fn ytdlp_arguments(spec: &DownloadSpec) -> Vec<String> {
         "--no-overwrites",
         "--downloader",
         "native",
+        // One at a time: with several, a paused download could resume past a
+        // fragment that never came, and the video had a hole.
         "--concurrent-fragments",
-        "8",
+        "1",
         "--abort-on-unavailable-fragments",
         "--fragment-retries",
         "10",

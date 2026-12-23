@@ -2167,6 +2167,31 @@ def _verify_download(path: str, expected_duration=None,
     return True, "ok"
 
 
+def _has_hole(path: str, longest: float = 1.0) -> bool:
+    """True when the picture stops for more than *longest* seconds inside the
+    file. The duration does not tell: the clock keeps running over a hole."""
+    ff = _resolve_tool("ffprobe")
+    if not ff:
+        return False
+    cmd = [ff, "-v", "error", "-select_streams", "v:0", "-show_entries",
+           "packet=dts_time", "-of", "csv=p=0", path]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300,
+                           encoding="utf-8", errors="replace")
+    except Exception:
+        return False
+    previous = None
+    for line in r.stdout.splitlines():
+        try:
+            now = float(line.strip().rstrip(","))
+        except ValueError:
+            continue
+        if previous is not None and now - previous > longest:
+            return True
+        previous = now
+    return False
+
+
 def _find_staged_output(temp_dir: str, safe_title: str):
     """Largest finished media file produced in the temp dir (ignore .part,
     .ytdl, .aria2 and previous .incomplete attempts)."""
@@ -2788,16 +2813,19 @@ def _download_stream(
     staged = None
     data_bad = False      # True only when the produced file failed verification
     max_attempts = 2
+    attempt = 0
     # Attempt 2 resumes: completed HLS fragments are kept, so a single CDN
     # reset does not restart a 1 GB episode from zero.
     retry_cmd = None
-    for attempt in range(1, max_attempts + 1):
+    while attempt < max_attempts:
+        attempt += 1
         if attempt > 1:
             # Never resume an inconsistent pair (.part without .ytdl): yt-dlp
             # would append the beginning a second time.
             if is_hls and not _hls_resume_ready(frag_tmp):
                 _purge_download_temp(frag_tmp)
             retry_cmd = _builder(2) if _builder else _conservative(cmd)
+        resumed = is_hls and _hls_resume_ready(frag_tmp)
         rc = None
         try:
             rc = _run(cmd if attempt == 1 else retry_cmd)
@@ -2860,6 +2888,11 @@ def _download_stream(
         ok, reason = _verify_download(
             staged, expected_duration, expected_size, expected_tolerance
         )
+        # yt-dlp fetches several fragments at once and may note as done one
+        # that never came: the resumed file then skips it without a word.
+        if ok and resumed and _has_hole(staged):
+            ok, reason = False, "hole"
+            max_attempts = attempt + 1  # once more, from a clean start
         if ok:
             dl_ok = True
             break
@@ -2971,6 +3004,7 @@ def _download_reason(code: str) -> str:
     """Human-readable cause for a rejected staged download."""
     return {
         "short": t("video is shorter than expected (missing segments)"),
+        "hole": t("video is shorter than expected (missing segments)"),
         "size": t("file size does not match the server (missing data)"),
         "unreadable": t("file cannot be decoded"),
         "empty": t("file is empty"),
