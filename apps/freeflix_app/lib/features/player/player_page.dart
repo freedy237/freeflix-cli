@@ -21,6 +21,7 @@ import '../../core/poster_provider.dart';
 import '../../core/screen_controls.dart';
 import '../../design/tokens.dart';
 import '../../core/test_session.dart';
+import '../../src/rust/api/elsewhere.dart';
 import '../../src/rust/api/skip.dart';
 import '../../core/anilist_link.dart';
 import '../../core/data_usage.dart';
@@ -676,7 +677,10 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     // once every other player had its chance.
     final slow = <int>{};
     var alone = startIndex > 0;
-    while (waiting.isNotEmpty || running.isNotEmpty) {
+    while (waiting.isNotEmpty ||
+        running.isNotEmpty ||
+        await _lookElsewhere(waiting, token)) {
+      if (!mounted || token != _token) return;
       while (waiting.isNotEmpty && running.length < (alone ? 1 : 5)) {
         final index = waiting.removeAt(0);
         running[index] = _takeAhead(index) ?? _resolvePlayer(index);
@@ -778,6 +782,38 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           lastError ??
           tr('Aucun lecteur de cette source ne répond pour le moment.');
     });
+  }
+
+  /// Episode already looked for on the other sources.
+  PlaybackMetadata? _soughtElsewhere;
+
+  /// No player answers here: add those of the same episode on another source.
+  Future<bool> _lookElsewhere(List<int> waiting, int token) async {
+    if (_isLive || identical(_soughtElsewhere, _metadata)) return false;
+    _soughtElsewhere = _metadata;
+    if (!_hasPlayed) {
+      setState(() => _status = tr('Recherche sur une autre source…'));
+    }
+    List<PlayOption> found;
+    try {
+      found = await sameEpisodeElsewhere(
+        source: _source,
+        series: _metadata.seriesTitle,
+        season: _metadata.seasonTitle,
+        episode: _metadata.episodeTitle,
+        language: _players.firstOrNull?.language ?? '',
+      );
+    } catch (_) {
+      return false;
+    }
+    _trace('elsewhere ${found.length} players');
+    if (!mounted || token != _token || found.isEmpty) return false;
+    waiting.addAll([
+      for (var index = 0; index < found.length; index++)
+        _players.length + index,
+    ]);
+    setState(() => _players = [..._players, ...found]);
+    return true;
   }
 
   Future<_ResolvedPlayer> _resolvePlayer(int index) =>

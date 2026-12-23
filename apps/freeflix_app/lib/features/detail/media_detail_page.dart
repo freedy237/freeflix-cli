@@ -13,6 +13,7 @@ import '../../design/poster.dart';
 import '../../core/download_names.dart';
 import '../../core/facts.dart';
 import '../../core/preload.dart';
+import '../../src/rust/api/elsewhere.dart';
 import '../../src/rust/api/known_pages.dart';
 import '../../core/sizes.dart';
 import '../../src/rust/api/search.dart';
@@ -814,7 +815,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     setState(() => _busy = true);
     StreamResult? stream;
     var candidates = players;
-    try {
+    Future<void> first(List<PlayOption> players) async {
       for (final (index, player) in players.indexed) {
         try {
           stream = await resolvePlay(
@@ -833,10 +834,31 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           continue;
         }
       }
+    }
+
+    try {
+      await first(players);
+      if (stream == null) {
+        final slash = subfolder.indexOf('/');
+        await first(
+          await sameEpisodeElsewhere(
+            source: _source,
+            series: slash < 0 ? _title : subfolder.substring(0, slash),
+            season: slash < 0 ? 'Movie' : subfolder.substring(slash + 1),
+            episode: slash < 0
+                ? ''
+                : title.replaceFirst(RegExp(r'^.*? - S\d+E'), 'Episode '),
+            language: players.first.language,
+          ),
+        );
+      }
+    } catch (_) {
+      // Said below.
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (stream == null) {
+    final link = stream;
+    if (link == null) {
       if (mounted) {
         _snack(tr('Aucun lecteur de cette source ne répond pour le moment.'));
       }
@@ -847,8 +869,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     List<StreamVariant> variants = const [];
     try {
       variants = await streamVariants(
-        url: stream.url,
-        headers: stream.headers,
+        url: link.url,
+        headers: link.headers,
       ).timeout(const Duration(seconds: 20));
     } catch (_) {
       variants = const [];
@@ -856,13 +878,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     if (!mounted) return;
 
     if (variants.isEmpty) {
-      await _startDownload(
-        stream,
-        candidates,
-        title,
-        subfolder,
-        quality: 'Auto',
-      );
+      await _startDownload(link, candidates, title, subfolder, quality: 'Auto');
       return;
     }
     try {
@@ -872,7 +888,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         for (final variant in variants) {
           if (variant.height == preferred) {
             await _startDownload(
-              stream,
+              link,
               candidates,
               title,
               subfolder,
@@ -887,7 +903,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       // Fall back to the quality chooser.
     }
     if (!mounted) return;
-    _showDownloadQuality(stream, candidates, variants, title, subfolder);
+    _showDownloadQuality(link, candidates, variants, title, subfolder);
   }
 
   double get _minutes {

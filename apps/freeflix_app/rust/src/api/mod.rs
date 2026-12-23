@@ -2,6 +2,7 @@ pub mod anilist;
 pub mod anilist_sync;
 pub mod cinemeta;
 pub mod downloads;
+pub mod elsewhere;
 pub mod for_you;
 pub mod language;
 pub mod known_pages;

@@ -190,7 +190,7 @@ fn split_year(title: &str) -> (&str, Option<i32>) {
     }
 }
 
-fn same_title(left: &str, right: &str) -> bool {
+pub(crate) fn same_title(left: &str, right: &str) -> bool {
     // Page names lose their apostrophes: "s'habille" becomes "shabille".
     let compact = |title: &str| plain_title(title).replace(' ', "");
     let (left, right) = (compact(left), compact(right));
@@ -395,7 +395,7 @@ async fn find_on_sources(
     None
 }
 
-fn distinct(names: Vec<String>) -> Vec<String> {
+pub(crate) fn distinct(names: Vec<String>) -> Vec<String> {
     let mut kept: Vec<String> = Vec::new();
     for name in names {
         if !plain_title(&name).is_empty() && !kept.iter().any(|other| same_title(other, &name)) {
