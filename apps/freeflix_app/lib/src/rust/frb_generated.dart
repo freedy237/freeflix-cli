@@ -258,6 +258,7 @@ abstract class RustLibApi extends BaseApi {
     required String seriesUrl,
     required String episodeUrl,
     required String image,
+    required String language,
   });
 
   Future<MediaDetail> crateApiMediaOpenMedia({
@@ -323,6 +324,7 @@ abstract class RustLibApi extends BaseApi {
     required String seasonUrl,
     required String episodeUrl,
     required String image,
+    required String language,
   });
 
   Future<void> crateApiDownloadsResumeInterruptedDownloads();
@@ -1772,6 +1774,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String seriesUrl,
     required String episodeUrl,
     required String image,
+    required String language,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1785,6 +1788,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(seriesUrl, serializer);
           sse_encode_String(episodeUrl, serializer);
           sse_encode_String(image, serializer);
+          sse_encode_String(language, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1806,6 +1810,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           seriesUrl,
           episodeUrl,
           image,
+          language,
         ],
         apiImpl: this,
       ),
@@ -1823,6 +1828,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       "seriesUrl",
       "episodeUrl",
       "image",
+      "language",
     ],
   );
 
@@ -2294,6 +2300,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String seasonUrl,
     required String episodeUrl,
     required String image,
+    required String language,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2307,6 +2314,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(seasonUrl, serializer);
           sse_encode_String(episodeUrl, serializer);
           sse_encode_String(image, serializer);
+          sse_encode_String(language, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2328,6 +2336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           seasonUrl,
           episodeUrl,
           image,
+          language,
         ],
         apiImpl: this,
       ),
@@ -2345,6 +2354,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       "seasonUrl",
       "episodeUrl",
       "image",
+      "language",
     ],
   );
 

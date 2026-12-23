@@ -139,6 +139,9 @@ class PlayerMemory {
   static void remember(String source, String series, PlayOption player) {
     _working['$source|${player.language}'] = player.name;
     unawaited(SeriesMemory.set(source, series, 'player', player.name));
+    if (player.language.isNotEmpty) {
+      unawaited(SeriesMemory.set(source, series, 'language', player.language));
+    }
   }
 
   /// The player that worked for this series, else for this source, first.

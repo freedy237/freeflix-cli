@@ -5,6 +5,7 @@ import 'i18n.dart';
 import '../src/rust/api/media.dart';
 import '../src/rust/api/state.dart';
 import 'playback_session.dart';
+import 'series_memory.dart';
 
 /// Re-open the exact episode from a TUI history entry. If the episode cannot
 /// be recovered, fall back to its detail page without losing the user's click.
@@ -34,6 +35,7 @@ Future<void> resumeHistoryEntry(
       seasonUrl: entry.seasonUrl,
       episodeUrl: entry.episodeUrl,
       image: entry.image,
+      language: SeriesMemory.get(entry.source, entry.seriesTitle, 'language'),
     ).timeout(const Duration(seconds: 60));
     if (!context.mounted) return;
     final sessionId = PlaybackSessionStore.create(

@@ -27,6 +27,8 @@ pub struct HiAnimeShow {
     pub image: String,
     pub metadata: MediaMetadata,
     pub episodes: Vec<EpisodeAccess>,
+    /// Episodes that exist dubbed in English; all of them when it is not said.
+    pub dubbed: usize,
 }
 
 impl HiAnime {
@@ -241,9 +243,14 @@ impl HiAnime {
             .map(|element| element.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
 
+        let dubbed = dubbed_count(&document);
         let mut metadata = MediaMetadata {
             synopsis,
-            languages: vec!["SUB".to_string(), "DUB".to_string()],
+            languages: ["SUB", "DUB"]
+                .into_iter()
+                .filter(|language| *language == "SUB" || dubbed != Some(0))
+                .map(str::to_string)
+                .collect(),
             ..Default::default()
         };
         let item_selector = Selector::parse(".anisc-info .item").unwrap();
@@ -294,6 +301,7 @@ impl HiAnime {
             .await
             .unwrap_or_default();
         Ok(HiAnimeShow {
+            dubbed: dubbed.unwrap_or(usize::MAX).min(episodes.len()),
             title,
             image,
             metadata,
@@ -331,6 +339,15 @@ impl HiAnime {
     }
 
     pub async fn episode_players(&self, episode_id: &str) -> Result<Vec<Player>> {
+        self.episode_players_in(episode_id, &["sub", "dub"]).await
+    }
+
+    /// Only the wanted versions ("sub", "dub"), each with all its servers.
+    pub async fn episode_players_in(
+        &self,
+        episode_id: &str,
+        versions: &[&str],
+    ) -> Result<Vec<Player>> {
         let url = format!(
             "{}/api/theme/episode/servers?episodeId={episode_id}",
             self.origin
@@ -342,7 +359,7 @@ impl HiAnime {
         let engine = base64::engine::general_purpose::STANDARD;
         let xor_key = b"otaku-embed-v1";
         let mut players = Vec::new();
-        for language in ["sub", "dub"] {
+        for &language in versions {
             for server in ["ZokoAnime", "HD-1"] {
                 let pattern = format!(
                     r#"data-type="{}"[^>]*data-server-name="{}"[^>]*data-hash="([^"]*)""#,
@@ -401,7 +418,9 @@ impl HiAnime {
                 let Some(stream_url) = json.get("src").and_then(Value::as_str) else {
                     continue;
                 };
-                if stream_url.is_empty() {
+                if stream_url.is_empty()
+                    || players.iter().any(|player: &Player| player.url == stream_url)
+                {
                     continue;
                 }
                 players.push(Player {
@@ -414,7 +433,6 @@ impl HiAnime {
                     ],
                     slot: None,
                 });
-                break;
             }
         }
         if players.is_empty() {
@@ -425,3 +443,38 @@ impl HiAnime {
         Ok(players)
     }
 }
+/// Number of dubbed episodes told by the page of a show. None when the page
+/// tells nothing at all.
+fn dubbed_count(document: &Html) -> Option<usize> {
+    let stats = Selector::parse(".film-stats").unwrap();
+    // The first one is the show; the others are suggestions.
+    let stats = document.select(&stats).next()?;
+    let count = |name: &str| {
+        let selector = Selector::parse(name).unwrap();
+        let text = stats.select(&selector).next()?.text().collect::<String>();
+        text.trim().parse::<usize>().ok()
+    };
+    let dubbed = count(".tick-dub");
+    dubbed.or(count(".tick-sub").map(|_| 0))
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn the_page_tells_how_many_episodes_are_dubbed() {
+        let page = |ticks: &str| {
+            Html::parse_document(&format!(
+                r#"<div class="film-stats"><div class="tick">{ticks}</div></div>
+                <div class="film-stats"><div class="tick-item tick-dub">99</div></div>"#
+            ))
+        };
+        let sub = r#"<div class="tick-item tick-sub"><i class="fas"></i> 12 </div>"#;
+        let dub = r#"<div class="tick-item tick-dub"><i class="fas"></i> 8 </div>"#;
+        assert_eq!(dubbed_count(&page(&format!("{sub}{dub}"))), Some(8));
+        assert_eq!(dubbed_count(&page(sub)), Some(0));
+        assert_eq!(dubbed_count(&page("")), None);
+    }
+}
+
