@@ -130,32 +130,26 @@ bool looksLikeAnimeSearch(
 /// The same title among [hits], whatever its season says; the wanted season
 /// first when there is one.
 SearchHit? sameTitle(List<SearchHit> hits, String title, {int? season}) {
-  int? number(String text) => int.tryParse(
-    RegExp(
-          r'(?:saison|season)\s*(\d+)',
-          caseSensitive: false,
-        ).firstMatch(text)?.group(1) ??
-        '',
-  );
   final wanted = seriesName(title);
   final same = [
     for (final hit in hits)
       if (titleMatchRank(wanted, seriesName(hit.title)) == 0) hit,
   ];
-  final which = season ?? number(title);
-  return same.where((hit) => number(hit.title) == which).firstOrNull ??
+  final which = season ?? seasonIn(title);
+  return same.where((hit) => seasonIn(hit.title) == which).firstOrNull ??
       same.firstOrNull;
 }
 
 /// How well a title answers the query: 0 exact, 1 starts with it, 2 contains
 /// it as a word, 3 anything else.
 int titleMatchRank(String query, String title) {
-  String clean(String value) => value
-      .toLowerCase()
-      .replaceAll(RegExp(r'\s*[-–:(]?\s*(saison|season)\s*\d+.*$'), '')
-      .replaceAll(RegExp(r'\s*\(?(19|20)\d\d\)?$'), '')
-      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
-      .trim();
+  String clean(String value) =>
+      withoutLabels(value)
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s*[-–:(]?\s*(saison|season)\s*\d+.*$'), '')
+          .replaceAll(RegExp(r'\s*\(?(19|20)\d\d\)?$'), '')
+          .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+          .trim();
   final wanted = clean(query);
   final found = clean(title);
   if (wanted.isEmpty) return 3;

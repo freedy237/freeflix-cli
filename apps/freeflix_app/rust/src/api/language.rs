@@ -108,10 +108,37 @@ pub async fn find_in_language(card: MediaCard, language: String) -> Option<Media
     Some(result)
 }
 
+/// What a source adds to a title: "Jujutsu Kaisen (TV)", "[Dub]", "2nd
+/// Season", "Part 2". Another source does not write it, and nothing is found.
+pub(crate) fn without_labels(title: &str) -> String {
+    static LABELS: OnceLock<[regex::Regex; 2]> = OnceLock::new();
+    let [bracketed, ending] = LABELS.get_or_init(|| {
+        [
+            r"(?i)\s*[(\[]\s*(tv|ona|dub(bed)?|sub(bed)?|vf|vo|vostfr|uncensored|uncut|non censuré)\s*[)\]]\s*",
+            r"(?i)[\s:–-]+(\d+(st|nd|rd|th)\s+season|(part|partie|cour)\s+\d+|vostfr|vf)\s*$",
+        ]
+        .map(|pattern| regex::Regex::new(pattern).expect("static pattern"))
+    });
+    let mut kept = bracketed.replace_all(title.trim(), " ").trim().to_string();
+    // "Title 2nd Season Part 2" ends with two of them.
+    loop {
+        let shorter = ending.replace(&kept, "").trim().to_string();
+        if shorter.is_empty() || shorter == kept {
+            break;
+        }
+        kept = shorter;
+    }
+    if kept.is_empty() {
+        title.trim().to_string()
+    } else {
+        kept
+    }
+}
+
 /// Lower-case words without accents, season nor year: "Tracker - Saison 4"
 /// and "tracker" are the same title.
 pub(crate) fn plain_title(title: &str) -> String {
-    let title = split_year(title).0;
+    let title = &without_labels(split_year(title).0);
     let mut plain = String::new();
     for character in title.to_lowercase().chars() {
         let replacement = match character {
@@ -274,6 +301,7 @@ fn golden_card(card: &MediaCard, found: &ImdbTitle) -> MediaCard {
 }
 
 pub(crate) fn without_season(title: &str) -> String {
+    let title = &without_labels(title);
     let lower = title.to_lowercase();
     let cut = ["saison ", "season "]
         .iter()
@@ -545,6 +573,22 @@ mod tests {
         assert!(!same_title("Hors saison", "Hors"));
         assert_eq!(without_season("Tracker - Saison 4"), "Tracker");
         assert_eq!(without_season("Saison morte"), "Saison morte");
+        // What only one source writes.
+        for title in [
+            "Jujutsu Kaisen (TV)",
+            "(TV) Jujutsu Kaisen",
+            "JUJUTSU KAISEN [Dub]",
+            "Jujutsu Kaisen 2nd Season",
+            "Jujutsu Kaisen Season 2 Part 2",
+            "Jujutsu Kaisen VOSTFR",
+        ] {
+            assert!(same_title(title, "Jujutsu Kaisen"), "{title}");
+            assert_eq!(without_season(title).to_lowercase(), "jujutsu kaisen", "{title}");
+        }
+        assert!(!same_title("Reality TV", "Reality"));
+        assert!(!same_title("Jujutsu Kaisen 0", "Jujutsu Kaisen"));
+        assert_eq!(without_season("Dune: Part 2"), "Dune");
+        assert_eq!(without_season("(TV)"), "(TV)");
     }
 
     fn title(id: &str, name: &str, is_movie: bool, year: i32) -> ImdbTitle {
@@ -609,5 +653,30 @@ mod tests {
         let results = futures::future::join_all(runs).await;
         println!("LANG {results:?}");
         assert!(results.iter().filter(|ok| **ok).count() >= 4);
+    }
+
+    /// The same anime from one language to the other, by the name each source
+    /// gives it.
+    #[tokio::test]
+    #[ignore = "live"]
+    async fn live_labels_do_not_hide_an_anime() {
+        for (source, title, language) in [
+            ("HiAnime", "Jujutsu Kaisen (TV)", "fr"),
+            ("HiAnime", "Jujutsu Kaisen 2nd Season", "fr"),
+            ("HiAnime", "Jujutsu Kaisen 0", "fr"),
+            ("Anime-Sama", "Jujutsu Kaisen", "en"),
+        ] {
+            let card = MediaCard {
+                source: source.into(),
+                title: title.into(),
+                url: format!("test-{title}"),
+                image: String::new(),
+                kind: "anime".into(),
+                subtitle: String::new(),
+            };
+            let found = find_in_language(card, language.into()).await;
+            let found = found.map(|card| format!("{} | {} | {}", card.source, card.title, card.url));
+            println!("ANIME {title} -> {language}: {found:?}");
+        }
     }
 }

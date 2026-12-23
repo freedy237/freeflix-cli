@@ -1,6 +1,29 @@
 import 'facts.dart';
 
-final _season = RegExp(r'(?:saison|season)\s*(\d+)', caseSensitive: false);
+final _season = RegExp(
+  r'(?:saison|season)\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+season',
+  caseSensitive: false,
+);
+
+/// "Saison 2", "Season 2" or "2nd Season".
+int? seasonIn(String text) {
+  final found = _season.firstMatch(text);
+  return found == null
+      ? null
+      : int.tryParse(found.group(1) ?? found.group(2) ?? '');
+}
+
+final _labels = RegExp(
+  r'\s*[(\[]\s*(?:tv|ona|dub(?:bed)?|sub(?:bed)?|vf|vo|vostfr|uncensored|uncut)\s*[)\]]\s*',
+  caseSensitive: false,
+);
+
+/// "Jujutsu Kaisen (TV)" is "Jujutsu Kaisen" everywhere else.
+String withoutLabels(String title) {
+  final kept = title.replaceAll(_labels, ' ').trim();
+  return kept.isEmpty ? title.trim() : kept;
+}
+
 final _episode = RegExp(
   r'(?:[ée]pisode|ep\.?)\s*(\d+(?:\.\d+)?)',
   caseSensitive: false,
@@ -32,10 +55,7 @@ class DownloadName {
     required String episode,
     String version = '',
   }) {
-    final number = int.parse(
-      (_season.firstMatch(season) ?? _season.firstMatch(series))?.group(1) ??
-          '1',
-    );
+    final number = seasonIn(season) ?? seasonIn(series) ?? 1;
     final numbered = _season.hasMatch(season) || _season.hasMatch(series);
     final name = seriesName(series, season);
     // "Film", "OAV"… keep the name the source gives them.
@@ -67,7 +87,8 @@ class DownloadName {
 
 /// "From - Saison 3" is a season of "From".
 String seriesName(String series, [String season = '']) {
-  for (final text in [series, season]) {
+  for (final written in [series, season]) {
+    final text = withoutLabels(written);
     final found = _season.firstMatch(text);
     final name = _plain(
       found == null

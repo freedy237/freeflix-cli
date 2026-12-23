@@ -86,6 +86,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: apps/freeflix_app/android/**/*.gradle*
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -128,11 +130,11 @@ jobs:
         working-directory: apps/freeflix_app
         shell: bash
         run: |
-          # Maven Central occasionally answers 429 to shared runner IPs. Retry
-          # the whole Gradle build a few times before giving up.
-          for attempt in 1 2 3; do
+          # Maven Central answers 429 to shared runner IPs, for minutes at a
+          # time: the cache avoids most requests, the pauses outlast the rest.
+          for pause in 60 150 300 0; do
             if flutter build apk --release; then exit 0; fi
-            [ "$attempt" -lt 3 ] && sleep 30
+            [ "$pause" -gt 0 ] && sleep "$pause"
           done
           exit 1
       - name: Verify the NDK C++ runtime is packaged

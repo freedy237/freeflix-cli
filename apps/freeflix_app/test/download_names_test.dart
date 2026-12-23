@@ -52,6 +52,19 @@ void main() {
     expect(seriesAndSeason('Films'), ('Films', ''));
   });
 
+  test('labels of one source are left out', () {
+    expect(seriesName('Jujutsu Kaisen (TV)'), 'Jujutsu Kaisen');
+    expect(seriesName('Jujutsu Kaisen 2nd Season'), 'Jujutsu Kaisen');
+    expect(seasonIn('Jujutsu Kaisen 2nd Season'), 2);
+    expect(seasonIn('Saison 4'), 4);
+    expect(seasonIn('Films'), isNull);
+    expect(seriesName('Reality TV'), 'Reality TV');
+    expect(
+      episode('Jujutsu Kaisen (TV)', 'Season 2', 'Episode 4'),
+      'Jujutsu Kaisen/Saison 2 | Jujutsu Kaisen - S02E04',
+    );
+  });
+
   test('a film has its year', () {
     final film = DownloadName.film('Club Kid', year: '- 2026');
     expect('${film.folder} | ${film.title}', 'Films | Club Kid (2026)');
