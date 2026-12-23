@@ -4,10 +4,11 @@ val mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
 
 beforeSettings {
     pluginManagement.repositories {
+        // Everything Android comes from Google, the rest from the mirror. The
+        // plugin portal sends back to Maven Central: last.
+        google()
         maven(url = mirror)
         gradlePluginPortal()
-        google()
-        mavenCentral()
     }
     @Suppress("UnstableApiUsage")
     dependencyResolutionManagement.repositories {
