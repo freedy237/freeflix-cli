@@ -176,7 +176,11 @@ impl Wanted<'_> {
     }
 
     /// Never another language than the one that was being watched.
-    fn spoken(&self, players: Vec<PlayOption>) -> Vec<PlayOption> {
+    /// When that one is unknown, those in French come first.
+    fn spoken(&self, mut players: Vec<PlayOption>) -> Vec<PlayOption> {
+        if self.language.is_empty() {
+            players.sort_by_key(|player| player.language.to_uppercase().starts_with("VO"));
+        }
         players
             .into_iter()
             .filter(|player| {
@@ -258,6 +262,8 @@ mod tests {
             ("Anime-Sama", "Frieren", "Saison 2", "Épisode 3", "VOSTFR"),
             ("French-Stream", "Dune : Première partie", "Movie", "", ""),
             ("Coflix", "From", "Saison 1", "Episode 2", "VF"),
+            ("Coflix", "Oppenheimer", "Movie", "", ""),
+            ("French-Manga", "Naruto Shippuden Kai - Saison 1", "Saison 1", "Episode 1", "VF"),
         ] {
             let start = std::time::Instant::now();
             let found = look_elsewhere(source, series, season, episode, language).await;

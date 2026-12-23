@@ -251,7 +251,10 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          name: "FreeFlix App ${{ steps.version.outputs.value }} — préversion"
-          prerelease: true
+          name: "FreeFlix App ${{ steps.version.outputs.value }}"
+          # 0.x and 1.1.0-rc1 are previews. The mark "latest" stays on the
+          # terminal version, whose installer follows it.
+          prerelease: ${{ startsWith(steps.version.outputs.value, '0.') || contains(steps.version.outputs.value, '-') }}
+          make_latest: 'false'
           files: artifacts/*
           generate_release_notes: true

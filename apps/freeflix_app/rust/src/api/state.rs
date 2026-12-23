@@ -116,9 +116,39 @@ fn progress_path() -> Result<PathBuf> {
 
 /// Held around every read-modify-write of `progress.json`: the player saves the
 /// position and the statistics at the same moment, and one would erase the other.
-pub(crate) fn progress_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn progress_lock() -> ProgressLock {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    let own = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    ProgressLock { _shared: shared_lock(), _own: own }
+}
+
+/// The file first, then this program: fields are released in this order.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) struct ProgressLock {
+    _shared: Option<fs::File>,
+    _own: std::sync::MutexGuard<'static, ()>,
+}
+
+/// The terminal version writes the same file. It holds this for an instant;
+/// frozen, it must not block the application for ever.
+fn shared_lock() -> Option<fs::File> {
+    use fs4::fs_std::FileExt;
+    let folder = progress_path().ok()?.parent()?.to_path_buf();
+    fs::create_dir_all(&folder).ok()?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(folder.join("progress.lock"))
+        .ok()?;
+    for _ in 0..100 {
+        if file.try_lock_exclusive().is_ok_and(|locked| locked) {
+            return Some(file);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    None
 }
 
 pub(crate) fn load_progress() -> Value {
@@ -863,5 +893,24 @@ mod tests {
             clean_episode_title("The Crown", "Saison 1", "The Crown - Saison 1 - Episode 2"),
             "Episode 2"
         );
+    }
+}
+
+#[cfg(test)]
+mod shared_file_tests {
+    use super::*;
+
+    /// Run beside the terminal version, both on FREEFLIX_STATE_DIR.
+    #[test]
+    #[ignore = "needs the terminal version"]
+    fn writes_beside_the_terminal() {
+        for number in 0..300 {
+            let _guard = progress_lock();
+            let mut progress = load_progress();
+            let object = progress.as_object_mut().unwrap();
+            let watched = object.entry("watched_episodes").or_insert_with(|| json!([]));
+            watched.as_array_mut().unwrap().push(json!(format!("app-{number}")));
+            save_progress(&progress).unwrap();
+        }
     }
 }
