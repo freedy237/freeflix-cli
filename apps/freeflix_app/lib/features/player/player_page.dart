@@ -1,14 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:window_manager/window_manager.dart';
 
+import '../../core/i18n.dart';
+import '../../core/error_text.dart';
+import '../../core/picture_in_picture.dart';
 import '../../core/playback_session.dart';
+import '../../core/poster_provider.dart';
+import '../../core/screen_controls.dart';
 import '../../design/tokens.dart';
-import '../../design/widgets.dart';
+import '../../core/test_session.dart';
+import '../../src/rust/api/skip.dart';
 import '../../src/rust/api/anilist.dart' as anilist;
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/subtitles.dart';
@@ -33,7 +44,67 @@ class PlayerPage extends StatefulWidget {
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> {
+const _traceEnabled = bool.fromEnvironment('PLAYER_TRACE');
+
+/// Timings of the start of a video, with --dart-define=PLAYER_TRACE=true.
+void _trace(String step) {
+  if (_traceEnabled) {
+    debugPrint('[player] ${DateTime.now().toIso8601String()} $step');
+  }
+}
+
+/// One way to watch: a quality served by one player. Without a variant, the
+/// player adapts (or only has one quality).
+class _QualityChoice {
+  const _QualityChoice({
+    required this.player,
+    required this.name,
+    required this.stream,
+    this.variant,
+    this.height = 0,
+    this.readyUrl = '',
+  });
+
+  final int player;
+  final String name;
+  final StreamResult stream;
+  final StreamVariant? variant;
+  final int height;
+
+  /// Copy of its playlist kept on this device, which starts faster.
+  final String readyUrl;
+
+  _QualityChoice ready(String url) => _QualityChoice(
+    player: player,
+    name: name,
+    stream: stream,
+    variant: variant,
+    height: height,
+    readyUrl: url,
+  );
+
+  String get url => variant?.url ?? stream.url;
+
+  String get openUrl => readyUrl.isEmpty ? url : readyUrl;
+}
+
+class _ResolvedPlayer {
+  const _ResolvedPlayer(
+    this.index, {
+    this.stream,
+    this.variants = const [],
+    this.probe,
+    this.error,
+  });
+
+  final int index;
+  final StreamResult? stream;
+  final List<StreamVariant> variants;
+  final StreamProbe? probe;
+  final String? error;
+}
+
+class _PlayerPageState extends State<PlayerPage> with WindowListener {
   late final Player _player;
   late final VideoController _controller;
   StreamSubscription<String>? _errorSub;
@@ -48,24 +119,106 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _error;
   String? _status;
   Map<String, String> _headers = const {};
-  List<StreamVariant> _variants = const [];
-  String _selectedQuality = 'Auto';
+
+  /// Every quality found so far, over all the players of this title.
+  final ValueNotifier<List<_QualityChoice>> _qualities = ValueNotifier(
+    const [],
+  );
+  final ValueNotifier<bool> _exploring = ValueNotifier(false);
+  _QualityChoice? _choice;
+  bool _switching = false;
+
+  /// Height picked by hand, asked again for the next videos (0: automatic).
+  int _preferredHeight = 0;
+
+  /// Language of the subtitles in use, looked for again at the next episode.
+  String _subtitleLanguage = '';
+
+  /// Seconds before the next episode starts by itself.
+  int? _nextCountdown;
+  StreamSubscription<Duration>? _segmentSub;
+
+  /// Opening, recap and credits of the episode, and the one being shown.
+  List<SkipSegment> _segments = const [];
+  final ValueNotifier<SkipSegment?> _segment = ValueNotifier(null);
+  Timer? _countdownTimer;
   String _masterUrl = '';
   String _currentUrl = '';
   String _title = '';
   List<PlayOption> _players = const [];
   String _source = '';
   int _attemptIndex = -1;
+  final Set<int> _failedPlayers = {};
   int _token = 0;
   bool _trying = false;
+  bool _hasPlayed = false;
   bool _watchRecorded = false;
   String? _attemptError;
   Completer<String?>? _attemptWatcher;
   PlaybackMetadata _metadata = emptyPlaybackMetadata;
+  late Future<void> _cacheReady;
+  bool _playerReleased = false;
+  bool _mini = false;
+  bool _miniBusy = false;
+  bool _fullscreen = false;
+  bool _wasMaximized = false;
+  Size? _restoreSize;
+  Offset? _restorePosition;
+
+  bool get _supportsMiniWindow =>
+      Platform.isLinux || Platform.isMacOS || Platform.isWindows;
+
+  bool _portrait = false;
+
+  Future<void> _applyOrientation() => SystemChrome.setPreferredOrientations(
+    _portrait
+        ? const [DeviceOrientation.portraitUp]
+        : const [
+            DeviceOrientation.landscapeLeft,
+            DeviceOrientation.landscapeRight,
+          ],
+  );
+
+  /// Works even when the rotation of the phone is locked.
+  Future<void> _rotate() async {
+    setState(() => _portrait = !_portrait);
+    await _applyOrientation();
+  }
+
+  bool get _canMini => _supportsMiniWindow || Platform.isAndroid;
+
+  StreamSubscription<bool>? _playingSub;
+
+  /// Leaving the application while a video plays keeps it in a small window.
+  void _followPictureInPicture() {
+    onPictureInPicture = (active) {
+      if (mounted) setState(() => _mini = active);
+    };
+    onPictureInPictureToggle = () => unawaited(_player.playOrPause());
+    _playingSub = _player.stream.playing.listen(
+      (playing) => unawaited(updatePictureInPicture(playing: playing)),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
+    if (_supportsMiniWindow) {
+      try {
+        windowManager.addListener(this);
+        // Closing the window must stop mpv first, see [onWindowClose].
+        unawaited(windowManager.setPreventClose(true));
+      } catch (_) {
+        // Window manager is optional; playback works without it.
+      }
+    }
+    if (!_supportsMiniWindow) {
+      // On a phone a video always fills the screen, held sideways.
+      unawaited(_applyOrientation());
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+      );
+    }
     final session = widget.sessionId.isEmpty
         ? null
         : PlaybackSessionStore.take(widget.sessionId);
@@ -76,29 +229,103 @@ class _PlayerPageState extends State<PlayerPage> {
     _masterUrl = widget.url;
     _currentUrl = widget.url;
     _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 64 * 1024 * 1024,
-      ),
+      configuration: const PlayerConfiguration(bufferSize: 64 * 1024 * 1024),
     );
     _controller = VideoController(_player);
+    _cacheReady = _configureCache();
+    if (Platform.isAndroid) _followPictureInPicture();
+    if (_traceEnabled) {
+      _player.stream.log.listen((log) => _trace('${log.prefix}: ${log.text}'));
+    }
+    _segmentSub = _player.stream.position.listen(_followSegments);
     _errorSub = _player.stream.error.listen(_handleStreamError);
     _completedSub = _player.stream.completed.listen((completed) {
       if (completed) {
         _saveProgress();
         unawaited(_syncAniListCompleted());
         unawaited(_recordWatchOnce());
-        unawaited(_prepareNextEpisode());
+        unawaited(_prepareNextEpisode().then((_) => _startCountdown()));
       }
     });
     if (session != null) {
       _players = session.players;
       _source = session.source;
+      if (_isLive) _cacheReady = _cacheReady.then((_) => _tuneForLive());
       _metadata = session.metadata;
       _playSession(start: session.startIndex);
     } else if (widget.sessionId.isNotEmpty) {
-      _error = 'Session de lecture introuvable. Reviens à la fiche pour relancer.';
+      _error = tr(
+        'Session de lecture introuvable. Reviens à la fiche pour relancer.',
+      );
     } else {
       _openDirect();
+    }
+  }
+
+  /// Mirror the CLI's mpv cache tuning : a long read-ahead kept on disk so a
+  /// flaky connection or a network switch is invisible during playback.
+  Future<void> _configureCache() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    final phone = Platform.isAndroid || Platform.isIOS;
+    // The file is erased when the video closes. A phone that is nearly full
+    // keeps a shorter advance, in memory.
+    final onDisk = !phone || (await freeSpace() ?? 0) > 5e9;
+    final properties = <String, String>{
+      'cache': 'yes',
+      'cache-on-disk': onDisk ? 'yes' : 'no',
+      'cache-secs': onDisk ? '1800' : '900',
+      'demuxer-readahead-secs': onDisk ? '1800' : '900',
+      'demuxer-max-bytes': onDisk ? '2GiB' : '300MiB',
+      'demuxer-max-back-bytes': onDisk ? '300MiB' : '48MiB',
+      // Analyse the start of the stream, not five segments of it: this alone
+      // took most of the wait before the first picture.
+      'demuxer-lavf-analyzeduration': '0.1',
+      'demuxer-lavf-probesize': '200000',
+      // Without a time limit, one lost connection freezes the video for good.
+      'network-timeout': '20',
+      'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
+      // Several hosts hide video segments behind .jpg, .html or no extension.
+      'demuxer-lavf-o': 'extension_picky=0,allowed_extensions=ALL',
+      // Under hardware decoding the default VO screenshot can fail with
+      // "Error when converting image."; the software scaler always works.
+      'screenshot-sw': 'yes',
+    };
+    try {
+      if (onDisk) {
+        // Without a folder of its own, the cache silently stays in memory.
+        final folder = Directory(
+          '${PosterProvider.cacheRoot}${Platform.pathSeparator}video',
+        );
+        await folder.create(recursive: true);
+        properties['demuxer-cache-dir'] = folder.path;
+      }
+      for (final entry in properties.entries) {
+        await platform.setProperty(entry.key, entry.value);
+      }
+    } catch (_) {
+      // Cache tuning is best effort and must never block playback.
+    }
+  }
+
+  /// A live stream arrives as it is filmed: the only reserve is the distance
+  /// kept behind it. After a cut, wait for a few seconds of video instead of
+  /// starting and stopping again and again; and give up a dead link quickly.
+  Future<void> _tuneForLive() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      for (final MapEntry(:key, :value) in const {
+        'cache-pause-wait': '3',
+        'network-timeout': '10',
+        'demuxer-lavf-o':
+            'extension_picky=0,allowed_extensions=ALL,live_start_index=-4,'
+            'seg_max_retry=3',
+      }.entries) {
+        await platform.setProperty(key, value);
+      }
+    } catch (_) {
+      // Best effort, like the cache.
     }
   }
 
@@ -120,9 +347,9 @@ class _PlayerPageState extends State<PlayerPage> {
     final episode = _episodeNumber(_metadata.episodeTitle);
     if (mediaId == null || episode == null || episode <= 0) return;
     try {
-      final entries = await anilist
-          .anilistContinue()
-          .timeout(const Duration(seconds: 12));
+      final entries = await anilist.anilistContinue().timeout(
+        const Duration(seconds: 12),
+      );
       int? current;
       for (final entry in entries) {
         if (entry.mediaId == mediaId) {
@@ -147,7 +374,7 @@ class _PlayerPageState extends State<PlayerPage> {
   /// never from the periodic progress timer.
   Future<void> _recordWatchOnce() async {
     if (_watchRecorded || !_metadata.resumable) return;
-    if (_source == 'Live TV' || _source == 'live') return;
+    if (_isLive) return;
     _watchRecorded = true;
     try {
       await recordWatch(
@@ -168,83 +395,320 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _handleStreamError(String message) {
     if (!mounted) return;
+    if (_isAudioOutputError(message)) {
+      // The picture is fine: no headset or no sound card is not a dead player.
+      if (!_audioWarned) {
+        _audioWarned = true;
+        _message(tr('Aucune sortie audio disponible : lecture sans le son.'));
+      }
+      return;
+    }
+    // Screenshot failures are reported by the capture button and must never
+    // tear down a healthy playback.
+    if (!_trying && _isNonFatalPlayerError(message)) return;
     _attemptError = message;
+    if (_switching) {
+      final waiting = _attemptWatcher;
+      if (waiting != null && !waiting.isCompleted) waiting.complete(message);
+      return;
+    }
     final watcher = _attemptWatcher;
     if (watcher != null && !watcher.isCompleted) watcher.complete(message);
-    if (!_trying) {
-      setState(() => _error = message);
-      _scheduleNext();
+    // While a video plays, mpv also reports what it repairs by itself (a lost
+    // piece, a closed connection). Only a picture that stops matters.
+    if (!_trying) _troubled = true;
+  }
+
+  bool _troubled = false;
+  Timer? _stallTimer;
+
+  /// Change player without a word when the video really stopped arriving.
+  void _watchStalls() {
+    _stallTimer?.cancel();
+    _troubled = false;
+    var position = _player.state.position;
+    var buffer = _player.state.buffer;
+    var stuck = 0;
+    _stallTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      final state = _player.state;
+      // A live stream that "ends" was cut, or its link has expired.
+      final cut =
+          state.completed &&
+          (_isLive ||
+              state.duration > Duration.zero &&
+                  state.duration - state.position >
+                      const Duration(seconds: 45));
+      final moving = state.position != position || state.buffer != buffer;
+      position = state.position;
+      buffer = state.buffer;
+      if (_trying || _switching || moving || (!state.playing && !cut)) {
+        if (moving) _troubled = false;
+        stuck = 0;
+        return;
+      }
+      if (state.completed && !cut) return;
+      stuck += 2;
+      final patience = _isLive ? (cut ? 2 : 10) : (_troubled || cut ? 8 : 24);
+      if (stuck < patience) return;
+      _stallTimer?.cancel();
+      unawaited(_recover(state.position));
+    });
+  }
+
+  /// The picture stays, with its waiting circle, until another player is
+  /// ready. A slow connection must never end on an error page.
+  Future<void> _recover(Duration stoppedAt) async {
+    final token = _token;
+    // A live stream is joined where it is now.
+    final position = _isLive ? Duration.zero : stoppedAt;
+    bool leave() => !mounted || token != _token || _switching || _trying;
+    if (leave()) return;
+    _trace('stalled at $stoppedAt');
+    if (_isLive) {
+      await _renewLiveLinks();
+      if (leave()) return;
+    }
+    final original = _choice;
+    final others = [
+      for (final (index, player) in _players.indexed)
+        // The links of a live stream are new: the same player goes first.
+        if ((_isLive || index != _attemptIndex) &&
+            player.language == _players[math.max(0, _attemptIndex)].language)
+          index,
+    ];
+    // The player being watched first; for a match, ask them all at once.
+    if (_isLive && others.remove(_attemptIndex))
+      others.insert(0, _attemptIndex);
+    final asked = {
+      if (_isLive)
+        for (final index in others.take(4)) index: _resolvePlayer(index),
+    };
+    for (final index in others.take(4)) {
+      final resolved = await (asked[index] ?? _resolvePlayer(index));
+      if (leave()) return;
+      if (_player.state.position != stoppedAt && !_player.state.completed) {
+        // It came back by itself.
+        _watchStalls();
+        return;
+      }
+      if (resolved.stream == null) continue;
+      final choice = _initialChoice(resolved);
+      final failure = await _openChoice(choice, position);
+      if (leave()) return;
+      if (failure != null) continue;
+      _trace('recovered with $index');
+      PlayerMemory.remember(_source, _players[index]);
+      setState(() {
+        _choice = choice;
+        _attemptIndex = index;
+      });
+      if (!_qualities.value.any((known) => known.player == index)) {
+        _qualities.value = [
+          ..._qualities.value,
+          ..._choicesOf(
+            index,
+            resolved.stream!,
+            resolved.variants,
+            resolved.probe,
+          ),
+        ];
+      }
+      _watchStalls();
+      return;
+    }
+    if (_isLive) {
+      // Nobody answers: keep the last picture, then ask again.
+    } else if (original != null) {
+      await _openChoice(original, position);
+    } else if (_currentUrl.isNotEmpty) {
+      await _player.open(
+        Media(
+          _currentUrl,
+          start: position,
+          httpHeaders: _headers.isEmpty ? null : _headers,
+        ),
+      );
+    }
+    if (!leave()) _watchStalls();
+  }
+
+  /// The links of a match are signed for a short time.
+  Future<void> _renewLiveLinks() async {
+    if (_metadata.seriesUrl.isEmpty) return;
+    try {
+      final detail = await openMedia(
+        source: _source,
+        url: _metadata.seriesUrl,
+      ).timeout(const Duration(seconds: 12));
+      if (!mounted || detail.players.isEmpty) return;
+      final current = _players.elementAtOrNull(_attemptIndex)?.name;
+      setState(() {
+        _players = detail.players;
+        _attemptIndex = math.max(
+          0,
+          detail.players.indexWhere((player) => player.name == current),
+        );
+        // Those listed point to the old links.
+        _resetQualities();
+      });
+    } catch (_) {
+      // The links at hand may still work.
     }
   }
 
-  Future<void> _playSession({int start = 0}) async {
+  /// Seconds of video already received ahead of the picture beyond which the
+  /// viewer is no longer watching the live action.
+  static const _liveDelay = Duration(seconds: 30);
+
+  Future<void> _returnToLive() async {
+    final state = _player.state;
+    // Keep a reserve, or the picture would stop at once.
+    final target = state.buffer - const Duration(seconds: 8);
+    if (target > state.position) await _player.seek(target);
+    await _player.play();
+  }
+
+  bool _audioWarned = false;
+
+  bool _isAudioOutputError(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('audio device') || lower.contains('no sound');
+  }
+
+  bool _isNonFatalPlayerError(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('converting image') || lower.contains('screenshot');
+  }
+
+  Future<void> _playSession({int start = 0, String label = ''}) async {
     if (_trying) return;
     if (_players.isEmpty) {
       setState(() {
-        _error = 'Aucun lecteur disponible pour ce média.';
+        _error = tr('Aucun lecteur disponible pour ce média.');
       });
       return;
     }
     final token = ++_token;
     final startIndex = start.clamp(0, _players.length - 1);
     _advanceTimer?.cancel();
+    _stallTimer?.cancel();
     setState(() {
       _trying = true;
-      _status = 'Préparation de la lecture…';
+      // Once something was shown, nothing is written over the picture except
+      // the name of a new episode.
+      _status = _hasPlayed ? label : tr('Lancement…');
       _error = null;
-      _variants = const [];
-      _selectedQuality = 'Auto';
+      _resetQualities();
       _attemptError = null;
     });
     String? lastError;
-    for (var index = startIndex; index < _players.length; index++) {
+    _trace('start ${_players.length} players');
+    await _loadPreferredHeight();
+    final resume = await _loadResume();
+    if (!mounted || token != _token) return;
+    final resumeAt = resume == null
+        ? null
+        : Duration(milliseconds: (resume.position * 1000).round());
+    // Ask several players at once and play the first that answers: a dead one
+    // can take half a minute to say so. A player picked by hand goes alone.
+    final waiting = [
+      for (var index = startIndex; index < _players.length; index++)
+        if (!_failedPlayers.contains(index)) index,
+      for (var index = 0; index < startIndex; index++)
+        if (!_failedPlayers.contains(index)) index,
+    ];
+    final running = <int, Future<_ResolvedPlayer>>{};
+    // Links that answered but showed nothing in time: tried again, patiently,
+    // once every other player had its chance.
+    final slow = <int>{};
+    var alone = startIndex > 0;
+    while (waiting.isNotEmpty || running.isNotEmpty) {
+      while (waiting.isNotEmpty && running.length < (alone ? 1 : 5)) {
+        final index = waiting.removeAt(0);
+        running[index] = _resolvePlayer(index);
+      }
+      alone = false;
+      final resolved = await _firstReady(running);
+      _trace(
+        'link ${resolved.index} ${resolved.error ?? resolved.stream?.url}',
+      );
       if (!mounted || token != _token) return;
+      running.remove(resolved.index);
+      final stream = resolved.stream;
+      if (stream == null) {
+        _failedPlayers.add(resolved.index);
+        lastError = resolved.error;
+        continue;
+      }
       setState(() {
-        _attemptIndex = index;
-        _status = 'Lecteur ${index + 1}/${_players.length}…';
+        _attemptIndex = resolved.index;
         _error = null;
         _attemptError = null;
       });
       try {
-        final stream = await resolvePlay(
-          source: _source,
-          option: _players[index],
-        ).timeout(const Duration(seconds: 45));
-        if (!mounted || token != _token) return;
         _headers = {
           for (final header in stream.headers) header.name: header.value,
         };
         _masterUrl = stream.url;
         _currentUrl = stream.url;
-        setState(() => _status = 'Vérification du flux…');
+        await _cacheReady;
+        final choice = _initialChoice(resolved);
+        _choice = choice;
+        _qualities.value = _choicesOf(
+          resolved.index,
+          stream,
+          resolved.variants,
+          resolved.probe,
+        );
+        _currentUrl = choice.url;
         await _player
             .open(
               Media(
-                stream.url,
+                choice.openUrl,
+                // Start at the right place instead of loading the beginning
+                // first and seeking afterwards.
+                start: resumeAt,
                 httpHeaders: _headers.isEmpty ? null : _headers,
               ),
             )
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 15));
         if (!mounted || token != _token) return;
+        _trace('opened');
+        final others = waiting.isNotEmpty || running.isNotEmpty;
         final failure = await _waitForAttemptOutcome(
-          const Duration(seconds: 3),
+          Duration(seconds: others ? 14 : 30),
+          strict: others,
         );
         if (!mounted || token != _token) return;
+        _trace('outcome ${failure ?? 'playing'}');
         if (failure == null) {
           setState(() {
             _trying = false;
             _status = '';
             _error = null;
-            _selectedQuality = 'Auto';
+            _hasPlayed = true;
           });
-          _loadVariants();
-          _startTracking();
+          PlayerMemory.remember(_source, _players[resolved.index]);
+          unawaited(_exploreQualities(resolved.variants));
+          unawaited(_restoreSubtitles());
+          _startTracking(resume);
+          _watchStalls();
+          unawaited(_loadPlaylist());
+          unawaited(_loadSegments());
           return;
         }
         lastError = failure;
+        if (_attemptError == null && slow.add(resolved.index)) {
+          waiting.add(resolved.index);
+          continue;
+        }
       } catch (error) {
         if (!mounted || token != _token) return;
-        lastError = '$error';
+        lastError = errorText(error);
+      }
+      _failedPlayers.add(resolved.index);
+      if (!_hasPlayed) {
+        setState(() => _status = tr('Recherche d’un lecteur disponible…'));
       }
     }
     if (!mounted || token != _token) return;
@@ -252,42 +716,126 @@ class _PlayerPageState extends State<PlayerPage> {
       _trying = false;
       _status = '';
       _error =
-          lastError ?? 'Aucun lecteur de cette source ne répond pour le moment.';
+          lastError ??
+          tr('Aucun lecteur de cette source ne répond pour le moment.');
     });
   }
 
-  Future<void> _startTracking() async {
-    _progressTimer?.cancel();
-    if (!_metadata.resumable ||
-        _source == 'Live TV' ||
-        _source == 'live') {
-      return;
-    }
-    ResumeInfo? resume;
+  Future<_ResolvedPlayer> _resolvePlayer(int index) async {
     try {
-      resume = await episodeResume(
+      final stream = await resolvePlay(
+        source: _source,
+        option: _players[index],
+      ).timeout(const Duration(seconds: 25));
+      final probe = await probeStream(
+        url: stream.url,
+        headers: stream.headers,
+        maxHeight: _preferredHeight == 0 ? _automaticHeight : _preferredHeight,
+        qualityUrl: '',
+      ).timeout(const Duration(seconds: 16));
+      return _ResolvedPlayer(
+        index,
+        stream: stream,
+        variants: probe.variants,
+        probe: probe,
+      );
+    } catch (error) {
+      return _ResolvedPlayer(index, error: errorText(error));
+    }
+  }
+
+  /// First player with a link, with a short advance for the preferred one.
+  Future<_ResolvedPlayer> _firstReady(
+    Map<int, Future<_ResolvedPlayer>> running,
+  ) async {
+    final first = await Future.any(running.values);
+    // Nobody else to wait for.
+    if (running.length == 1) return first;
+    final wanted = first.stream == null || _hasWantedQuality(first);
+    if (first.stream != null && (!wanted || _hasSeparateSound(first))) {
+      // Leave the others a moment to answer with the quality being watched.
+      // Picture and sound in two streams also start twice as slowly.
+      return Future.any([
+        for (final entry in running.entries)
+          if (entry.key != first.index)
+            entry.value.then((found) async {
+              if (found.stream != null &&
+                  _hasWantedQuality(found) &&
+                  (!wanted || !_hasSeparateSound(found))) {
+                return found;
+              }
+              return Completer<_ResolvedPlayer>().future;
+            }),
+        Future.delayed(
+          Duration(
+            milliseconds: wanted
+                ? 2500
+                : isHighQuality(_initialChoice(first).height) ==
+                      isHighQuality(_preferredHeight)
+                ? 5000
+                : 9000,
+          ),
+          () => first,
+        ),
+      ]);
+    }
+    final preferred = running.keys.first;
+    if (first.stream == null || first.index == preferred) return first;
+    final better = await running[preferred]!.timeout(
+      const Duration(milliseconds: 1200),
+      onTimeout: () => first,
+    );
+    return better.stream == null ? first : better;
+  }
+
+  bool _hasSeparateSound(_ResolvedPlayer resolved) =>
+      _initialChoice(resolved).variant?.audioUrl.isNotEmpty ?? false;
+
+  /// Where to resume the current episode, null to start from the beginning.
+  Future<ResumeInfo?> _loadResume() async {
+    if (!_metadata.resumable || _isLive) {
+      return null;
+    }
+    try {
+      final resume = await episodeResume(
         provider: _source,
         seriesTitle: _metadata.seriesTitle,
         seasonTitle: _metadata.seasonTitle,
         episodeTitle: _metadata.episodeTitle,
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 5));
+      if (resume.position <= 30) return null;
+      final finished =
+          resume.duration > 0 && resume.position / resume.duration >= 0.95;
+      return finished ? null : resume;
     } catch (_) {
-      resume = null;
+      return null;
     }
-    if (!mounted) return;
-    if (resume != null &&
-        resume.position > 30 &&
-        (resume.duration <= 0 ||
-            resume.position / resume.duration < 0.95)) {
-      await _player.seek(
-        Duration(milliseconds: (resume.position * 1000).round()),
-      );
+  }
+
+  Future<void> _startTracking(ResumeInfo? resume) async {
+    _progressTimer?.cancel();
+    if (!_metadata.resumable || _isLive) {
+      return;
+    }
+    if (resume != null) {
+      final target = Duration(milliseconds: (resume.position * 1000).round());
+      // Some streams ignore the start position.
+      if (_player.state.position < target - const Duration(seconds: 20)) {
+        await _player.seek(target);
+      }
+      if (!mounted) return;
     }
     await _saveProgress(
       positionOverride: resume?.position,
       durationOverride: resume?.duration,
     );
     _progressTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      // Look the next episode up before the end: no wait between episodes.
+      final duration = _player.state.duration;
+      if (duration > Duration.zero &&
+          _player.state.position.inSeconds > duration.inSeconds * 0.85) {
+        unawaited(_prepareNextEpisode());
+      }
       _saveProgress();
     });
   }
@@ -297,12 +845,21 @@ class _PlayerPageState extends State<PlayerPage> {
     double? durationOverride,
   }) async {
     if (!_metadata.resumable || _savingProgress) return;
+    // While a stream is opening, the player still reports the previous episode
+    // or zero: saving it would destroy the real resume point.
+    if (positionOverride == null &&
+        (_trying ||
+            (_switching &&
+                _player.state.position < const Duration(seconds: 30)) ||
+            _player.state.position < const Duration(seconds: 1))) {
+      return;
+    }
     _savingProgress = true;
     try {
-      final positionSeconds = positionOverride ??
-          _player.state.position.inMilliseconds / 1000.0;
-      final durationSeconds = durationOverride ??
-          _player.state.duration.inMilliseconds / 1000.0;
+      final positionSeconds =
+          positionOverride ?? _player.state.position.inMilliseconds / 1000.0;
+      final durationSeconds =
+          durationOverride ?? _player.state.duration.inMilliseconds / 1000.0;
       await savePlayback(
         state: PlaybackProgress(
           provider: _source,
@@ -328,153 +885,596 @@ class _PlayerPageState extends State<PlayerPage> {
     final token = ++_token;
     setState(() {
       _trying = true;
-      _status = 'Ouverture…';
+      _status = tr('Ouverture…');
       _error = null;
-      _variants = const [];
-      _selectedQuality = 'Auto';
+      _resetQualities();
       _attemptError = null;
     });
     try {
+      await _cacheReady;
       await _player
           .open(
-            Media(
-              widget.url,
-              httpHeaders: _headers.isEmpty ? null : _headers,
-            ),
+            Media(widget.url, httpHeaders: _headers.isEmpty ? null : _headers),
           )
           .timeout(const Duration(seconds: 20));
       if (!mounted || token != _token) return;
-      final failure = await _waitForAttemptOutcome(const Duration(seconds: 2));
+      final failure = await _waitForAttemptOutcome(const Duration(seconds: 15));
       if (!mounted || token != _token) return;
       setState(() {
         _trying = false;
         _status = '';
         _error = failure;
+        if (failure == null) _hasPlayed = true;
       });
-      if (failure == null) _loadVariants();
+      if (failure == null) {
+        _watchStalls();
+        unawaited(_exploreQualities());
+      }
     } catch (error) {
       if (mounted && token == _token) {
         setState(() {
           _trying = false;
           _status = '';
-          _error = '$error';
+          _error = errorText(error);
         });
       }
     }
   }
 
-  Future<String?> _waitForAttemptOutcome(Duration duration) async {
+  /// Wait until the stream really plays, fails, or stays silent. Returns the
+  /// failure, or null. A silent stream only fails when [strict], that is when
+  /// another player can be tried.
+  Future<String?> _waitForAttemptOutcome(
+    Duration duration, {
+    bool strict = false,
+  }) async {
     if (_attemptError != null) return _attemptError;
     final watcher = Completer<String?>();
     _attemptWatcher = watcher;
     final timer = Timer(duration, () {
-      if (!watcher.isCompleted) watcher.complete(null);
+      if (!watcher.isCompleted) {
+        watcher.complete(strict ? tr('Le flux ne démarre pas.') : null);
+      }
+    });
+    // Two increasing positions: the first event may be the reset of the
+    // previous media, or the start position itself.
+    Duration? first;
+    final positions = _player.stream.position.listen((position) {
+      if (position <= Duration.zero || watcher.isCompleted) return;
+      final start = first;
+      if (start == null || position < start) {
+        first = position;
+      } else if (position > start) {
+        watcher.complete(null);
+      }
     });
     final result = await watcher.future;
     timer.cancel();
+    await positions.cancel();
     if (identical(_attemptWatcher, watcher)) _attemptWatcher = null;
     return result;
-  }
-
-  void _scheduleNext() {
-    if (_players.isEmpty || _attemptIndex + 1 >= _players.length) return;
-    _advanceTimer?.cancel();
-    final message = _error;
-    _advanceTimer = Timer(const Duration(milliseconds: 400), () {
-      if (!mounted || _error != message) return;
-      _playSession(start: _attemptIndex + 1);
-    });
   }
 
   void _retry() {
     _advanceTimer?.cancel();
     if (_players.isNotEmpty) {
-      _playSession(start: _attemptIndex < 0 ? 0 : _attemptIndex);
+      _failedPlayers.clear();
+      _playSession();
     } else {
       _openDirect();
     }
   }
 
   void _tryNext() {
-    if (_attemptIndex + 1 < _players.length) {
-      _playSession(start: _attemptIndex + 1);
-    }
+    _failedPlayers.add(_attemptIndex);
+    if (_failedPlayers.length < _players.length) _playSession();
   }
 
-  Future<void> _loadVariants() async {
-    if (_masterUrl.isEmpty) return;
+  void _resetQualities() {
+    _qualities.value = const [];
+    _exploring.value = false;
+    _exploration++;
+    _explored = false;
+    _choice = null;
+    _stopCountdown();
+  }
+
+  Future<List<StreamVariant>> _variantsOf(StreamResult stream) async {
     try {
-      final variants = await streamVariants(
-        url: _masterUrl,
-        headers: [
-          for (final entry in _headers.entries)
-            Header(name: entry.key, value: entry.value),
-        ],
-      ).timeout(const Duration(seconds: 20));
-      if (!mounted) return;
-      setState(() => _variants = variants);
+      return await streamVariants(
+        url: stream.url,
+        headers: stream.headers,
+      ).timeout(const Duration(seconds: 12));
     } catch (_) {
-      // Native HLS variants are optional; playback stays usable.
+      return const [];
     }
   }
 
-  Future<void> _selectVariant(String value) async {
-    StreamVariant? variant;
-    for (final item in _variants) {
-      if (item.url == value) {
-        variant = item;
-        break;
+  String _playerName(int index) => index >= 0 && index < _players.length
+      ? _players[index].name
+      : tr('Lecteur');
+
+  /// A wide film in 1920x800 is what everybody calls 1080p.
+  static int _qualityOf(StreamVariant variant) {
+    final wanted = math.max(variant.height, variant.width * 9 ~/ 16);
+    return const [
+      2160,
+      1440,
+      1080,
+      720,
+      576,
+      480,
+      360,
+      240,
+    ].firstWhere((step) => wanted + step ~/ 20 >= step, orElse: () => wanted);
+  }
+
+  List<_QualityChoice> _choicesOf(
+    int player,
+    StreamResult stream,
+    List<StreamVariant> variants, [
+    StreamProbe? probe,
+  ]) {
+    final name = _playerName(player);
+    final seen = <int>{};
+    return [
+      for (final variant in variants)
+        // Best bitrate first: the others of the same height add nothing.
+        if (variant.height > 0 && seen.add(_qualityOf(variant)))
+          _QualityChoice(
+            player: player,
+            name: name,
+            stream: stream,
+            variant: variant,
+            height: _qualityOf(variant),
+            readyUrl: variant.url == probe?.checked ? probe!.playUrl : '',
+          ),
+      if (seen.isEmpty)
+        _QualityChoice(
+          player: player,
+          name: name,
+          stream: stream,
+          height: heightInName(name),
+        ),
+    ];
+  }
+
+  /// The best quality, or the height picked by hand last time. Opening one
+  /// quality directly matters: given the whole list, mpv first downloads the
+  /// playlist of each of them, one after the other.
+  _QualityChoice _initialChoice(_ResolvedPlayer resolved) {
+    final choices = _choicesOf(
+      resolved.index,
+      resolved.stream!,
+      resolved.variants,
+      resolved.probe,
+    );
+    if (_preferredHeight == 0) {
+      return choices.firstWhere(
+        (choice) => choice.height <= _automaticHeight,
+        orElse: () => choices.last,
+      );
+    }
+    final index = closestQuality([
+      for (final choice in choices) choice.height,
+    ], _preferredHeight);
+    return choices[index];
+  }
+
+  /// The quality picked by hand, or any when none was.
+  bool _hasWantedQuality(_ResolvedPlayer resolved) =>
+      _preferredHeight == 0 ||
+      _initialChoice(resolved).height == _preferredHeight;
+
+  Future<void> _loadPreferredHeight() async {
+    try {
+      _preferredHeight =
+          (await SharedPreferences.getInstance()).getInt(_heightKey) ?? 0;
+    } catch (_) {
+      _preferredHeight = 0;
+    }
+  }
+
+  static const _heightKey = 'freeflix.play.height';
+
+  /// 4K needs three times the connection of 1080p: only on demand.
+  static const _automaticHeight = 1080;
+
+  /// List the qualities of the current player. The others are only asked when
+  /// the menu opens: the connection belongs to the video.
+  Future<void> _exploreQualities([List<StreamVariant>? known]) async {
+    final token = _token;
+    final current = _choice;
+    final index = current?.player ?? -1;
+    final stream =
+        current?.stream ??
+        StreamResult(
+          url: _masterUrl,
+          headers: [
+            for (final entry in _headers.entries)
+              Header(name: entry.key, value: entry.value),
+          ],
+        );
+    if (stream.url.isEmpty) return;
+    _choice ??= _QualityChoice(
+      player: index,
+      name: _playerName(index),
+      stream: stream,
+    );
+    bool stale() => !mounted || token != _token;
+    final own = known ?? await _variantsOf(stream);
+    if (stale()) return;
+    var choices = _choicesOf(index, stream, own);
+    if (choices.length == 1 && choices.first.variant == null) {
+      choices = [
+        _QualityChoice(
+          player: index,
+          name: _playerName(index),
+          stream: stream,
+          height: _player.state.height ?? choices.first.height,
+        ),
+      ];
+    }
+    _qualities.value = [
+      ...choices,
+      for (final choice in _qualities.value)
+        if (choice.player != index) choice,
+    ];
+  }
+
+  /// Changes with the episode: answers of the previous one are dropped.
+  int _exploration = 0;
+  bool _explored = false;
+
+  /// Qualities of the other players in the same language.
+  Future<void> _exploreOthers() async {
+    final index = _choice?.player ?? -1;
+    if (_explored || _players.length < 2 || index < 0) return;
+    _explored = true;
+    _exploring.value = true;
+    final run = _exploration;
+    bool stale() => !mounted || run != _exploration;
+    void add(List<_QualityChoice> choices) {
+      _qualities.value = [..._qualities.value, ...choices];
+    }
+
+    final language = _players[index].language;
+    final known = {for (final choice in _qualities.value) choice.player};
+    bool wanted(int other) =>
+        !known.contains(other) && _players[other].language == language;
+    // Those that did not answer at the start may only have been slow.
+    final queue = [
+      for (var other = 0; other < _players.length; other++)
+        if (wanted(other) && !_failedPlayers.contains(other)) other,
+      for (var other = 0; other < _players.length; other++)
+        if (wanted(other) && _failedPlayers.contains(other)) other,
+    ].take(10).toList();
+    Future<void> worker() async {
+      while (queue.isNotEmpty && !stale()) {
+        final other = queue.removeAt(0);
+        final found = await _resolvePlayer(other);
+        final stream = found.stream;
+        if (stream == null || stale()) continue;
+        add(_choicesOf(other, stream, found.variants, found.probe));
       }
     }
-    final target = variant?.url ?? _masterUrl;
-    if (target.isEmpty) return;
-    if (target == _currentUrl) {
-      setState(() => _selectedQuality = variant?.label ?? 'Auto');
+
+    await Future.wait([worker(), worker()]);
+    if (!stale()) _exploring.value = false;
+  }
+
+  Future<String?> _openChoice(_QualityChoice choice, Duration position) async {
+    _attemptError = null;
+    _headers = {
+      for (final header in choice.stream.headers) header.name: header.value,
+    };
+    _masterUrl = choice.stream.url;
+    _currentUrl = choice.url;
+    try {
+      await _player
+          .open(
+            Media(
+              choice.openUrl,
+              start: position > Duration.zero ? position : null,
+              httpHeaders: _headers.isEmpty ? null : _headers,
+            ),
+          )
+          .timeout(const Duration(seconds: 15));
+      return await _waitForAttemptOutcome(
+        const Duration(seconds: 15),
+        strict: true,
+      );
+    } catch (error) {
+      return errorText(error);
+    }
+  }
+
+  /// Change the quality, and the player with it if needed, at the same place.
+  /// Falls back on the previous one when the new one does not start.
+  Future<void> _selectChoice(
+    _QualityChoice choice, {
+    bool automatic = false,
+    BuildContext? host,
+  }) async {
+    final previous = _choice;
+    if (_switching || _trying) return;
+    if (choice.url == _currentUrl) {
+      await _rememberHeight(automatic ? 0 : choice.height);
+      return;
+    }
+    final token = _token;
+    final subtitle = _selectedSubtitle;
+    setState(() {
+      _switching = true;
+      _choice = choice;
+    });
+    await _saveProgress();
+    // Check it while the current picture keeps playing: no black screen for a
+    // quality that does not answer.
+    String? failure;
+    try {
+      final probe = await probeStream(
+        url: choice.stream.url,
+        headers: choice.stream.headers,
+        maxHeight: choice.height,
+        qualityUrl: choice.variant?.url ?? '',
+      ).timeout(const Duration(seconds: 16));
+      choice = choice.ready(probe.playUrl);
+    } catch (error) {
+      failure = errorText(error);
+    }
+    if (!mounted || token != _token) {
+      _switching = false;
+      return;
+    }
+    if (failure != null) {
+      setState(() {
+        _switching = false;
+        _choice = previous;
+      });
+      _message(
+        tr('{0} ne répond pas : retour à la qualité précédente.', [
+          choice.name,
+        ]),
+        host: host?.mounted ?? false ? host : null,
+      );
       return;
     }
     final position = _player.state.position;
-    final duration = _player.state.duration;
     final wasPlaying = _player.state.playing;
-    setState(() {
-      _currentUrl = target;
-      _selectedQuality = variant?.label ?? 'Auto';
-      _error = null;
-    });
-    await _player.open(
-      Media(target, httpHeaders: _headers.isEmpty ? null : _headers),
-    );
-    if (!wasPlaying) await _player.pause();
-    if (position > Duration.zero && duration > Duration.zero) {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      await _player.seek(position);
+    _choice = choice;
+    failure = await _openChoice(choice, position);
+    if (!mounted || token != _token) {
+      _switching = false;
+      return;
     }
-    final subtitle = _selectedSubtitle;
-    if (subtitle != null) {
-      await _player.setSubtitleTrack(
+    if (failure != null && previous != null) {
+      _choice = previous;
+      _message(
+        tr('{0} ne répond pas : retour à la qualité précédente.', [
+          choice.name,
+        ]),
+        host: host,
+      );
+      failure = await _openChoice(previous, position);
+      if (!mounted || token != _token) {
+        _switching = false;
+        return;
+      }
+    } else if (failure == null) {
+      _attemptIndex = choice.player >= 0 ? choice.player : _attemptIndex;
+      if (choice.player >= 0) {
+        PlayerMemory.remember(_source, _players[choice.player]);
+      }
+      unawaited(_rememberHeight(automatic ? 0 : choice.height));
+    }
+    if (!wasPlaying) await _player.pause();
+    if (subtitle != null) await _loadSubtitle(subtitle);
+    if (!mounted) return;
+    setState(() {
+      _switching = false;
+      _error = failure;
+    });
+  }
+
+  Future<void> _rememberHeight(int height) async {
+    setState(() => _preferredHeight = height);
+    try {
+      await (await SharedPreferences.getInstance()).setInt(_heightKey, height);
+    } catch (_) {
+      // Only a convenience.
+    }
+  }
+
+  Future<void> _loadSubtitle(SubtitleOption subtitle) =>
+      _player.setSubtitleTrack(
         SubtitleTrack.uri(
           subtitle.url,
           title: subtitle.label,
           language: subtitle.language,
         ),
       );
+
+  /// Subtitles chosen for an episode come back with the next one.
+  Future<void> _restoreSubtitles() async {
+    final wanted = _subtitleLanguage;
+    if (wanted.isEmpty || _selectedSubtitle != null) return;
+    final token = _token;
+    try {
+      final options = await _searchSubtitles();
+      final match = options
+          .where((option) => option.language == wanted)
+          .firstOrNull;
+      if (match == null || !mounted || token != _token) return;
+      await _loadSubtitle(match);
+      if (mounted && token == _token) {
+        setState(() => _selectedSubtitle = match);
+      }
+    } catch (_) {
+      // They can still be picked by hand.
     }
+  }
+
+  Future<List<SubtitleOption>> _searchSubtitles() => findSubtitles(
+    seriesTitle: _metadata.seriesTitle,
+    seasonTitle: _metadata.seasonTitle,
+    episodeTitle: _metadata.episodeTitle,
+    isMovie: _isMovieMetadata,
+    language: contentLanguage.value,
+  ).timeout(const Duration(seconds: 45));
+
+  Future<void> _loadSegments() async {
+    if (_segments.isNotEmpty || !_isSeries) return;
+    final episode = _metadata.episodeUrl;
+    try {
+      final duration = _player.state.duration > Duration.zero
+          ? _player.state.duration
+          : await _player.stream.duration
+                .firstWhere((value) => value > Duration.zero)
+                .timeout(const Duration(seconds: 20));
+      final seconds = duration.inMilliseconds / 1000;
+      final found = _traceEnabled && _source == 'Test'
+          ? testSegments(seconds)
+          : await skipSegments(
+              source: _source,
+              seriesTitle: _metadata.seriesTitle,
+              seasonTitle: _metadata.seasonTitle,
+              episodeTitle: _metadata.episodeTitle,
+              duration: seconds,
+            );
+      if (!mounted || episode != _metadata.episodeUrl) return;
+      _segments = [
+        ...found,
+        // Nobody described the credits: offer the next episode at the end.
+        if (seconds > 600 && !found.any((segment) => segment.kind == 'outro'))
+          SkipSegment(kind: 'outro', start: seconds - 35, end: seconds),
+      ];
+    } catch (_) {
+      // Only a convenience.
+    }
+  }
+
+  void _followSegments(Duration position) {
+    if (_segments.isEmpty) return;
+    final seconds = position.inMilliseconds / 1000;
+    final current = _trying
+        ? null
+        : _segments
+              .where(
+                (segment) =>
+                    seconds >= segment.start && seconds < segment.end - 1,
+              )
+              .firstOrNull;
+    if (current == _segment.value) return;
+    _segment.value = current;
+    if (current?.kind == 'outro') unawaited(_prepareNextEpisode());
+  }
+
+  /// After the credits, a scene may remain: only the end of the file leads
+  /// to the next episode by itself.
+  Future<void> _skipSegment() async {
+    final segment = _segment.value;
+    if (segment == null) return;
+    _segment.value = null;
+    if (segment.kind == 'outro' && _hasNextEpisode) {
+      await _playNext();
+    } else {
+      await _player.seek(Duration(milliseconds: (segment.end * 1000).round()));
+    }
+  }
+
+  void _startCountdown() {
+    if (!mounted || _nextEpisode == null || _nextCountdown != null) return;
+    if (!_player.state.completed) return;
+    setState(() => _nextCountdown = 8);
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final left = (_nextCountdown ?? 1) - 1;
+      if (!mounted) return timer.cancel();
+      if (left > 0) {
+        setState(() => _nextCountdown = left);
+      } else {
+        setState(_stopCountdown);
+        unawaited(_playNextEpisode());
+      }
+    });
+  }
+
+  void _cancelCountdown() => setState(_stopCountdown);
+
+  void _stopCountdown() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _nextCountdown = null;
   }
 
   @override
   void dispose() {
+    if (_mini) {
+      _mini = false;
+      unawaited(_restoreWindow());
+    } else if (_fullscreen) {
+      _fullscreen = false;
+      unawaited(_exitFullscreenWindow());
+    }
+    if (_supportsMiniWindow) {
+      try {
+        windowManager.removeListener(this);
+        unawaited(windowManager.setPreventClose(false));
+      } catch (_) {
+        // Window manager is optional; playback works without it.
+      }
+    }
+    if (!_supportsMiniWindow) {
+      unawaited(SystemChrome.setPreferredOrientations(const []));
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
+    _segmentSub?.cancel();
+    _segment.dispose();
     _advanceTimer?.cancel();
     _progressTimer?.cancel();
+    _countdownTimer?.cancel();
+    _stallTimer?.cancel();
+    if (Platform.isAndroid) {
+      _playingSub?.cancel();
+      onPictureInPicture = null;
+      onPictureInPictureToggle = null;
+      unawaited(updatePictureInPicture(playing: false, leave: true));
+      unawaited(resetScreenBrightness());
+    }
     if (_metadata.resumable) {
       unawaited(_saveProgress());
       if (!_watchRecorded &&
+          !_trying &&
           _player.state.position > const Duration(seconds: 10)) {
         unawaited(_recordWatchOnce());
       }
     }
     _completedSub?.cancel();
     _errorSub?.cancel();
-    _player.dispose();
+    if (!_playerReleased) _player.dispose();
+    _qualities.dispose();
+    _exploring.dispose();
     super.dispose();
+  }
+
+  /// mpv calls back into Dart from its own threads: if the application goes
+  /// away first, it crashes, and the position of the last seconds is lost.
+  @override
+  Future<void> onWindowClose() async {
+    if (_playerReleased) return;
+    _playerReleased = true;
+    _token++;
+    _advanceTimer?.cancel();
+    _progressTimer?.cancel();
+    try {
+      if (_metadata.resumable) {
+        await _saveProgress().timeout(const Duration(seconds: 2));
+      }
+      await _player.dispose().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Never keep the window open because of the player.
+    }
+    await windowManager.destroy();
   }
 
   Map<String, String> _parseHeaders(String raw) {
@@ -492,12 +1492,118 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
+  /// Sport and channels: no beginning, no end, nothing to resume.
+  bool get _isLive => _source == 'Live TV' || _source == 'live';
+
+  bool get _isSeries {
+    final season = _metadata.seasonTitle.toLowerCase();
+    return _metadata.resumable &&
+        season != 'movie' &&
+        season != 'film' &&
+        (_metadata.playlist.length > 1 || _metadata.seasonUrl.isNotEmpty);
+  }
+
+  Future<void>? _playlistLoading;
+
+  /// The season is known when the video starts from its page, but not when it
+  /// is resumed from the home page.
+  Future<void> _loadPlaylist() {
+    if (_metadata.playlist.length > 1 || !_isSeries) return Future.value();
+    return _playlistLoading ??= _fetchPlaylist().whenComplete(
+      () => _playlistLoading = null,
+    );
+  }
+
+  Future<void> _fetchPlaylist() async {
+    try {
+      final season = await openSeason(
+        source: _source,
+        url: _metadata.seasonUrl,
+      ).timeout(const Duration(seconds: 40));
+      if (!mounted) return;
+      final lists = [
+        for (final group in season.groups)
+          [
+            for (final episode in group.episodes)
+              PlaylistEntry(
+                title: episode.title,
+                url: episode.url,
+                players: episode.players,
+              ),
+          ],
+      ].where((list) => list.isNotEmpty).toList();
+      if (lists.isEmpty) return;
+      final language = _players.isEmpty ? '' : _players.first.language;
+      final list = lists.firstWhere(
+        (list) =>
+            _currentEntry(list) >= 0 &&
+            list.any(
+              (entry) =>
+                  entry.players.any((player) => player.language == language),
+            ),
+        orElse: () => lists.firstWhere(
+          (list) => _currentEntry(list) >= 0,
+          orElse: () => lists.first,
+        ),
+      );
+      setState(() => _metadata = _metadata.copyWith(playlist: list));
+    } catch (_) {
+      // The episode being watched does not need the list.
+    }
+  }
+
+  static final _digits = RegExp(r'\d+');
+
+  /// Place of the current episode. Older history entries only share its number.
+  int _currentEntry(List<PlaylistEntry> entries) {
+    final url = _metadata.episodeUrl;
+    if (url.isNotEmpty) {
+      final index = entries.indexWhere((entry) => entry.url == url);
+      if (index >= 0) return index;
+    }
+    final title = _metadata.episodeTitle;
+    if (title.isEmpty) return -1;
+    final index = entries.indexWhere((entry) => entry.title == title);
+    if (index >= 0) return index;
+    final number = _digits.firstMatch(title)?.group(0);
+    if (number == null) return -1;
+    return entries.indexWhere(
+      (entry) => _digits.firstMatch(entry.title)?.group(0) == number,
+    );
+  }
+
   Future<void> _prepareNextEpisode() async {
     if (_nextLookup || _nextEpisode != null || !_metadata.resumable) return;
     final season = _metadata.seasonTitle.toLowerCase();
     if (season == 'movie' || season == 'film') return;
     _nextLookup = true;
     try {
+      // The list keeps the language being watched (VF or VOSTFR).
+      await _loadPlaylist();
+      final entries = _metadata.playlist;
+      final index = _currentEntry(entries);
+      if (index >= 0) {
+        if (index + 1 >= entries.length) return;
+        final entry = entries[index + 1];
+        final current = _metadata.episodeUrl;
+        final players = entry.players.isNotEmpty
+            ? entry.players
+            : await episodePlayers(
+                source: _source,
+                url: entry.url,
+              ).timeout(const Duration(seconds: 45));
+        if (!mounted || players.isEmpty || current != _metadata.episodeUrl) {
+          return;
+        }
+        setState(
+          () => _nextEpisode = NextEpisode(
+            episodeTitle: entry.title,
+            episodeUrl: entry.url,
+            players: players,
+          ),
+        );
+        return;
+      }
       final next = await nextEpisode(
         source: _source,
         seriesTitle: _metadata.seriesTitle,
@@ -520,30 +1626,369 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _playNextEpisode() async {
     final next = _nextEpisode;
     if (next == null) return;
-    _progressTimer?.cancel();
-    setState(() {
-      _players = next.players;
-      _attemptIndex = -1;
-      _title = next.episodeTitle;
-      _metadata = PlaybackMetadata(
-        seriesTitle: _metadata.seriesTitle,
-        seasonTitle: _metadata.seasonTitle,
+    await _startEpisode(
+      next.episodeTitle,
+      next.players,
+      _metadata.copyWith(
         episodeTitle: next.episodeTitle,
-        seriesUrl: _metadata.seriesUrl,
-        seasonUrl: _metadata.seasonUrl,
         episodeUrl: next.episodeUrl,
-        image: _metadata.image,
-        genres: _metadata.genres,
-      );
+      ),
+    );
+  }
+
+  /// Play the next episode from the known lookup or the season playlist.
+  Future<bool> _playNext() async {
+    if (_nextEpisode != null) {
+      await _playNextEpisode();
+      return true;
+    }
+    final entries = _playlistEntries();
+    final index = _currentEntry(entries);
+    if (index >= 0 && index + 1 < entries.length) {
+      await _playPlaylistEntry(entries[index + 1]);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _startEpisode(
+    String title,
+    List<PlayOption> players,
+    PlaybackMetadata metadata,
+  ) async {
+    _progressTimer?.cancel();
+    if (_hasPlayed) {
+      unawaited(_player.pause());
+      await _saveProgress();
+      if (!mounted) return;
+    }
+    setState(() {
+      _trying = false;
+      // The player being watched goes first.
+      _players = PlayerMemory.sort(_source, players);
+      _attemptIndex = -1;
+      _failedPlayers.clear();
+      _title = title;
+      _metadata = metadata;
       _watchRecorded = false;
       _selectedSubtitle = null;
       _nextEpisode = null;
+      _segments = const [];
+      _segment.value = null;
+      _resetQualities();
     });
-    await _playSession();
+    await _playSession(label: trName(title));
   }
 
-  void _message(String message) {
-    ScaffoldMessenger.of(context)
+  /// Queue shown by the playlist button : the season episodes carried by the
+  /// detail page, or the current episode plus the lazily discovered next one.
+  List<PlaylistEntry> _playlistEntries() {
+    final entries = <PlaylistEntry>[..._metadata.playlist];
+    if (entries.isEmpty && _metadata.episodeUrl.isNotEmpty) {
+      entries.add(
+        PlaylistEntry(
+          title: _metadata.episodeTitle.isEmpty
+              ? _displayTitle
+              : _metadata.episodeTitle,
+          url: _metadata.episodeUrl,
+        ),
+      );
+    }
+    final next = _nextEpisode;
+    if (next == null) return entries;
+    if (entries.any((entry) => entry.url == next.episodeUrl)) return entries;
+    entries.add(
+      PlaylistEntry(
+        title: next.episodeTitle,
+        url: next.episodeUrl,
+        players: next.players,
+      ),
+    );
+    return entries;
+  }
+
+  bool get _hasNextEpisode {
+    if (_nextEpisode != null) return true;
+    final entries = _playlistEntries();
+    final index = _currentEntry(entries);
+    return index >= 0 && index + 1 < entries.length;
+  }
+
+  Future<void> _playPlaylistEntry(PlaylistEntry entry) async {
+    final currentUrl = _metadata.episodeUrl;
+    if (currentUrl.isNotEmpty && entry.url == currentUrl) return;
+    var players = entry.players;
+    if (players.isEmpty) {
+      if (_hasPlayed) unawaited(_player.pause());
+      setState(() {
+        _trying = true;
+        _status = trName(entry.title);
+        _error = null;
+        _attemptError = null;
+      });
+      try {
+        players = await episodePlayers(
+          source: _source,
+          url: entry.url,
+        ).timeout(const Duration(seconds: 50));
+      } catch (error) {
+        if (mounted) {
+          setState(() {
+            _trying = false;
+            _status = '';
+          });
+          _message(tr('Lecteurs indisponibles : {0}', [errorText(error)]));
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+    if (players.isEmpty) {
+      setState(() {
+        _trying = false;
+        _status = '';
+      });
+      _message(tr('Aucun lecteur disponible pour cet épisode.'));
+      return;
+    }
+    await _startEpisode(
+      entry.title,
+      players,
+      _metadata.copyWith(episodeTitle: entry.title, episodeUrl: entry.url),
+    );
+  }
+
+  void _back() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/');
+    }
+  }
+
+  /// Shrink the whole application window into a small always-on-top player,
+  /// like a picture-in-picture window. On mobile there is no desktop window
+  /// manager, so the shortcut is hidden.
+  Future<void> _setMini(bool value) async {
+    if (_mini == value || _miniBusy || !_canMini) return;
+    if (!_supportsMiniWindow) {
+      // The system owns the small window, and says when it opens and closes.
+      if (value && !await enterPictureInPicture() && mounted) {
+        _message(
+          tr(
+            'Active « Image dans l’image » pour FreeFlix dans les réglages du téléphone.',
+          ),
+        );
+      }
+      return;
+    }
+    _miniBusy = true;
+    try {
+      if (value) {
+        if (_fullscreen) {
+          await windowManager.setFullScreen(false);
+          _fullscreen = false;
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+        _wasMaximized = await windowManager.isMaximized();
+        if (_wasMaximized) {
+          await windowManager.unmaximize();
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        } else {
+          _restoreSize = await windowManager.getSize();
+          _restorePosition = await windowManager.getPosition();
+        }
+        if (mounted) setState(() => _mini = true);
+        await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
+        // The window stays resizable: Linux ignores the size of a fixed one.
+        await windowManager.setMinimumSize(_miniMinimum);
+        await windowManager.setSize(await _miniSize());
+        await windowManager.setAspectRatio(16 / 9);
+        await windowManager.setAlignment(Alignment.bottomRight);
+        await windowManager.setAlwaysOnTop(true);
+      } else {
+        await _rememberMiniSize();
+        await _restoreWindow();
+        if (mounted) setState(() => _mini = false);
+      }
+    } catch (error) {
+      if (mounted) {
+        _message(tr('Fenêtre miniature indisponible : {0}', [error]));
+      }
+    } finally {
+      _miniBusy = false;
+    }
+  }
+
+  static const _miniMinimum = Size(256, 144);
+  static const _miniWidthKey = 'freeflix.play.mini_width';
+
+  /// The size the small window was given the last time.
+  Future<Size> _miniSize() async {
+    var width = 400.0;
+    try {
+      width =
+          (await SharedPreferences.getInstance()).getDouble(_miniWidthKey) ??
+          width;
+    } catch (_) {
+      // The default size.
+    }
+    width = width.clamp(_miniMinimum.width, 960);
+    return Size(width, width * 9 / 16);
+  }
+
+  Future<void> _rememberMiniSize() async {
+    try {
+      final size = await windowManager.getSize();
+      await (await SharedPreferences.getInstance()).setDouble(
+        _miniWidthKey,
+        size.width,
+      );
+    } catch (_) {
+      // Only a convenience.
+    }
+  }
+
+  Future<void> _restoreWindow() async {
+    try {
+      await windowManager.setAlwaysOnTop(false);
+      await windowManager.setAspectRatio(0);
+      await windowManager.setMinimumSize(const Size(360, 480));
+      await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+      if (_wasMaximized) {
+        await windowManager.maximize();
+      } else {
+        final size = _restoreSize;
+        final position = _restorePosition;
+        if (size != null) await windowManager.setSize(size);
+        if (position != null) await windowManager.setPosition(position);
+      }
+    } catch (_) {
+      // The window may already be closing; restoring is best effort.
+    }
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (!_supportsMiniWindow) return;
+    try {
+      final next = !_fullscreen;
+      if (next && _mini) {
+        await _setMini(false);
+      }
+      await windowManager.setFullScreen(next);
+      if (mounted) setState(() => _fullscreen = next);
+    } catch (error) {
+      if (mounted) _message(tr('Plein écran indisponible : {0}', [error]));
+    }
+  }
+
+  Future<void> _exitFullscreenWindow() async {
+    try {
+      await windowManager.setFullScreen(false);
+    } catch (_) {
+      // Window manager may be unavailable while the app is closing.
+    }
+  }
+
+  @override
+  void onWindowEnterFullScreen() {
+    if (!mounted || _fullscreen) return;
+    setState(() => _fullscreen = true);
+  }
+
+  @override
+  void onWindowLeaveFullScreen() {
+    if (!mounted || !_fullscreen) return;
+    setState(() => _fullscreen = false);
+  }
+
+  Future<String> _captureScreenshot() async {
+    try {
+      final directory = await _screenshotDirectory();
+      final now = DateTime.now();
+      String two(int value) => value.toString().padLeft(2, '0');
+      final name =
+          'freeflix_${now.year}${two(now.month)}${two(now.day)}'
+          '_${two(now.hour)}${two(now.minute)}${two(now.second)}'
+          '_${now.millisecond.toString().padLeft(3, '0')}.png';
+      final file = File('${directory.path}${Platform.pathSeparator}$name');
+      try {
+        final bytes = await _player.screenshot(
+          format: 'image/png',
+          includeLibassSubtitles: true,
+        );
+        if (bytes != null && bytes.isNotEmpty) {
+          await file.writeAsBytes(bytes, flush: true);
+          return tr('Capture enregistrée : {0}', [file.path]);
+        }
+      } catch (error) {
+        debugPrint('media_kit screenshot failed: $error');
+      }
+      // Fallback: let libmpv write the file itself (works on more VOs).
+      final platform = _player.platform;
+      if (platform is NativePlayer) {
+        // Pictures kept inside the graphics card cannot be saved: decode them
+        // on the processor for a moment.
+        final decoder = await platform.getProperty('hwdec');
+        try {
+          await platform.setProperty('hwdec', 'no');
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          await platform.command([
+            'screenshot-to-file',
+            file.path,
+            'subtitles',
+          ]);
+          for (var attempt = 0; attempt < 30; attempt++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            if (await file.exists() && await file.length() > 0) {
+              return tr('Capture enregistrée : {0}', [file.path]);
+            }
+          }
+        } catch (error) {
+          debugPrint('mpv screenshot-to-file failed: $error');
+        } finally {
+          await platform.setProperty('hwdec', decoder);
+        }
+      }
+      return tr('Capture impossible : aucune image reçue.');
+    } catch (error) {
+      return tr('Capture impossible : {0}', [error]);
+    }
+  }
+
+  Future<Directory> _screenshotDirectory() async {
+    Directory? base;
+    if (Platform.isAndroid || Platform.isIOS) {
+      base = Directory.systemTemp;
+    } else {
+      final home =
+          Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+      if (home != null && home.isNotEmpty) {
+        base = Directory('$home${Platform.pathSeparator}Pictures');
+      }
+    }
+    base ??= Directory.systemTemp;
+    final directory = Directory(
+      '${base.path}${Platform.pathSeparator}FreeFlix',
+    );
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+    return directory;
+  }
+
+  /// Set by the controls: their notices never cover a button.
+  void Function(String message)? _notify;
+
+  void _message(String message, {BuildContext? host}) {
+    final notify = _notify;
+    if (notify != null && !_mini) {
+      notify(message);
+      return;
+    }
+    final messenger = ScaffoldMessenger.maybeOf(host ?? context);
+    if (messenger == null) return;
+    messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
   }
@@ -553,34 +1998,23 @@ class _PlayerPageState extends State<PlayerPage> {
     return season == 'movie' || season == 'film';
   }
 
-  Future<void> _chooseSubtitle() async {
+  Future<void> _chooseSubtitle({BuildContext? host}) async {
     if (!_metadata.resumable) {
-      _message('Sous-titres indisponibles pour cette lecture.');
+      _message(tr('Sous-titres indisponibles pour cette lecture.'), host: host);
       return;
     }
+    final sheetHost = host ?? context;
     setState(() => _subtitleBusy = true);
     try {
-      var subtitleLanguage = '';
-      try {
-        final settings = await appSettings().timeout(const Duration(seconds: 5));
-        subtitleLanguage = settings.animeLanguage;
-      } catch (_) {
-        subtitleLanguage = '';
-      }
-      final options = await findSubtitles(
-        seriesTitle: _metadata.seriesTitle,
-        seasonTitle: _metadata.seasonTitle,
-        episodeTitle: _metadata.episodeTitle,
-        isMovie: _isMovieMetadata,
-        language: subtitleLanguage,
-      ).timeout(const Duration(seconds: 45));
+      final options = await _searchSubtitles();
       if (!mounted) return;
+      if (host != null && !host.mounted) return;
       if (options.isEmpty) {
-        _message('Aucun sous-titre trouvé pour ce titre.');
+        _message(tr('Aucun sous-titre trouvé pour ce titre.'), host: host);
         return;
       }
       await showModalBottomSheet<void>(
-        context: context,
+        context: sheetHost,
         backgroundColor: AppColors.surface,
         isScrollControlled: true,
         builder: (sheetContext) {
@@ -596,17 +2030,19 @@ class _PlayerPageState extends State<PlayerPage> {
                     padding: const EdgeInsets.fromLTRB(20, 18, 12, 8),
                     child: Row(
                       children: [
-                        const Icon(Icons.subtitles_rounded,
-                            color: AppColors.accent),
+                        const Icon(
+                          Icons.subtitles_rounded,
+                          color: AppColors.accent,
+                        ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Sous-titres',
+                            tr('Sous-titres'),
                             style: Theme.of(sheetContext).textTheme.titleLarge,
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Fermer',
+                          tooltip: tr('Fermer'),
                           onPressed: () => Navigator.pop(sheetContext),
                           icon: const Icon(Icons.close_rounded),
                         ),
@@ -615,10 +2051,10 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                   ListTile(
                     leading: const Icon(Icons.subtitles_off_rounded),
-                    title: const Text('Désactiver les sous-titres'),
+                    title: Text(tr('Désactiver les sous-titres')),
                     onTap: () {
                       Navigator.pop(sheetContext);
-                      _applySubtitle(null);
+                      _applySubtitle(null, host: host);
                     },
                   ),
                   const Divider(height: 1),
@@ -638,7 +2074,7 @@ class _PlayerPageState extends State<PlayerPage> {
                           subtitle: Text(option.source),
                           onTap: () {
                             Navigator.pop(sheetContext);
-                            _applySubtitle(option);
+                            _applySubtitle(option, host: host);
                           },
                         );
                       },
@@ -651,250 +2087,2463 @@ class _PlayerPageState extends State<PlayerPage> {
         },
       );
     } catch (error) {
-      if (mounted) _message('Recherche de sous-titres impossible : $error');
+      if (!mounted) return;
+      if (host != null && !host.mounted) return;
+      _message(
+        tr('Recherche de sous-titres impossible : {0}', [errorText(error)]),
+        host: host,
+      );
     } finally {
       if (mounted) setState(() => _subtitleBusy = false);
     }
   }
 
-  Future<void> _applySubtitle(SubtitleOption? option) async {
+  Future<void> _applySubtitle(
+    SubtitleOption? option, {
+    BuildContext? host,
+  }) async {
     try {
       if (option == null) {
         await _player.setSubtitleTrack(SubtitleTrack.no());
       } else {
-        await _player.setSubtitleTrack(
-          SubtitleTrack.uri(
-            option.url,
-            title: option.label,
-            language: option.language,
-          ),
-        );
+        await _loadSubtitle(option);
       }
       if (!mounted) return;
-      setState(() => _selectedSubtitle = option);
-      _message(option == null
-          ? 'Sous-titres désactivés.'
-          : 'Sous-titres chargés : ${option.label}');
+      setState(() {
+        _selectedSubtitle = option;
+        _subtitleLanguage = option?.language ?? '';
+      });
+      if (host != null && !host.mounted) return;
+      _message(
+        option == null
+            ? tr('Sous-titres désactivés.')
+            : tr('Sous-titres chargés : {0}', [option.label]),
+        host: host,
+      );
     } catch (error) {
-      if (mounted) _message('Impossible de charger ce sous-titre : $error');
+      if (mounted && (host == null || host.mounted)) {
+        _message(
+          tr('Impossible de charger ce sous-titre : {0}', [errorText(error)]),
+          host: host,
+        );
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
     return Scaffold(
       backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Container(
-              height: 64,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              color: Colors.black,
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Retour',
-                    onPressed: () {
-                      if (context.canPop()) {
-                        context.pop();
-                      } else {
-                        context.go('/');
-                      }
-                    },
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      _displayTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleMedium,
-                    ),
-                  ),
-                  if (_metadata.resumable)
-                    IconButton(
-                      tooltip: 'Sous-titres',
-                      onPressed: _subtitleBusy ? null : _chooseSubtitle,
-                      icon: _subtitleBusy
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              _selectedSubtitle == null
-                                  ? Icons.subtitles_off_rounded
-                                  : Icons.subtitles_rounded,
-                            ),
-                    ),
-                  if (_variants.isNotEmpty) ...[
-                    PopupMenuButton<String>(
-                      tooltip: 'Qualité vidéo',
-                      onSelected: _selectVariant,
-                      itemBuilder: (context) => [
-                        const PopupMenuItem(
-                          value: 'auto',
-                          child: Text('Auto (adaptatif)'),
-                        ),
-                        for (final variant in _variants)
-                          PopupMenuItem(
-                            value: variant.url,
-                            child: Text(variant.label),
-                          ),
-                      ],
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceAlt,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.borderSoft),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.high_quality_rounded,
-                                color: AppColors.accent, size: 16),
-                            const SizedBox(width: 6),
-                            Text(
-                              _selectedQuality,
-                              style: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11,
-                                color: AppColors.text,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  const InfoPill(label: 'media_kit'),
-                ],
+      body: _error != null || (_trying && !_hasPlayed)
+          ? _buildNonVideo()
+          : SizedBox.expand(
+              child: Video(
+                controller: _controller,
+                fit: BoxFit.contain,
+                pauseUponEnteringBackgroundMode: false,
+                controls: (state) => _PlayerOverlay(
+                  playerPage: this,
+                  videoState: state,
+                  mini: _mini,
+                ),
               ),
             ),
-            Expanded(
-              child: _trying
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+    );
+  }
+
+  /// Before the first image only a few keys make sense. Without this, the
+  /// arrows select the back button and Space leaves the player.
+  KeyEventResult _onLoadingKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.handled;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      _back();
+    } else if (_error != null &&
+        (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.space)) {
+      _retry();
+    }
+    return KeyEventResult.handled;
+  }
+
+  Widget _buildNonVideo() {
+    if (!_supportsMiniWindow) return _buildNonVideoContent();
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _onLoadingKey,
+      child: ExcludeFocus(child: _buildNonVideoContent()),
+    );
+  }
+
+  Widget _buildNonVideoContent() {
+    final textTheme = Theme.of(context).textTheme;
+    return Stack(
+      children: [
+        Center(
+          child: _trying
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        _displayTitle,
+                        textAlign: TextAlign.center,
+                        style: textTheme.titleLarge,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 16),
+                    Text(
+                      _status ?? tr('Lecture…'),
+                      style: textTheme.bodyMedium,
+                    ),
+                  ],
+                )
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: AppColors.error,
+                        size: 44,
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        tr('Lecture impossible'),
+                        style: textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 8),
+                      const SizedBox(height: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: Text(
+                          _error ?? tr('Erreur inconnue.'),
+                          textAlign: TextAlign.center,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: AppColors.muted,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        alignment: WrapAlignment.center,
                         children: [
-                          const CircularProgressIndicator(),
-                          const SizedBox(height: 16),
-                          Text(
-                            _status ?? 'Lecture…',
-                            style: textTheme.bodyMedium,
+                          if (_players.isNotEmpty &&
+                              _failedPlayers.length < _players.length)
+                            OutlinedButton.icon(
+                              onPressed: _tryNext,
+                              icon: const Icon(
+                                Icons.skip_next_rounded,
+                                size: 18,
+                              ),
+                              label: Text(tr('Lecteur suivant')),
+                            ),
+                          FilledButton.icon(
+                            onPressed: _retry,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(tr('Réessayer')),
                           ),
                         ],
                       ),
-                    )
-                  : _error != null
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.error_outline_rounded,
-                                    color: AppColors.error, size: 44),
-                                const SizedBox(height: 14),
-                                Text('Lecture impossible',
-                                    style: textTheme.titleLarge),
-                                const SizedBox(height: 8),
-                                if (_players.isNotEmpty)
-                                  Text(
-                                    'Lecteur ${_attemptIndex + 1}/${_players.length}',
-                                    style: textTheme.labelMedium,
-                                  ),
-                                const SizedBox(height: 8),
-                                ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 640),
-                                  child: Text(
-                                    _error!,
-                                    textAlign: TextAlign.center,
-                                    style: textTheme.bodyMedium
-                                        ?.copyWith(color: AppColors.muted),
-                                  ),
-                                ),
-                                const SizedBox(height: 18),
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  alignment: WrapAlignment.center,
-                                  children: [
-                                    if (_players.isNotEmpty &&
-                                        _attemptIndex + 1 <
-                                            _players.length)
-                                      OutlinedButton.icon(
-                                        onPressed: _tryNext,
-                                        icon: const Icon(
-                                            Icons.skip_next_rounded,
-                                            size: 18),
-                                        label: const Text('Lecteur suivant'),
-                                      ),
-                                    FilledButton.icon(
-                                      onPressed: _retry,
-                                      icon: const Icon(Icons.refresh_rounded,
-                                          size: 18),
-                                      label: const Text('Réessayer'),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : Video(
-                          controller: _controller,
-                          controls: AdaptiveVideoControls,
-                        ),
+                    ],
+                  ),
+                ),
+        ),
+        Positioned(
+          left: 8,
+          top: 8,
+          child: SafeArea(
+            child: _PlayerIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: tr('Retour'),
+              onPressed: _back,
             ),
-            Container(
-              color: Colors.black,
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.hd_rounded,
-                          color: AppColors.muted, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Lecteur intégré · HLS/MP4 · libmpv',
-                          style: textTheme.labelMedium,
-                        ),
-                      ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Modern mpv-like overlay : title bar, buffered seek bar and a bottom row
+/// with playlist, audio, quality, volume, ±10 s, cache, screenshot, mini
+/// player, subtitles and fullscreen.
+class _PlayerOverlay extends StatefulWidget {
+  const _PlayerOverlay({
+    required this.playerPage,
+    required this.videoState,
+    required this.mini,
+  });
+
+  final _PlayerPageState playerPage;
+  final VideoState videoState;
+  final bool mini;
+
+  @override
+  State<_PlayerOverlay> createState() => _PlayerOverlayState();
+}
+
+class _PlayerOverlayState extends State<_PlayerOverlay> {
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
+  Timer? _hideTimer;
+  bool _visible = true;
+  bool _playing = false;
+  bool _buffering = false;
+  double _volume = 100;
+  double _lastAudibleVolume = 100;
+  final ValueNotifier<Duration> _positionNotifier = ValueNotifier(
+    Duration.zero,
+  );
+  final ValueNotifier<Duration> _durationNotifier = ValueNotifier(
+    Duration.zero,
+  );
+  final ValueNotifier<Duration> _bufferNotifier = ValueNotifier(Duration.zero);
+  final ValueNotifier<Duration?> _dragPositionNotifier = ValueNotifier(null);
+  late final Listenable _seekListenable;
+  Tracks _tracks = const Tracks();
+  Track _track = const Track();
+  String? _notice;
+  Timer? _noticeTimer;
+  DateTime? _lastBump;
+  final ValueNotifier<_Flash?> _flash = ValueNotifier(null);
+  Timer? _flashTimer;
+  Timer? _seekTimer;
+  Duration? _pendingSeek;
+
+  Player get _player => widget.playerPage._player;
+
+  @override
+  void initState() {
+    super.initState();
+    _playing = _player.state.playing;
+    _buffering = _player.state.buffering;
+    _positionNotifier.value = _player.state.position;
+    _durationNotifier.value = _player.state.duration;
+    _bufferNotifier.value = _player.state.buffer;
+    widget.playerPage._notify = _showNotice;
+    _seekListenable = Listenable.merge([
+      _positionNotifier,
+      _durationNotifier,
+      _bufferNotifier,
+      _dragPositionNotifier,
+    ]);
+    _volume = _player.state.volume;
+    _lastAudibleVolume = _volume > 0 ? _volume : 100;
+    _tracks = _player.state.tracks;
+    _track = _player.state.track;
+    _subscriptions.addAll([
+      _player.stream.playing.listen((value) {
+        if (!mounted) return;
+        setState(() => _playing = value);
+        _scheduleHide();
+      }),
+      _player.stream.buffering.listen((value) {
+        if (!mounted) return;
+        setState(() => _buffering = value);
+      }),
+      _player.stream.position.listen((value) {
+        if (!mounted) return;
+        _positionNotifier.value = value;
+      }),
+      _player.stream.duration.listen((value) {
+        if (!mounted) return;
+        _durationNotifier.value = value;
+      }),
+      _player.stream.buffer.listen((value) {
+        if (!mounted) return;
+        _bufferNotifier.value = value;
+      }),
+      _player.stream.volume.listen((value) {
+        if (!mounted) return;
+        setState(() {
+          _volume = value;
+          if (value > 0) _lastAudibleVolume = value;
+        });
+      }),
+      _player.stream.tracks.listen((value) {
+        if (!mounted) return;
+        setState(() => _tracks = value);
+      }),
+      _player.stream.track.listen((value) {
+        if (!mounted) return;
+        setState(() => _track = value);
+      }),
+      _player.stream.completed.listen((completed) {
+        if (!mounted || !completed) return;
+        // Reveal the "next episode" button.
+        _hideTimer?.cancel();
+        setState(() => _visible = true);
+      }),
+      _player.stream.height.listen((value) {
+        if (!mounted) return;
+        setState(() {});
+      }),
+    ]);
+    if (widget.playerPage._supportsMiniWindow) {
+      HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    } else {
+      unawaited(_introduceGestures());
+    }
+    _scheduleHide();
+  }
+
+  @override
+  void dispose() {
+    if (widget.playerPage._notify == _showNotice) {
+      widget.playerPage._notify = null;
+    }
+    _hideTimer?.cancel();
+    _noticeTimer?.cancel();
+    _flashTimer?.cancel();
+    _seekTimer?.cancel();
+    _flash.dispose();
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    _positionNotifier.dispose();
+    _durationNotifier.dispose();
+    _bufferNotifier.dispose();
+    _dragPositionNotifier.dispose();
+    if (widget.playerPage._supportsMiniWindow) {
+      HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    }
+    super.dispose();
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    if (!_playing) return;
+    _hideTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      setState(() => _visible = false);
+    });
+  }
+
+  void _showNotice(String message) {
+    if (!mounted) return;
+    _noticeTimer?.cancel();
+    setState(() => _notice = message);
+    _noticeTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      setState(() => _notice = null);
+    });
+  }
+
+  Future<void> _captureScreenshot() async {
+    final message = await widget.playerPage._captureScreenshot();
+    if (!mounted) return;
+    _showNotice(message);
+  }
+
+  void _bump() {
+    final now = DateTime.now();
+    final previous = _lastBump;
+    if (previous != null &&
+        now.difference(previous) < const Duration(milliseconds: 300)) {
+      return;
+    }
+    _lastBump = now;
+    if (!_visible) {
+      setState(() => _visible = true);
+    }
+    _scheduleHide();
+  }
+
+  /// Left third: 10 s back. Right third: 10 s forward. Middle: pause.
+  void _onTouchDoubleTap(TapDownDetails details, double width) {
+    final x = details.localPosition.dx;
+    if (x < width / 3) {
+      _seekBy(-10);
+    } else if (x > width * 2 / 3) {
+      _seekBy(10);
+    } else {
+      unawaited(_player.playOrPause());
+    }
+  }
+
+  _Drag? _drag;
+  double _dragLevel = 0;
+  Offset _dragOrigin = Offset.zero;
+  Duration _dragFrom = Duration.zero;
+  double? _rateBeforeHold;
+
+  /// Left half, up or down: brightness. Right half: volume. Sideways: seek.
+  void _onDragStart(DragStartDetails details, Size size) {
+    final at = details.localPosition;
+    _drag = null;
+    // The edges belong to the gestures of the phone.
+    final ignored =
+        at.dy < size.height * 0.08 ||
+        at.dy > size.height * 0.92 ||
+        at.dx < 24 ||
+        at.dx > size.width - 24;
+    _dragOrigin = ignored ? Offset.infinite : at;
+  }
+
+  void _onDragUpdate(DragUpdateDetails details, Size size) {
+    if (!_dragOrigin.isFinite) return;
+    final moved = details.localPosition - _dragOrigin;
+    final drag = _drag;
+    if (drag == null) {
+      if (moved.distance < 14) return;
+      if (moved.dx.abs() > moved.dy.abs()) {
+        if (_durationNotifier.value <= Duration.zero) return;
+        _dragFrom = _pendingSeek ?? _positionNotifier.value;
+        _drag = _Drag.seek;
+      } else {
+        final brightness = _dragOrigin.dx < size.width / 2;
+        _drag = _Drag.waiting;
+        unawaited(_startLevelDrag(brightness));
+      }
+      _dragOrigin = details.localPosition;
+      return;
+    }
+    switch (drag) {
+      case _Drag.waiting:
+        _dragOrigin = details.localPosition;
+      case _Drag.seek:
+        // The whole width is two minutes: precise, and still quick.
+        final delta = Duration(
+          milliseconds: (moved.dx / size.width * 120000).round(),
+        );
+        var target = _dragFrom + delta;
+        if (target < Duration.zero) target = Duration.zero;
+        if (target > _durationNotifier.value) target = _durationNotifier.value;
+        _dragPositionNotifier.value = target;
+        _showFlash(
+          _Flash(
+            _FlashKind.scrub,
+            (target - _dragFrom).inSeconds,
+            label: _formatDuration(target),
+          ),
+        );
+      case _Drag.brightness || _Drag.volume:
+        _dragLevel = (_dragLevel - details.delta.dy / (size.height * 0.75))
+            .clamp(0.0, 1.0);
+        final percent = (_dragLevel * 100).round();
+        if (drag == _Drag.volume) {
+          unawaited(setPhoneVolume(_dragLevel));
+          _showFlash(_Flash(_FlashKind.volume, percent));
+        } else {
+          // Never fully black: the screen must stay readable.
+          unawaited(setScreenBrightness(math.max(0.01, _dragLevel)));
+          _showFlash(_Flash(_FlashKind.brightness, percent));
+        }
+    }
+  }
+
+  Future<void> _startLevelDrag(bool brightness) async {
+    final level = await (brightness ? screenBrightness() : phoneVolume());
+    if (!mounted || _drag != _Drag.waiting || level == null) return;
+    // Sound turned off inside the player would hide the phone's volume.
+    if (!brightness && _volume <= 0) _setVolume(100);
+    _dragLevel = level;
+    _drag = brightness ? _Drag.brightness : _Drag.volume;
+  }
+
+  void _onDragEnd() {
+    final target = _dragPositionNotifier.value;
+    final seeking = _drag == _Drag.seek && target != null;
+    _drag = null;
+    if (!seeking) return;
+    _pendingSeek = target;
+    _seekTimer?.cancel();
+    unawaited(
+      _player.seek(target).whenComplete(() {
+        if (!mounted || _pendingSeek != target) return;
+        _pendingSeek = null;
+        _dragPositionNotifier.value = null;
+      }),
+    );
+  }
+
+  /// Hold the screen: double speed until the finger leaves.
+  void _onHoldStart() {
+    if (!_playing) return;
+    _rateBeforeHold = _player.state.rate;
+    unawaited(_player.setRate(2));
+    _flashTimer?.cancel();
+    _flash.value = const _Flash(_FlashKind.speed, 2);
+  }
+
+  void _onHoldEnd() {
+    final rate = _rateBeforeHold;
+    if (rate == null) return;
+    _rateBeforeHold = null;
+    unawaited(_player.setRate(rate));
+    _flash.value = null;
+  }
+
+  /// The gestures are invisible: say once that they exist.
+  Future<void> _introduceGestures() async {
+    const key = 'freeflix.play.gestures_shown';
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.getBool(key) ?? false) return;
+      await preferences.setBool(key, true);
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    _showNotice(
+      tr('Glisse à gauche : luminosité. À droite : volume. De côté : avancer.'),
+    );
+  }
+
+  void _toggleVisible() {
+    setState(() => _visible = !_visible);
+    if (_visible) _scheduleHide();
+  }
+
+  String _formatDuration(Duration value) {
+    final total = value.inSeconds;
+    final hours = total ~/ 3600;
+    final minutes = (total % 3600) ~/ 60;
+    final seconds = total % 60;
+    String two(int number) => number.toString().padLeft(2, '0');
+    if (hours > 0) return '$hours:${two(minutes)}:${two(seconds)}';
+    return '${two(minutes)}:${two(seconds)}';
+  }
+
+  /// Quick presses add up: the player only seeks once, to the final target.
+  void _seekBy(int seconds) {
+    final base = _pendingSeek ?? _positionNotifier.value;
+    var target = base + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    final duration = _durationNotifier.value;
+    if (duration > Duration.zero && target > duration) target = duration;
+    _pendingSeek = target;
+    _dragPositionNotifier.value = target;
+    final previous = _flash.value;
+    final sameSide =
+        previous != null &&
+        previous.kind == _FlashKind.seek &&
+        previous.value.sign == seconds.sign;
+    _showFlash(
+      _Flash(_FlashKind.seek, (sameSide ? previous.value : 0) + seconds),
+    );
+    _seekTimer?.cancel();
+    _seekTimer = Timer(const Duration(milliseconds: 180), () async {
+      await _player.seek(target);
+      if (!mounted || _pendingSeek != target) return;
+      _pendingSeek = null;
+      _dragPositionNotifier.value = null;
+    });
+  }
+
+  /// Short feedback of a key, without bringing the control bars back.
+  void _showFlash(_Flash flash) {
+    _flash.value = flash;
+    _flashTimer?.cancel();
+    _flashTimer = Timer(const Duration(milliseconds: 750), () {
+      if (mounted) _flash.value = null;
+    });
+  }
+
+  void _togglePlay() {
+    unawaited(_player.playOrPause());
+  }
+
+  void _toggleMute() {
+    if (_volume > 0) {
+      _lastAudibleVolume = _volume;
+      unawaited(_player.setVolume(0));
+    } else {
+      unawaited(_player.setVolume(_lastAudibleVolume));
+    }
+  }
+
+  void _setVolume(double value) {
+    setState(() => _volume = value);
+    unawaited(_player.setVolume(value));
+  }
+
+  void _changeVolume(double delta) {
+    final next = (_volume + delta).clamp(0.0, 100.0).toDouble();
+    _setVolume(next);
+    _showFlash(_Flash(_FlashKind.volume, next.round()));
+  }
+
+  IconData get _volumeIcon {
+    if (_volume <= 0) return Icons.volume_off_rounded;
+    if (_volume < 50) return Icons.volume_down_rounded;
+    return Icons.volume_up_rounded;
+  }
+
+  String get _volumeTooltip => _volume <= 0
+      ? tr('Rétablir le son (M)')
+      : tr('Couper le son (M) · flèches ↑↓ pour le volume');
+
+  bool get _isFullscreen => widget.playerPage._supportsMiniWindow
+      ? widget.playerPage._fullscreen
+      : widget.videoState.isFullscreen();
+
+  Future<void> _handleBack() async {
+    if (_isFullscreen) {
+      await _toggleFullscreen();
+      return;
+    }
+    widget.playerPage._back();
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (widget.playerPage._supportsMiniWindow) {
+      await widget.playerPage._toggleFullscreen();
+    } else {
+      await widget.videoState.toggleFullscreen();
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _handleEscape() async {
+    if (_isFullscreen) {
+      await _toggleFullscreen();
+      return;
+    }
+    if (widget.playerPage._mini) {
+      await widget.playerPage._setMini(false);
+    }
+  }
+
+  Future<void> _playNextFromShortcut() async {
+    final played = await widget.playerPage._playNext();
+    if (!played && mounted) {
+      _showNotice(tr('Aucun épisode suivant.'));
+    }
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (event is KeyUpEvent) return false;
+    if (!mounted) return false;
+    final page = widget.playerPage;
+    if (!page._supportsMiniWindow) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return false;
+    }
+    final key = event.logicalKey;
+    // Holding a key only makes sense for seeking and volume.
+    final repeatable = {
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.arrowUp,
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.keyJ,
+      LogicalKeyboardKey.keyL,
+    };
+    if (event is KeyRepeatEvent && !repeatable.contains(key)) return false;
+    switch (key) {
+      case LogicalKeyboardKey.space:
+      case LogicalKeyboardKey.keyK:
+      case LogicalKeyboardKey.mediaPlayPause:
+      case LogicalKeyboardKey.mediaPlay:
+      case LogicalKeyboardKey.mediaPause:
+        _bump();
+        _togglePlay();
+        return true;
+      case LogicalKeyboardKey.arrowLeft:
+      case LogicalKeyboardKey.keyJ:
+        _seekBy(-10);
+        return true;
+      case LogicalKeyboardKey.arrowRight:
+      case LogicalKeyboardKey.keyL:
+        _seekBy(10);
+        return true;
+      case LogicalKeyboardKey.arrowUp:
+        _changeVolume(5);
+        return true;
+      case LogicalKeyboardKey.arrowDown:
+        _changeVolume(-5);
+        return true;
+      case LogicalKeyboardKey.keyM:
+        _toggleMute();
+        _showFlash(
+          _Flash(
+            _FlashKind.volume,
+            _volume > 0 ? 0 : _lastAudibleVolume.round(),
+          ),
+        );
+        return true;
+      case LogicalKeyboardKey.keyF:
+        _bump();
+        unawaited(_toggleFullscreen());
+        return true;
+      case LogicalKeyboardKey.escape:
+        _bump();
+        unawaited(_handleEscape());
+        return true;
+      case LogicalKeyboardKey.keyS:
+        _bump();
+        unawaited(_captureScreenshot());
+        return true;
+      case LogicalKeyboardKey.keyI:
+        unawaited(widget.playerPage._skipSegment());
+        return true;
+      case LogicalKeyboardKey.keyN:
+      case LogicalKeyboardKey.mediaTrackNext:
+        _bump();
+        unawaited(_playNextFromShortcut());
+        return true;
+      case LogicalKeyboardKey.keyC:
+        _bump();
+        unawaited(page._chooseSubtitle(host: context));
+        return true;
+      case LogicalKeyboardKey.keyA:
+        _bump();
+        unawaited(_showAudioTracks());
+        return true;
+      case LogicalKeyboardKey.keyQ:
+        _bump();
+        unawaited(_showQuality());
+        return true;
+      case LogicalKeyboardKey.keyP:
+        _bump();
+        unawaited(_showPlaylist());
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  String _audioTrackLabel(AudioTrack track) {
+    if (track.id == 'auto') return tr('Auto (par défaut)');
+    if (track.id == 'no') return tr('Sans audio');
+    final parts = <String>[];
+    if (track.title != null && track.title!.isNotEmpty) parts.add(track.title!);
+    if (track.language != null && track.language!.isNotEmpty) {
+      final language = track.language!.toUpperCase();
+      if (!parts.any((part) => part.toUpperCase() == language)) {
+        parts.add(language);
+      }
+    }
+    if (track.channels != null && track.channels!.isNotEmpty) {
+      parts.add(track.channels!);
+    }
+    if (track.codec != null && track.codec!.isNotEmpty) {
+      parts.add(track.codec!.toUpperCase());
+    }
+    return parts.isEmpty ? tr('Piste {0}', [track.id]) : parts.join(' · ');
+  }
+
+  /// Episodes of the season, beside the picture that keeps playing.
+  Future<void> _showPlaylist() async {
+    final page = widget.playerPage;
+    if (!page._isSeries) return;
+    final loading = page._loadPlaylist();
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: tr('Fermer'),
+      barrierColor: Colors.black38,
+      transitionDuration: const Duration(milliseconds: 180),
+      transitionBuilder: (context, animation, _, child) => SlideTransition(
+        position: Tween(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
+        child: child,
+      ),
+      pageBuilder: (panelContext, _, _) => Align(
+        alignment: Alignment.centerRight,
+        child: Material(
+          color: AppColors.surface,
+          child: SizedBox(
+            width: math.min(MediaQuery.sizeOf(panelContext).width * 0.86, 400),
+            height: double.infinity,
+            child: SafeArea(
+              left: false,
+              child: FutureBuilder<void>(
+                future: loading,
+                builder: (context, snapshot) => _buildEpisodePanel(
+                  panelContext,
+                  snapshot.connectionState != ConnectionState.done,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEpisodePanel(BuildContext panelContext, bool loading) {
+    final page = widget.playerPage;
+    final entries = page._playlistEntries();
+    final current = page._currentEntry(entries);
+    final textTheme = Theme.of(panelContext).textTheme;
+    const rowHeight = 60.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(tr('Épisodes'), style: textTheme.titleLarge),
+                    if (page._metadata.seasonTitle.isNotEmpty)
                       Text(
-                        'Qualité : $_selectedQuality',
+                        trName(page._metadata.seasonTitle),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: textTheme.labelMedium,
                       ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: tr('Fermer'),
+                onPressed: () => Navigator.pop(panelContext),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
+        ),
+        if (loading) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: ListView.builder(
+            controller: ScrollController(
+              initialScrollOffset: math.max(0, current - 1) * rowHeight,
+            ),
+            itemExtent: rowHeight,
+            itemCount: entries.length,
+            itemBuilder: (context, index) {
+              final entry = entries[index];
+              final playing = index == current;
+              final note = playing
+                  ? tr('En cours de lecture')
+                  : index == current + 1 && current >= 0
+                  ? tr('Épisode suivant')
+                  : null;
+              return ListTile(
+                selected: playing,
+                selectedTileColor: AppColors.accent.withValues(alpha: 0.12),
+                leading: Icon(
+                  playing
+                      ? Icons.graphic_eq_rounded
+                      : Icons.play_circle_outline_rounded,
+                  color: playing ? AppColors.accent : AppColors.muted,
+                ),
+                title: Text(
+                  trName(entry.title),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: playing ? FontWeight.w700 : FontWeight.w500,
+                    color: AppColors.text,
+                  ),
+                ),
+                subtitle: note == null
+                    ? null
+                    : Text(
+                        note,
+                        style: TextStyle(
+                          color: playing ? AppColors.accent : AppColors.muted,
+                          fontSize: 11,
+                        ),
+                      ),
+                onTap: playing
+                    ? null
+                    : () {
+                        Navigator.pop(panelContext);
+                        unawaited(page._playPlaylistEntry(entry));
+                      },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showAudioTracks() async {
+    final tracks = _tracks.audio;
+    final selected = _track.audio;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.72,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 4, 18, 8),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.graphic_eq_rounded,
+                        color: AppColors.accent,
+                        size: 24,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          tr('Piste audio'),
+                          style: Theme.of(sheetContext).textTheme.titleLarge,
+                        ),
+                      ),
                     ],
                   ),
-                  if (_nextEpisode != null) ...[
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: _playNextEpisode,
-                      icon: const Icon(Icons.skip_next_rounded, size: 18),
-                      label: Text(
-                        'Épisode suivant : ${_nextEpisode!.episodeTitle}',
+                ),
+                if (tracks.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 10, 22, 28),
+                    child: Text(
+                      tr('Aucune piste audio détectée.'),
+                      style: Theme.of(sheetContext).textTheme.bodyMedium
+                          ?.copyWith(color: AppColors.muted),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: tracks.length,
+                      itemBuilder: (context, index) {
+                        final track = tracks[index];
+                        final current = track.id == selected.id;
+                        return ListTile(
+                          dense: true,
+                          leading: Icon(
+                            current
+                                ? Icons.check_circle_rounded
+                                : Icons.audiotrack_rounded,
+                            color: current ? AppColors.accent : AppColors.muted,
+                          ),
+                          title: Text(
+                            _audioTrackLabel(track),
+                            style: TextStyle(
+                              fontWeight: current
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: AppColors.text,
+                            ),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            unawaited(_player.setAudioTrack(track));
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showQuality() async {
+    final page = widget.playerPage;
+    unawaited(page._exploreOthers());
+    void pick(
+      BuildContext sheet,
+      _QualityChoice choice, {
+      bool automatic = false,
+    }) {
+      Navigator.pop(sheet);
+      final change = page._selectChoice(
+        choice,
+        automatic: automatic,
+        host: context,
+      );
+      unawaited(
+        change.then((_) {
+          if (mounted) setState(() {});
+        }),
+      );
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
+          ),
+          child: ListenableBuilder(
+            listenable: Listenable.merge([page._qualities, page._exploring]),
+            builder: (sheetContext, _) {
+              final textTheme = Theme.of(sheetContext).textTheme;
+              final current = page._choice;
+              final groups = <int, List<_QualityChoice>>{};
+              for (final choice in page._qualities.value) {
+                groups.putIfAbsent(choice.height, () => []).add(choice);
+              }
+              final heights = groups.keys.toList()
+                ..sort((left, right) => right.compareTo(left));
+              return ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(22, 4, 22, 20),
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.hd_rounded, color: AppColors.accent),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          tr('Qualité vidéo'),
+                          style: textTheme.titleLarge,
+                        ),
                       ),
+                      if (page._exploring.value) ...[
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          tr('Recherche d’autres lecteurs…'),
+                          style: textTheme.labelMedium,
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (heights.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 18),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(tr('Chargement…')),
+                        ],
+                      ),
+                    ),
+                  if (heights.isNotEmpty)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      autofocus: true,
+                      leading: Icon(
+                        page._preferredHeight == 0
+                            ? Icons.check_circle_rounded
+                            : Icons.auto_awesome_rounded,
+                        color: page._preferredHeight == 0
+                            ? AppColors.accent
+                            : AppColors.muted,
+                      ),
+                      title: Text(tr('Automatique')),
+                      subtitle: Text(
+                        tr('La meilleure qualité du lecteur en cours'),
+                      ),
+                      onTap: () => pick(
+                        sheetContext,
+                        page._qualities.value.firstWhere(
+                          (choice) =>
+                              choice.player == current?.player &&
+                              choice.height <=
+                                  _PlayerPageState._automaticHeight,
+                          orElse: () => groups[heights.first]!.first,
+                        ),
+                        automatic: true,
+                      ),
+                    ),
+                  for (final height in heights) ...[
+                    const Divider(height: 22),
+                    Text(
+                      height > 0
+                          ? '${height}p${height >= 2160
+                                ? ' · 4K'
+                                : height >= 1080
+                                ? ' · Full HD'
+                                : height >= 720
+                                ? ' · HD'
+                                : ''}'
+                          : tr('Qualité connue au lancement'),
+                      style: textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final choice in groups[height]!)
+                          ChoiceChip(
+                            label: Text(_choiceLabel(choice)),
+                            selected: choice.url == page._currentUrl,
+                            onSelected: (_) => pick(sheetContext, choice),
+                          ),
+                      ],
                     ),
                   ],
                 ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _choiceLabel(_QualityChoice choice) {
+    final bandwidth = choice.variant?.bandwidth ?? BigInt.zero;
+    if (bandwidth <= BigInt.zero) return choice.name;
+    final rate = (bandwidth / BigInt.from(1000000)).toStringAsFixed(1);
+    return '${choice.name} · $rate Mb/s';
+  }
+
+  static const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
+  Widget _buildSpeedButton() {
+    final rate = _player.state.rate;
+    return PopupMenuButton<double>(
+      tooltip: tr('Vitesse de lecture'),
+      initialValue: rate,
+      color: AppColors.surfaceAlt,
+      onOpened: () => _hideTimer?.cancel(),
+      onCanceled: _scheduleHide,
+      onSelected: (value) {
+        unawaited(
+          _player.setRate(value).then((_) {
+            if (mounted) setState(() {});
+          }),
+        );
+        _scheduleHide();
+      },
+      itemBuilder: (context) => [
+        for (final speed in _speeds)
+          PopupMenuItem(
+            value: speed,
+            child: Text(speed == 1 ? tr('Normale') : '$speed×'),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: rate == 1
+            ? const Icon(Icons.speed_rounded, color: Colors.white, size: 22)
+            : Text(
+                '$rate×',
+                style: const TextStyle(
+                  color: AppColors.accent,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+      ),
+    );
+  }
+
+  Future<void> _showKeyboardShortcuts() async {
+    final shortcuts = <String, String>{
+      tr('Espace / K'): tr('Lecture ou pause'),
+      '← / J': tr('Reculer de 10 s'),
+      '→ / L': tr('Avancer de 10 s'),
+      '↑ / ↓': tr('Volume + / −'),
+      'M': tr('Couper le son'),
+      'F': tr('Plein écran'),
+      tr('Échap'): tr('Quitter le plein écran ou la miniature'),
+      'I': tr('Passer l’intro ou le générique'),
+      'N': tr('Épisode suivant'),
+      'S': tr('Capture d’écran'),
+      'C': tr('Sous-titres'),
+      'A': tr('Piste audio'),
+      'Q': tr('Qualité vidéo'),
+      'P': tr('Liste de lecture'),
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 4, 18, 8),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.keyboard_rounded,
+                        color: AppColors.accent,
+                        size: 24,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          tr('Raccourcis clavier'),
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: shortcuts.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, color: AppColors.borderSoft),
+                    itemBuilder: (context, index) {
+                      final entry = shortcuts.entries.elementAt(index);
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 22,
+                          vertical: 11,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              constraints: const BoxConstraints(minWidth: 92),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                ),
+                              ),
+                              child: Text(
+                                entry.key,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Text(
+                                entry.value,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: AppColors.text,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildLoadingBadge() {
+    final status = widget.playerPage._status;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.accent,
+            ),
+          ),
+          if (status != null && status.isNotEmpty) const SizedBox(width: 10),
+          if (status != null && status.isNotEmpty)
+            Text(
+              status,
+              style: const TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// In place of the timeline: a live stream has no length.
+  Widget _buildLiveBar() => ListenableBuilder(
+    listenable: _seekListenable,
+    builder: (context, _) {
+      final ahead = _bufferNotifier.value - _positionNotifier.value;
+      final late = ahead > _PlayerPageState._liveDelay;
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: late
+              ? () => unawaited(widget.playerPage._returnToLive())
+              : null,
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white,
+            disabledForegroundColor: Colors.white,
+            backgroundColor: Colors.white.withValues(alpha: 0.1),
+          ),
+          icon: Icon(
+            Icons.circle,
+            size: 10,
+            color: late ? AppColors.muted : AppColors.error,
+          ),
+          label: Text(
+            late
+                ? tr('Revenir au direct (-{0})', [_formatDuration(ahead)])
+                : tr('EN DIRECT'),
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _buildSeekBar() {
+    if (widget.playerPage._isLive) return _buildLiveBar();
+    return ListenableBuilder(
+      listenable: _seekListenable,
+      builder: (context, _) {
+        return _buildSeekBarContent(
+          _dragPositionNotifier.value ?? _positionNotifier.value,
+          _durationNotifier.value,
+          _bufferNotifier.value,
+        );
+      },
+    );
+  }
+
+  Widget _buildSeekBarContent(
+    Duration position,
+    Duration duration,
+    Duration buffer,
+  ) {
+    final enabled = duration > Duration.zero;
+    final totalMs = enabled ? duration.inMilliseconds.toDouble() : 1.0;
+    final value = (position.inMilliseconds / totalMs)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final buffered = (buffer.inMilliseconds / totalMs).clamp(0.0, 1.0);
+    final secondary = math.max(value, buffered.toDouble());
+    const timeStyle = TextStyle(
+      fontFamily: 'Inter',
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      color: Colors.white70,
+    );
+    return Row(
+      children: [
+        SizedBox(
+          width: 52,
+          child: Text(_formatDuration(position), style: timeStyle),
+        ),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+              activeTrackColor: AppColors.accent,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+              secondaryActiveTrackColor: Colors.white.withValues(alpha: 0.42),
+              thumbColor: AppColors.accent,
+              overlayColor: AppColors.accent.withValues(alpha: 0.18),
+            ),
+            child: Slider(
+              value: value,
+              secondaryTrackValue: secondary,
+              min: 0,
+              max: 1,
+              onChanged: enabled
+                  ? (next) {
+                      _hideTimer?.cancel();
+                      _dragPositionNotifier.value = Duration(
+                        milliseconds: (next * totalMs).round(),
+                      );
+                    }
+                  : null,
+              onChangeEnd: enabled
+                  ? (next) {
+                      final target = Duration(
+                        milliseconds: (next * totalMs).round(),
+                      );
+                      _dragPositionNotifier.value = null;
+                      unawaited(_player.seek(target));
+                      _scheduleHide();
+                    }
+                  : null,
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 52,
+          child: Text(
+            _formatDuration(duration),
+            textAlign: TextAlign.right,
+            style: timeStyle,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQualityChip() {
+    final page = widget.playerPage;
+    final choice = page._choice;
+    final height = _player.state.height ?? 0;
+    final shown = page._switching
+        ? tr('Changement…')
+        : [
+            if (page._preferredHeight == 0) 'Auto',
+            if ((choice?.height ?? 0) > 0)
+              '${choice!.height}p'
+            else if (height > 0)
+              '${height}p',
+          ].join(' · ');
+    return Tooltip(
+      message: tr('Qualité vidéo (Q)'),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: _showQuality,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.09),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.hd_rounded, size: 20, color: AppColors.accent),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    tr('QUALITÉ'),
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 8,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.2,
+                      color: Colors.white.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 120),
+                    child: Text(
+                      shown,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 2),
+              const Icon(
+                Icons.expand_more_rounded,
+                size: 18,
+                color: Colors.white70,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVolumeSlider() {
+    return SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        trackHeight: 2,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+        activeTrackColor: Colors.white,
+        inactiveTrackColor: Colors.white.withValues(alpha: 0.24),
+        thumbColor: Colors.white,
+        overlayColor: Colors.white.withValues(alpha: 0.12),
+      ),
+      child: Slider(
+        value: _volume.clamp(0, 100).toDouble(),
+        min: 0,
+        max: 100,
+        onChanged: _setVolume,
+      ),
+    );
+  }
+
+  Widget _buildCacheChip() {
+    // Like mpv: what is ready ahead of the picture, not the whole cache.
+    return AnimatedBuilder(
+      animation: _seekListenable,
+      builder: (context, _) {
+        final ahead = _bufferNotifier.value - _positionNotifier.value;
+        final buffer = ahead.isNegative ? Duration.zero : ahead;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_buffering)
+                const SizedBox(
+                  width: 15,
+                  height: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: AppColors.accent,
+                  ),
+                )
+              else
+                const Icon(
+                  Icons.cloud_download_rounded,
+                  size: 18,
+                  color: AppColors.accent,
+                ),
+              const SizedBox(width: 6),
+              Text(
+                _buffering
+                    ? tr('Mise en cache…')
+                    : 'Cache ${_formatDuration(buffer)}',
+                style: const TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Stays when the controls are hidden, like the picture it is about.
+  Widget _buildSkipButton() {
+    final page = widget.playerPage;
+    return Positioned(
+      right: 24,
+      // One place only: a button that moves with the controls is missed.
+      bottom: 128,
+      child: SafeArea(
+        child: ValueListenableBuilder<SkipSegment?>(
+          valueListenable: page._segment,
+          builder: (context, segment, _) {
+            if (segment == null || page._nextCountdown != null) {
+              return const SizedBox.shrink();
+            }
+            final next = segment.kind == 'outro' && page._hasNextEpisode;
+            return FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 14,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: () => unawaited(page._skipSegment()),
+              icon: Icon(
+                next ? Icons.skip_next_rounded : Icons.fast_forward_rounded,
+                size: 20,
+              ),
+              label: Text(
+                next
+                    ? tr('Épisode suivant')
+                    : switch (segment.kind) {
+                        'intro' => tr('Passer l’intro'),
+                        'recap' => tr('Passer le résumé'),
+                        _ => tr('Passer le générique'),
+                      },
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNextEpisodeBar() {
+    final next = widget.playerPage._nextEpisode;
+    final page = widget.playerPage;
+    final countdown = page._nextCountdown;
+    // Before the end, the button of the credits offers it.
+    if (next == null || countdown == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          TextButton(
+            onPressed: page._cancelCountdown,
+            child: Text(tr('Annuler')),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            onPressed: () => unawaited(widget.playerPage._playNextEpisode()),
+            icon: const Icon(Icons.skip_next_rounded, size: 20),
+            label: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 300),
+              child: Text(
+                tr('Épisode suivant dans {0} s', [countdown]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool get _onPhone => !widget.playerPage._supportsMiniWindow;
+
+  /// On a phone the main buttons are in the middle of the picture, under the
+  /// thumbs, away from the small ones.
+  Widget _buildCenterTransport() {
+    Widget skip(IconData icon, String tooltip, VoidCallback onPressed) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          iconSize: 38,
+          padding: const EdgeInsets.all(12),
+          color: Colors.white,
+          style: IconButton.styleFrom(backgroundColor: Colors.black38),
+          icon: Icon(icon),
+        );
+    return Center(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          skip(Icons.replay_10_rounded, tr('Reculer de 10 s'), () {
+            _seekBy(-10);
+            _scheduleHide();
+          }),
+          const SizedBox(width: 34),
+          SizedBox.square(
+            dimension: 76,
+            child: IconButton(
+              tooltip: _playing ? tr('Pause') : tr('Lecture'),
+              onPressed: _togglePlay,
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: Colors.black,
+                shape: const CircleBorder(),
+              ),
+              icon: _buffering && _playing
+                  ? const SizedBox.square(
+                      dimension: 30,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: Colors.black,
+                      ),
+                    )
+                  : Icon(
+                      _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 44,
+                    ),
+            ),
+          ),
+          const SizedBox(width: 34),
+          skip(Icons.forward_10_rounded, tr('Avancer de 10 s'), () {
+            _seekBy(10);
+            _scheduleHide();
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTransport({bool compact = false}) {
+    final hasNext = widget.playerPage._hasNextEpisode;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _PlayerIconButton(
+          icon: Icons.replay_10_rounded,
+          tooltip: tr('Reculer de 10 s (←)'),
+          size: 24,
+          onPressed: () => _seekBy(-10),
+        ),
+        const SizedBox(width: 8),
+        _PlayPauseButton(
+          playing: _playing,
+          onPressed: _togglePlay,
+          compact: compact,
+        ),
+        const SizedBox(width: 8),
+        _PlayerIconButton(
+          icon: Icons.forward_10_rounded,
+          tooltip: tr('Avancer de 10 s (→)'),
+          size: 24,
+          onPressed: () => _seekBy(10),
+        ),
+        if (hasNext) ...[
+          const SizedBox(width: 8),
+          _PlayerIconButton(
+            icon: Icons.skip_next_rounded,
+            tooltip: tr('Épisode suivant (N)'),
+            size: 24,
+            onPressed: () => unawaited(_playNextFromShortcut()),
+          ),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _buildLeftUtilities() {
+    return [
+      if (widget.playerPage._isSeries)
+        TextButton.icon(
+          onPressed: _showPlaylist,
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+          ),
+          icon: const Icon(Icons.format_list_bulleted_rounded, size: 20),
+          label: Text(tr('Épisodes')),
+        ),
+      _PlayerIconButton(
+        icon: Icons.graphic_eq_rounded,
+        tooltip: tr('Piste audio (A)'),
+        onPressed: _showAudioTracks,
+      ),
+      _buildQualityChip(),
+      _buildSpeedButton(),
+    ];
+  }
+
+  List<Widget> _buildRightUtilities(bool showVolumeSlider) {
+    final page = widget.playerPage;
+    final fullscreen = _isFullscreen;
+    final subtitlesOn =
+        page._selectedSubtitle != null ||
+        (_track.subtitle.id != 'no' && _track.subtitle.id != 'auto');
+    return [
+      _PlayerIconButton(
+        icon: _volumeIcon,
+        tooltip: _volumeTooltip,
+        onPressed: _toggleMute,
+      ),
+      if (showVolumeSlider) SizedBox(width: 86, child: _buildVolumeSlider()),
+      const SizedBox(width: 4),
+      _buildCacheChip(),
+      if (page._supportsMiniWindow)
+        _PlayerIconButton(
+          icon: Icons.screenshot_rounded,
+          tooltip: tr('Capture d’écran (S)'),
+          onPressed: () => unawaited(_captureScreenshot()),
+        ),
+      if (page._canMini)
+        _PlayerIconButton(
+          icon: Icons.picture_in_picture_rounded,
+          tooltip: tr('Réduire en miniature'),
+          onPressed: () => page._setMini(!page._mini),
+        ),
+      _PlayerIconButton(
+        icon: subtitlesOn
+            ? Icons.subtitles_rounded
+            : Icons.subtitles_off_rounded,
+        tooltip: page._subtitleBusy
+            ? tr('Recherche de sous-titres…')
+            : tr('Sous-titres (C)'),
+        active: subtitlesOn,
+        onPressed: page._subtitleBusy
+            ? null
+            : () => unawaited(page._chooseSubtitle(host: context)),
+      ),
+      if (_onPhone)
+        _PlayerIconButton(
+          icon: Icons.screen_rotation_rounded,
+          tooltip: page._portrait
+              ? tr('Passer en paysage')
+              : tr('Passer en portrait'),
+          onPressed: () => unawaited(page._rotate()),
+        )
+      else
+        _PlayerIconButton(
+          icon: fullscreen
+              ? Icons.fullscreen_exit_rounded
+              : Icons.fullscreen_rounded,
+          tooltip: fullscreen
+              ? tr('Quitter le plein écran (Échap)')
+              : tr('Plein écran (F)'),
+          onPressed: () => unawaited(_toggleFullscreen()),
+        ),
+    ];
+  }
+
+  Widget _buildControlsRow(double width) {
+    final compact = width < 980;
+    final showVolumeSlider = width >= 1180;
+    final left = _buildLeftUtilities();
+    final right = _buildRightUtilities(showVolumeSlider);
+    if (_onPhone) {
+      return Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 2,
+        runSpacing: 2,
+        children: [
+          ...left,
+          ...right,
+          if (widget.playerPage._hasNextEpisode)
+            _PlayerIconButton(
+              icon: Icons.skip_next_rounded,
+              tooltip: tr('Épisode suivant'),
+              size: 24,
+              onPressed: () => unawaited(_playNextFromShortcut()),
+            ),
+        ],
+      );
+    }
+    if (compact) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildTransport(),
+          const SizedBox(height: 4),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 2,
+            runSpacing: 2,
+            children: [...left, ...right],
+          ),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: Row(children: left)),
+        _buildTransport(),
+        Expanded(
+          child: Row(mainAxisAlignment: MainAxisAlignment.end, children: right),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTopBar() {
+    final page = widget.playerPage;
+    final metadata = page._metadata;
+    final sameTitle =
+        metadata.seriesTitle.isEmpty ||
+        metadata.seriesTitle == page._displayTitle;
+    final heading = sameTitle ? page._displayTitle : metadata.seriesTitle;
+    final subtitleParts = <String>[
+      if (!sameTitle) page._displayTitle,
+      if (metadata.seasonTitle.isNotEmpty &&
+          metadata.seasonTitle != heading &&
+          metadata.seasonTitle != 'Movie' &&
+          metadata.seasonTitle != 'Film')
+        metadata.seasonTitle,
+      if (page._source.isNotEmpty) page._source,
+    ];
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.black.withValues(alpha: 0.82), Colors.transparent],
+          ),
+        ),
+        padding: const EdgeInsets.only(bottom: 28),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 14, 0),
+            child: Row(
+              children: [
+                _PlayerIconButton(
+                  icon: Icons.arrow_back_rounded,
+                  tooltip: tr('Retour'),
+                  onPressed: () => unawaited(_handleBack()),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        heading,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 18,
+                            ),
+                      ),
+                      if (subtitleParts.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            subtitleParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(color: Colors.white70),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (page._supportsMiniWindow)
+                  _PlayerIconButton(
+                    icon: Icons.keyboard_rounded,
+                    tooltip: tr('Raccourcis clavier'),
+                    size: 20,
+                    onPressed: _showKeyboardShortcuts,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomBar() {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.bottomCenter,
+            end: Alignment.topCenter,
+            colors: [
+              Colors.black.withValues(alpha: 0.92),
+              Colors.black.withValues(alpha: 0.55),
+              Colors.transparent,
+            ],
+          ),
+        ),
+        padding: const EdgeInsets.only(top: 44),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildNextEpisodeBar(),
+                _buildSeekBar(),
+                const SizedBox(height: 2),
+                LayoutBuilder(
+                  builder: (context, constraints) =>
+                      _buildControlsRow(constraints.maxWidth),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMini() {
+    final page = widget.playerPage;
+    // On a phone the system draws its own buttons over the picture.
+    if (!page._supportsMiniWindow) return const SizedBox.expand();
+    return DragToResizeArea(resizeEdgeSize: 10, child: _buildMiniWindow(page));
+  }
+
+  Widget _buildMiniWindow(_PlayerPageState page) {
+    return MouseRegion(
+      onHover: (_) => _bump(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleVisible,
+        onPanStart: (_) => unawaited(windowManager.startDragging()),
+        onDoubleTap: () => unawaited(page._setMini(false)),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              left: 6,
+              top: 6,
+              child: Icon(
+                Icons.drag_indicator_rounded,
+                size: 16,
+                color: Colors.white.withValues(alpha: 0.55),
+              ),
+            ),
+            if (widget.playerPage._trying) Center(child: _buildLoadingBadge()),
+            if (_visible)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.9),
+                        Colors.black.withValues(alpha: 0.45),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(8, 28, 8, 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildSeekBar(),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: _buildCacheChip(),
+                            ),
+                          ),
+                          _buildTransport(compact: true),
+                          const SizedBox(width: 4),
+                          _PlayerIconButton(
+                            icon: Icons.open_in_full_rounded,
+                            tooltip: tr('Agrandir'),
+                            size: 18,
+                            onPressed: () => unawaited(page._setMini(false)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              Positioned(
+                right: 6,
+                top: 6,
+                child: _PlayerIconButton(
+                  icon: Icons.open_in_full_rounded,
+                  tooltip: tr('Agrandir'),
+                  size: 16,
+                  onPressed: () => unawaited(page._setMini(false)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget content = widget.mini
+        ? _buildMini()
+        : MouseRegion(
+            onHover: (_) => _bump(),
+            cursor: _isFullscreen && !_visible
+                ? SystemMouseCursors.none
+                : SystemMouseCursors.basic,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (widget.playerPage._supportsMiniWindow)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => unawaited(_player.playOrPause()),
+                    onDoubleTap: () => unawaited(_toggleFullscreen()),
+                    child: const SizedBox.expand(),
+                  )
+                else
+                  LayoutBuilder(
+                    builder: (context, constraints) => GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleVisible,
+                      onDoubleTapDown: (details) =>
+                          _onTouchDoubleTap(details, constraints.maxWidth),
+                      // Needed for the position given by onDoubleTapDown.
+                      onDoubleTap: () {},
+                      onPanStart: (details) =>
+                          _onDragStart(details, constraints.biggest),
+                      onPanUpdate: (details) =>
+                          _onDragUpdate(details, constraints.biggest),
+                      onPanEnd: (_) => _onDragEnd(),
+                      onPanCancel: _onDragEnd,
+                      onLongPressStart: (_) => _onHoldStart(),
+                      onLongPressEnd: (_) => _onHoldEnd(),
+                      onLongPressCancel: _onHoldEnd,
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                if (widget.playerPage._trying)
+                  Center(child: _buildLoadingBadge()),
+                if (_visible && _onPhone && !widget.playerPage._trying)
+                  _buildCenterTransport(),
+                if (_visible) ...[_buildTopBar(), _buildBottomBar()],
+                _buildSkipButton(),
+                if (_notice != null)
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    top: 84,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.82),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.16),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.info_outline_rounded,
+                                size: 16,
+                                color: AppColors.accent,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  _notice!,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+    // media_kit_video pushes its fullscreen route with Flutter's legacy
+    // Material. The app uses the standalone material_ui package, whose
+    // Material is a distinct class, so give the overlay its own ancestor.
+    return Material(
+      type: MaterialType.transparency,
+      // On desktop every key goes through `_handleKeyEvent`. A slider or a
+      // button that keeps the focus after a click would also react to it: the
+      // volume keys moved the seek bar, space pressed the last button.
+      child: ExcludeFocus(
+        excluding: widget.playerPage._supportsMiniWindow,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            content,
+            IgnorePointer(
+              child: ValueListenableBuilder<_Flash?>(
+                valueListenable: _flash,
+                builder: (context, flash, _) => flash == null
+                    ? const SizedBox.shrink()
+                    : _FlashIndicator(flash: flash, compact: widget.mini),
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+enum _FlashKind { seek, volume, brightness, scrub, speed }
+
+/// What the finger is changing. `waiting`: the current level is being read.
+enum _Drag { waiting, seek, brightness, volume }
+
+class _Flash {
+  const _Flash(this.kind, this.value, {this.label = ''});
+
+  final _FlashKind kind;
+
+  /// Signed seconds, percentage, or speed.
+  final int value;
+
+  /// Time reached by a sideways drag.
+  final String label;
+}
+
+/// "10 s" on the side of the jump, or the volume level at the top.
+class _FlashIndicator extends StatelessWidget {
+  const _FlashIndicator({required this.flash, required this.compact});
+
+  final _Flash flash;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = flash.value;
+    final textStyle = TextStyle(
+      fontFamily: 'Inter',
+      fontSize: compact ? 12 : 16,
+      fontWeight: FontWeight.w700,
+      color: Colors.white,
+    );
+    if (flash.kind == _FlashKind.scrub || flash.kind == _FlashKind.speed) {
+      final scrub = flash.kind == _FlashKind.scrub;
+      return Align(
+        alignment: Alignment(0, scrub ? -0.1 : -0.75),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.66),
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                value < 0
+                    ? Icons.fast_rewind_rounded
+                    : Icons.fast_forward_rounded,
+                color: AppColors.accent,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                scrub
+                    ? '${flash.label}  (${value < 0 ? '−' : '+'}${value.abs()} s)'
+                    : '$value×',
+                style: textStyle,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (flash.kind == _FlashKind.volume ||
+        flash.kind == _FlashKind.brightness) {
+      return Align(
+        alignment: const Alignment(0, -0.75),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.66),
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                flash.kind == _FlashKind.brightness
+                    ? Icons.brightness_6_rounded
+                    : value <= 0
+                    ? Icons.volume_off_rounded
+                    : value < 50
+                    ? Icons.volume_down_rounded
+                    : Icons.volume_up_rounded,
+                color: Colors.white,
+                size: 22,
+              ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: compact ? 70 : 130,
+                child: LinearProgressIndicator(
+                  value: (value / 100).clamp(0.0, 1.0),
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(2),
+                  color: AppColors.accent,
+                  backgroundColor: Colors.white24,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text('$value %', style: textStyle),
+            ],
+          ),
+        ),
+      );
+    }
+    final forward = value > 0;
+    final size = compact ? 64.0 : 112.0;
+    return Align(
+      alignment: Alignment(forward ? 0.68 : -0.68, 0),
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          shape: BoxShape.circle,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+              color: Colors.white,
+              size: compact ? 24 : 40,
+            ),
+            const SizedBox(height: 2),
+            Text('${forward ? '+' : '−'}${value.abs()} s', style: textStyle),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayerIconButton extends StatelessWidget {
+  const _PlayerIconButton({
+    required this.icon,
+    required this.tooltip,
+    this.onPressed,
+    this.active = false,
+    this.size = 22,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool active;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = active ? AppColors.accent : Colors.white;
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: size),
+      style:
+          IconButton.styleFrom(
+            foregroundColor: foreground,
+            disabledForegroundColor: Colors.white30,
+            minimumSize: const Size(46, 46),
+            padding: EdgeInsets.zero,
+            shape: const CircleBorder(),
+          ).copyWith(
+            backgroundColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.hovered) ||
+                  states.contains(WidgetState.focused) ||
+                  states.contains(WidgetState.pressed)) {
+                return Colors.white.withValues(alpha: 0.16);
+              }
+              if (active) return AppColors.accent.withValues(alpha: 0.18);
+              return Colors.transparent;
+            }),
+          ),
+    );
+  }
+}
+
+class _PlayPauseButton extends StatelessWidget {
+  const _PlayPauseButton({
+    required this.playing,
+    required this.onPressed,
+    this.compact = false,
+  });
+
+  final bool playing;
+  final VoidCallback onPressed;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final dimension = compact ? 42.0 : 60.0;
+    return IconButton(
+      tooltip: playing ? tr('Pause (Espace)') : tr('Lecture (Espace)'),
+      onPressed: onPressed,
+      icon: Icon(
+        playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        size: compact ? 26 : 34,
+      ),
+      style: IconButton.styleFrom(
+        backgroundColor: AppColors.accent,
+        foregroundColor: Colors.black,
+        minimumSize: Size(dimension, dimension),
+        padding: EdgeInsets.zero,
+        shape: const CircleBorder(),
       ),
     );
   }

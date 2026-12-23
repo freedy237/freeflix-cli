@@ -5,6 +5,9 @@ edition = "2021"
 
 [dependencies]
 async-trait = "0.1"
+bytes = "1"
+futures-util = "0.3"
 thiserror = "2"
-wreq = { version = "=6.0.0-rc.31", features = ["cookies", "json", "gzip", "brotli", "deflate", "zstd", "charset"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
+wreq = { version = "=6.0.0-rc.31", features = ["cookies", "json", "stream", "gzip", "brotli", "deflate", "zstd", "charset"] }
 wreq-util = "=3.0.0-rc.14"

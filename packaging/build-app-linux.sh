@@ -29,8 +29,8 @@ install -d "$STAGE/DEBIAN" "$STAGE/usr/lib/freeflix-app" \
   "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor" \
   "$STAGE/usr/share/doc/freeflix-app" "$STAGE/usr/bin"
 cp -a "$BUNDLE/." "$STAGE/usr/lib/freeflix-app/"
-install -Dm644 "$ROOT/packaging/app-linux/freeflix-app.desktop" \
-  "$STAGE/usr/share/applications/freeflix-app.desktop"
+install -Dm644 "$ROOT/packaging/app-linux/app.freeflix.freeflix_app.desktop" \
+  "$STAGE/usr/share/applications/app.freeflix.freeflix_app.desktop"
 for size in 16 22 24 32 48 64 128 256 512 1024; do
   icon="$ROOT/packaging/icons/freeflix-$size.png"
   [ -f "$icon" ] && install -Dm644 "$icon" \
@@ -53,7 +53,7 @@ Maintainer: freedy237 <joresdomche@gmail.com>
 Homepage: https://github.com/freedy237/freeflix-cli
 Description: FreeFlix desktop app for films, series and anime
  FreeFlix brings free streaming sources into a native desktop application:
- Anime-Sama, French-Stream, Coflix, HiAnime, GoldenAnime, French-Manga, GoldenMS, Papystreaming, YTS and Nyaa are queried by a Rust core, and playback
+ Anime-Sama, French-Stream, Coflix, HiAnime, French-Manga and GoldenMS are queried by a Rust core, and playback
  uses media_kit/libmpv. No ads, no subscription, no account. The terminal client
  remains available as a separate package.
 Installed-Size: ${SIZE}

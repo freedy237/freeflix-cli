@@ -38,7 +38,8 @@ Future<void> initRust() async {
       final file = File(candidate);
       if (file.existsSync()) {
         await RustLib.init(
-            externalLibrary: ExternalLibrary.open(file.absolute.path));
+          externalLibrary: ExternalLibrary.open(file.absolute.path),
+        );
         return;
       }
     }

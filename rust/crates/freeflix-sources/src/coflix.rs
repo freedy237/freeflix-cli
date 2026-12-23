@@ -119,8 +119,8 @@ impl Coflix {
                 .trim_start_matches("search=")
         ));
 
-        let html_result = self.get(&html_url).await;
-        let rest_result = self.get(&rest_url).await;
+        let (html_result, rest_result) =
+            futures::future::join(self.get(&html_url), self.get(&rest_url)).await;
 
         let html_cards = match &html_result {
             Ok(resp) => parse_cards(&resp.body, &self.origin),
@@ -148,7 +148,8 @@ impl Coflix {
         Ok(results)
     }
 
-    async fn page_cover(&self, url: &str) -> String {
+    /// Poster of one content page (cached), empty when unavailable.
+    pub async fn page_cover(&self, url: &str) -> String {
         if url.is_empty() {
             return String::new();
         }

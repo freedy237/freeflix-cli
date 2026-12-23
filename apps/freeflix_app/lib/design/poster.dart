@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/poster_provider.dart';
 import 'tokens.dart';
 
 /// A remote poster with a consistent Cinema Noir fallback while loading or
@@ -10,17 +11,22 @@ class PosterImage extends StatelessWidget {
     required this.image,
     this.icon = Icons.movie_rounded,
     this.fit = BoxFit.cover,
+    this.decodeWidth = 440,
   });
 
   final String image;
   final IconData icon;
   final BoxFit fit;
 
+  /// Posters are published up to 2000 px wide; decoding them at the size of a
+  /// card divides the memory they take and keeps scrolling smooth.
+  final int decodeWidth;
+
   @override
   Widget build(BuildContext context) {
     if (image.isEmpty) return _fallback();
-    return Image.network(
-      image,
+    return Image(
+      image: ResizeImage(PosterProvider(image), width: decodeWidth),
       fit: fit,
       gaplessPlayback: true,
       filterQuality: FilterQuality.medium,

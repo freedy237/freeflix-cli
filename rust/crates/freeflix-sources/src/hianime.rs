@@ -80,6 +80,15 @@ impl HiAnime {
     }
 
     pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
+        self.search_pages(query, 4).await
+    }
+
+    /// First result page only, for a fast interactive search.
+    pub async fn search_first_page(&self, query: &str) -> Result<Vec<SearchResult>> {
+        self.search_pages(query, 1).await
+    }
+
+    async fn search_pages(&self, query: &str, max_pages: u32) -> Result<Vec<SearchResult>> {
         let query = query.trim();
         if query.is_empty() {
             return Ok(Vec::new());
@@ -87,7 +96,7 @@ impl HiAnime {
         let encoded: String = form_urlencoded::byte_serialize(query.as_bytes()).collect();
         let mut results = Vec::new();
         let mut seen = BTreeSet::new();
-        for page in 1..=4 {
+        for page in 1..=max_pages.max(1) {
             let url = format!(
                 "{}/search?keyword={encoded}&page={page}",
                 self.origin

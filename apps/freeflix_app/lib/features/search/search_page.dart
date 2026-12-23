@@ -1,10 +1,168 @@
+import 'dart:io';
+import 'dart:async';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n.dart';
+import '../../core/download_names.dart';
+import '../../core/error_text.dart';
+import '../../design/rail.dart';
 import '../../design/tokens.dart';
+import '../home/home_page.dart' show suggestedSections;
 import '../../design/widgets.dart';
 import '../../src/rust/api/search.dart';
 import '../../src/rust/api/state.dart';
+
+const _searchSources = <String>[
+  'Anime-Sama',
+  'French-Stream',
+  'Coflix',
+  'HiAnime',
+  'French-Manga',
+  'GoldenMS',
+];
+
+const _frAnimeSources = <String>[
+  'Anime-Sama',
+  'French-Manga',
+  'HiAnime',
+  'French-Stream',
+  'Coflix',
+  'GoldenMS',
+];
+
+const _frCinemaSources = <String>[
+  'French-Stream',
+  'Coflix',
+  'GoldenMS',
+  'Anime-Sama',
+  'HiAnime',
+  'French-Manga',
+];
+
+const _enAnimeSources = <String>[
+  'HiAnime',
+  'Anime-Sama',
+  'French-Manga',
+  'French-Stream',
+  'Coflix',
+  'GoldenMS',
+];
+
+const _enCinemaSources = <String>[
+  'GoldenMS',
+  'HiAnime',
+  'Anime-Sama',
+  'French-Stream',
+  'Coflix',
+  'French-Manga',
+];
+
+String get _sourcePrefsKey =>
+    'freeflix.search.providers.${contentLanguage.value}';
+
+/// Sources of the chosen language; the others stay one click away.
+Set<String> _defaultSources() => contentLanguage.value == 'en'
+    ? {'GoldenMS', 'HiAnime'}
+    : {'French-Stream', 'Coflix', 'Anime-Sama', 'French-Manga'};
+
+/// Sources whose search results come without posters.
+const _posterlessSources = {'French-Stream', 'Coflix'};
+const _posterBatchSize = 6;
+
+const _cacheLifetime = Duration(minutes: 10);
+const _cacheMaxEntries = 120;
+
+/// Results of one provider for one query, kept for a few minutes.
+class _CachedSearch {
+  _CachedSearch(this.hits, {required this.full}) : at = DateTime.now();
+
+  List<SearchHit> hits;
+  final bool full;
+  final DateTime at;
+
+  bool get isFresh => DateTime.now().difference(at) < _cacheLifetime;
+}
+
+final _searchCache = <String, _CachedSearch>{};
+
+/// Restored when the user comes back to the search tab.
+String _lastQuery = '';
+
+/// A title to look for on every source, asked by another page.
+final searchRequest = ValueNotifier<String>('');
+
+String _cacheKey(String source, String query) =>
+    '$source|${query.toLowerCase()}';
+
+/// State of one provider for the current query.
+class _ProviderRun {
+  bool loading = true;
+  bool full = false;
+  String? error;
+  List<SearchHit> hits = const [];
+  Duration elapsed = Duration.zero;
+}
+
+/// Whether a query targets an anime, which decides the recommended sources.
+///
+/// An exact title wins: anime catalogues match loosely, so "from" returns
+/// dozens of unrelated anime that must not outrank the series itself. The
+/// majority rule only applies once every provider has answered, to keep the
+/// order stable while results are still arriving.
+@visibleForTesting
+bool looksLikeAnimeSearch(
+  String query,
+  List<SearchHit> hits, {
+  required bool complete,
+}) {
+  final wanted = query.trim().toLowerCase();
+  final exact = hits.where((hit) => hit.title.trim().toLowerCase() == wanted);
+  if (exact.any((hit) => hit.kind == 'anime')) return true;
+  if (exact.isNotEmpty || !complete) return false;
+  final anime = hits.where((hit) => hit.kind == 'anime').length;
+  return anime > 0 && anime >= hits.length - anime;
+}
+
+/// The same title among [hits], whatever its season says; the wanted season
+/// first when there is one.
+SearchHit? sameTitle(List<SearchHit> hits, String title, {int? season}) {
+  int? number(String text) => int.tryParse(
+    RegExp(
+          r'(?:saison|season)\s*(\d+)',
+          caseSensitive: false,
+        ).firstMatch(text)?.group(1) ??
+        '',
+  );
+  final wanted = seriesName(title);
+  final same = [
+    for (final hit in hits)
+      if (titleMatchRank(wanted, seriesName(hit.title)) == 0) hit,
+  ];
+  final which = season ?? number(title);
+  return same.where((hit) => number(hit.title) == which).firstOrNull ??
+      same.firstOrNull;
+}
+
+/// How well a title answers the query: 0 exact, 1 starts with it, 2 contains
+/// it as a word, 3 anything else.
+int titleMatchRank(String query, String title) {
+  String clean(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s*[-–:(]?\s*(saison|season)\s*\d+.*$'), '')
+      .replaceAll(RegExp(r'\s*\(?(19|20)\d\d\)?$'), '')
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim();
+  final wanted = clean(query);
+  final found = clean(title);
+  if (wanted.isEmpty) return 3;
+  if (found == wanted) return 0;
+  if (found.startsWith('$wanted ')) return 1;
+  return ' $found '.contains(' $wanted ') ? 2 : 3;
+}
 
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
@@ -16,18 +174,135 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   final _controller = TextEditingController();
   String _query = '';
-  bool _loading = false;
-  String? _error;
-  List<SearchHit>? _results;
+  final Map<String, _ProviderRun> _runs = {};
   int _requestId = 0;
+  Timer? _typing;
+  bool _showSources = false;
   String _typeFilter = 'all';
-  String _sourceFilter = 'all';
+  final Set<String> _selectedSources = _defaultSources();
   List<String> _recent = const [];
+  final String _language = contentLanguage.value;
 
   @override
   void initState() {
     super.initState();
     _loadRecent();
+    searchRequest.addListener(_answerRequest);
+    if (searchRequest.value.isNotEmpty) _lastQuery = searchRequest.value;
+    _controller.text = _lastQuery;
+    _loadSources().whenComplete(() {
+      if (!mounted) return;
+      if (_lastQuery.isNotEmpty && _query.isEmpty) {
+        unawaited(_submit());
+      } else {
+        unawaited(_prewarm());
+      }
+    });
+  }
+
+  Future<void> _prewarm() async {
+    if (!mounted || !_selectedSources.contains('French-Stream')) return;
+    try {
+      await prewarmSearch();
+    } catch (_) {
+      // Only an optimisation: the search downloads the catalogue itself.
+    }
+  }
+
+  Future<void> _loadSources() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_sourcePrefsKey);
+      if (!mounted || saved == null) return;
+      final known = saved.where(_searchSources.contains).toSet();
+      setState(() {
+        if (saved.isEmpty) {
+          _selectedSources.clear();
+        } else if (known.isNotEmpty) {
+          _selectedSources
+            ..clear()
+            ..addAll(known);
+        } else {
+          // The saved selection only contained sources removed from the app.
+          _selectedSources
+            ..clear()
+            ..addAll(_defaultSources());
+        }
+      });
+    } catch (_) {
+      // Preferences are optional; the default selection stays usable.
+    }
+  }
+
+  Future<void> _persistSources() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _sourcePrefsKey,
+        _searchSources.where(_selectedSources.contains).toList(),
+      );
+    } catch (_) {
+      // A preference write must never block a search.
+    }
+  }
+
+  void _setAllSources(bool all) {
+    setState(() {
+      if (all) {
+        _selectedSources.addAll(_searchSources);
+      } else {
+        _selectedSources.clear();
+      }
+    });
+    unawaited(_persistSources());
+    if (all) _runMissingSources();
+  }
+
+  void _toggleSource(String source, bool selected) {
+    setState(() {
+      if (selected) {
+        _selectedSources.add(source);
+      } else {
+        _selectedSources.remove(source);
+      }
+    });
+    unawaited(_persistSources());
+    if (selected) _runMissingSources();
+  }
+
+  /// Query the providers enabled after the search was started.
+  void _runMissingSources() {
+    if (_query.isEmpty) return;
+    for (final source in _searchSources) {
+      if (_selectedSources.contains(source) && !_runs.containsKey(source)) {
+        unawaited(_runSource(source, _requestId));
+      }
+    }
+  }
+
+  Iterable<_ProviderRun> get _activeRuns => _runs.entries
+      .where((entry) => _selectedSources.contains(entry.key))
+      .map((entry) => entry.value);
+
+  bool get _loading => _activeRuns.any((run) => run.loading);
+
+  List<SearchHit> get _hits => [for (final run in _activeRuns) ...run.hits];
+
+  bool get _animeMode =>
+      _typeFilter == 'anime' ||
+      looksLikeAnimeSearch(_query, _hits, complete: !_loading);
+
+  List<String> get _recommendedSources {
+    if (_animeMode) {
+      return _language == 'fr' ? _frAnimeSources : _enAnimeSources;
+    }
+    return _language == 'fr' ? _frCinemaSources : _enCinemaSources;
+  }
+
+  int _sourceRank(String source) {
+    final index = _recommendedSources.indexOf(source);
+    if (index >= 0) return index;
+    return _searchSources.contains(source) ? 90 : 95;
   }
 
   Future<void> _loadRecent() async {
@@ -41,32 +316,59 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    _typing?.cancel();
+    searchRequest.removeListener(_answerRequest);
     _controller.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  /// Search while typing, once the user pauses.
+  void _onChanged(String text) {
+    _typing?.cancel();
+    if (text.trim().length < 3) return;
+    _typing = Timer(const Duration(milliseconds: 650), () {
+      if (mounted && _controller.text.trim() != _query) {
+        unawaited(_submit(remember: false));
+      }
+    });
+  }
+
+  void _answerRequest() {
+    if (searchRequest.value.isEmpty) return;
+    _controller.text = searchRequest.value;
+    searchRequest.value = '';
+    unawaited(_submit());
+  }
+
+  Future<void> _submit({bool remember = true}) async {
+    _typing?.cancel();
     final query = _controller.text.trim();
-    final requestId = ++_requestId;
+    ++_requestId;
+    _lastQuery = query;
     if (query.isEmpty) {
       setState(() {
         _query = '';
-        _results = null;
-        _error = null;
-        _loading = false;
+        _runs.clear();
         _typeFilter = 'all';
-        _sourceFilter = 'all';
       });
       return;
     }
+    if (_selectedSources.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(tr('Sélectionne au moins un fournisseur.'))),
+        );
+      return;
+    }
     setState(() {
+      // The type filter survives the same search run again.
+      if (query.toLowerCase() != _query.toLowerCase()) _typeFilter = 'all';
       _query = query;
-      _loading = true;
-      _error = null;
-      _results = null;
-      _typeFilter = 'all';
-      _sourceFilter = 'all';
+      _runs.clear();
     });
+    _runMissingSources();
+    if (!remember) return;
     final recent = [
       query,
       ..._recent.where((item) => item.toLowerCase() != query.toLowerCase()),
@@ -77,222 +379,515 @@ class _SearchPageState extends State<SearchPage> {
     } catch (_) {
       // A history write must never block the search.
     }
-    try {
-      final hits = await searchAll(query: query).timeout(const Duration(seconds: 90));
-      if (!mounted || requestId != _requestId) return;
-      setState(() {
-        _loading = false;
-        _results = hits;
-      });
-    } catch (error) {
-      if (!mounted || requestId != _requestId) return;
-      setState(() {
-        _loading = false;
-        _error = '$error';
-      });
+  }
+
+  /// Search one provider. Its results show up as soon as it answers, whatever
+  /// the state of the others.
+  Future<void> _runSource(
+    String source,
+    int requestId, {
+    bool full = false,
+    bool retried = false,
+  }) async {
+    final query = _query;
+    final key = _cacheKey(source, query);
+    final previous = _runs[source];
+    final run = _ProviderRun()..hits = previous?.hits ?? const [];
+    setState(() => _runs[source] = run);
+    bool isCurrent() =>
+        mounted && requestId == _requestId && identical(_runs[source], run);
+
+    _searchCache.removeWhere((_, entry) => !entry.isFresh);
+    var cached = _searchCache[key];
+    if (cached == null || (full && !cached.full)) {
+      final watch = Stopwatch()..start();
+      try {
+        final hits = await searchSource(
+          query: query,
+          source: source,
+          full: full,
+        );
+        // Keep the posters already loaded for the previous pages.
+        final posters = {
+          for (final hit in run.hits)
+            if (hit.image.isNotEmpty) hit.url: hit.image,
+        };
+        cached = _CachedSearch(_withPosters(hits, posters), full: full);
+        // An empty answer is often a passing block: let a new search retry.
+        if (hits.isNotEmpty) {
+          if (_searchCache.length >= _cacheMaxEntries) {
+            _searchCache.remove(_searchCache.keys.first);
+          }
+          _searchCache[key] = cached;
+        }
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (!retried) {
+          // Often a passing refusal: ask once more, without a word.
+          await Future<void>.delayed(const Duration(seconds: 2));
+          if (isCurrent()) {
+            await _runSource(source, requestId, full: full, retried: true);
+          }
+          return;
+        }
+        setState(() {
+          run.loading = false;
+          run.full = previous?.full ?? false;
+          run.error = errorText(error);
+        });
+        return;
+      }
+      run.elapsed = watch.elapsed;
+    }
+    if (!isCurrent()) return;
+    final entry = cached;
+    setState(() {
+      run.loading = false;
+      run.full = entry.full;
+      run.hits = entry.hits;
+    });
+    if (_posterlessSources.contains(source)) {
+      await _loadPosters(source, run, entry, isCurrent);
     }
   }
 
-  List<String> _availableSources() {
-    final sources = <String>{
-      for (final hit in _results ?? const <SearchHit>[]) hit.source,
-    }.toList()
-      ..sort();
-    return sources;
+  /// Fill the missing posters by small batches, first results first.
+  Future<void> _loadPosters(
+    String source,
+    _ProviderRun run,
+    _CachedSearch entry,
+    bool Function() isCurrent,
+  ) async {
+    final urls = [
+      for (final hit in entry.hits)
+        if (hit.image.isEmpty) hit.url,
+    ];
+    for (var start = 0; start < urls.length; start += _posterBatchSize) {
+      if (!isCurrent()) return;
+      final batch = urls.skip(start).take(_posterBatchSize).toList();
+      final Map<String, String> posters;
+      try {
+        final images = await fetchPosters(source: source, urls: batch);
+        posters = Map.fromIterables(batch, images)
+          ..removeWhere((_, image) => image.isEmpty);
+      } catch (_) {
+        continue;
+      }
+      if (posters.isEmpty) continue;
+      entry.hits = _withPosters(entry.hits, posters);
+      if (isCurrent()) setState(() => run.hits = entry.hits);
+    }
   }
+
+  List<SearchHit> _withPosters(
+    List<SearchHit> hits,
+    Map<String, String> posters,
+  ) => [
+    for (final hit in hits)
+      if (hit.image.isEmpty && posters.containsKey(hit.url))
+        SearchHit(
+          source: hit.source,
+          title: hit.title,
+          url: hit.url,
+          image: posters[hit.url]!,
+          kind: hit.kind,
+        )
+      else
+        hit,
+  ];
 
   List<SearchHit> _visibleResults() {
-    final results = _results ?? const <SearchHit>[];
-    final filtered = results
-        .where((hit) =>
-            (_typeFilter == 'all' || hit.kind == _typeFilter) &&
-            (_sourceFilter == 'all' || hit.source == _sourceFilter))
+    final filtered = _hits
+        .where((hit) => _typeFilter == 'all' || hit.kind == _typeFilter)
         .toList();
-    if (_typeFilter == 'all') {
-      final order = {'movie': 0, 'series': 1, 'anime': 2};
-      final indexed = filtered.asMap().entries.toList();
-      indexed.sort((left, right) {
-        final byKind = (order[left.value.kind] ?? 9)
-            .compareTo(order[right.value.kind] ?? 9);
-        return byKind != 0 ? byKind : left.key.compareTo(right.key);
-      });
-      return indexed.map((entry) => entry.value).toList();
-    }
-    return filtered;
+    const kindOrder = {'movie': 0, 'series': 1, 'anime': 2};
+    final indexed = filtered.asMap().entries.toList();
+    final ranks = {
+      for (final source in _searchSources) source: _sourceRank(source),
+    };
+    final matches = {
+      for (final hit in filtered) hit.title: titleMatchRank(_query, hit.title),
+    };
+    indexed.sort((left, right) {
+      final byTitle = matches[left.value.title]!.compareTo(
+        matches[right.value.title]!,
+      );
+      if (byTitle != 0) return byTitle;
+      final bySource = ranks[left.value.source]!.compareTo(
+        ranks[right.value.source]!,
+      );
+      if (bySource != 0) return bySource;
+      final byKind = (kindOrder[left.value.kind] ?? 9).compareTo(
+        kindOrder[right.value.kind] ?? 9,
+      );
+      return byKind != 0 ? byKind : left.key.compareTo(right.key);
+    });
+    return indexed.map((entry) => entry.value).toList();
   }
 
   @override
   Widget build(BuildContext context) {
     final visible = _visibleResults();
+    final hasHits = _hits.isNotEmpty;
+    final loading = _loading;
+    final runs = _activeRuns.toList();
+    final allFailed = runs.isNotEmpty && runs.every((run) => run.error != null);
+    final hianime = _runs['HiAnime'];
     return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1180),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const PageHeader(
-                  title: 'Recherche',
-                  subtitle: 'Dix sources, un seul moteur',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final side = constraints.maxWidth < 600 ? 16.0 : 32.0;
+          final width = constraints.maxWidth - side * 2;
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(side, 34, side, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      PageHeader(
+                        title: tr('Recherche'),
+                        subtitle: tr('Films, séries et animes'),
+                      ),
+                      TextField(
+                        controller: _controller,
+                        onSubmitted: (_) => _submit(),
+                        onChanged: _onChanged,
+                        autofocus: _lastQuery.isEmpty && !Platform.isAndroid,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: tr('Un film, une série, un anime…'),
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: IconButton(
+                            tooltip: tr('Choisir les sources'),
+                            onPressed: () =>
+                                setState(() => _showSources = !_showSources),
+                            icon: Icon(
+                              Icons.tune_rounded,
+                              color: _showSources ? AppColors.accent : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_showSources || _selectedSources.isEmpty) ...[
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 15,
+                              color: AppColors.accent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                _animeMode
+                                    ? tr('Recommandé pour les animes : {0}', [
+                                        _recommendedSources.first,
+                                      ])
+                                    : _language == 'fr'
+                                    ? tr('Recommandé en français : {0}', [
+                                        _recommendedSources.first,
+                                      ])
+                                    : tr('Recommandé en VO : {0}', [
+                                        _recommendedSources.first,
+                                      ]),
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(color: AppColors.accent),
+                              ),
+                            ),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                minimumSize: const Size(0, 32),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () => _setAllSources(
+                                _selectedSources.length !=
+                                    _searchSources.length,
+                              ),
+                              child: Text(
+                                _selectedSources.length == _searchSources.length
+                                    ? tr('Aucun')
+                                    : tr('Tout'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final source in _recommendedSources)
+                              FilterChip(
+                                label: Text(source),
+                                selected: _selectedSources.contains(source),
+                                onSelected: (selected) =>
+                                    _toggleSource(source, selected),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          tr('Seuls les fournisseurs cochés sont interrogés.'),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: AppColors.muted),
+                        ),
+                      ],
+                      if (_query.isEmpty && _recent.isNotEmpty) ...[
+                        const SizedBox(height: 18),
+                        Text(
+                          tr('Recherches récentes'),
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final query in _recent.take(8))
+                              ActionChip(
+                                label: Text(query),
+                                onPressed: () {
+                                  _controller.text = query;
+                                  _submit();
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                      if (loading && hasHits)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 14),
+                          child: LinearProgressIndicator(
+                            minHeight: 2,
+                            color: AppColors.accent,
+                            backgroundColor: AppColors.surfaceAlt,
+                          ),
+                        ),
+                      // Technical details only on demand: a source without
+                      // the title, or at rest, is not the viewer's problem.
+                      if (_query.isNotEmpty && _showSources) ...[
+                        const SizedBox(height: 18),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final source in _recommendedSources)
+                              if (_selectedSources.contains(source) &&
+                                  _runs[source] != null)
+                                _ProviderStatus(
+                                  source: source,
+                                  run: _runs[source]!,
+                                  onRetry: () => _runSource(source, _requestId),
+                                ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 28),
+                      if (_query.isNotEmpty && !hasHits && loading)
+                        _Searching(query: _query)
+                      else if (!hasHits && allFailed)
+                        EmptyState(
+                          icon: Icons.cloud_off_rounded,
+                          title: tr('Le moteur n’a pas répondu'),
+                          message: runs.first.error!,
+                          action: FilledButton.icon(
+                            onPressed: _submit,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(tr('Réessayer')),
+                          ),
+                        )
+                      else if (_query.isEmpty && suggestedSections.isNotEmpty)
+                        for (final section in suggestedSections.take(3))
+                          Rail(
+                            title: tr(section.title),
+                            gutter: 0,
+                            itemCount: section.items.length,
+                            itemBuilder: (context, index) {
+                              final card = section.items[index];
+                              return PosterCard(
+                                card: card,
+                                image: card.image,
+                                title: card.title,
+                                onTap: () => context.push(
+                                  Uri(
+                                    path: '/detail',
+                                    queryParameters: {
+                                      'source': card.source,
+                                      'url': card.url,
+                                      'kind': card.kind,
+                                      'title': card.title,
+                                      'image': card.image,
+                                    },
+                                  ).toString(),
+                                ),
+                              );
+                            },
+                          )
+                      else if (_query.isEmpty)
+                        EmptyState(
+                          icon: Icons.travel_explore_rounded,
+                          title: tr('Que veux-tu regarder ?'),
+                          message: tr(
+                            'Tape un titre : les résultats arrivent pendant que tu écris.',
+                          ),
+                        )
+                      else if (!hasHits && _selectedSources.isNotEmpty)
+                        EmptyState(
+                          icon: Icons.search_off_rounded,
+                          title: tr('Aucun résultat'),
+                          message: tr(
+                            'Rien trouvé pour « {0} ». Vérifie l’orthographe ou essaie un titre plus court.',
+                            [_query],
+                          ),
+                        )
+                      else ...[
+                        Text(
+                          '${trCount(visible.length, '{0} résultat pour « {1} »', '{0} résultats pour « {1} »', [_query])}${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            for (final option in [
+                              ('all', tr('Tous')),
+                              ('movie', tr('Films')),
+                              ('series', tr('Séries')),
+                              ('anime', tr('Animes')),
+                            ])
+                              ChoiceChip(
+                                label: Text(option.$2),
+                                selected: _typeFilter == option.$1,
+                                onSelected: (_) {
+                                  setState(() => _typeFilter = option.$1);
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        if (visible.isEmpty)
+                          EmptyState(
+                            icon: Icons.filter_alt_off_rounded,
+                            title: _selectedSources.isEmpty
+                                ? tr('Aucun fournisseur sélectionné')
+                                : tr('Aucun résultat avec ces filtres'),
+                            message: _selectedSources.isEmpty
+                                ? tr(
+                                    'Sélectionne au moins un fournisseur pour afficher les résultats.',
+                                  )
+                                : tr(
+                                    'Change le type de contenu ou réactive un fournisseur dans la liste ci-dessus.',
+                                  ),
+                          ),
+                      ],
+                    ],
+                  ),
                 ),
-                TextField(
-                  controller: _controller,
-                  onSubmitted: (_) => _submit(),
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: 'Un film, une série, un anime…',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: IconButton(
-                      tooltip: 'Rechercher',
-                      onPressed: _submit,
-                      icon: const Icon(Icons.arrow_forward_rounded),
+              ),
+              if (hasHits && visible.isNotEmpty)
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: side),
+                  sliver: _ResultGrid(results: visible, width: width),
+                ),
+              if (hasHits &&
+                  hianime != null &&
+                  _selectedSources.contains('HiAnime') &&
+                  hianime.hits.isNotEmpty &&
+                  !hianime.full &&
+                  (_typeFilter == 'all' || _typeFilter == 'anime'))
+                SliverToBoxAdapter(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 24),
+                      child: OutlinedButton.icon(
+                        onPressed: hianime.loading
+                            ? null
+                            : () =>
+                                  _runSource('HiAnime', _requestId, full: true),
+                        icon: const Icon(Icons.expand_more_rounded, size: 18),
+                        label: Text(tr('Plus de résultats HiAnime')),
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                const Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    InfoPill(label: 'Anime-Sama'),
-                    InfoPill(label: 'French-Stream'),
-                    InfoPill(label: 'Coflix'),
-                    InfoPill(label: 'HiAnime'),
-                    InfoPill(label: 'GoldenAnime'),
-                    InfoPill(label: 'French-Manga'),
-                    InfoPill(label: 'GoldenMS'),
-                    InfoPill(label: 'Papystreaming'),
-                    InfoPill(label: 'YTS'),
-                    InfoPill(label: 'Nyaa'),
-                    InfoPill(label: 'Noyau Rust · parallèle'),
-                  ],
-                ),
-                if (_results == null && _recent.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  Text(
-                    'Recherches récentes',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final query in _recent.take(8))
-                        ActionChip(
-                          label: Text(query),
-                          onPressed: () {
-                            _controller.text = query;
-                            _submit();
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 28),
-                if (_loading)
-                  _Searching(query: _query)
-                else if (_error != null)
-                  EmptyState(
-                    icon: Icons.cloud_off_rounded,
-                    title: 'Le moteur n’a pas répondu',
-                    message: _error!,
-                    action: FilledButton.icon(
-                      onPressed: _submit,
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Réessayer'),
-                    ),
-                  )
-                else if (_results == null)
-                  const EmptyState(
-                    icon: Icons.travel_explore_rounded,
-                    title: 'Que voulez-vous regarder ?',
-                    message:
-                        'Tapez un titre. FreeFlix interroge Anime-Sama, French-Stream, Coflix, HiAnime, GoldenAnime, French-Manga, GoldenMS, Papystreaming, YTS et Nyaa en parallèle via le noyau Rust.',
-                  )
-                else if (_results!.isEmpty)
-                  EmptyState(
-                    icon: Icons.search_off_rounded,
-                    title: 'Aucun résultat',
-                    message:
-                        'Rien trouvé pour « $_query ». Vérifiez l’orthographe ou essayez un titre plus court.',
-                  )
-                else ...[
-                  Text(
-                    '${visible.length} résultat${visible.length > 1 ? 's' : ''} pour « $_query »'
-                    '${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}'
-                    '${_sourceFilter == 'all' ? '' : ' · $_sourceFilter'}',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        'Trier par type',
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                      for (final option in [
-                        ('all', 'Tous'),
-                        ('movie', 'Films'),
-                        ('series', 'Séries'),
-                        ('anime', 'Animes'),
-                      ])
-                        ChoiceChip(
-                          label: Text(option.$2),
-                          selected: _typeFilter == option.$1,
-                          onSelected: (_) {
-                            setState(() => _typeFilter = option.$1);
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        'Filtrer par source',
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                      ChoiceChip(
-                        label: const Text('Toutes'),
-                        selected: _sourceFilter == 'all',
-                        onSelected: (_) {
-                          setState(() => _sourceFilter = 'all');
-                        },
-                      ),
-                      for (final source in _availableSources())
-                        ChoiceChip(
-                          label: Text(source),
-                          selected: _sourceFilter == source,
-                          onSelected: (_) {
-                            setState(() => _sourceFilter = source);
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  if (visible.isEmpty)
-                    EmptyState(
-                      icon: Icons.filter_alt_off_rounded,
-                      title: 'Aucun résultat de ce type',
-                      message:
-                          'Réessaie avec « Tous » ou choisis un autre filtre pour cette recherche.',
-                    )
-                  else
-                    _ResultGrid(results: visible),
-                ],
-              ],
-            ),
-          ),
+              const SliverToBoxAdapter(child: SizedBox(height: 48)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Progress of one provider: running, result count and time, or retry.
+class _ProviderStatus extends StatelessWidget {
+  const _ProviderStatus({
+    required this.source,
+    required this.run,
+    required this.onRetry,
+  });
+
+  final String source;
+  final _ProviderRun run;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final failed = !run.loading && run.error != null;
+    final seconds = (run.elapsed.inMilliseconds / 1000)
+        .toStringAsFixed(1)
+        .replaceAll('.', ',');
+    final count = run.hits.length;
+    final text = run.loading
+        ? tr('{0} · en cours…', [source])
+        : failed
+        ? tr('{0} · échec, réessayer', [source])
+        : '${tr(count > 1 ? '{0} · {1} résultats' : '{0} · {1} résultat', [source, count])}${run.elapsed == Duration.zero ? '' : ' · $seconds s'}';
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: failed ? AppColors.error : AppColors.borderSoft,
         ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (run.loading)
+            const SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            Icon(
+              failed ? Icons.refresh_rounded : Icons.check_rounded,
+              size: 14,
+              color: failed ? AppColors.error : AppColors.success,
+            ),
+          const SizedBox(width: 7),
+          Text(text, style: Theme.of(context).textTheme.labelMedium),
+        ],
+      ),
+    );
+    if (!failed) return chip;
+    return Tooltip(
+      message: run.error!,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onRetry,
+        child: chip,
       ),
     );
   }
@@ -321,11 +916,9 @@ class _Searching extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           Text(
-            'Recherche de « $query » sur les sources…',
+            tr('Recherche de « {0} » sur les sources…', [query]),
             textAlign: TextAlign.center,
-            style: Theme.of(context)
-                .textTheme
-                .bodyMedium
+            style: Theme.of(context).textTheme.bodyMedium
                 ?.copyWith(color: AppColors.muted),
           ),
         ],
@@ -334,30 +927,37 @@ class _Searching extends StatelessWidget {
   }
 }
 
+/// Only builds (and downloads the posters of) the cards near the viewport.
 class _ResultGrid extends StatelessWidget {
-  const _ResultGrid({required this.results});
+  const _ResultGrid({required this.results, required this.width});
 
   final List<SearchHit> results;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 1000
-            ? 5
-            : constraints.maxWidth >= 780
-                ? 4
-                : constraints.maxWidth >= 560
-                    ? 3
-                    : 2;
-        final width = (constraints.maxWidth - (columns - 1) * 16) / columns;
-        return Wrap(
-          spacing: 16,
-          runSpacing: 24,
-          children: [
-            for (final hit in results)
-              SizedBox(width: width, child: _SearchResultCard(hit: hit)),
-          ],
+    final columns = width >= 1000
+        ? (width / 190).floor()
+        : width >= 780
+        ? 4
+        : width >= 560
+        ? 3
+        : 2;
+    final cardWidth = (width - (columns - 1) * 16) / columns;
+    final textHeight = MediaQuery.textScalerOf(context).scale(46);
+    return SliverGrid.builder(
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        crossAxisSpacing: 16,
+        mainAxisSpacing: 14,
+        mainAxisExtent: cardWidth * 1.5 + textHeight,
+      ),
+      itemCount: results.length,
+      itemBuilder: (context, index) {
+        final hit = results[index];
+        return _SearchResultCard(
+          key: ValueKey('${hit.source}|${hit.url}'),
+          hit: hit,
         );
       },
     );
@@ -365,77 +965,18 @@ class _ResultGrid extends StatelessWidget {
 }
 
 class _SearchResultCard extends StatelessWidget {
-  const _SearchResultCard({required this.hit});
+  const _SearchResultCard({super.key, required this.hit});
 
   final SearchHit hit;
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () => _openDetail(context, hit),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: AspectRatio(
-              aspectRatio: 2 / 3,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _Poster(hit: hit),
-                  Positioned(
-                    left: 8,
-                    top: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        _kindLabel(hit.kind),
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.text,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            hit.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Icon(_sourceIcon(hit.source), size: 13, color: AppColors.info),
-              const SizedBox(width: 5),
-              Expanded(
-                child: Text(
-                  hit.source,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => PosterCard(
+    image: hit.image,
+    title: hit.title,
+    subtitle: '${_kindLabel(hit.kind)}, ${hit.source}',
+    icon: _sourceIcon(hit.source),
+    onTap: () => _openDetail(context, hit),
+  );
 }
 
 void _openDetail(BuildContext context, SearchHit hit) {
@@ -454,12 +995,12 @@ void _openDetail(BuildContext context, SearchHit hit) {
 }
 
 String _kindLabel(String kind) => switch (kind) {
-      'movie' => 'Film',
-      'series' => 'Série',
-      'anime' => 'Anime',
-      'live' => 'Live',
-      _ => kind,
-    };
+  'movie' => tr('Film'),
+  'series' => tr('Série'),
+  'anime' => tr('Anime'),
+  'live' => tr('Live'),
+  _ => kind,
+};
 
 IconData _sourceIcon(String source) {
   return switch (source) {
@@ -467,61 +1008,6 @@ IconData _sourceIcon(String source) {
     'French-Stream' => Icons.movie_filter_rounded,
     'Coflix' => Icons.theaters_rounded,
     'GoldenMS' => Icons.star_rounded,
-    'Papystreaming' => Icons.local_movies_rounded,
-    'YTS' => Icons.movie_rounded,
-    'Nyaa' => Icons.waves_rounded,
     _ => Icons.play_circle_outline_rounded,
   };
-}
-
-class _Poster extends StatelessWidget {
-  const _Poster({required this.hit});
-
-  final SearchHit hit;
-
-  @override
-  Widget build(BuildContext context) {
-    if (hit.image.isEmpty) {
-      return _PosterFallback(source: hit.source);
-    }
-    return Image.network(
-      hit.image,
-      fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) =>
-          _PosterFallback(source: hit.source),
-      loadingBuilder: (context, child, loadingProgress) {
-        if (loadingProgress == null) return child;
-        return Container(
-          color: AppColors.surfaceAlt,
-          alignment: Alignment.center,
-          child: const SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _PosterFallback extends StatelessWidget {
-  const _PosterFallback({required this.source});
-
-  final String source;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.surfaceAlt, AppColors.surface],
-        ),
-      ),
-      alignment: Alignment.center,
-      child: Icon(_sourceIcon(source), color: AppColors.border, size: 36),
-    );
-  }
 }

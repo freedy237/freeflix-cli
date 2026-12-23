@@ -1,6 +1,5 @@
 /// Public, long-lived HLS stream used to validate the integrated player.
-const demoStreamUrl =
-    'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
+const demoStreamUrl = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
 const demoStreamTitle = 'Big Buck Bunny — flux HLS de démonstration';
 
-const appVersionLabel = '0.2.1-preview';
+const appVersionLabel = '0.9.0-preview';

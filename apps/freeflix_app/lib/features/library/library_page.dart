@@ -1,8 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n.dart';
+import '../../core/releases.dart';
+import '../../core/shown.dart';
+import '../../src/rust/api/releases.dart';
+import '../../core/error_text.dart';
 import '../../core/history_actions.dart';
 import '../../design/poster.dart';
+import '../../design/rail.dart';
+import '../../design/columns.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/state.dart';
@@ -14,11 +23,15 @@ class LibraryPage extends StatefulWidget {
   State<LibraryPage> createState() => _LibraryPageState();
 }
 
-class _LibraryPageState extends State<LibraryPage> {
+class _LibraryPageState extends State<LibraryPage> with ShownAware {
   List<HistoryEntry> _history = const [];
   List<FollowedSeries> _followed = const [];
+  List<Release> _releases = const [];
   bool _loading = true;
   String? _error;
+
+  @override
+  void onShown() => _load();
 
   @override
   void initState() {
@@ -28,7 +41,8 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      // Refresh in place: no spinner over a list already on screen.
+      _loading = _history.isEmpty && _followed.isEmpty;
       _error = null;
     });
     try {
@@ -41,13 +55,16 @@ class _LibraryPageState extends State<LibraryPage> {
       setState(() {
         _history = history;
         _followed = followed;
+        _releases = releases();
         _loading = false;
       });
+      // Shown now: the badge of the menu has done its work.
+      unawaited(releasesSeen());
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$error';
+        _error = errorText(error);
       });
     }
   }
@@ -74,27 +91,12 @@ class _LibraryPageState extends State<LibraryPage> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text('Suppression impossible : $error')),
+          SnackBar(
+            content: Text(
+              tr('Suppression impossible : {0}', [errorText(error)]),
+            ),
+          ),
         );
-    }
-  }
-
-  Future<void> _unfollow(FollowedSeries entry) async {
-    try {
-      await setFollowed(
-        provider: entry.source,
-        seriesTitle: entry.title,
-        seriesUrl: entry.seriesUrl,
-        seasonUrl: entry.seasonUrl,
-        image: entry.image,
-        followed: false,
-      ).timeout(const Duration(seconds: 10));
-      if (mounted) await _load();
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('Retrait impossible : $error')));
     }
   }
 
@@ -107,20 +109,20 @@ class _LibraryPageState extends State<LibraryPage> {
         onRefresh: _load,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
+          padding: pagePadding(context, top: 34),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1100),
+              constraints: const BoxConstraints(minWidth: double.infinity),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   PageHeader(
-                    title: 'Ma liste',
-                    subtitle: 'Reprendre, suivre et retrouver',
+                    title: tr('Ma liste'),
+                    subtitle: tr('Reprendre, suivre et retrouver'),
                     trailing: OutlinedButton.icon(
                       onPressed: () => context.go('/stats'),
                       icon: const Icon(Icons.insights_rounded, size: 18),
-                      label: const Text('Statistiques'),
+                      label: Text(tr('Statistiques')),
                     ),
                   ),
                   if (_loading)
@@ -133,126 +135,91 @@ class _LibraryPageState extends State<LibraryPage> {
                   else if (_error != null)
                     EmptyState(
                       icon: Icons.cloud_off_rounded,
-                      title: 'Liste indisponible',
+                      title: tr('Liste indisponible'),
                       message: _error!,
                       action: FilledButton.icon(
                         onPressed: _load,
                         icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('Réessayer'),
+                        label: Text(tr('Réessayer')),
                       ),
                     )
                   else if (_history.isEmpty && _followed.isEmpty)
-                    const EmptyState(
+                    EmptyState(
                       icon: Icons.bookmark_add_outlined,
-                      title: 'Votre liste est encore vide',
-                      message: 'Les séries suivies et les lectures en cours du terminal apparaîtront ici.',
+                      title: tr('Votre liste est encore vide'),
+                      message: tr(
+                        'Tes séries suivies et tes lectures en cours apparaîtront ici.',
+                      ),
                     )
                   else ...[
-                    if (_followed.isNotEmpty) ...[
-                      SectionHeader(
-                        title: 'Séries suivies',
-                        subtitle: '${_followed.length} abonnements',
+                    if (_releases.isNotEmpty)
+                      Rail(
+                        title: tr('Nouveautés de tes séries'),
+                        gutter: 0,
+                        itemCount: _releases.length,
+                        itemBuilder: (context, index) {
+                          final release = _releases[index];
+                          return PosterCard(
+                            image: release.image,
+                            title: release.title,
+                            subtitle: releaseLabel(release),
+                            icon: Icons.fiber_new_rounded,
+                            onTap: () => context.push(
+                              Uri(
+                                path: '/detail',
+                                queryParameters: {
+                                  'source': release.source,
+                                  'url': release.url,
+                                  'kind': release.source.contains('Anim')
+                                      ? 'anime'
+                                      : 'series',
+                                  'title': release.title,
+                                  'image': release.image,
+                                  'keep': '1',
+                                },
+                              ).toString(),
+                            ),
+                          );
+                        },
                       ),
-                      for (final entry in _followed)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _FollowedTile(
-                            entry: entry,
-                            onTap: () => _openFollowed(entry),
-                            onRemove: () => _unfollow(entry),
-                          ),
+                    if (_followed.isNotEmpty) ...[
+                      Rail(
+                        title: tr('Séries suivies'),
+                        gutter: 0,
+                        itemCount: _followed.length,
+                        itemBuilder: (context, index) => PosterCard(
+                          image: _followed[index].image,
+                          title: _followed[index].title,
+                          subtitle: trName(_followed[index].lastEpisodeTitle),
+                          icon: Icons.tv_rounded,
+                          onTap: () => _openFollowed(_followed[index]),
                         ),
-                      const SizedBox(height: 24),
+                      ),
                     ],
                     if (_history.isNotEmpty) ...[
                       SectionHeader(
-                        title: 'Historique',
-                        subtitle: '${_history.length} lectures',
-                      ),
-                      for (final entry in _history)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _HistoryTile(
-                            entry: entry,
-                            onTap: () => _resume(entry),
-                            onDelete: () => _deleteHistory(entry),
-                          ),
+                        title: tr('Historique'),
+                        subtitle: trCount(
+                          _history.length,
+                          '{0} titre',
+                          '{0} titres',
                         ),
+                      ),
+                      ColumnsLayout(
+                        children: [
+                          for (final entry in _history)
+                            _HistoryTile(
+                              entry: entry,
+                              onTap: () => _resume(entry),
+                              onDelete: () => _deleteHistory(entry),
+                            ),
+                        ],
+                      ),
                     ],
                   ],
                 ],
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FollowedTile extends StatelessWidget {
-  const _FollowedTile({
-    required this.entry,
-    required this.onTap,
-    required this.onRemove,
-  });
-
-  final FollowedSeries entry;
-  final VoidCallback onTap;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.borderSoft),
-          ),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: SizedBox(
-                  width: 54,
-                  height: 81,
-                  child: PosterImage(
-                    image: entry.image,
-                    icon: Icons.tv_rounded,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(entry.title, style: textTheme.titleMedium),
-                    const SizedBox(height: 4),
-                    Text(
-                      entry.lastEpisodeTitle.isNotEmpty
-                          ? 'Dernier épisode : ${entry.lastEpisodeTitle}'
-                          : 'Série suivie',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: AppColors.muted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: 'Ne plus suivre',
-                onPressed: onRemove,
-                icon: const Icon(Icons.bookmark_remove_outlined),
-              ),
-            ],
           ),
         ),
       ),
@@ -278,20 +245,15 @@ class _HistoryTile extends StatelessWidget {
         ? (entry.position / entry.duration).clamp(0.0, 1.0)
         : 0.0;
     final season = entry.seasonTitle == 'Movie' || entry.seasonTitle == 'Film'
-        ? 'Film'
+        ? tr('Film')
         : entry.seasonTitle;
     return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(16),
+      color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.borderSoft),
-          ),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(
             children: [
               ClipRRect(
@@ -313,8 +275,12 @@ class _HistoryTile extends StatelessWidget {
                     Text(entry.seriesTitle, style: textTheme.titleMedium),
                     const SizedBox(height: 3),
                     Text(
-                      '${entry.episodeTitle.isEmpty ? season : '${entry.episodeTitle} · '}${entry.watched ? 'Terminé' : ''}'
-                          .trim(),
+                      [
+                        season == 'Film' ? tr('Film') : trName(season),
+                        if (season != 'Film' && entry.episodeTitle.isNotEmpty)
+                          trName(entry.episodeTitle),
+                        if (entry.watched) tr('Terminé'),
+                      ].join(', '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodyMedium?.copyWith(
@@ -336,7 +302,7 @@ class _HistoryTile extends StatelessWidget {
               const SizedBox(width: 6),
               const Icon(Icons.play_arrow_rounded, color: AppColors.accent),
               IconButton(
-                tooltip: 'Supprimer de l’historique',
+                tooltip: tr('Supprimer de l’historique'),
                 onPressed: onDelete,
                 icon: const Icon(Icons.delete_outline_rounded),
               ),

@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n.dart';
+import '../../core/error_text.dart';
+import '../../design/columns.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/notifications.dart';
@@ -38,7 +41,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$error';
+        _error = errorText(error);
       });
     }
   }
@@ -52,18 +55,18 @@ class _NotificationsPageState extends State<NotificationsPage> {
         onRefresh: _load,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
+          padding: pagePadding(context, top: 34),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1000),
+              constraints: const BoxConstraints(minWidth: double.infinity),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   PageHeader(
-                    title: 'Nouveaux épisodes',
-                    subtitle: 'Depuis ta dernière lecture',
+                    title: tr('Nouveaux épisodes'),
+                    subtitle: tr('Depuis ta dernière lecture'),
                     trailing: IconButton(
-                      tooltip: 'Actualiser',
+                      tooltip: tr('Actualiser'),
                       onPressed: _loading ? null : _load,
                       icon: const Icon(Icons.refresh_rounded),
                     ),
@@ -78,39 +81,50 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   else if (_error != null)
                     EmptyState(
                       icon: Icons.cloud_off_rounded,
-                      title: 'Scan indisponible',
+                      title: tr('Scan indisponible'),
                       message: _error!,
                       action: FilledButton.icon(
                         onPressed: _load,
                         icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('Réessayer'),
+                        label: Text(tr('Réessayer')),
                       ),
                     )
                   else if (_findings.isEmpty)
                     EmptyState(
                       icon: Icons.notifications_none_rounded,
-                      title: 'Aucun nouvel épisode détecté',
-                      message: 'Le scan n’a rien trouvé pour les séries Anime-Sama de ton historique. Si la source est momentanément indisponible, réessaie dans un instant. Le scan relit le même historique que FreeFlix CLI.',
+                      title: tr('Aucun nouvel épisode détecté'),
+                      message: tr(
+                        'Le scan n’a rien trouvé pour les séries Anime-Sama de ton historique. Si la source est momentanément indisponible, réessaie dans un instant. Le scan relit le même historique que FreeFlix CLI.',
+                      ),
                       action: FilledButton.icon(
                         onPressed: _load,
                         icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('Actualiser'),
+                        label: Text(tr('Actualiser')),
                       ),
                     )
                   else ...[
                     Text(
-                      '${_findings.length} série${_findings.length > 1 ? 's' : ''} avec un nouvel épisode',
+                      trCount(
+                        _findings.length,
+                        '{0} série avec un nouvel épisode',
+                        '{0} séries avec un nouvel épisode',
+                      ),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 14),
-                    for (final finding in _findings)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _NewEpisodeCard(finding: finding),
-                      ),
+                    ColumnsLayout(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (final finding in _findings)
+                          _NewEpisodeCard(finding: finding),
+                      ],
+                    ),
                     const SizedBox(height: 6),
                     Text(
-                      'Le scan vérifie les séries Anime-Sama de l’historique partagé avec le terminal.',
+                      tr(
+                        'Le scan vérifie les séries Anime-Sama de l’historique partagé avec le terminal.',
+                      ),
                       style: Theme.of(context).textTheme.labelMedium
                           ?.copyWith(color: AppColors.muted),
                     ),
@@ -187,11 +201,16 @@ class _NewEpisodeCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      'Vu ${finding.current} → disponible ${finding.available}',
+                      tr('Vu {0} → disponible {1}', [
+                        finding.current,
+                        finding.available,
+                      ]),
                       style: textTheme.bodyLarge,
                     ),
                     if (added > 0)
-                      InfoPill(label: '+$added épisode${added > 1 ? 's' : ''}'),
+                      InfoPill(
+                        label: trCount(added, '+{0} épisode', '+{0} épisodes'),
+                      ),
                   ],
                 ),
               ],

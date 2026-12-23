@@ -30,7 +30,7 @@ use url::Url;
 const XPASS_KEY_PREFIX: &str =
     "spv3-data-response|spv3-build-1787821613-50e5fc97c9dce367|";
 const HEXA_FINGERPRINT: &str = "e9136c41504646444";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(14);
 const VIDEASY_DEADLINE: Duration = Duration::from_secs(20);
 
 const VIDEASY_SERVERS: &[&str] = &[
@@ -815,9 +815,12 @@ impl GoldenMs {
             futures::pin_mut!(next);
             match with_timeout(remaining, next).await {
                 Some(Some((index, players))) => {
+                    // Only a source that found something may hurry the
+                    // others: several empty answers prove nothing.
+                    let found = !players.is_empty();
                     slots[index] = players;
                     done += 1;
-                    if fast_deadline.is_none() && done >= std::cmp::max(1, job_count / 2) {
+                    if found && fast_deadline.is_none() {
                         fast_deadline = Some(Instant::now() + grace);
                     }
                 }
@@ -1222,6 +1225,50 @@ mod tests {
         assert_eq!(players[0].url, "https://cdn.example/master.m3u8");
         assert!(players.iter().all(|player| is_playable_url(&player.url)));
         assert!(finalize_players(vec![vec![player("bad", "/video/error")]]).is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "live network: films on Xpass"]
+    async fn live_xpass_films() {
+        let http: Arc<dyn HttpClient> = Arc::new(freeflix_http::WreqHttpClient::new().unwrap());
+        let source = GoldenMs::new(http);
+        let ids = ["350", "27205", "155", "693134"];
+        let runs = ids.map(|id| {
+            let source = &source;
+            async move {
+                let started = Instant::now();
+                let players = source.search_xpass(Some(id), None, None, true).await;
+                println!("BACK film {id}: {} in {:?}", players.len(), started.elapsed());
+                if let Some(player) = players.first() {
+                    println!("BACK    {}", player.url);
+                }
+                players.len()
+            }
+        });
+        let counts = futures::future::join_all(runs).await;
+        assert!(counts.iter().any(|count| *count > 0));
+    }
+
+    #[tokio::test]
+    #[ignore = "live network: what each backend answers"]
+    async fn live_backends() {
+        let http: Arc<dyn HttpClient> = Arc::new(freeflix_http::WreqHttpClient::new().unwrap());
+        let source = GoldenMs::new(http);
+        for (id, season, episode, movie) in [("350", None, None, true), ("124364", Some(1), Some(1), false)] {
+            let id = Some(id);
+            let (a, b, c, d) = futures::join!(
+                source.search_vidlink(id, season, episode, movie),
+                source.search_xpass(id, season, episode, movie),
+                source.search_mapple(id, season, episode, movie),
+                source.search_videasy("From", id, None, None, season, episode, movie),
+            );
+            for (name, players) in [("vidlink", a), ("xpass", b), ("mapple", c), ("videasy", d)] {
+                println!("BACK movie={movie} {name}: {}", players.len());
+                for player in players.iter().take(4) {
+                    println!("BACK    {} {}", player.name, player.url.chars().take(140).collect::<String>());
+                }
+            }
+        }
     }
 
     #[tokio::test]

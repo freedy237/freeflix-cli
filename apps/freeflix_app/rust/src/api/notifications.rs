@@ -13,8 +13,6 @@ use freeflix_sources::anime_sama::AnimeSama;
 
 use crate::api::state::continue_watching;
 
-const ANIME_ORIGIN: &str = "https://anime-sama.tv";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewEpisode {
     pub series: String,
@@ -66,6 +64,8 @@ fn finding_for(
     }
 }
 
+const SCAN_CONCURRENCY: usize = 6;
+
 /// Scan the Anime-Sama entries of the shared history for new episodes.
 ///
 /// The scan is best effort, exactly like the TUI: a failed series or season is
@@ -81,11 +81,11 @@ pub async fn scan_new_episodes() -> Vec<NewEpisode> {
         return Vec::new();
     };
     let http: Arc<dyn HttpClient> = Arc::new(client);
-    let anime = AnimeSama::new(http, ANIME_ORIGIN);
+    let anime = Arc::new(AnimeSama::new(http, crate::api::media::anime_origin()));
 
     let mut seen = HashSet::new();
-    let mut findings = Vec::new();
-
+    let slots = Arc::new(tokio::sync::Semaphore::new(SCAN_CONCURRENCY));
+    let mut tasks = Vec::new();
     for entry in history {
         if entry.source != "Anime-Sama" {
             continue;
@@ -97,27 +97,28 @@ pub async fn scan_new_episodes() -> Vec<NewEpisode> {
         if entry.series_url.trim().is_empty() || first_number(&entry.episode_title).is_none() {
             continue;
         }
-
-        let Ok(series) = anime.series(&entry.series_url).await else {
-            continue;
-        };
-        for season_access in &series.seasons {
-            if season_access.title != entry.season_title {
-                continue;
-            }
-            let Ok(season) = anime.season(&season_access.url).await else {
-                break;
-            };
-            let available = max_available_episodes(&season.episodes);
-            if let Some(finding) = finding_for(
+        let (anime, slots) = (anime.clone(), slots.clone());
+        tasks.push(tokio::spawn(async move {
+            let _slot = slots.acquire_owned().await.ok()?;
+            let series = anime.series(&entry.series_url).await.ok()?;
+            let access = series
+                .seasons
+                .iter()
+                .find(|season| season.title == entry.season_title)?;
+            let season = anime.season(&access.url).await.ok()?;
+            finding_for(
                 &entry.series_title,
                 &entry.season_title,
                 &entry.episode_title,
-                available,
-            ) {
-                findings.push(finding);
-            }
-            break;
+                max_available_episodes(&season.episodes),
+            )
+        }));
+    }
+    let mut findings = Vec::new();
+    // Awaited in order: the most recently watched series stays first.
+    for task in tasks {
+        if let Ok(Some(finding)) = task.await {
+            findings.push(finding);
         }
     }
 

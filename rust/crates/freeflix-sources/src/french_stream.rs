@@ -7,6 +7,7 @@
 //! dead-player filter. Player extraction itself lives in `freeflix-resolver`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -87,6 +88,10 @@ struct SitemapCacheEntry {
 /// the six-hour TTL.
 static SITEMAP_CACHE: OnceLock<Mutex<BTreeMap<String, SitemapCacheEntry>>> = OnceLock::new();
 
+/// Serializes sitemap downloads: a search started while the catalogue is being
+/// preloaded waits for that download instead of starting a second one.
+static SITEMAP_FETCH: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
+
 fn sitemap_cache() -> &'static Mutex<BTreeMap<String, SitemapCacheEntry>> {
     SITEMAP_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
@@ -158,7 +163,40 @@ impl FrenchStream {
         out
     }
 
+    /// GET with mirror failover: the mirrors serve the same catalogue under
+    /// the same paths, and one of them is regularly down or misconfigured.
     async fn request_get(&self, url: &str, referer: &str) -> Result<HttpResponse> {
+        let candidates = mirror_candidates(url);
+        if candidates.is_empty() {
+            return self.request_get_once(url, referer).await;
+        }
+        let mut failure = None;
+        // Some networks block one mirror, others drop a connection now and
+        // then: every mirror gets a second chance.
+        for _ in 0..2 {
+            for (candidate, origin, index) in &candidates {
+                let same = candidate == url;
+                let own_referer = format!("{origin}/");
+                let referer = if same { referer } else { &own_referer };
+                match self.request_get_once(candidate, referer).await {
+                    Ok(response) if response.status == 200 => {
+                        WORKING_ORIGIN.store(*index, Ordering::Relaxed);
+                        return Ok(response);
+                    }
+                    Ok(response) if same => return Ok(response),
+                    Ok(_) => {}
+                    Err(error) if same => match error {
+                        Error::Http(_) => failure = Some(error),
+                        other => return Err(other),
+                    },
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(failure.unwrap_or_else(|| Error::Http("no mirror answered".to_string())))
+    }
+
+    async fn request_get_once(&self, url: &str, referer: &str) -> Result<HttpResponse> {
         let headers = self.with_cookie(&[("Referer".to_string(), referer.to_string())]);
         let mut resp = self
             .http
@@ -294,7 +332,8 @@ impl FrenchStream {
         Ok(results)
     }
 
-    async fn page_cover(&self, url: &str) -> String {
+    /// Poster of one content page (cached), empty when unavailable.
+    pub async fn page_cover(&self, url: &str) -> String {
         if url.is_empty() {
             return String::new();
         }
@@ -350,13 +389,88 @@ impl FrenchStream {
         }
     }
 
+    /// New films, new series and films of the moment, posters included: the
+    /// whole home page of the site costs a single request.
+    pub async fn latest(&self) -> Result<Latest> {
+        let mut origins = vec![self.origin.clone()];
+        origins.extend(KNOWN_ORIGINS.iter().map(|origin| origin.to_string()));
+        let working = WORKING_ORIGIN.load(Ordering::Relaxed);
+        if working > 0 {
+            origins.insert(0, KNOWN_ORIGINS[working].to_string());
+        }
+        origins.dedup();
+        let mut last = Error::Parse("French-Stream home page is empty".to_string());
+        for origin in origins {
+            let (home, films, series) = (
+                format!("{origin}/"),
+                format!("{origin}/films/"),
+                format!("{origin}/s-tv/"),
+            );
+            // The home page only shows six titles per category.
+            let (home, films, series) = futures::join!(
+                self.request_get_once(&home, &origin),
+                self.request_get_once(&films, &origin),
+                self.request_get_once(&series, &origin),
+            );
+            match home {
+                Ok(resp) if resp.status == 200 => {
+                    let mut latest = parse_home(&resp.body, &origin);
+                    for (page, rail) in [(films, &mut latest.films), (series, &mut latest.series)] {
+                        let cards = match page {
+                            Ok(page) if page.status == 200 => {
+                                poster_cards(Html::parse_document(&page.body).root_element(), &origin)
+                            }
+                            _ => Vec::new(),
+                        };
+                        if cards.len() > rail.len() {
+                            *rail = cards;
+                        }
+                    }
+                    if !latest.films.is_empty() || !latest.series.is_empty() {
+                        if let Some(index) = KNOWN_ORIGINS.iter().position(|known| *known == origin)
+                        {
+                            WORKING_ORIGIN.store(index, Ordering::Relaxed);
+                        }
+                        return Ok(latest);
+                    }
+                }
+                Ok(resp) => {
+                    last = Error::Status {
+                        status: resp.status,
+                        url: resp.final_url,
+                    }
+                }
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
+    }
+
     /// Local title search over the public catalogue sitemaps.
     pub async fn sitemap_search(&self, query: &str) -> Vec<SearchResult> {
         let urls = self.sitemap_urls().await;
         sitemap_search_from_urls(query, &urls)
     }
 
+    /// All seasons of the series containing `url`, discovered from the public
+    /// sitemap. The sitemap groups seasons under their base slug (e.g.
+    /// `from-saison-1`, `from-saison-2`), so this also works when the app only
+    /// has the URL of one season.
+    pub async fn seasons_for(&self, url: &str) -> Vec<SeasonChoice> {
+        if season_parts(url).is_none() {
+            return Vec::new();
+        }
+        let urls = self.sitemap_urls().await;
+        seasons_for_url(url, &urls)
+    }
+
+    /// Load the sitemap cache ahead of the first search.
+    pub async fn warm_sitemap(&self) {
+        self.sitemap_urls().await;
+    }
+
     async fn sitemap_urls(&self) -> Vec<String> {
+        let _fetching = SITEMAP_FETCH.lock().await;
         for origin in self.search_origins() {
             if let Some(urls) = self.cached_sitemap(&origin) {
                 if !urls.is_empty() {
@@ -786,9 +900,11 @@ fn sitemap_locs(body: &str) -> Vec<String> {
 }
 
 fn is_sitemap_content_url(url: &str) -> bool {
-    Regex::new(r"/\d+-[^/]*\.html(?:$|\?)")
-        .map(|regex| regex.is_match(url))
-        .unwrap_or(false)
+    // Called for every URL of the ~50k-entry sitemap: compile only once.
+    static CONTENT_URL: OnceLock<Regex> = OnceLock::new();
+    CONTENT_URL
+        .get_or_init(|| Regex::new(r"/\d+-[^/]*\.html(?:$|\?)").expect("valid content regex"))
+        .is_match(url)
 }
 
 /// Normalise text like the Python fallback: fold French accents, lowercase,
@@ -863,6 +979,155 @@ fn display_title(slug: &str) -> String {
     } else {
         joined.trim().to_string()
     }
+}
+
+/// Rails of the home page.
+#[derive(Debug, Clone, Default)]
+pub struct Latest {
+    pub films: Vec<SearchResult>,
+    pub series: Vec<SearchResult>,
+    /// Films of the moment, not necessarily new.
+    pub popular: Vec<SearchResult>,
+}
+
+pub fn parse_home(body: &str, origin: &str) -> Latest {
+    let doc = Html::parse_document(body);
+    let mut latest = Latest::default();
+    for section in doc.select(&sel("div.sect")) {
+        let target = section
+            .select(&sel("a.st-capt"))
+            .next()
+            .and_then(|link| link.value().attr("href"))
+            .unwrap_or("");
+        let cards = poster_cards(section, origin);
+        match target {
+            "/films/" => latest.films = cards,
+            "/s-tv/" => latest.series = cards,
+            "/film-commu/" => {}
+            _ if latest.popular.is_empty() => latest.popular = cards,
+            _ => {}
+        }
+    }
+    latest
+}
+
+fn poster_cards(section: scraper::ElementRef<'_>, origin: &str) -> Vec<SearchResult> {
+        let mut cards: Vec<SearchResult> = Vec::new();
+        for link in section.select(&sel("a.short-poster")) {
+            let href = link.value().attr("href").unwrap_or("");
+            let title = clean_text(link.value().attr("alt").unwrap_or(""));
+            let id = href
+                .rsplit_once("newsid=")
+                .map(|(_, id)| id)
+                .unwrap_or_else(|| href.trim_start_matches('/'))
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>();
+            if id.is_empty() || title.is_empty() {
+                continue;
+            }
+            let image = link
+                .select(&sel("img"))
+                .next()
+                .and_then(|img| img.value().attr("data-src").or(img.value().attr("src")))
+                .map(|src| absolute_url(origin, src))
+                .unwrap_or_default();
+            cards.push(SearchResult {
+                // The site only reads the id, but the season helpers need the
+                // usual "<id>-<title>-saison-<n>.html" form.
+                url: format!("{origin}/{id}-{}.html", title_slug(&title)),
+                title,
+                image,
+                ..Default::default()
+            });
+        }
+        cards
+}
+
+fn title_slug(title: &str) -> String {
+    let mut slug = String::new();
+    for character in title.to_lowercase().chars() {
+        let plain = match character {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        };
+        if plain.is_ascii_alphanumeric() {
+            slug.push(plain);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.trim_end_matches('-').to_string()
+}
+
+/// Mirror that answered last, tried first so a blocked one costs nothing.
+static WORKING_ORIGIN: AtomicUsize = AtomicUsize::new(0);
+
+/// The same page on every known mirror, with its origin and its rank.
+fn mirror_candidates(url: &str) -> Vec<(String, &'static str, usize)> {
+    let Some(path) = KNOWN_ORIGINS
+        .iter()
+        .find_map(|origin| url.strip_prefix(origin).filter(|rest| rest.starts_with('/')))
+    else {
+        return Vec::new();
+    };
+    let working = WORKING_ORIGIN.load(Ordering::Relaxed);
+    let mut candidates: Vec<_> = KNOWN_ORIGINS
+        .iter()
+        .enumerate()
+        .map(|(index, origin)| (format!("{origin}{path}"), *origin, index))
+        .collect();
+    // Default order: the page's own mirror, then the others.
+    candidates.sort_by_key(|(candidate, _, index)| {
+        (working == 0 || *index != working, candidate != url)
+    });
+    candidates
+}
+
+fn season_parts(url: &str) -> Option<(String, u32)> {
+    // Called for every URL of the ~50k-entry sitemap: compile only once.
+    static SEASON_SLUG: OnceLock<Regex> = OnceLock::new();
+    let regex = SEASON_SLUG.get_or_init(|| {
+        Regex::new(r"(?i)^(.+?)-saison-(\d+)(?:-.*)?$").expect("valid season regex")
+    });
+    let slug = slug_of(url);
+    let captures = regex.captures(&slug)?;
+    let base = captures.get(1)?.as_str().trim().to_string();
+    let number = captures.get(2)?.as_str().parse::<u32>().ok()?;
+    if base.is_empty() || number == 0 {
+        return None;
+    }
+    Some((base.to_lowercase(), number))
+}
+
+/// Collect every season URL matching the series of `url`.
+pub fn seasons_for_url(url: &str, urls: &[String]) -> Vec<SeasonChoice> {
+    let Some((base, current)) = season_parts(url) else {
+        return Vec::new();
+    };
+    // The opened page always wins over another upload of the same season.
+    let mut seasons: BTreeMap<u32, String> = BTreeMap::from([(current, url.to_string())]);
+    for candidate in urls {
+        let Some((candidate_base, number)) = season_parts(candidate) else {
+            continue;
+        };
+        if candidate_base == base {
+            seasons.entry(number).or_insert_with(|| candidate.clone());
+        }
+    }
+    seasons
+        .into_iter()
+        .map(|(n, url)| SeasonChoice {
+            n,
+            url,
+            poster: String::new(),
+        })
+        .collect()
 }
 
 /// Title search over catalogue URLs (the AJAX endpoint being blocked).
@@ -1311,6 +1576,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn home_page_rails_link_to_usable_pages() {
+        let body = r#"<div class="sect"><a class="st-capt" href="/s-tv/">Séries</a>
+            <a class="short-poster img-box" href="/index.php?newsid=42" alt="Sorcières de Mayfair - Saison 3"><img src="https://i/p.jpg"></a></div>
+            <div class="sect"><a class="short-poster" href="/index.php?newsid=7" alt="Toy Story 5"><img src="/x.jpg"></a></div>"#;
+        let latest = parse_home(body, "https://french-stream.net");
+        assert_eq!(
+            latest.series[0].url,
+            "https://french-stream.net/42-sorcieres-de-mayfair-saison-3.html"
+        );
+        assert_eq!(latest.series[0].image, "https://i/p.jpg");
+        assert!(season_parts(&latest.series[0].url).is_some());
+        assert_eq!(latest.popular[0].image, "https://french-stream.net/x.jpg");
+    }
+
+    #[test]
+    fn mirrors_keep_the_page_path() {
+        let mirrors = mirror_candidates("https://fs26.lol/1-from-saison-1.html?a=1");
+        assert_eq!(mirrors.len(), KNOWN_ORIGINS.len());
+        assert!(mirrors
+            .iter()
+            .any(|(url, _, _)| url == "https://french-stream.net/1-from-saison-1.html?a=1"));
+        assert!(mirror_candidates("https://player.example/e/1").is_empty());
+    }
+
+    #[test]
+    fn seasons_for_url_groups_every_season_of_a_series() {
+        let urls = vec![
+            "https://french-stream.net/15110779-from-saison-1.html".to_string(),
+            "https://french-stream.net/15113990-from-saison-2.html".to_string(),
+            "https://french-stream.net/15118486-from-saison-3-2022.html".to_string(),
+            "https://french-stream.net/15113065-other-show-saison-1.html".to_string(),
+        ];
+        let seasons = seasons_for_url(
+            "https://french-stream.net/15113990-from-saison-2.html",
+            &urls,
+        );
+        assert_eq!(seasons.len(), 3);
+        assert_eq!(
+            seasons.iter().map(|season| season.n).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+    }
+
+    #[test]
     fn series_card_seasons_are_parsed() {
         let seasons = r#"[{"n":1,"l":"/15110779-from-saison-1.html","p":"https://img/from1.jpg"},{"n":2,"l":"/15113990-from-saison-2.html","p":"https://img/from2.jpg"}]"#;
         let body = format!(
@@ -1708,6 +2017,3 @@ mod tests {
         );
     }
 }
-
-
-

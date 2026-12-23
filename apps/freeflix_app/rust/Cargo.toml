@@ -8,6 +8,7 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
+aes = "0.8"
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
@@ -15,10 +16,15 @@ freeflix-core = { path = "../../../rust/crates/freeflix-core" }
 freeflix-http = { path = "../../../rust/crates/freeflix-http" }
 freeflix-resolver = { path = "../../../rust/crates/freeflix-resolver" }
 freeflix-sources = { path = "../../../rust/crates/freeflix-sources" }
+futures = "0.3"
 md-5 = "0.10"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 url = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

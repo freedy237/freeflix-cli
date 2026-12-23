@@ -1,6 +1,9 @@
 //! Home feed, media details and playback resolution for the Flutter app.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use base64::Engine as _;
@@ -16,13 +19,62 @@ use freeflix_sources::goldenanime::GoldenAnime;
 use freeflix_sources::goldenms::GoldenMs;
 use freeflix_sources::hianime::HiAnime;
 use freeflix_sources::yts;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::cinemeta::{self, CinemetaItem};
 use super::subtitles::cinemeta_meta;
-use crate::live;
+use crate::{live, playlist_server};
 
 const ANIME_ORIGIN: &str = "https://anime-sama.tv";
+
+/// The site, or a local copy of it in tests.
+pub(crate) fn anime_origin() -> String {
+    if let Ok(origin) = std::env::var("FREEFLIX_ANIME_ORIGIN") {
+        return origin;
+    }
+    let moved = MOVED.lock().ok().and_then(|mut moved| {
+        moved
+            .get_or_insert_with(|| {
+                let path = super::state::state_dir().ok()?.join(MOVED_FILE);
+                std::fs::read_to_string(path).ok().filter(|origin| is_anime_origin(origin))
+            })
+            .clone()
+    });
+    moved.unwrap_or_else(|| ANIME_ORIGIN.to_string())
+}
+
+const MOVED_FILE: &str = "anime_origin.txt";
+/// Address found on the notice of the previous one.
+static MOVED: std::sync::Mutex<Option<Option<String>>> = std::sync::Mutex::new(None);
+
+fn is_anime_origin(origin: &str) -> bool {
+    origin.strip_prefix("https://anime-sama.").is_some_and(|end| {
+        (2..=6).contains(&end.len()) && end.bytes().all(|byte| byte.is_ascii_lowercase())
+    })
+}
+
+/// "Anime-Sama déménage sur anime-sama.tv" gives the new address. Nothing but
+/// a site of that very name is accepted.
+fn new_anime_origin(title: &str) -> Option<String> {
+    let title = title.to_lowercase();
+    if !title.contains("déménage") {
+        return None;
+    }
+    title
+        .split(|c: char| c.is_whitespace() || c == '/')
+        .map(|word| format!("https://{}", word.trim_matches(|c: char| !c.is_ascii_alphanumeric())))
+        .find(|origin| is_anime_origin(origin))
+}
+
+fn follow_anime_move(origin: &str) {
+    if let Ok(mut moved) = MOVED.lock() {
+        *moved = Some(Some(origin.to_string()));
+    }
+    if let Ok(folder) = super::state::state_dir() {
+        let _ = std::fs::write(folder.join(MOVED_FILE), origin);
+    }
+}
+
 const FRENCH_ORIGIN: &str = "https://fs26.lol";
 const COFLIX_ORIGIN: &str = "https://coflix.ac";
 const HIANIME_ORIGIN: &str = "https://hianime.at";
@@ -154,6 +206,8 @@ pub struct StreamVariant {
     pub height: u32,
     pub bandwidth: u64,
     pub url: String,
+    /// Sound of this quality when the playlist keeps it apart, else empty.
+    pub audio_url: String,
 }
 
 fn header_list(headers: Vec<(String, String)>) -> Vec<Header> {
@@ -906,97 +960,251 @@ fn media_card(
     }
 }
 
-/// Home rails: films and series from the Coflix catalogue, live matches from
-/// YacineTV. A source that fails simply leaves its rail empty.
-pub async fn home_feed() -> HomeFeed {
-    tokio::task::spawn_blocking(|| {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+/// Going back to a page opened a moment ago must be instant.
+const PAGE_CACHE_LIFETIME: Duration = Duration::from_secs(5 * 60);
+const PAGE_CACHE_SIZE: usize = 48;
+/// One slow source must not hold the whole home page.
+const HOME_SOURCE_TIMEOUT: Duration = Duration::from_secs(15);
+
+type PageCache<T> = Mutex<HashMap<(String, String), (Instant, T)>>;
+
+fn cached_page<T: Clone>(cache: &PageCache<T>, key: &(String, String)) -> Option<T> {
+    let cache = cache.lock().ok()?;
+    let (at, page) = cache.get(key)?;
+    (at.elapsed() < PAGE_CACHE_LIFETIME).then(|| page.clone())
+}
+
+fn store_page<T: Clone>(cache: &PageCache<T>, key: (String, String), page: &T) {
+    if let Ok(mut cache) = cache.lock() {
+        cache.retain(|_, (at, _)| at.elapsed() < PAGE_CACHE_LIFETIME);
+        if cache.len() >= PAGE_CACHE_SIZE {
+            cache.clear();
+        }
+        cache.insert(key, (Instant::now(), page.clone()));
+    }
+}
+
+fn home_cache_path(language: &str) -> Option<std::path::PathBuf> {
+    let name = if language == "en" { "gui-home-2-en.json" } else { "gui-home-2.json" };
+    Some(super::state::state_dir().ok()?.join(name))
+}
+
+fn home_to_json(feed: &HomeFeed) -> Value {
+    let sections: Vec<Value> = feed
+        .sections
+        .iter()
+        // A live schedule is wrong as soon as it is old.
+        .filter(|section| section.items.iter().all(|card| card.kind != "live"))
+        .map(|section| {
+            let items: Vec<Value> = section
+                .items
+                .iter()
+                .map(|card| {
+                    json!({
+                        "source": card.source,
+                        "title": card.title,
+                        "url": card.url,
+                        "image": card.image,
+                        "kind": card.kind,
+                        "subtitle": card.subtitle,
+                    })
+                })
+                .collect();
+            json!({"title": section.title, "items": items})
+        })
+        .collect();
+    json!({"version": 1, "sections": sections})
+}
+
+fn home_from_json(value: &Value) -> HomeFeed {
+    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
+    let sections = value["sections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|section| HomeSection {
+            title: text(section, "title"),
+            items: section["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|card| MediaCard {
+                    source: text(card, "source"),
+                    title: text(card, "title"),
+                    url: text(card, "url"),
+                    image: text(card, "image"),
+                    kind: text(card, "kind"),
+                    subtitle: text(card, "subtitle"),
+                })
+                .filter(|card| !card.url.is_empty())
+                .collect(),
+        })
+        .filter(|section: &HomeSection| !section.items.is_empty())
+        .collect();
+    HomeFeed { sections }
+}
+
+/// Home rails of the previous session, shown while the fresh ones load.
+pub fn cached_home_feed(language: String) -> HomeFeed {
+    home_cache_path(&language)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .map(|value| home_from_json(&value))
+        .unwrap_or(HomeFeed {
+            sections: Vec::new(),
+        })
+}
+
+fn store_home_feed(feed: &HomeFeed, language: &str) {
+    let Some(path) = home_cache_path(language) else {
+        return;
+    };
+    if feed.sections.is_empty() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, home_to_json(feed).to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+async fn home_source<T, E>(work: impl Future<Output = std::result::Result<T, E>>) -> Option<T> {
+    tokio::time::timeout(HOME_SOURCE_TIMEOUT, work)
+        .await
+        .ok()?
+        .ok()
+}
+
+/// Independent parts of the home page, in display order.
+#[cfg(test)]
+const HOME_PARTS: [&str; 4] = ["catalogue", "anime", "anime_vo", "live"];
+
+/// One part of the home page. The app loads them side by side and shows each
+/// as soon as it is ready; a source that fails leaves its part empty.
+pub async fn home_part(name: String, language: String) -> HomeFeed {
+    tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-        else {
-            return HomeFeed {
-                sections: Vec::new(),
-            };
-        };
-        runtime.block_on(home_feed_inner())
+            .ok()?;
+        Some(runtime.block_on(home_part_inner(&name, &language)))
     })
     .await
-    .unwrap_or_else(|_| HomeFeed {
+    .ok()
+    .flatten()
+    .unwrap_or(HomeFeed {
         sections: Vec::new(),
     })
 }
 
-async fn home_feed_inner() -> HomeFeed {
+/// Keep the rails for the next launch.
+pub fn save_home_feed(feed: HomeFeed, language: String) {
+    store_home_feed(&feed, &language);
+}
+
+const CATALOGUE_LIMIT: usize = 20;
+
+/// Films, series and films of the moment from French-Stream; Coflix only takes
+/// over when French-Stream does not answer.
+async fn home_catalogue(
+    french: FrenchStream,
+    http: Arc<dyn HttpClient>,
+) -> (Vec<MediaCard>, Vec<MediaCard>, Vec<MediaCard>) {
+    let cards = |source: &str, results: Vec<freeflix_core::SearchResult>, kind: &str| {
+        results
+            .into_iter()
+            .take(CATALOGUE_LIMIT)
+            .map(|result| media_card(source, result, kind, source))
+            .collect::<Vec<_>>()
+    };
+    if let Some(latest) = home_source(french.latest()).await {
+        return (
+            cards("French-Stream", latest.films, "movie"),
+            cards("French-Stream", latest.series, "series"),
+            cards("French-Stream", latest.popular, "movie"),
+        );
+    }
+    let coflix = Coflix::new(http, COFLIX_ORIGIN);
+    let (movies, series) = tokio::join!(
+        home_source(coflix.catalog("movies", HOME_LIMIT)),
+        home_source(coflix.catalog("series", HOME_LIMIT)),
+    );
+    (
+        cards("Coflix", movies.unwrap_or_default(), "movie"),
+        cards("Coflix", series.unwrap_or_default(), "series"),
+        Vec::new(),
+    )
+}
+
+async fn home_part_inner(part: &str, language: &str) -> HomeFeed {
     let Ok(http) = client() else {
         return HomeFeed {
             sections: Vec::new(),
         };
     };
-    let coflix = Coflix::new(http.clone(), COFLIX_ORIGIN);
-    let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
-    let hianime = HiAnime::new(http.clone(), HIANIME_ORIGIN);
-    let (movies, series, anime_planning, hianime_popular, live_events) = tokio::join!(
-        coflix.catalog("movies", HOME_LIMIT),
-        coflix.catalog("series", HOME_LIMIT),
-        anime.planning(),
-        hianime.popular(HOME_LIMIT),
-        live::events(&http),
-    );
+    let mut catalogue = (Vec::new(), Vec::new(), Vec::new());
+    let mut anime_planning = None;
+    let mut hianime_popular = None;
+    let mut live_events = None;
+    match part {
+        "catalogue" => {
+            let french = FrenchStream::new(http.clone(), FRENCH_ORIGIN);
+            catalogue = home_catalogue(french, http.clone()).await;
+            if language == "en" {
+                let (films, series, popular) = catalogue;
+                catalogue = tokio::join!(
+                    super::language::english_cards(&http, films, true),
+                    super::language::english_cards(&http, series, false),
+                    super::language::english_cards(&http, popular, true),
+                );
+            }
+        }
+        "anime" => {
+            let anime = AnimeSama::new(http, anime_origin());
+            anime_planning = home_source(anime.planning()).await;
+        }
+        "anime_vo" => {
+            let hianime = HiAnime::new(http, HIANIME_ORIGIN);
+            hianime_popular = home_source(hianime.popular(HOME_LIMIT)).await;
+        }
+        "live" => {
+            live_events = home_source(live::events(&http)).await;
+            if let Some(events) = &mut live_events {
+                let french = super::language::language_prefs().interface != "en";
+                crate::team_names::localize(events, french, Some(&http)).await;
+            }
+        }
+        _ => {}
+    }
 
     let mut sections = Vec::new();
-    let films: Vec<MediaCard> = movies
-        .unwrap_or_default()
-        .into_iter()
-        .map(|result| media_card("Coflix", result, "movie", "Coflix · Film"))
-        .collect();
-    let series_cards: Vec<MediaCard> = series
-        .unwrap_or_default()
-        .into_iter()
-        .map(|result| media_card("Coflix", result, "series", "Coflix · Série"))
-        .collect();
+    let (films, series_cards, popular) = catalogue;
 
-    // "Nouveautés" is the cross-category latest rail. Both Coflix lists are
-    // requested newest-first, so a round-robin keeps the freshest title on top.
-    let mut latest: Vec<MediaCard> = Vec::new();
-    let mut movie_iter = films.iter();
-    let mut series_iter = series_cards.iter();
-    loop {
-        let mut added = false;
-        if let Some(card) = movie_iter.next() {
-            latest.push(card.clone());
-            added = true;
-        }
-        if let Some(card) = series_iter.next() {
-            latest.push(card.clone());
-            added = true;
-        }
-        if !added || latest.len() >= HOME_LIMIT {
-            break;
-        }
-    }
-    latest.truncate(HOME_LIMIT);
-    if !latest.is_empty() {
+    if !popular.is_empty() {
         sections.push(HomeSection {
-            title: "Nouveautés".to_string(),
-            items: latest,
+            title: "Films du moment".to_string(),
+            items: popular,
         });
     }
 
     if !films.is_empty() {
         sections.push(HomeSection {
-            title: "Films".to_string(),
+            title: "Nouveaux films".to_string(),
             items: films,
         });
     }
 
     if !series_cards.is_empty() {
         sections.push(HomeSection {
-            title: "Séries".to_string(),
+            title: "Nouvelles séries".to_string(),
             items: series_cards,
         });
     }
 
-    if let Ok(entries) = anime_planning {
+    if let Some(entries) = anime_planning {
         let cards: Vec<MediaCard> = entries
             .into_iter()
             .take(HOME_LIMIT)
@@ -1024,7 +1232,7 @@ async fn home_feed_inner() -> HomeFeed {
         }
     }
 
-    if let Ok(results) = hianime_popular {
+    if let Some(results) = hianime_popular {
         let cards: Vec<MediaCard> = results
             .into_iter()
             .take(HOME_LIMIT)
@@ -1038,7 +1246,7 @@ async fn home_feed_inner() -> HomeFeed {
         }
     }
 
-    if let Ok(mut events) = live_events {
+    if let Some(mut events) = live_events {
         events.retain(|event| event.is_live() || event.is_upcoming());
         events.sort_by_key(|event| (!event.is_live(), event.start));
         let cards: Vec<MediaCard> = events
@@ -1151,21 +1359,41 @@ async fn enrich_media_info(
 /// Load one movie/series/live event. Movie players are inline; series seasons
 /// are loaded lazily with `open_season`.
 pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
-    tokio::task::spawn_blocking(move || -> Result<MediaDetail> {
+    static PAGES: OnceLock<PageCache<MediaDetail>> = OnceLock::new();
+    let pages = PAGES.get_or_init(Default::default);
+    let key = (source.clone(), url.clone());
+    // The links of a match expire within minutes.
+    let live = matches!(source.as_str(), "Live TV" | "live");
+    if let Some(page) = cached_page(pages, &key).filter(|_| !live) {
+        return Ok(page);
+    }
+    let page = tokio::task::spawn_blocking(move || -> Result<MediaDetail> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         runtime.block_on(open_media_inner(source, url))
     })
-    .await?
+    .await??;
+    if !live && (!page.players.is_empty() || !page.seasons.is_empty()) {
+        store_page(pages, key, &page);
+    }
+    Ok(page)
 }
 
-async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
+pub(crate) async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
+    let url = super::state::current_address(&source, &url);
     let http = client()?;
     match source.as_str() {
         "Anime-Sama" => {
-            let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
-            let series = anime.series(&url).await?;
+            let anime = AnimeSama::new(http.clone(), anime_origin());
+            let mut series = anime.series(&url).await?;
+            let mut url = url;
+            if let Some(origin) = new_anime_origin(&series.title) {
+                // They moved again: remember where, and open the same page.
+                follow_anime_move(&origin);
+                url = super::state::current_address(&source, &url);
+                series = AnimeSama::new(http.clone(), origin).series(&url).await?;
+            }
             let info = media_info(&series.metadata);
             let mut detail = MediaDetail {
                 source,
@@ -1206,19 +1434,38 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
                     Ok(detail)
                 }
                 FrenchContent::Season(season) => {
+                    // Best effort: a slow sitemap must not block the page.
+                    let all_seasons = tokio::time::timeout(
+                        std::time::Duration::from_secs(25),
+                        french.seasons_for(&url),
+                    )
+                    .await
+                    .unwrap_or_default();
                     let info = media_info(&season.metadata);
+                    let title = season.title.clone();
+                    let season_refs = if all_seasons.is_empty() {
+                        vec![SeasonRef {
+                            title: season.title,
+                            url: url.clone(),
+                        }]
+                    } else {
+                        all_seasons
+                            .into_iter()
+                            .map(|choice| SeasonRef {
+                                title: format!("Saison {}", choice.n),
+                                url: choice.url,
+                            })
+                            .collect()
+                    };
                     let mut detail = MediaDetail {
                         source,
-                        title: season.title.clone(),
+                        title,
                         url: url.clone(),
                         image: season.image,
                         kind: "series".to_string(),
                         info,
                         players: Vec::new(),
-                        seasons: vec![SeasonRef {
-                            title: season.title,
-                            url,
-                        }],
+                        seasons: season_refs,
                     };
                     enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
                     Ok(detail)
@@ -1661,7 +1908,7 @@ async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
             Ok(detail)
         }
         "Live TV" | "live" => {
-            let streams = live::streams(&http, &url).await?;
+            let streams = live::match_streams(&http, &url).await?;
             let players = streams
                 .into_iter()
                 .map(|stream| PlayOption {
@@ -1908,20 +2155,31 @@ async fn resume_episode_inner(
 /// Load one season and its episodes. Coflix episodes have no players yet and
 /// need `episode_players`; Anime-Sama and French-Stream already carry them.
 pub async fn open_season(source: String, url: String) -> Result<SeasonDetail> {
-    tokio::task::spawn_blocking(move || -> Result<SeasonDetail> {
+    static PAGES: OnceLock<PageCache<SeasonDetail>> = OnceLock::new();
+    let pages = PAGES.get_or_init(Default::default);
+    let key = (source.clone(), url.clone());
+    if let Some(page) = cached_page(pages, &key) {
+        return Ok(page);
+    }
+    let page = tokio::task::spawn_blocking(move || -> Result<SeasonDetail> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         runtime.block_on(open_season_inner(source, url))
     })
-    .await?
+    .await??;
+    if !page.groups.is_empty() {
+        store_page(pages, key, &page);
+    }
+    Ok(page)
 }
 
-async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> {
+pub(crate) async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> {
+    let url = super::state::current_address(&source, &url);
     let http = client()?;
     match source.as_str() {
         "Anime-Sama" => {
-            let anime = AnimeSama::new(http, ANIME_ORIGIN);
+            let anime = AnimeSama::new(http, anime_origin());
             let season = anime.season(&url).await?;
             let mut languages = season.languages;
             if languages.is_empty() {
@@ -2178,7 +2436,7 @@ pub async fn episode_players(source: String, url: String) -> Result<Vec<PlayOpti
     .await?
 }
 
-async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOption>> {
+pub(crate) async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOption>> {
     let http = client()?;
     match source.as_str() {
         "HiAnime" => {
@@ -2385,7 +2643,7 @@ pub async fn resolve_play(source: String, option: PlayOption) -> Result<StreamRe
     .await?
 }
 
-async fn resolve_play_inner(source: String, option: PlayOption) -> Result<StreamResult> {
+pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Result<StreamResult> {
     if source == "Live TV" || source == "live" {
         return Ok(StreamResult {
             url: option.url,
@@ -2412,7 +2670,7 @@ async fn resolve_play_inner(source: String, option: PlayOption) -> Result<Stream
     if source == "Anime-Sama" && !option.slot_json.trim().is_empty() {
         let slot: Slot = serde_json::from_str(&option.slot_json)
             .map_err(|error| anyhow!("slot Anime-Sama invalide: {error}"))?;
-        let anime = AnimeSama::new(http.clone(), ANIME_ORIGIN);
+        let anime = AnimeSama::new(http.clone(), anime_origin());
         let resolved = anime
             .resolve_player(&Player {
                 name: option.name,
@@ -2489,13 +2747,186 @@ pub async fn stream_variants(url: String, headers: Vec<Header>) -> Result<Vec<St
     parse_hls_variants(&url, &response.body)
 }
 
+/// What a player really delivers.
+#[derive(Clone, Debug)]
+pub struct StreamProbe {
+    /// Qualities of the playlist, best first; empty for a single file.
+    pub variants: Vec<StreamVariant>,
+    /// Address of the quality that was checked, empty for a single file.
+    pub checked: String,
+    /// What to give the player for it: a local copy of its playlist when
+    /// possible, else the same address.
+    pub play_url: String,
+}
+
+/// 1920x800 is the "1080p" of a wide film.
+pub(crate) fn nominal_height(width: u32, height: u32) -> u32 {
+    let wanted = height.max(width * 9 / 16);
+    [2160, 1440, 1080, 720, 576, 480, 360, 240]
+        .into_iter()
+        .find(|step| wanted + step / 20 >= *step)
+        .unwrap_or(wanted)
+}
+
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(14);
+
+/// Check that a stream delivers video, down to its first piece. mpv takes up
+/// to half a minute to find out that a link is dead, one player at a time;
+/// this runs on several players at once. `max_height` is the quality that
+/// will be opened (0 for the best), unless `quality_url` names one.
+pub async fn probe_stream(
+    url: String,
+    headers: Vec<Header>,
+    max_height: u32,
+    quality_url: String,
+) -> Result<StreamProbe> {
+    tokio::task::spawn_blocking(move || {
+        freeflix_http::block_on_io(async {
+            tokio::time::timeout(PROBE_TIMEOUT, probe_stream_inner(&url, &headers, max_height, &quality_url))
+                .await
+                .map_err(|_| anyhow!("La source met trop de temps à répondre."))?
+        })
+        .map_err(|error| anyhow!("{error}"))?
+    })
+    .await?
+}
+
+pub(crate) async fn probe_stream_inner(
+    url: &str,
+    headers: &[Header],
+    max_height: u32,
+    quality_url: &str,
+) -> Result<StreamProbe> {
+    let http = WreqHttpClient::new().map_err(|error| anyhow!("{error}"))?;
+    let pairs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|header| (header.name.as_str(), header.value.as_str()))
+        .collect();
+    if !url.to_ascii_lowercase().contains("m3u8") {
+        first_piece(&http, url, &pairs).await?;
+        return Ok(StreamProbe {
+            variants: Vec::new(),
+            checked: String::new(),
+            play_url: url.to_string(),
+        });
+    }
+    let master = playlist(&http, url, &pairs).await?;
+    let variants = parse_hls_variants(url, &master)?;
+    let chosen = variants
+        .iter()
+        .find(|variant| !quality_url.is_empty() && variant.url == quality_url)
+        .or_else(|| {
+            variants.iter().find(|variant| {
+                max_height == 0 || nominal_height(variant.width, variant.height) <= max_height
+            })
+        })
+        .or(variants.last());
+    let (address, body) = match chosen {
+        Some(variant) => (
+            variant.url.as_str(),
+            playlist(&http, &variant.url, &pairs).await?,
+        ),
+        None => (url, master),
+    };
+    let mut segments = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    // The first piece of a live stream may vanish while we ask for it.
+    let segment = if body.contains("#EXT-X-ENDLIST") {
+        segments.next()
+    } else {
+        segments.last()
+    };
+    let segment = segment
+        .ok_or_else(|| anyhow!("Cette vidéo est vide."))?;
+    let segment = url::Url::parse(address)?.join(segment)?.to_string();
+    let sound = chosen.map(|variant| variant.audio_url.as_str()).unwrap_or("");
+    let (video, sound_body) = tokio::join!(first_piece(&http, &segment, &pairs), async {
+        if sound.is_empty() {
+            return Ok(String::new());
+        }
+        playlist(&http, sound, &pairs).await
+    });
+    video?;
+    let sound_body = sound_body?;
+    let mut play_url =
+        playlist_server::publish(address, &body).unwrap_or_else(|| address.to_string());
+    if !sound.is_empty() {
+        // Picture and sound in one address: mpv opens and keeps them together.
+        let sound_url =
+            playlist_server::publish(sound, &sound_body).unwrap_or_else(|| sound.to_string());
+        play_url = playlist_server::publish_pair(&play_url, &sound_url)
+            .ok_or_else(|| anyhow!("serveur local indisponible"))?;
+    }
+    Ok(StreamProbe {
+        checked: chosen
+            .map(|variant| variant.url.clone())
+            .unwrap_or_default(),
+        play_url,
+        variants,
+    })
+}
+
+async fn playlist(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<String> {
+    let response = http.get_with_headers(url, pairs).await?;
+    if response.status != 200 || !response.body.trim_start().starts_with("#EXTM3U") {
+        bail!("http status {}", response.status);
+    }
+    Ok(response.body)
+}
+
+async fn first_piece(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<()> {
+    let mut response = http.open(url, pairs).await?;
+    if !matches!(response.status, 200 | 206) {
+        bail!("http status {}", response.status);
+    }
+    match response.chunk().await? {
+        Some(piece) if !is_disguised(&piece) => Ok(()),
+        _ => bail!("Le flux ne démarre pas."),
+    }
+}
+
+/// An error page served as a success, or video hidden behind a picture: some
+/// hosts do that and only their own web page can undo it. mpv sees an image.
+fn is_disguised(piece: &[u8]) -> bool {
+    const PICTURES: [&[u8]; 4] = [b"\x89PNG", b"\xFF\xD8\xFF", b"GIF8", b"<"];
+    let piece = piece.trim_ascii_start();
+    PICTURES.iter().any(|start| piece.starts_with(start))
+}
+
+/// Default sound playlist of each `EXT-X-MEDIA` audio group.
+fn hls_audio_groups(base: &url::Url, body: &str) -> std::collections::HashMap<String, String> {
+    let attribute = |line: &str, name: &str| {
+        line.split_once(&format!("{name}=\""))
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(value, _)| value.to_string())
+    };
+    let mut groups = std::collections::HashMap::new();
+    for line in body.lines().map(str::trim) {
+        if !line.starts_with("#EXT-X-MEDIA:") || !line.contains("TYPE=AUDIO") {
+            continue;
+        }
+        // Without an address, the sound is inside the video itself.
+        let (Some(group), Some(uri)) = (attribute(line, "GROUP-ID"), attribute(line, "URI")) else {
+            continue;
+        };
+        let Ok(url) = base.join(&uri) else { continue };
+        if line.contains("DEFAULT=YES") || !groups.contains_key(&group) {
+            groups.insert(group, url.to_string());
+        }
+    }
+    groups
+}
+
 fn parse_hls_variants(master_url: &str, body: &str) -> Result<Vec<StreamVariant>> {
     if !body.contains("#EXT-X-STREAM-INF") {
         return Ok(Vec::new());
     }
     let base = url::Url::parse(master_url).map_err(|error| anyhow!("URL du manifeste: {error}"))?;
     let mut variants = Vec::new();
-    let mut pending: Option<(u64, u32, u32, Option<String>)> = None;
+    let mut pending: Option<(u64, u32, u32, Option<String>, String)> = None;
+    let audio = hls_audio_groups(&base, body);
     for raw_line in body.lines() {
         let line = raw_line.trim();
         if let Some(attributes) = line.strip_prefix("#EXT-X-STREAM-INF:") {
@@ -2503,6 +2934,7 @@ fn parse_hls_variants(master_url: &str, body: &str) -> Result<Vec<StreamVariant>
             let mut width = 0u32;
             let mut height = 0u32;
             let mut name: Option<String> = None;
+            let mut group = String::new();
             // Attributes are comma-separated, but quoted values (CODECS,
             // AUDIO...) may contain commas; this small scanner respects quotes.
             let mut parts = Vec::new();
@@ -2534,13 +2966,14 @@ fn parse_hls_variants(master_url: &str, body: &str) -> Result<Vec<StreamVariant>
                             height = h.parse().unwrap_or(0);
                         }
                     }
+                    "AUDIO" => group = value.to_string(),
                     "NAME" if !value.is_empty() => name = Some(value.to_string()),
                     _ => {}
                 }
             }
-            pending = Some((bandwidth, width, height, name));
+            pending = Some((bandwidth, width, height, name, group));
         } else if pending.is_some() && !line.is_empty() && !line.starts_with('#') {
-            let Some((bandwidth, width, height, name)) = pending.take() else {
+            let Some((bandwidth, width, height, name, group)) = pending.take() else {
                 continue;
             };
             let resolved = base
@@ -2566,6 +2999,7 @@ fn parse_hls_variants(master_url: &str, body: &str) -> Result<Vec<StreamVariant>
                 height,
                 bandwidth,
                 url: resolved,
+                audio_url: audio.get(&group).cloned().unwrap_or_default(),
             });
         }
     }
@@ -2582,6 +3016,108 @@ fn parse_hls_variants(master_url: &str, body: &str) -> Result<Vec<StreamVariant>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::StreamExt;
+
+    /// Every player of a film, checked down to the first piece of video.
+    /// PROBE="source|url|episode" picks another title.
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn live_probe_players() {
+        let target = std::env::var("PROBE")
+            .unwrap_or_else(|_| "GoldenMS|goldenms:movie:tt22084616|".to_string());
+        let mut parts = target.split('|');
+        let source = parts.next().unwrap().to_string();
+        let url = parts.next().unwrap().to_string();
+        let episode = parts.next().unwrap_or_default().to_string();
+        let started = Instant::now();
+        let players = if episode.is_empty() {
+            open_media_inner(source.clone(), url).await.unwrap().players
+        } else {
+            episode_players_inner(source.clone(), episode).await.unwrap()
+        };
+        println!("PROBE {} players {:?}", players.len(), started.elapsed());
+        let checks = players.into_iter().map(|player| {
+            let source = source.clone();
+            async move {
+                let started = Instant::now();
+                let name = format!("{} {}", player.name, player.language);
+                let link = tokio::time::timeout(
+                    Duration::from_secs(25),
+                    resolve_play_inner(source, player),
+                )
+                .await;
+                let resolved = started.elapsed();
+                let (host, result) = match link {
+                    Ok(Ok(stream)) => {
+                        let host: String = stream.url.chars().take(60).collect();
+                        let probe = probe_stream(stream.url, stream.headers, 0, String::new()).await;
+                        let text = match probe {
+                            Ok(probe) => format!(
+                                "OK {:?}",
+                                probe.variants.iter().map(|v| v.height).collect::<Vec<_>>()
+                            ),
+                            Err(error) => format!("KO {error}"),
+                        };
+                        (host, text)
+                    }
+                    Ok(Err(error)) => (String::new(), format!("LINK {error}")),
+                    Err(_) => (String::new(), "LINK timeout".to_string()),
+                };
+                println!(
+                    "PROBE {name} | {host} | {result:.150} | link {resolved:.1?} total {:.1?}",
+                    started.elapsed()
+                );
+                result.starts_with("OK")
+            }
+        });
+        let results: Vec<bool> = futures::stream::iter(checks)
+            .buffer_unordered(4)
+            .collect()
+            .await;
+        println!("PROBE {}/{}", results.iter().filter(|ok| **ok).count(), results.len());
+    }
+
+    #[test]
+    fn the_new_address_is_read_on_the_notice() {
+        let read = |title: &str| new_anime_origin(title);
+        assert_eq!(
+            read("Anime-Sama déménage sur anime-sama.tv").as_deref(),
+            Some("https://anime-sama.tv")
+        );
+        assert_eq!(read("Le grand déménagement"), None);
+        assert_eq!(read("Psyren"), None);
+        assert_eq!(read("Anime-Sama déménage sur anime-sama.evil.com"), None);
+        assert_eq!(read("On déménage sur autre-site.tv"), None);
+    }
+
+    #[test]
+    fn wide_films_keep_their_usual_quality_name() {
+        assert_eq!(nominal_height(1920, 800), 1080);
+        assert_eq!(nominal_height(1280, 534), 720);
+        assert_eq!(nominal_height(3840, 2160), 2160);
+        assert_eq!(nominal_height(854, 480), 480);
+        assert_eq!(nominal_height(0, 720), 720);
+    }
+
+    #[test]
+    fn pictures_and_error_pages_are_not_videos() {
+        assert!(is_disguised(b"\x89PNG\r\n\x1a\n...."));
+        assert!(is_disguised(b"\n<html>"));
+        assert!(!is_disguised(b"\x47\x40\x11\x10"));
+        assert!(!is_disguised(b"\0\0\0\x20ftypisom"));
+    }
+
+    #[test]
+    fn separate_sound_follows_its_quality() {
+        let body = "#EXTM3U\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"x\",URI=\"other.m3u8\"\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"y\",DEFAULT=YES,URI=\"main.m3u8\"\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1920x1080,AUDIO=\"a\"\nhd.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nsd.m3u8\n";
+        let variants = parse_hls_variants("https://h.example/v/master.m3u8", body).unwrap();
+        assert_eq!(variants[0].audio_url, "https://h.example/v/main.m3u8");
+        assert_eq!(variants[1].audio_url, "");
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
@@ -2608,7 +3144,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn series_and_live_smoke() {
-        let feed = home_feed().await;
+        let feed = crate::api::media::whole_home().await;
         let series = feed
             .sections
             .iter()
@@ -2667,7 +3203,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn media_smoke() {
-        let feed = home_feed().await;
+        let feed = crate::api::media::whole_home().await;
         for section in &feed.sections {
             eprintln!("section {}: {}", section.title, section.items.len());
             for card in section.items.iter().take(2) {
@@ -2714,6 +3250,102 @@ mod tests {
 
 #[cfg(test)]
 mod other_tests {
+    /// Which English providers give a stream today, and how fast.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live network"]
+    async fn live_english_sources_give_streams() {
+        use crate::api::media::{episode_players, open_media, open_season, resolve_play};
+        let cases = [
+            ("GoldenMS", "goldenms:movie:tt0458352", "movie"),
+            ("GoldenMS", "goldenms:series:tt9813792", "series"),
+            ("HiAnime", "", "anime"),
+            ("GoldenAnime", "anilist:16498", "anime"),
+        ];
+        let tasks = cases.map(|(source, url, kind)| {
+            tokio::spawn(async move {
+                let started = std::time::Instant::now();
+                let mut url = url.to_string();
+                if source == "HiAnime" {
+                    let hits = crate::api::search::search_source(
+                        "attack on titan".into(),
+                        source.into(),
+                        false,
+                    )
+                    .await;
+                    match hits {
+                        Ok(hits) if !hits.is_empty() => url = hits[0].url.clone(),
+                        other => return println!("{source}: search {other:?}"),
+                    }
+                }
+                let page = match open_media(source.into(), url.clone()).await {
+                    Ok(page) => page,
+                    Err(error) => return println!("{source} {kind}: page {error}"),
+                };
+                println!("{source} {kind}: page {:?}, {} seasons", started.elapsed(), page.seasons.len());
+                let mut players = page.players;
+                if let Some(season) = page.seasons.first() {
+                    let season = match open_season(source.into(), season.url.clone()).await {
+                        Ok(season) => season,
+                        Err(error) => return println!("{source} {kind}: season {error}"),
+                    };
+                    for group in &season.groups {
+                        println!("{source} {kind}: {} {} ep", group.language, group.episodes.len());
+                    }
+                    let Some(episode) = season.groups.first().and_then(|g| g.episodes.first())
+                    else {
+                        return println!("{source} {kind}: no episode");
+                    };
+                    players = episode.players.clone();
+                    if players.is_empty() {
+                        match episode_players(source.into(), episode.url.clone()).await {
+                            Ok(found) => players = found,
+                            Err(error) => return println!("{source} {kind}: episode {error}"),
+                        }
+                    }
+                }
+                println!("{source} {kind}: {} players {:?}", players.len(), started.elapsed());
+                for player in players.into_iter().take(6) {
+                    let name = format!("{} {}", player.name, player.language);
+                    let outcome = tokio::time::timeout(
+                        std::time::Duration::from_secs(25),
+                        resolve_play(source.into(), player),
+                    )
+                    .await;
+                    match outcome {
+                        Ok(Ok(stream)) => println!("{source} {kind}: OK {name} {}", &stream.url[..stream.url.len().min(110)]),
+                        Ok(Err(error)) => println!("{source} {kind}: KO {name}: {error}"),
+                        Err(_) => println!("{source} {kind}: KO {name}: too slow"),
+                    }
+                }
+            })
+        });
+        for task in tasks {
+            let _ = task.await;
+        }
+    }
+
+    /// A French-Stream page whose usual address is blocked on some networks:
+    /// every season must open, and its players must give a link.
+    #[tokio::test]
+    #[ignore = "live network"]
+    async fn live_blocked_mirror_page_opens() {
+        let url = "https://fs26.lol/15108580-game-of-thrones-saison-1-streaming-complet-vf-vostfr.html";
+        let started = std::time::Instant::now();
+        let page = crate::api::media::open_media("French-Stream".into(), url.into())
+            .await
+            .unwrap();
+        println!("page: {} seasons in {:?}", page.seasons.len(), started.elapsed());
+        assert!(page.seasons.len() >= 8);
+        let season = crate::api::media::open_season(
+            "French-Stream".into(),
+            page.seasons[0].url.clone(),
+        )
+        .await
+        .unwrap();
+        println!("season 1: {} languages in {:?}", season.groups.len(), started.elapsed());
+        assert!(season.groups.iter().any(|group| !group.episodes.is_empty()));
+    }
+
     use super::*;
     use crate::api::search::search_all;
 
@@ -2799,7 +3431,7 @@ mod other_tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn home_feed_smoke() {
-        let feed = home_feed().await;
+        let feed = crate::api::media::whole_home().await;
         for section in &feed.sections {
             eprintln!("rail {} ({} items)", section.title, section.items.len());
         }
@@ -3535,5 +4167,47 @@ mod poster_audit_live_tests {
                 assert!(!detail.image.is_empty(), "French-Stream season has no image");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod home_cache_tests {
+    use super::*;
+
+    #[test]
+    fn home_cache_roundtrip_drops_live_events() {
+        let card = |kind: &str| MediaCard {
+            source: "Coflix".to_string(),
+            title: "From".to_string(),
+            url: "https://coflix.ac/serie/from/".to_string(),
+            image: "https://img/from.jpg".to_string(),
+            kind: kind.to_string(),
+            subtitle: "Coflix · Série".to_string(),
+        };
+        let feed = HomeFeed {
+            sections: vec![
+                HomeSection {
+                    title: "Séries".to_string(),
+                    items: vec![card("series")],
+                },
+                HomeSection {
+                    title: "Live TV".to_string(),
+                    items: vec![card("live")],
+                },
+            ],
+        };
+        let loaded = home_from_json(&home_to_json(&feed));
+        assert_eq!(loaded.sections.len(), 1);
+        assert_eq!(loaded.sections[0].title, "Séries");
+        assert_eq!(loaded.sections[0].items[0].image, "https://img/from.jpg");
+        assert!(home_from_json(&json!({"sections": 3})).sections.is_empty());
+    }
+}
+
+#[cfg(test)]
+async fn whole_home() -> HomeFeed {
+    let parts = futures::future::join_all(HOME_PARTS.map(|part| home_part(part.to_string(), "fr".to_string()))).await;
+    HomeFeed {
+        sections: parts.into_iter().flat_map(|feed| feed.sections).collect(),
     }
 }

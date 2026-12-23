@@ -31,11 +31,22 @@ android {
         versionName = flutter.versionName
     }
 
+    // Android refuses an update signed with another key: releases need one that
+    // never changes, given by the environment.
+    val keystore = System.getenv("FREEFLIX_KEYSTORE").orEmpty()
+    if (keystore.isNotEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = File(keystore)
+            storePassword = System.getenv("FREEFLIX_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("FREEFLIX_KEY_ALIAS")
+            keyPassword = System.getenv("FREEFLIX_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // The debug key of this machine otherwise.
+            signingConfig = signingConfigs.getByName(if (keystore.isEmpty()) "debug" else "release")
         }
     }
 }

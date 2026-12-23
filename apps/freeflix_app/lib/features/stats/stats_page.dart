@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n.dart';
+import '../../core/shown.dart';
+import '../../core/error_text.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/stats.dart';
@@ -11,10 +14,13 @@ class StatsPage extends StatefulWidget {
   State<StatsPage> createState() => _StatsPageState();
 }
 
-class _StatsPageState extends State<StatsPage> {
+class _StatsPageState extends State<StatsPage> with ShownAware {
   WatchStats? _stats;
   bool _loading = true;
   String? _error;
+
+  @override
+  void onShown() => _load();
 
   @override
   void initState() {
@@ -38,7 +44,7 @@ class _StatsPageState extends State<StatsPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$error';
+        _error = errorText(error);
       });
     }
   }
@@ -53,18 +59,18 @@ class _StatsPageState extends State<StatsPage> {
         onRefresh: _load,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
+          padding: pagePadding(context, top: 34),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1100),
+              constraints: const BoxConstraints(minWidth: double.infinity),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   PageHeader(
-                    title: 'Statistiques',
-                    subtitle: 'Activité partagée avec le terminal',
+                    title: tr('Statistiques'),
+                    subtitle: tr('Activité partagée avec le terminal'),
                     trailing: IconButton(
-                      tooltip: 'Actualiser',
+                      tooltip: tr('Actualiser'),
                       onPressed: _loading ? null : _load,
                       icon: const Icon(Icons.refresh_rounded),
                     ),
@@ -79,19 +85,21 @@ class _StatsPageState extends State<StatsPage> {
                   else if (_error != null)
                     EmptyState(
                       icon: Icons.cloud_off_rounded,
-                      title: 'Statistiques indisponibles',
+                      title: tr('Statistiques indisponibles'),
                       message: _error!,
                       action: FilledButton.icon(
                         onPressed: _load,
                         icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('Réessayer'),
+                        label: Text(tr('Réessayer')),
                       ),
                     )
                   else if (snapshot == null || snapshot.total == 0)
-                    const EmptyState(
+                    EmptyState(
                       icon: Icons.insights_rounded,
-                      title: 'Aucune statistique pour le moment',
-                      message: 'Regarde un épisode dans l’application ou dans FreeFlix CLI : les deux clients partagent le même journal de visionnage.',
+                      title: tr('Aucune statistique pour le moment'),
+                      message: tr(
+                        'Regarde un épisode dans l’application ou dans FreeFlix CLI : les deux clients partagent le même journal de visionnage.',
+                      ),
                     )
                   else ...[
                     _StatGrid(stats: snapshot),
@@ -117,31 +125,31 @@ class _StatGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = [
       _StatData(
-        label: 'Total',
+        label: tr('Total'),
         value: stats.total,
         icon: Icons.play_circle_fill_rounded,
         color: AppColors.accent,
       ),
       _StatData(
-        label: 'Aujourd’hui',
+        label: tr('Aujourd’hui'),
         value: stats.today,
         icon: Icons.today_rounded,
         color: AppColors.info,
       ),
       _StatData(
-        label: 'Cette semaine',
+        label: tr('Cette semaine'),
         value: stats.thisWeek,
         icon: Icons.calendar_view_week_rounded,
         color: AppColors.success,
       ),
       _StatData(
-        label: 'Ce mois',
+        label: tr('Ce mois'),
         value: stats.thisMonth,
         icon: Icons.calendar_month_rounded,
         color: AppColors.warning,
       ),
       _StatData(
-        label: 'Jours d’affilée',
+        label: tr('Jours d’affilée'),
         value: stats.streak,
         icon: Icons.local_fire_department_rounded,
         color: AppColors.error,
@@ -258,29 +266,29 @@ class _BreakdownGrid extends StatelessWidget {
                 SizedBox(
                   width: width,
                   child: _BreakdownPanel(
-                    title: 'Par fournisseur',
+                    title: tr('Par fournisseur'),
                     icon: Icons.movie_filter_rounded,
                     entries: stats.byProvider,
-                    emptyMessage: 'Aucune source enregistrée.',
+                    emptyMessage: tr('Aucune source enregistrée.'),
                   ),
                 ),
                 SizedBox(
                   width: width,
                   child: _BreakdownPanel(
-                    title: 'Genres favoris',
+                    title: tr('Genres favoris'),
                     icon: Icons.local_offer_rounded,
                     entries: stats.byGenre,
-                    emptyMessage: 'Aucun genre enregistré.',
+                    emptyMessage: tr('Aucun genre enregistré.'),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 16),
             _BreakdownPanel(
-              title: 'Séries les plus regardées',
+              title: tr('Séries les plus regardées'),
               icon: Icons.tv_rounded,
               entries: stats.topSeries,
-              emptyMessage: 'Aucune série enregistrée.',
+              emptyMessage: tr('Aucune série enregistrée.'),
             ),
           ],
         );

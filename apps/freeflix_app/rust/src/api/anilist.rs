@@ -108,6 +108,7 @@ fn read_token() -> String {
 /// Store (or clear, with an empty token) the AniList token in `progress.json`
 /// while preserving every other key.
 pub fn save_ani_list_token(token: String) -> Result<()> {
+    let _guard = state::progress_lock();
     let mut progress = state::load_progress();
     set_token_in_progress(&mut progress, &token)?;
     state::save_progress(&progress)

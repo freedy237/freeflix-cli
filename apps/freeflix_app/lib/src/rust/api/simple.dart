@@ -9,3 +9,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 String greet({required String name}) =>
     RustLib.instance.api.crateApiSimpleGreet(name: name);
+
+/// Folders given by the platform: Android has no home directory. Must be
+/// called before anything else reads the state or the downloads.
+void setPlatformFolders({required String state, required String downloads}) =>
+    RustLib.instance.api.crateApiSimpleSetPlatformFolders(
+      state: state,
+      downloads: downloads,
+    );

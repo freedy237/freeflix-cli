@@ -273,7 +273,9 @@ def test_frozen_kind_is_platform_specific(monkeypatch):
     assert uc.installer_kind() == "standalone"
 
 
-def test_standalone_text_is_platform_aware():
+def test_standalone_text_is_platform_aware(monkeypatch):
+    # The macOS runners are arm64: the names below are those of an Intel PC.
+    monkeypatch.setattr(uc, "_arch", lambda: "x86_64")
     assert "FreeFlix.exe" in uc._standalone_message("exe")
     for kind in ("dmg", "appimage", "rpm", "deb", "package", "standalone"):
         assert "FreeFlix.exe" not in uc._standalone_message(kind)

@@ -58,6 +58,7 @@ query ($search: String) {
   Page(page: 1, perPage: 20) {
     media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
       id
+      idMal
       title {
         romaji
         english
@@ -205,6 +206,8 @@ mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AniListMedia {
     pub id: i64,
+    /// MyAnimeList identifier, only filled by [`search`]; 0 when unknown.
+    pub id_mal: i64,
     /// `english` when available, otherwise `romaji`, otherwise `native`.
     pub title: String,
     pub title_romaji: String,
@@ -496,6 +499,8 @@ struct RawListEntry {
 struct RawMedia {
     #[serde(default)]
     id: i64,
+    #[serde(default, rename = "idMal")]
+    id_mal: Option<i64>,
     #[serde(default)]
     title: Option<RawTitle>,
     #[serde(default, rename = "coverImage")]
@@ -700,6 +705,7 @@ impl From<RawMedia> for AniListMedia {
 
         Self {
             id: raw.id,
+            id_mal: raw.id_mal.unwrap_or(0),
             title,
             title_romaji,
             title_english,

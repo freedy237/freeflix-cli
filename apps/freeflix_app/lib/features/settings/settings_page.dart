@@ -1,7 +1,12 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n.dart';
+import '../../core/error_text.dart';
 import '../../core/demo.dart';
+import '../../core/anilist_link.dart';
+import '../../design/columns.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/anilist.dart';
@@ -62,7 +67,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$error';
+        _error = errorText(error);
       });
     }
   }
@@ -75,10 +80,16 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _saveAndTestAniListToken() async {
     if (_anilistBusy) return;
-    final entered = _tokenController.text.trim();
+    final entered = anilistTokenIn(_tokenController.text);
+    if (looksLikeClientSecret(entered)) {
+      _message(
+        tr('Ceci est le « Secret » du client, pas le jeton. Suis l’étape 2.'),
+      );
+      return;
+    }
     final hasStoredToken = _anilistStatus?.hasToken ?? false;
     if (entered.isEmpty && !hasStoredToken) {
-      _message('Colle un token personnel AniList avant de tester.');
+      _message(tr('Colle un token personnel AniList avant de tester.'));
       return;
     }
     setState(() => _anilistBusy = true);
@@ -95,14 +106,14 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       if (status.connected) {
         _tokenController.clear();
-        _message('Connecté à AniList en tant que ${status.username}.');
+        _message(tr('Connecté à AniList en tant que {0}.', [status.username]));
       } else {
         _message(status.message);
       }
     } catch (error) {
       if (!mounted) return;
       setState(() => _anilistBusy = false);
-      _message('AniList : $error');
+      _message(tr('AniList : {0}', [errorText(error)]));
     }
   }
 
@@ -118,19 +129,30 @@ class _SettingsPageState extends State<SettingsPage> {
         _anilistStatus = status;
         _anilistBusy = false;
       });
-      _message('Token AniList supprimé.');
+      _message(tr('Token AniList supprimé.'));
     } catch (error) {
       if (!mounted) return;
       setState(() => _anilistBusy = false);
-      _message('Token AniList non supprimé : $error');
+      _message(tr('Token AniList non supprimé : {0}', [errorText(error)]));
     }
   }
 
-  Future<void> _save({String? animeLanguage, String? downloadQuality}) async {
+  Future<void> _saveLanguages({String? interface, String? content}) async {
+    try {
+      await saveLanguages(interface: interface, content: content);
+    } catch (error) {
+      if (mounted) {
+        _message(tr('Réglage non enregistré : {0}', [errorText(error)]));
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _save({String? downloadQuality}) async {
     final current = _settings;
     if (current == null || _saving) return;
     final next = AppSettings(
-      animeLanguage: animeLanguage ?? current.animeLanguage,
+      animeLanguage: contentLanguage.value,
       downloadQuality: downloadQuality ?? current.downloadQuality,
     );
     setState(() {
@@ -145,7 +167,11 @@ class _SettingsPageState extends State<SettingsPage> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text('Réglage non enregistré : $error')),
+          SnackBar(
+            content: Text(
+              tr('Réglage non enregistré : {0}', [errorText(error)]),
+            ),
+          ),
         );
       await _load();
     } finally {
@@ -159,16 +185,16 @@ class _SettingsPageState extends State<SettingsPage> {
     return SafeArea(
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(32, 34, 32, 48),
+        padding: pagePadding(context, top: 34),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 920),
+            constraints: const BoxConstraints(minWidth: double.infinity),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const PageHeader(
-                  title: 'Réglages',
-                  subtitle: 'Lecture, sous-titres et téléchargements',
+                PageHeader(
+                  title: tr('Réglages'),
+                  subtitle: tr('Lecture, sous-titres et téléchargements'),
                 ),
                 if (_loading)
                   const Center(
@@ -180,313 +206,303 @@ class _SettingsPageState extends State<SettingsPage> {
                 else if (_error != null)
                   EmptyState(
                     icon: Icons.cloud_off_rounded,
-                    title: 'Réglages indisponibles',
+                    title: tr('Réglages indisponibles'),
                     message: _error!,
                     action: FilledButton.icon(
                       onPressed: _load,
                       icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Réessayer'),
+                      label: Text(tr('Réessayer')),
                     ),
                   )
-                else if (settings != null) ...[
-                  _SettingsPanel(
-                    title: 'Langue du contenu',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Langue utilisée pour proposer les sous-titres et les contenus quand la source le permet.',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: AppColors.muted),
-                        ),
-                        const SizedBox(height: 14),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
+                else if (settings != null)
+                  ColumnsLayout(
+                    minWidth: 520,
+                    spacing: 16,
+                    runSpacing: 16,
+                    children: [
+                      _SettingsPanel(
+                        title: tr('Langues'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            for (final option in const [
-                              ('en', 'English (VO)'),
-                              ('fr', 'Français (VF)'),
-                            ])
-                              ChoiceChip(
-                                label: Text(option.$2),
-                                selected: settings.animeLanguage == option.$1,
-                                onSelected: _saving
-                                    ? null
-                                    : (selected) {
-                                        if (selected) {
-                                          _save(animeLanguage: option.$1);
-                                        }
-                                      },
+                            _LanguageChoice(
+                              title: tr('Langue de l’application'),
+                              subtitle: tr('Les menus et les textes.'),
+                              value: interfaceLanguage.value,
+                              onChanged: (code) =>
+                                  _saveLanguages(interface: code),
+                            ),
+                            const SizedBox(height: 20),
+                            _LanguageChoice(
+                              title: tr('Langue des films, séries et animes'),
+                              subtitle: tr(
+                                'Quel que soit le titre choisi, la lecture se fait dans cette langue, depuis les meilleures sources.',
                               ),
+                              value: contentLanguage.value,
+                              onChanged: (code) =>
+                                  _saveLanguages(content: code),
+                            ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _SettingsPanel(
-                    title: 'Qualité de téléchargement',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Quand la qualité choisie est disponible dans le flux, le téléchargement démarre directement avec. Sinon le choix est proposé.',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: AppColors.muted),
-                        ),
-                        const SizedBox(height: 14),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
+                      ),
+                      _SettingsPanel(
+                        title: tr('Qualité de téléchargement'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            for (final option in const [
-                              ('auto', 'Auto'),
-                              ('2160', '2160p'),
-                              ('1080', '1080p'),
-                              ('720', '720p'),
-                              ('480', '480p'),
-                            ])
-                              ChoiceChip(
-                                label: Text(option.$2),
-                                selected: settings.downloadQuality == option.$1,
-                                onSelected: _saving
-                                    ? null
-                                    : (selected) {
-                                        if (selected) {
-                                          _save(downloadQuality: option.$1);
-                                        }
-                                      },
+                            Text(
+                              tr(
+                                'Quand la qualité choisie est disponible dans le flux, le téléchargement démarre directement avec. Sinon le choix est proposé.',
                               ),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: AppColors.muted),
+                            ),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                for (final option in const [
+                                  ('auto', 'Auto'),
+                                  ('2160', '2160p'),
+                                  ('1080', '1080p'),
+                                  ('720', '720p'),
+                                  ('480', '480p'),
+                                ])
+                                  ChoiceChip(
+                                    label: Text(option.$2),
+                                    selected:
+                                        settings.downloadQuality == option.$1,
+                                    onSelected: _saving
+                                        ? null
+                                        : (selected) {
+                                            if (selected) {
+                                              _save(downloadQuality: option.$1);
+                                            }
+                                          },
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _SettingsPanel(
-                    title: 'Compte AniList',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Connecte ton compte pour afficher ta liste « En cours » sur l’accueil et synchroniser la progression des animes GoldenAnime. Le token reste local dans progress.json, partagé avec le terminal, et n’est jamais journalisé.',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: AppColors.muted),
-                        ),
-                        const SizedBox(height: 14),
-                        _AniListStatusView(status: _anilistStatus),
-                        const SizedBox(height: 14),
-                        TextField(
-                          controller: _tokenController,
-                          obscureText: true,
-                          enableSuggestions: false,
-                          autocorrect: false,
-                          onSubmitted: (_) => _saveAndTestAniListToken(),
-                          decoration: InputDecoration(
-                            labelText: 'Token AniList',
-                            hintText: (_anilistStatus?.hasToken ?? false)
-                                ? 'Token enregistré — colle un nouveau token pour le remplacer'
-                                : 'Colle ton token personnel AniList',
-                            prefixIcon: const Icon(Icons.key_rounded),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
+                      ),
+                      _SettingsPanel(
+                        title: tr('Compte AniList'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            FilledButton.icon(
-                              onPressed: _anilistBusy
-                                  ? null
-                                  : _saveAndTestAniListToken,
-                              icon: _anilistBusy
-                                  ? const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(
-                                      Icons.verified_user_rounded,
+                            Text(
+                              tr(
+                                'Connecte ton compte pour afficher ta liste « En cours » sur l’accueil et synchroniser ta progression AniList. Le token reste local dans progress.json, partagé avec le terminal, et n’est jamais journalisé.',
+                              ),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: AppColors.muted),
+                            ),
+                            const SizedBox(height: 14),
+                            _AniListStatusView(status: _anilistStatus),
+                            const SizedBox(height: 14),
+                            if (!(_anilistStatus?.hasToken ?? false)) ...[
+                              const _AniListSteps(),
+                              const SizedBox(height: 14),
+                            ],
+                            TextField(
+                              controller: _tokenController,
+                              obscureText: true,
+                              enableSuggestions: false,
+                              autocorrect: false,
+                              onSubmitted: (_) => _saveAndTestAniListToken(),
+                              decoration: InputDecoration(
+                                labelText: tr('Token AniList'),
+                                hintText: (_anilistStatus?.hasToken ?? false)
+                                    ? tr(
+                                        'Token enregistré — colle un nouveau token pour le remplacer',
+                                      )
+                                    : tr('Colle ton token personnel AniList'),
+                                prefixIcon: const Icon(Icons.key_rounded),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: _anilistBusy
+                                      ? null
+                                      : _saveAndTestAniListToken,
+                                  icon: _anilistBusy
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.verified_user_rounded,
+                                          size: 18,
+                                        ),
+                                  label: Text(tr('Enregistrer et tester')),
+                                ),
+                                if (_anilistStatus?.hasToken ?? false)
+                                  TextButton.icon(
+                                    onPressed: _anilistBusy
+                                        ? null
+                                        : _clearAniListToken,
+                                    icon: const Icon(
+                                      Icons.link_off_rounded,
                                       size: 18,
                                     ),
-                              label: const Text('Enregistrer et tester'),
+                                    label: Text(tr('Supprimer le token')),
+                                  ),
+                              ],
                             ),
-                            if (_anilistStatus?.hasToken ?? false)
-                              TextButton.icon(
-                                onPressed: _anilistBusy
-                                    ? null
-                                    : _clearAniListToken,
-                                icon: const Icon(
-                                  Icons.link_off_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Supprimer le token'),
+                            const SizedBox(height: 10),
+                            Text(
+                              tr(
+                                'Le champ est masqué. Le token est écrit dans progress.json sous la clé anilist_token, sans modifier les autres clés.',
                               ),
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(color: AppColors.muted),
+                            ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Le champ est masqué. Le token est écrit dans progress.json sous la clé anilist_token, sans modifier les autres clés.',
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(color: AppColors.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const _SettingsCard(
-                    title: 'Synchronisation',
-                    rows: [
-                      _SettingsRow(
-                        icon: Icons.sync_rounded,
-                        title: 'Partagé avec le terminal',
-                        subtitle: 'Historique, reprise, langue et qualité sont écrits dans le même fichier que FreeFlix CLI.',
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  _SettingsPanel(
-                    title: 'Nouveaux épisodes',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Vérifie les séries Anime-Sama de ton historique partagé et signale les épisodes sortis depuis ta dernière lecture.',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: AppColors.muted),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: () => context.go('/notifications'),
-                          icon: const Icon(
-                            Icons.notifications_active_outlined,
-                            size: 18,
+                      _SettingsCard(
+                        title: tr('Synchronisation'),
+                        rows: [
+                          _SettingsRow(
+                            icon: Icons.sync_rounded,
+                            title: tr('Partagé avec le terminal'),
+                            subtitle: tr(
+                              'Historique, reprise, langue et qualité sont écrits dans le même fichier que FreeFlix CLI.',
+                            ),
                           ),
-                          label: const Text('Voir les nouveaux épisodes'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const _SettingsCard(
-                    title: 'Sources',
-                    rows: [
-                      _SettingsRow(
-                        icon: Icons.auto_awesome_rounded,
-                        title: 'Anime-Sama',
-                        subtitle: 'Recherche, saisons, VF/VOSTFR — noyau Rust',
+                        ],
                       ),
-                      _SettingsRow(
-                        icon: Icons.movie_filter_rounded,
-                        title: 'French-Stream',
-                        subtitle: 'Films, séries, saisons — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.theaters_rounded,
-                        title: 'Coflix',
-                        subtitle: 'Films, séries, épisodes — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.play_circle_filled_rounded,
-                        title: 'HiAnime',
-                        subtitle: 'Animes VO sub/dub — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.auto_awesome_rounded,
-                        title: 'GoldenAnime',
-                        subtitle: 'Animes VO via AniList — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.menu_book_rounded,
-                        title: 'French-Manga',
-                        subtitle: 'Animes VF/VOSTFR — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.star_rounded,
-                        title: 'GoldenMS',
-                        subtitle:
-                            'Films et séries EN via Cinemeta — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.local_movies_rounded,
-                        title: 'Papystreaming',
-                        subtitle:
-                            'Films et séries FR via Cinemeta — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.movie_rounded,
-                        title: 'YTS',
-                        subtitle:
-                            'Films EN via l’API YTS et GoldenMS — noyau Rust',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.waves_rounded,
-                        title: 'Nyaa',
-                        subtitle:
-                            'Animes via RSS Nyaa et GoldenAnime — noyau Rust',
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  const _SettingsCard(
-                    title: 'Application',
-                    rows: [
-                      _SettingsRow(
-                        icon: Icons.play_circle_outline_rounded,
-                        title: 'Lecteur',
-                        subtitle: 'media_kit · libmpv · HLS/MP4 · sous-titres',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.terminal_rounded,
-                        title: 'Terminal',
-                        subtitle: 'FreeFlix CLI reste un client officiel',
-                      ),
-                      _SettingsRow(
-                        icon: Icons.volunteer_activism_outlined,
-                        title: 'Gratuit, sans pub, sans compte',
-                        subtitle: 'La gratuité est l’essence du projet',
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: AppColors.borderSoft),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Version',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 10),
-                        const Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                      _SettingsPanel(
+                        title: tr('Nouveaux épisodes'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            InfoPill(label: 'FreeFlix app $appVersionLabel'),
-                            InfoPill(label: 'GPL-3.0-or-later'),
-                            InfoPill(label: 'Desktop d’abord'),
+                            Text(
+                              tr(
+                                'Vérifie les séries Anime-Sama de ton historique partagé et signale les épisodes sortis depuis ta dernière lecture.',
+                              ),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: AppColors.muted),
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: () => context.go('/notifications'),
+                              icon: const Icon(
+                                Icons.notifications_active_outlined,
+                                size: 18,
+                              ),
+                              label: Text(tr('Voir les nouveaux épisodes')),
+                            ),
                           ],
                         ),
-                        const SizedBox(height: 14),
-                        Text(
-                          'Interface Flutter connectée au noyau Rust. L’interface reste en français ; les réglages ci-dessus sont partagés avec le terminal.',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: AppColors.muted),
+                      ),
+                      _SettingsCard(
+                        title: tr('Sources'),
+                        rows: [
+                          _SettingsRow(
+                            icon: Icons.auto_awesome_rounded,
+                            title: 'Anime-Sama',
+                            subtitle: tr('Recherche, saisons, VF/VOSTFR'),
+                          ),
+                          _SettingsRow(
+                            icon: Icons.movie_filter_rounded,
+                            title: 'French-Stream',
+                            subtitle: tr('Films, séries, saisons'),
+                          ),
+                          _SettingsRow(
+                            icon: Icons.theaters_rounded,
+                            title: 'Coflix',
+                            subtitle: tr('Films, séries, épisodes'),
+                          ),
+                          _SettingsRow(
+                            icon: Icons.play_circle_filled_rounded,
+                            title: 'HiAnime',
+                            subtitle: tr('Animes VO sub/dub'),
+                          ),
+                          _SettingsRow(
+                            icon: Icons.menu_book_rounded,
+                            title: 'French-Manga',
+                            subtitle: tr('Animes VF/VOSTFR'),
+                          ),
+                          _SettingsRow(
+                            icon: Icons.star_rounded,
+                            title: 'GoldenMS',
+                            subtitle: tr('Films et séries EN via Cinemeta'),
+                          ),
+                        ],
+                      ),
+                      _SettingsCard(
+                        title: tr('Application'),
+                        rows: [
+                          _SettingsRow(
+                            icon: Icons.play_circle_outline_rounded,
+                            title: tr('Lecteur'),
+                            subtitle: tr(
+                              'media_kit · libmpv · HLS/MP4 · sous-titres',
+                            ),
+                          ),
+                          _SettingsRow(
+                            icon: Icons.terminal_rounded,
+                            title: tr('Terminal'),
+                            subtitle: tr(
+                              'FreeFlix CLI reste un client officiel',
+                            ),
+                          ),
+                          _SettingsRow(
+                            icon: Icons.volunteer_activism_outlined,
+                            title: tr('Gratuit, sans pub, sans compte'),
+                            subtitle: tr('La gratuité est l’essence du projet'),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(22),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(color: AppColors.borderSoft),
                         ),
-                      ],
-                    ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tr('Version'),
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                InfoPill(
+                                  label: 'FreeFlix app $appVersionLabel',
+                                ),
+                                InfoPill(label: 'GPL-3.0-or-later'),
+                                InfoPill(label: tr('Desktop d’abord')),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              tr(
+                                'L’historique et les réglages sont partagés avec la version terminal.',
+                              ),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: AppColors.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ],
               ],
             ),
           ),
@@ -567,23 +583,26 @@ class _AniListStatusView extends StatelessWidget {
     if (status == null) {
       icon = Icons.cloud_off_rounded;
       color = AppColors.muted;
-      title = 'État AniList indisponible';
-      subtitle = 'Le moteur Rust n’a pas répondu. Réessaie dans un instant.';
+      title = tr('État AniList indisponible');
+      subtitle = tr(
+        'Le moteur Rust n’a pas répondu. Réessaie dans un instant.',
+      );
     } else if (status.connected) {
       icon = Icons.check_circle_rounded;
       color = AppColors.success;
-      title =
-          'Connecté : ${status.username.isEmpty ? 'compte AniList' : status.username}';
-      subtitle = 'Les animes en cours peuvent apparaître sur l’accueil.';
+      title = tr('Connecté : {0}', [
+        status.username.isEmpty ? tr('compte AniList') : status.username,
+      ]);
+      subtitle = tr('Les animes en cours peuvent apparaître sur l’accueil.');
     } else if (status.hasToken) {
       icon = Icons.error_outline_rounded;
       color = AppColors.error;
-      title = 'Token enregistré, non validé';
+      title = tr('Token enregistré, non validé');
       subtitle = status.message;
     } else {
       icon = Icons.link_off_rounded;
       color = AppColors.muted;
-      title = 'Aucun compte AniList connecté';
+      title = tr('Aucun compte AniList connecté');
       subtitle = status.message;
     }
     return Container(
@@ -662,6 +681,149 @@ class _SettingsRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _LanguageChoice extends StatelessWidget {
+  const _LanguageChoice({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final String subtitle;
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final (code, name) in const [
+              ('fr', 'Français'),
+              ('en', 'English'),
+            ])
+              ChoiceChip(
+                label: Text(name),
+                selected: value == code,
+                onSelected: (_) {
+                  if (value != code) onChanged(code);
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// How to get a token, with the pages one tap away.
+class _AniListSteps extends StatefulWidget {
+  const _AniListSteps();
+
+  @override
+  State<_AniListSteps> createState() => _AniListStepsState();
+}
+
+class _AniListStepsState extends State<_AniListSteps> {
+  final _clientId = TextEditingController();
+
+  @override
+  void dispose() {
+    _clientId.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open(String address) async {
+    if (await openInBrowser(address)) return;
+    await _copy(address);
+  }
+
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(tr('Adresse copiée.'))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyMedium;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          tr(
+            '1. Crée un client sur AniList : un nom au choix, et cette adresse de redirection.',
+          ),
+          style: style,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _open(anilistClientPage),
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: Text(tr('Créer le client')),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _copy(anilistRedirect),
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              label: Text(tr('Copier l’adresse de redirection')),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          tr(
+            '2. Écris ici son « ID », ouvre la page, accepte, puis colle le jeton plus bas.',
+          ),
+          style: style,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            SizedBox(
+              width: 130,
+              child: TextField(
+                controller: _clientId,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(labelText: tr('ID du client')),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: OutlinedButton.icon(
+                onPressed: anilistTokenPage(_clientId.text).isEmpty
+                    ? null
+                    : () => _open(anilistTokenPage(_clientId.text)),
+                icon: const Icon(Icons.vpn_key_rounded, size: 18),
+                label: Text(tr('Obtenir mon jeton')),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

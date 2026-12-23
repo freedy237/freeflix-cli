@@ -30,8 +30,8 @@ trap 'rm -rf "$STAGE"' EXIT
 install -d "$STAGE/usr/lib/freeflix-app" "$STAGE/usr/share/applications" \
   "$STAGE/usr/share/icons/hicolor" "$STAGE/usr/share/doc/freeflix-app" "$STAGE/usr/bin"
 cp -a "$BUNDLE/." "$STAGE/usr/lib/freeflix-app/"
-install -Dm644 "$ROOT/packaging/app-linux/freeflix-app.desktop" \
-  "$STAGE/usr/share/applications/freeflix-app.desktop"
+install -Dm644 "$ROOT/packaging/app-linux/app.freeflix.freeflix_app.desktop" \
+  "$STAGE/usr/share/applications/app.freeflix.freeflix_app.desktop"
 for size in 16 22 24 32 48 64 128 256 512 1024; do
   icon="$ROOT/packaging/icons/freeflix-$size.png"
   [ -f "$icon" ] && install -Dm644 "$icon" \

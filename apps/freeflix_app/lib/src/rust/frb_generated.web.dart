@@ -8,10 +8,15 @@
 
 import 'api/anilist.dart';
 import 'api/downloads.dart';
+import 'api/language.dart';
 import 'api/media.dart';
 import 'api/notifications.dart';
+import 'api/ratings.dart';
+import 'api/releases.dart';
+import 'api/schedule.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
+import 'api/skip.dart';
 import 'api/state.dart';
 import 'api/stats.dart';
 import 'api/subtitles.dart';
@@ -47,6 +52,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AniListStatus dco_decode_ani_list_status(dynamic raw);
 
   @protected
+  AnimeRelease dco_decode_anime_release(dynamic raw);
+
+  @protected
   AppSettings dco_decode_app_settings(dynamic raw);
 
   @protected
@@ -56,6 +64,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings dco_decode_box_autoadd_app_settings(dynamic raw);
 
   @protected
+  HomeFeed dco_decode_box_autoadd_home_feed(dynamic raw);
+
+  @protected
+  MediaCard dco_decode_box_autoadd_media_card(dynamic raw);
+
+  @protected
   NextEpisode dco_decode_box_autoadd_next_episode(dynamic raw);
 
   @protected
@@ -63,6 +77,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress dco_decode_box_autoadd_playback_progress(dynamic raw);
+
+  @protected
+  CardRating dco_decode_card_rating(dynamic raw);
 
   @protected
   DayStat dco_decode_day_stat(dynamic raw);
@@ -101,6 +118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LanguageEpisodes dco_decode_language_episodes(dynamic raw);
 
   @protected
+  LanguagePrefs dco_decode_language_prefs(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -110,6 +130,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AniListMediaItem> dco_decode_list_ani_list_media_item(dynamic raw);
+
+  @protected
+  List<AnimeRelease> dco_decode_list_anime_release(dynamic raw);
+
+  @protected
+  List<CardRating> dco_decode_list_card_rating(dynamic raw);
 
   @protected
   List<DayStat> dco_decode_list_day_stat(dynamic raw);
@@ -148,10 +174,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<Release> dco_decode_list_release(dynamic raw);
+
+  @protected
+  List<ResumeInfo> dco_decode_list_resume_info(dynamic raw);
+
+  @protected
   List<SearchHit> dco_decode_list_search_hit(dynamic raw);
 
   @protected
   List<SeasonRef> dco_decode_list_season_ref(dynamic raw);
+
+  @protected
+  List<SkipSegment> dco_decode_list_skip_segment(dynamic raw);
+
+  @protected
+  List<SportMatch> dco_decode_list_sport_match(dynamic raw);
 
   @protected
   List<StatEntry> dco_decode_list_stat_entry(dynamic raw);
@@ -178,6 +216,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NextEpisode dco_decode_next_episode(dynamic raw);
 
   @protected
+  MediaCard? dco_decode_opt_box_autoadd_media_card(dynamic raw);
+
+  @protected
   NextEpisode? dco_decode_opt_box_autoadd_next_episode(dynamic raw);
 
   @protected
@@ -185,6 +226,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress dco_decode_playback_progress(dynamic raw);
+
+  @protected
+  Release dco_decode_release(dynamic raw);
 
   @protected
   ResumeInfo dco_decode_resume_info(dynamic raw);
@@ -202,7 +246,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SeasonRef dco_decode_season_ref(dynamic raw);
 
   @protected
+  SkipSegment dco_decode_skip_segment(dynamic raw);
+
+  @protected
+  SportMatch dco_decode_sport_match(dynamic raw);
+
+  @protected
   StatEntry dco_decode_stat_entry(dynamic raw);
+
+  @protected
+  StreamProbe dco_decode_stream_probe(dynamic raw);
 
   @protected
   StreamResult dco_decode_stream_result(dynamic raw);
@@ -246,6 +299,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AniListStatus sse_decode_ani_list_status(SseDeserializer deserializer);
 
   @protected
+  AnimeRelease sse_decode_anime_release(SseDeserializer deserializer);
+
+  @protected
   AppSettings sse_decode_app_settings(SseDeserializer deserializer);
 
   @protected
@@ -253,6 +309,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppSettings sse_decode_box_autoadd_app_settings(SseDeserializer deserializer);
+
+  @protected
+  HomeFeed sse_decode_box_autoadd_home_feed(SseDeserializer deserializer);
+
+  @protected
+  MediaCard sse_decode_box_autoadd_media_card(SseDeserializer deserializer);
 
   @protected
   NextEpisode sse_decode_box_autoadd_next_episode(SseDeserializer deserializer);
@@ -264,6 +326,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackProgress sse_decode_box_autoadd_playback_progress(
     SseDeserializer deserializer,
   );
+
+  @protected
+  CardRating sse_decode_card_rating(SseDeserializer deserializer);
 
   @protected
   DayStat sse_decode_day_stat(SseDeserializer deserializer);
@@ -302,6 +367,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LanguageEpisodes sse_decode_language_episodes(SseDeserializer deserializer);
 
   @protected
+  LanguagePrefs sse_decode_language_prefs(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -313,6 +381,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AniListMediaItem> sse_decode_list_ani_list_media_item(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<AnimeRelease> sse_decode_list_anime_release(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CardRating> sse_decode_list_card_rating(SseDeserializer deserializer);
 
   @protected
   List<DayStat> sse_decode_list_day_stat(SseDeserializer deserializer);
@@ -359,10 +435,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<Release> sse_decode_list_release(SseDeserializer deserializer);
+
+  @protected
+  List<ResumeInfo> sse_decode_list_resume_info(SseDeserializer deserializer);
+
+  @protected
   List<SearchHit> sse_decode_list_search_hit(SseDeserializer deserializer);
 
   @protected
   List<SeasonRef> sse_decode_list_season_ref(SseDeserializer deserializer);
+
+  @protected
+  List<SkipSegment> sse_decode_list_skip_segment(SseDeserializer deserializer);
+
+  @protected
+  List<SportMatch> sse_decode_list_sport_match(SseDeserializer deserializer);
 
   @protected
   List<StatEntry> sse_decode_list_stat_entry(SseDeserializer deserializer);
@@ -393,6 +481,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NextEpisode sse_decode_next_episode(SseDeserializer deserializer);
 
   @protected
+  MediaCard? sse_decode_opt_box_autoadd_media_card(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   NextEpisode? sse_decode_opt_box_autoadd_next_episode(
     SseDeserializer deserializer,
   );
@@ -402,6 +495,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress sse_decode_playback_progress(SseDeserializer deserializer);
+
+  @protected
+  Release sse_decode_release(SseDeserializer deserializer);
 
   @protected
   ResumeInfo sse_decode_resume_info(SseDeserializer deserializer);
@@ -419,7 +515,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SeasonRef sse_decode_season_ref(SseDeserializer deserializer);
 
   @protected
+  SkipSegment sse_decode_skip_segment(SseDeserializer deserializer);
+
+  @protected
+  SportMatch sse_decode_sport_match(SseDeserializer deserializer);
+
+  @protected
   StatEntry sse_decode_stat_entry(SseDeserializer deserializer);
+
+  @protected
+  StreamProbe sse_decode_stream_probe(SseDeserializer deserializer);
 
   @protected
   StreamResult sse_decode_stream_result(SseDeserializer deserializer);
@@ -470,6 +575,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_ani_list_status(AniListStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_anime_release(AnimeRelease self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_settings(AppSettings self, SseSerializer serializer);
 
   @protected
@@ -478,6 +586,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_app_settings(
     AppSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_home_feed(
+    HomeFeed self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_media_card(
+    MediaCard self,
     SseSerializer serializer,
   );
 
@@ -498,6 +618,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PlaybackProgress self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_card_rating(CardRating self, SseSerializer serializer);
 
   @protected
   void sse_encode_day_stat(DayStat self, SseSerializer serializer);
@@ -542,6 +665,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_language_prefs(LanguagePrefs self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -553,6 +679,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_ani_list_media_item(
     List<AniListMediaItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_anime_release(
+    List<AnimeRelease> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_card_rating(
+    List<CardRating> self,
     SseSerializer serializer,
   );
 
@@ -623,6 +761,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_release(List<Release> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_resume_info(
+    List<ResumeInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_search_hit(
     List<SearchHit> self,
     SseSerializer serializer,
@@ -631,6 +778,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_season_ref(
     List<SeasonRef> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_skip_segment(
+    List<SkipSegment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sport_match(
+    List<SportMatch> self,
     SseSerializer serializer,
   );
 
@@ -668,6 +827,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_next_episode(NextEpisode self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_media_card(
+    MediaCard? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_next_episode(
     NextEpisode? self,
     SseSerializer serializer,
@@ -681,6 +846,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PlaybackProgress self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_release(Release self, SseSerializer serializer);
 
   @protected
   void sse_encode_resume_info(ResumeInfo self, SseSerializer serializer);
@@ -701,7 +869,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_season_ref(SeasonRef self, SseSerializer serializer);
 
   @protected
+  void sse_encode_skip_segment(SkipSegment self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sport_match(SportMatch self, SseSerializer serializer);
+
+  @protected
   void sse_encode_stat_entry(StatEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stream_probe(StreamProbe self, SseSerializer serializer);
 
   @protected
   void sse_encode_stream_result(StreamResult self, SseSerializer serializer);

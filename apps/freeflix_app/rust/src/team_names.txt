@@ -1,0 +1,257 @@
+# Arabic | English | French : what machine translation gets wrong.
+المغرب|Morocco|Maroc
+الجزائر|Algeria|Algérie
+تونس|Tunisia|Tunisie
+مصر|Egypt|Égypte
+ليبيا|Libya|Libye
+موريتانيا|Mauritania|Mauritanie
+السودان|Sudan|Soudan
+جنوب السودان|South Sudan|Soudan du Sud
+الصومال|Somalia|Somalie
+جيبوتي|Djibouti|Djibouti
+جزر القمر|Comoros|Comores
+الكاميرون|Cameroon|Cameroun
+السنغال|Senegal|Sénégal
+ساحل العاج|Ivory Coast|Côte d’Ivoire
+كوت ديفوار|Ivory Coast|Côte d’Ivoire
+نيجيريا|Nigeria|Nigeria
+النيجر|Niger|Niger
+غانا|Ghana|Ghana
+بنين|Benin|Bénin
+توغو|Togo|Togo
+مالي|Mali|Mali
+بوركينا فاسو|Burkina Faso|Burkina Faso
+غينيا|Guinea|Guinée
+غينيا بيساو|Guinea-Bissau|Guinée-Bissau
+غينيا الاستوائية|Equatorial Guinea|Guinée équatoriale
+الغابون|Gabon|Gabon
+الكونغو|Congo|Congo
+الكونغو الديمقراطية|DR Congo|RD Congo
+افريقيا الوسطى|Central African Republic|Centrafrique
+تشاد|Chad|Tchad
+انغولا|Angola|Angola
+زامبيا|Zambia|Zambie
+زيمبابوي|Zimbabwe|Zimbabwe
+جنوب افريقيا|South Africa|Afrique du Sud
+ناميبيا|Namibia|Namibie
+بوتسوانا|Botswana|Botswana
+موزمبيق|Mozambique|Mozambique
+مدغشقر|Madagascar|Madagascar
+ملاوي|Malawi|Malawi
+مالاوي|Malawi|Malawi
+تنزانيا|Tanzania|Tanzanie
+كينيا|Kenya|Kenya
+اوغندا|Uganda|Ouganda
+رواندا|Rwanda|Rwanda
+بوروندي|Burundi|Burundi
+اثيوبيا|Ethiopia|Éthiopie
+اريتريا|Eritrea|Érythrée
+ليبيريا|Liberia|Liberia
+سيراليون|Sierra Leone|Sierra Leone
+غامبيا|Gambia|Gambie
+الراس الاخضر|Cape Verde|Cap-Vert
+فرنسا|France|France
+اسبانيا|Spain|Espagne
+البرتغال|Portugal|Portugal
+ايطاليا|Italy|Italie
+المانيا|Germany|Allemagne
+انجلترا|England|Angleterre
+اسكتلندا|Scotland|Écosse
+ويلز|Wales|Pays de Galles
+ايرلندا|Ireland|Irlande
+ايرلندا الشمالية|Northern Ireland|Irlande du Nord
+هولندا|Netherlands|Pays-Bas
+بلجيكا|Belgium|Belgique
+سويسرا|Switzerland|Suisse
+النمسا|Austria|Autriche
+كرواتيا|Croatia|Croatie
+صربيا|Serbia|Serbie
+سلوفينيا|Slovenia|Slovénie
+سلوفاكيا|Slovakia|Slovaquie
+التشيك|Czechia|Tchéquie
+بولندا|Poland|Pologne
+المجر|Hungary|Hongrie
+رومانيا|Romania|Roumanie
+بلغاريا|Bulgaria|Bulgarie
+اليونان|Greece|Grèce
+تركيا|Turkey|Turquie
+اوكرانيا|Ukraine|Ukraine
+روسيا|Russia|Russie
+الدنمارك|Denmark|Danemark
+السويد|Sweden|Suède
+النرويج|Norway|Norvège
+فنلندا|Finland|Finlande
+ايسلندا|Iceland|Islande
+البانيا|Albania|Albanie
+البوسنة والهرسك|Bosnia and Herzegovina|Bosnie-Herzégovine
+الجبل الاسود|Montenegro|Monténégro
+مقدونيا الشمالية|North Macedonia|Macédoine du Nord
+كوسوفو|Kosovo|Kosovo
+جورجيا|Georgia|Géorgie
+ارمينيا|Armenia|Arménie
+اذربيجان|Azerbaijan|Azerbaïdjan
+كازاخستان|Kazakhstan|Kazakhstan
+لوكسمبورغ|Luxembourg|Luxembourg
+مالطا|Malta|Malte
+قبرص|Cyprus|Chypre
+البرازيل|Brazil|Brésil
+الارجنتين|Argentina|Argentine
+الاوروغواي|Uruguay|Uruguay
+كولومبيا|Colombia|Colombie
+تشيلي|Chile|Chili
+بيرو|Peru|Pérou
+الاكوادور|Ecuador|Équateur
+باراغواي|Paraguay|Paraguay
+فنزويلا|Venezuela|Venezuela
+بوليفيا|Bolivia|Bolivie
+المكسيك|Mexico|Mexique
+الولايات المتحدة|United States|États-Unis
+كندا|Canada|Canada
+كوستاريكا|Costa Rica|Costa Rica
+بنما|Panama|Panama
+هايتي|Haiti|Haïti
+جامايكا|Jamaica|Jamaïque
+اليابان|Japan|Japon
+كوريا الجنوبية|South Korea|Corée du Sud
+استراليا|Australia|Australie
+نيوزيلندا|New Zealand|Nouvelle-Zélande
+الصين|China|Chine
+ايران|Iran|Iran
+العراق|Iraq|Irak
+السعودية|Saudi Arabia|Arabie saoudite
+قطر|Qatar|Qatar
+الامارات|United Arab Emirates|Émirats arabes unis
+الكويت|Kuwait|Koweït
+البحرين|Bahrain|Bahreïn
+عمان|Oman|Oman
+الاردن|Jordan|Jordanie
+سوريا|Syria|Syrie
+لبنان|Lebanon|Liban
+فلسطين|Palestine|Palestine
+اليمن|Yemen|Yémen
+اوزبكستان|Uzbekistan|Ouzbékistan
+# Clubs: their own name, whatever the language.
+ريال مدريد|Real Madrid|Real Madrid
+برشلونة|FC Barcelona|FC Barcelona
+اتلتيكو مدريد|Atlético Madrid|Atlético Madrid
+اتلتيك بلباو|Athletic Club|Athletic Club
+ريال بيتيس|Real Betis|Real Betis
+ريال سوسيداد|Real Sociedad|Real Sociedad
+اشبيلية|Sevilla FC|Sevilla FC
+فالنسيا|Valencia|Valencia
+فياريال|Villarreal|Villarreal
+خيتافي|Getafe|Getafe
+جيرونا|Girona|Girona
+اوساسونا|Osasuna|Osasuna
+سيلتا فيغو|Celta Vigo|Celta Vigo
+رايو فاليكانو|Rayo Vallecano|Rayo Vallecano
+اسبانيول|Espanyol|Espanyol
+مايوركا|Mallorca|Mallorca
+ليفانتي|Levante|Levante
+التشي|Elche|Elche
+الافيس|Alavés|Alavés
+ارسنال|Arsenal|Arsenal
+تشيلسي|Chelsea|Chelsea
+ليفربول|Liverpool|Liverpool
+مانشستر سيتي|Manchester City|Manchester City
+مان سيتي|Manchester City|Manchester City
+مانشستر يونايتد|Manchester United|Manchester United
+مان يونايتد|Manchester United|Manchester United
+توتنهام|Tottenham|Tottenham
+نيوكاسل|Newcastle|Newcastle
+استون فيلا|Aston Villa|Aston Villa
+وست هام|West Ham|West Ham
+ايفرتون|Everton|Everton
+برايتون|Brighton|Brighton
+برينتفورد|Brentford|Brentford
+كريستال بالاس|Crystal Palace|Crystal Palace
+كريستال بلاس|Crystal Palace|Crystal Palace
+فولهام|Fulham|Fulham
+بورنموث|Bournemouth|Bournemouth
+نوتنغهام فورست|Nottingham Forest|Nottingham Forest
+وولفرهامبتون|Wolverhampton|Wolverhampton
+سندرلاند|Sunderland|Sunderland
+ليدز يونايتد|Leeds United|Leeds United
+بيرنلي|Burnley|Burnley
+باريس سان جيرمان|Paris Saint-Germain|Paris Saint-Germain
+مارسيليا|Olympique de Marseille|Olympique de Marseille
+ليون|Olympique Lyonnais|Olympique Lyonnais
+موناكو|AS Monaco|AS Monaco
+ليل|LOSC Lille|LOSC Lille
+لانس|RC Lens|RC Lens
+نيس|OGC Nice|OGC Nice
+رين|Stade Rennais|Stade Rennais
+بريست|Stade Brestois|Stade Brestois
+نانت|FC Nantes|FC Nantes
+ستراسبورغ|RC Strasbourg|RC Strasbourg
+تولوز|Toulouse FC|Toulouse FC
+انجيه|Angers SCO|Angers SCO
+لوهافر|Le Havre|Le Havre
+لوريان|Lorient|Lorient
+ميتز|Metz|Metz
+اوكسير|Auxerre|Auxerre
+باريس اف سي|Paris FC|Paris FC
+لومان|Le Mans|Le Mans
+يوفنتوس|Juventus|Juventus
+انتر ميلان|Inter|Inter
+ميلان|AC Milan|AC Milan
+نابولي|Napoli|Napoli
+روما|AS Roma|AS Roma
+لاتسيو|Lazio|Lazio
+اتالانتا|Atalanta|Atalanta
+فيورنتينا|Fiorentina|Fiorentina
+بولونيا|Bologna|Bologna
+بايرن ميونخ|Bayern Munich|Bayern Munich
+بوروسيا دورتموند|Borussia Dortmund|Borussia Dortmund
+باير ليفركوزن|Bayer Leverkusen|Bayer Leverkusen
+لايبزيغ|RB Leipzig|RB Leipzig
+بنفيكا|Benfica|Benfica
+بورتو|FC Porto|FC Porto
+سبورتينغ لشبونة|Sporting CP|Sporting CP
+اياكس|Ajax|Ajax
+ايندهوفن|PSV Eindhoven|PSV Eindhoven
+فينورد|Feyenoord|Feyenoord
+غلطة سراي|Galatasaray|Galatasaray
+فنربخشة|Fenerbahçe|Fenerbahçe
+الاهلي|Al Ahly|Al Ahly
+الزمالك|Zamalek|Zamalek
+الهلال|Al Hilal|Al Hilal
+النصر|Al Nassr|Al Nassr
+الاتحاد|Al Ittihad|Al Ittihad
+الوداد|Wydad Casablanca|Wydad Casablanca
+الرجاء|Raja Casablanca|Raja Casablanca
+الترجي|Espérance de Tunis|Espérance de Tunis
+مولودية الجزائر|MC Alger|MC Alger
+اتحاد الجزائر|USM Alger|USM Alger
+سونداونز|Mamelodi Sundowns|Mamelodi Sundowns
+# Competitions.
+الدوري الاسباني|La Liga|La Liga
+الدوري الانجليزي الممتاز|Premier League|Premier League
+الدوري الانجليزي|Premier League|Premier League
+الدوري الفرنسي|Ligue 1|Ligue 1
+الدوري الايطالي|Serie A|Serie A
+الدوري الالماني|Bundesliga|Bundesliga
+الدوري البرتغالي|Primeira Liga|Primeira Liga
+الدوري الهولندي|Eredivisie|Eredivisie
+الدوري السعودي|Saudi Pro League|Saudi Pro League
+دوري روشن السعودي|Saudi Pro League|Saudi Pro League
+الدوري المصري|Egyptian Premier League|Championnat d’Égypte
+دوري ابطال اوروبا|Champions League|Champions League
+الدوري الاوروبي|Europa League|Europa League
+دوري المؤتمر الاوروبي|Conference League|Conference League
+دوري الامم الاوروبية|Nations League|Nations League
+دوري ابطال افريقيا|CAF Champions League|Ligue des champions CAF
+كاس الكونفدرالية الافريقية|CAF Confederation Cup|Coupe de la Confédération CAF
+كاس امم افريقيا|Africa Cup of Nations|Coupe d’Afrique des nations
+تصفيات امم افريقيا|AFCON qualifiers|Éliminatoires de la CAN
+كاس العالم|World Cup|Coupe du monde
+تصفيات كاس العالم|World Cup qualifiers|Éliminatoires de la Coupe du monde
+كاس الملك|King’s Cup|Coupe du Roi
+كاس ملك اسبانيا|Copa del Rey|Copa del Rey
+كاس الاتحاد الانجليزي|FA Cup|FA Cup
+كاس الرابطة الانجليزية|Carabao Cup|Carabao Cup
+كاس فرنسا|Coupe de France|Coupe de France
+كاس ايطاليا|Coppa Italia|Coppa Italia
+كاس المانيا|DFB-Pokal|DFB-Pokal
+مباراة ودية|Friendly|Match amical
+مباريات ودية|Friendlies|Matchs amicaux

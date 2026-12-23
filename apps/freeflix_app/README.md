@@ -1,37 +1,43 @@
 # FreeFlix App (Flutter + Rust)
 
-L’application de bureau FreeFlix : une interface Cinéma Noir pour les mêmes
-dix sources que le terminal, avec un noyau Rust partagé et un lecteur
-`media_kit`/libmpv. Version actuelle : **0.2.1 preview**.
+L’application de bureau FreeFlix : une interface Cinéma Noir pour six sources
+sélectionnables du terminal, avec un noyau Rust partagé et un lecteur
+`media_kit`/libmpv. Version actuelle : **0.9.0 preview**.
 
 ## Fonctionnalités
 
-- **Recherche** : Anime-Sama, French-Stream, Coflix, HiAnime, GoldenAnime,
-  French-Manga, GoldenMS, Papystreaming, YTS et Nyaa, en parallèle.
+- **Recherche** : Anime-Sama, French-Stream, Coflix, HiAnime, French-Manga et
+  GoldenMS, en parallèle, avec fournisseurs sélectionnables et mémorisés.
 - **Fiches** : synopsis, genres, année, casting, réalisation, affiches,
   saisons, langues et choix de lecteur.
-- **Lecture** : HLS/MP4, bascule automatique entre lecteurs, qualité,
-  sous-titres, reprise, épisode suivant.
+- **Programme** : animes de la semaine et matchs en direct.
+- **Lecture** : HLS/MP4, qualités de tous les lecteurs, relève automatique,
+  sous-titres, reprise, passer l’intro, épisode suivant.
 - **AniList** : connexion du compte, rail « Continuer depuis AniList »,
   tendances et synchronisation de progression.
 - **Ma liste** : historique, reprises et séries suivies, partagés avec le CLI.
 - **Statistiques** : journal `watch_events` partagé avec le terminal.
 - **Nouveaux épisodes** : scan des séries Anime-Sama de l’historique.
-- **Téléchargements** : file persistante, pause/reprise, qualité par défaut.
+- **Téléchargements** : épisode ou saison entière, qualité au choix, reprise
+  automatique ; sur Android ils continuent écran éteint.
 - **Live TV**, notifications et réglages.
 
 ## Installer
 
-Télécharger la préversion **0.2.1** ou les suivantes sur la page
+Télécharger la préversion **0.9.0** ou les suivantes sur la page
 [App releases](https://github.com/freedy237/freeflix-cli/releases).
 
 - Linux : `.deb` et `.rpm` (amd64)
 - Windows : installateur `.exe` (x86_64)
 - macOS : `.dmg` (Apple Silicon)
-- Android : `.apk` de préversion
+- Android 7 ou plus récent : `.apk` pour téléphones 32 et 64 bits
 
 Les paquets ne demandent aucune commande. Les données partagées avec le CLI
-restent dans `~/.local/share/AutoFlixCLI/progress.json`.
+restent dans `~/.local/share/AutoFlixCLI/progress.json` (Linux),
+`~/Library/Application Support/AutoFlixCLI` (macOS) ou
+`%LOCALAPPDATA%\PaulExplorer\AutoFlixCLI` (Windows).
+
+Compiler et installer pour soi, sous Linux : `packaging/install-app-local.sh`.
 
 ## Développer
 
@@ -52,6 +58,14 @@ flutter analyze
 flutter test
 flutter build linux --release
 ```
+
+### Signature Android
+
+Android refuse une mise à jour signée par une autre clé. Sans réglage, la clé
+de débogage de la machine est utilisée. Pour une clé fixe, définir
+`FREEFLIX_KEYSTORE` (chemin), `FREEFLIX_KEYSTORE_PASSWORD` et
+`FREEFLIX_KEY_ALIAS` ; dans GitHub Actions, les secrets
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` et `ANDROID_KEY_ALIAS`.
 
 Après modification de `rust/src/api/*.rs` :
 

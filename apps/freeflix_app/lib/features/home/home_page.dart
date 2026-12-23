@@ -3,10 +3,15 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n.dart';
+import '../../core/shown.dart';
+import '../../core/error_text.dart';
 import '../../design/brand_mark.dart';
-import '../../design/poster.dart';
+import '../../design/ambient.dart';
+import '../../design/rail.dart';
 import '../../design/tokens.dart';
 import '../../core/history_actions.dart';
+import '../../core/poster_provider.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/anilist.dart' as anilist;
 import '../../src/rust/api/media.dart';
@@ -21,6 +26,24 @@ String _heroImageUrl(String image) {
   );
 }
 
+const _homeParts = ['catalogue', 'anime', 'anime_vo', 'live'];
+const _railOrder = [
+  'Films du moment',
+  'Nouveaux films',
+  'Nouvelles séries',
+  'Films',
+  'Séries',
+  'Animes',
+  'Animes VO',
+  'Live TV',
+];
+
+/// Titles of the last home page, to suggest something elsewhere.
+List<HomeSection> get suggestedSections => [
+  for (final section in _sessionFeed?.sections ?? const <HomeSection>[])
+    if (section.title != 'Live TV') section,
+];
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -28,8 +51,18 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
-  HomeFeed? _feed;
+/// Catalogue kept while the app runs: coming back to the home tab must not
+/// reload everything.
+HomeFeed? _sessionFeed;
+DateTime? _sessionFeedAt;
+String _sessionFeedLanguage = '';
+const _feedLifetime = Duration(minutes: 15);
+
+class _HomePageState extends State<HomePage> with ShownAware {
+  final String _language = contentLanguage.value;
+  late HomeFeed? _feed = _sessionFeedLanguage == _language
+      ? _sessionFeed
+      : null;
   List<HistoryEntry> _history = const [];
   List<anilist.AniListContinueEntry> _anilistContinue = const [];
   List<anilist.AniListMediaItem> _anilistTrending = const [];
@@ -37,9 +70,74 @@ class _HomePageState extends State<HomePage> {
   String? _error;
 
   @override
+  void onShown() {
+    final loadedAt = _sessionFeedAt;
+    if (loadedAt == null ||
+        DateTime.now().difference(loadedAt) > _feedLifetime) {
+      unawaited(_load());
+    } else {
+      unawaited(_refreshHistory());
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
-    _load();
+    final loadedAt = _sessionFeedAt;
+    if (loadedAt != null &&
+        _feed != null &&
+        DateTime.now().difference(loadedAt) < _feedLifetime) {
+      _loading = false;
+      unawaited(_refreshHistory());
+      unawaited(_loadAniList());
+    } else {
+      _load();
+    }
+  }
+
+  Future<void> _refreshHistory() async {
+    final history = await _loadHistory();
+    if (mounted) setState(() => _history = history);
+  }
+
+  /// Show the rails of the previous session while the network answers.
+  Future<void> _showCachedFeed() async {
+    if (_feed != null) return;
+    try {
+      final cached = await cachedHomeFeed(language: _language);
+      if (!mounted || _feed != null || cached.sections.isEmpty) return;
+      setState(() {
+        _feed = cached;
+        _loading = false;
+      });
+    } catch (_) {
+      // First launch or unreadable cache: wait for the network.
+    }
+  }
+
+  void _addPart(HomeFeed part) {
+    if (!mounted || part.sections.isEmpty) return;
+    setState(() {
+      _feed = _mergeFeed(part);
+      _loading = false;
+    });
+  }
+
+  /// Replace the rails that were loaded again and keep the others, always in
+  /// the same order.
+  HomeFeed _mergeFeed(HomeFeed fresh) {
+    final sections = {
+      for (final section in _feed?.sections ?? const <HomeSection>[])
+        section.title: section,
+      for (final section in fresh.sections) section.title: section,
+    }.values.toList();
+    int rank(HomeSection section) {
+      final index = _railOrder.indexOf(section.title);
+      return index < 0 ? _railOrder.length : index;
+    }
+
+    sections.sort((left, right) => rank(left).compareTo(rank(right)));
+    return HomeFeed(sections: sections);
   }
 
   Future<List<HistoryEntry>> _loadHistory() async {
@@ -54,51 +152,55 @@ class _HomePageState extends State<HomePage> {
   Future<void> _load() async {
     if (mounted) {
       setState(() {
-        _loading = true;
+        _loading = _feed == null;
         _error = null;
       });
     }
+    // Local data and optional rails never wait for the catalogue.
+    unawaited(_refreshHistory());
+    unawaited(_loadAniList());
+    unawaited(_showCachedFeed());
     try {
-      final historyFuture = _loadHistory();
-      final feed = await homeFeed().timeout(const Duration(seconds: 50));
-      final history = await historyFuture;
-      if (!mounted) return;
-      setState(() {
-        _feed = feed;
-        _history = history;
-        _loading = false;
-      });
-      // AniList is an optional network rail: load it after the home feed so
-      // a slow/expired AniList token can never delay the catalogue.
-      unawaited(_loadAniList());
+      // Every part shows up as soon as its source answers.
+      await Future.wait([
+        for (final part in _homeParts)
+          homePart(
+            name: part,
+            language: _language,
+          ).timeout(const Duration(seconds: 40)).then(_addPart),
+      ]);
+      final feed = _feed;
+      if (feed != null && feed.sections.isNotEmpty) {
+        _sessionFeed = feed;
+        _sessionFeedLanguage = _language;
+        _sessionFeedAt = DateTime.now();
+        unawaited(saveHomeFeed(feed: feed, language: _language));
+      }
+      if (mounted) setState(() => _loading = false);
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$error';
+        // An older catalogue is better than an error page.
+        if (_feed == null) _error = errorText(error);
       });
     }
   }
 
   Future<void> _loadAniList() async {
-    final continueFuture = anilist
-        .anilistContinue()
-        .timeout(const Duration(seconds: 12));
-    final trendingFuture = anilist
-        .anilistTrending(limit: 12)
-        .timeout(const Duration(seconds: 12));
-    List<anilist.AniListContinueEntry> continueEntries = const [];
-    List<anilist.AniListMediaItem> trending = const [];
-    try {
-      continueEntries = await continueFuture;
-    } catch (_) {
-      // No token, invalid token or network outage: hide the rail.
+    // No token, invalid token or network outage: hide the rail.
+    Future<List<T>> optional<T>(Future<List<T>> Function() load) async {
+      try {
+        return await load().timeout(const Duration(seconds: 12));
+      } catch (_) {
+        return const [];
+      }
     }
-    try {
-      trending = await trendingFuture;
-    } catch (_) {
-      // Public trending is optional.
-    }
+
+    final (continueEntries, trending) = await (
+      optional(anilist.anilistContinue),
+      optional(() => anilist.anilistTrending(limit: 12)),
+    ).wait;
     if (!mounted) return;
     setState(() {
       _anilistContinue = continueEntries;
@@ -108,7 +210,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _resumeHistory(HistoryEntry entry) async {
     await resumeHistoryEntry(context, entry);
-    if (mounted) unawaited(_load());
+    if (mounted) unawaited(_refreshHistory());
   }
 
   void _openAniList(_AniListItem item) {
@@ -128,160 +230,141 @@ class _HomePageState extends State<HomePage> {
 
   String _anilistProgress(anilist.AniListContinueEntry entry) {
     if (entry.episodes > 0 && entry.progress >= entry.episodes) {
-      return 'Terminé · ${entry.progress}/${entry.episodes}';
+      return tr('Terminé · {0}/{1}', [entry.progress, entry.episodes]);
     }
-    final next = entry.nextEpisode > 0
-        ? entry.nextEpisode
-        : entry.progress + 1;
+    final next = entry.nextEpisode > 0 ? entry.nextEpisode : entry.progress + 1;
     return entry.episodes > 0
-        ? 'Épisode $next/${entry.episodes}'
-        : 'Épisode $next';
+        ? tr('Épisode {0}/{1}', [next, entry.episodes])
+        : tr('Épisode {0}', [next]);
   }
 
-  MediaCard? _heroCard() {
+  /// New films and new series, one of each in turn.
+  List<MediaCard> _heroCards() {
     final sections = _feed?.sections ?? const <HomeSection>[];
-    for (final kind in ['movie', 'series', 'live']) {
-      for (final section in sections) {
-        for (final card in section.items) {
-          if (card.kind == kind && card.image.isNotEmpty) return card;
-        }
-      }
-    }
-    for (final section in sections) {
-      for (final card in section.items) {
-        if (card.kind == 'movie' || card.kind == 'series') return card;
-      }
-    }
-    return null;
+    List<MediaCard> rail(List<String> titles) => [
+      for (final section in sections)
+        if (titles.contains(section.title))
+          for (final card in section.items)
+            if (card.image.isNotEmpty) card,
+    ].take(5).toList();
+    final films = rail(['Nouveaux films', 'Films']);
+    final series = rail(['Nouvelles séries', 'Séries']);
+    return [
+      for (var index = 0; index < 5; index++) ...[
+        if (index < films.length) films[index],
+        if (index < series.length) series[index],
+      ],
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
     final feed = _feed;
-    return SafeArea(
-      child: RefreshIndicator(
-        color: AppColors.accent,
-        backgroundColor: AppColors.surface,
-        onRefresh: _load,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(32, 30, 32, 48),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1180),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  PageHeader(
-                    title: 'Bonjour',
-                    subtitle: 'Votre coin cinéma',
-                    trailing: TextButton.icon(
-                      onPressed: () => context.go('/search'),
-                      icon: const Icon(Icons.search_rounded, size: 18),
-                      label: const Text('Rechercher'),
-                    ),
+    final gutter = pagePadding(context).left;
+    return RefreshIndicator(
+      color: AppColors.accent,
+      backgroundColor: AppColors.surface,
+      onRefresh: _load,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          if (_loading)
+            const SliverToBoxAdapter(child: _HomeLoading())
+          else if (_error != null)
+            SliverPadding(
+              padding: pagePadding(context),
+              sliver: SliverToBoxAdapter(
+                child: EmptyState(
+                  icon: Icons.cloud_off_rounded,
+                  title: tr('Le catalogue n’a pas répondu'),
+                  message: _error!,
+                  action: FilledButton.icon(
+                    onPressed: _load,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(tr('Réessayer')),
                   ),
-                  if (_loading)
-                    const _HomeLoading()
-                  else if (_error != null)
-                    EmptyState(
-                      icon: Icons.cloud_off_rounded,
-                      title: 'Le catalogue n’a pas répondu',
-                      message: _error!,
-                      action: FilledButton.icon(
-                        onPressed: _load,
-                        icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('Réessayer'),
-                      ),
-                    )
-                  else if (feed == null || feed.sections.isEmpty)
-                    const EmptyState(
-                      icon: Icons.movie_filter_rounded,
-                      title: 'Rien à afficher pour le moment',
-                      message:
-                          'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
-                    )
-                  else ...[
-                    _Hero(
-                      card: _heroCard(),
-                      onPlay: () {
-                        final card = _heroCard();
-                        if (card != null) _openDetail(context, card);
-                      },
-                      onSearch: () => context.go('/search'),
-                    ),
-                    const SizedBox(height: 38),
-                    if (_history.isNotEmpty) ...[
-                      SectionHeader(
-                        title: 'Continuer à regarder',
-                        subtitle: '${_history.length} titres',
-                      ),
-                      _HistoryRail(
-                        history: _history,
-                        onTap: _resumeHistory,
-                      ),
-                      const SizedBox(height: 34),
-                    ],
-                    if (_anilistContinue.isNotEmpty) ...[
-                      SectionHeader(
-                        title: 'Continuer depuis AniList',
-                        subtitle: '${_anilistContinue.length} animes',
-                      ),
-                      _AniListRail(
-                        items: [
-                          for (final entry in _anilistContinue)
-                            _AniListItem(
-                              id: entry.mediaId.toString(),
-                              title: entry.title,
-                              image: entry.image,
-                              subtitle: _anilistProgress(entry),
-                            ),
-                        ],
-                        onTap: _openAniList,
-                      ),
-                      const SizedBox(height: 34),
-                    ],
-                    for (final section in feed.sections) ...[
-                      _Rail(section: section),
-                      const SizedBox(height: 34),
-                    ],
-                    if (_anilistTrending.isNotEmpty) ...[
-                      SectionHeader(
-                        title: 'Tendances AniList',
-                        subtitle: '${_anilistTrending.length} animes',
-                      ),
-                      _AniListRail(
-                        items: [
-                          for (final media in _anilistTrending)
-                            _AniListItem(
-                              id: media.id.toString(),
-                              title: media.title,
-                              image: media.image,
-                              subtitle: [
-                                if (media.format.isNotEmpty) media.format,
-                                if (media.year.isNotEmpty) media.year,
-                                if (media.rating.isNotEmpty)
-                                  '★ ${media.rating}',
-                              ].join(' · '),
-                            ),
-                        ],
-                        onTap: _openAniList,
-                      ),
-                      const SizedBox(height: 34),
-                    ],
-                    _TuiNotice(),
-                  ],
-                ],
+                ),
+              ),
+            )
+          else if (feed == null || feed.sections.isEmpty)
+            SliverPadding(
+              padding: pagePadding(context),
+              sliver: SliverToBoxAdapter(
+                child: EmptyState(
+                  icon: Icons.movie_filter_rounded,
+                  title: tr('Rien à afficher pour le moment'),
+                  message: tr(
+                    'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
+                  ),
+                ),
+              ),
+            )
+          else ...[
+            SliverToBoxAdapter(
+              child: _HeroCarousel(
+                cards: _heroCards(),
+                onPlay: (card) => _openDetail(context, card, autoplay: true),
+                onDetails: (card) => _openDetail(context, card),
+                onSearch: () => context.go('/search'),
               ),
             ),
-          ),
-        ),
+            const SliverToBoxAdapter(child: SizedBox(height: 26)),
+            // Built as they come into view.
+            SliverList.list(
+              children: [
+                if (_history.isNotEmpty)
+                  _HistoryRail(
+                    history: _history,
+                    onTap: _resumeHistory,
+                    gutter: gutter,
+                  ),
+                if (_anilistContinue.isNotEmpty)
+                  _AniListRail(
+                    title: tr('Continuer depuis AniList'),
+                    gutter: gutter,
+                    items: [
+                      for (final entry in _anilistContinue)
+                        _AniListItem(
+                          id: entry.mediaId.toString(),
+                          title: entry.title,
+                          image: entry.image,
+                          subtitle: _anilistProgress(entry),
+                        ),
+                    ],
+                    onTap: _openAniList,
+                  ),
+                for (final section in feed.sections)
+                  _Rail(section: section, gutter: gutter),
+                if (_anilistTrending.isNotEmpty)
+                  _AniListRail(
+                    title: tr('Tendances AniList'),
+                    gutter: gutter,
+                    items: [
+                      for (final media in _anilistTrending)
+                        _AniListItem(
+                          id: media.id.toString(),
+                          title: media.title,
+                          image: media.image,
+                          subtitle: media.year,
+                          rating: media.rating,
+                        ),
+                    ],
+                    onTap: _openAniList,
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
 }
 
-void _openDetail(BuildContext context, MediaCard card) {
+void _openDetail(
+  BuildContext context,
+  MediaCard card, {
+  bool autoplay = false,
+}) {
   context.push(
     Uri(
       path: '/detail',
@@ -291,404 +374,488 @@ void _openDetail(BuildContext context, MediaCard card) {
         'kind': card.kind,
         'title': card.title,
         'image': card.image,
+        if (autoplay) 'autoplay': '1',
       },
     ).toString(),
   );
 }
 
-String _kindLabel(String kind) => switch (kind) {
-      'movie' => 'Film',
-      'series' => 'Série',
-      'anime' => 'Anime',
-      'live' => 'Live',
-      _ => kind,
-    };
-
 class _HistoryRail extends StatelessWidget {
-  const _HistoryRail({required this.history, required this.onTap});
+  const _HistoryRail({
+    required this.history,
+    required this.onTap,
+    required this.gutter,
+  });
 
   final List<HistoryEntry> history;
   final Future<void> Function(HistoryEntry entry) onTap;
+  final double gutter;
+
+  static String _where(HistoryEntry entry) {
+    final episode = entry.episodeTitle;
+    if (entry.seasonTitle == 'Movie' || entry.seasonTitle == 'Film') {
+      final left = ((entry.duration - entry.position) / 60).round();
+      return entry.watched || left <= 0 ? '' : tr('Reste {0} min', [left]);
+    }
+    if (episode.isEmpty) return trName(entry.seasonTitle);
+    return entry.seasonTitle == entry.seriesTitle
+        ? trName(episode)
+        : '${trName(entry.seasonTitle)}, ${trName(episode)}';
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 286,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: history.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 14),
-        itemBuilder: (context, index) {
-          final entry = history[index];
-          return _HistoryCard(entry: entry, onTap: () => onTap(entry));
-        },
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Rail(
+    title: tr('Continuer à regarder'),
+    gutter: gutter,
+    itemCount: history.length,
+    itemBuilder: (context, index) {
+      final entry = history[index];
+      return PosterCard(
+        image: entry.image,
+        title: entry.seriesTitle,
+        subtitle: _where(entry),
+        icon: Icons.play_circle_outline_rounded,
+        watched: entry.watched,
+        progress: entry.duration > 0
+            ? (entry.position / entry.duration).clamp(0.0, 1.0)
+            : 0,
+        onTap: () => onTap(entry),
+      );
+    },
+  );
 }
 
-class _HistoryCard extends StatelessWidget {
-  const _HistoryCard({required this.entry, required this.onTap});
-
-  final HistoryEntry entry;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final progress = entry.duration > 0
-        ? (entry.position / entry.duration).clamp(0.0, 1.0)
-        : 0.0;
-    final episode = entry.episodeTitle.isEmpty ? '' : entry.episodeTitle;
-    final subtitle = entry.seasonTitle == 'Movie' || entry.seasonTitle == 'Film'
-        ? 'Film'
-        : episode.isEmpty
-            ? entry.seasonTitle
-            : '${entry.seasonTitle} · $episode';
-    return SizedBox(
-      width: 154,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: AspectRatio(
-                aspectRatio: 2 / 3,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    PosterImage(
-                      image: entry.image,
-                      icon: Icons.play_circle_outline_rounded,
-                    ),
-                    if (progress > 0)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 4,
-                          color: AppColors.accent,
-                          backgroundColor: Colors.black.withValues(alpha: 0.55),
-                        ),
-                      ),
-                    if (entry.watched)
-                      const Positioned(
-                        right: 8,
-                        top: 8,
-                        child: Icon(Icons.check_circle_rounded,
-                            color: AppColors.success, size: 18),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 9),
-            Text(
-              entry.seriesTitle,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.titleSmall,
-            ),
-            const SizedBox(height: 3),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.labelMedium,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
+/// The shape of the page while it loads.
 class _HomeLoading extends StatelessWidget {
   const _HomeLoading();
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(28),
+    final gutter = pagePadding(context).left;
+    final width = Rail.posterWidth(context);
+    Widget block(double width, double height) => Container(
+      width: width,
+      height: height,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.borderSoft),
+        borderRadius: BorderRadius.circular(10),
       ),
+    );
+    return Semantics(
+      label: tr('Chargement des films et séries…'),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const LinearProgressIndicator(
+            minHeight: 2,
             color: AppColors.accent,
-            backgroundColor: AppColors.surfaceAlt,
+            backgroundColor: Colors.transparent,
           ),
-          const SizedBox(height: 18),
-          Text(
-            'Chargement des films, séries et du live…',
-            style: Theme.of(context)
-                .textTheme
-                .bodyMedium
-                ?.copyWith(color: AppColors.muted),
+          SizedBox(
+            height: _heroHeight(context),
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: EdgeInsets.all(gutter),
+                child: block(280, 46),
+              ),
+            ),
           ),
+          for (var row = 0; row < 2; row++) ...[
+            Padding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 14),
+              child: block(180, 22),
+            ),
+            SizedBox(
+              height: width * 1.5 + 40,
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: EdgeInsets.only(left: gutter),
+                itemExtent: width + 12,
+                itemBuilder: (context, index) => Align(
+                  alignment: Alignment.topLeft,
+                  child: block(width, width * 1.5),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
+/// Leaves the first row of posters in sight.
+double _heroHeight(BuildContext context) {
+  final size = MediaQuery.sizeOf(context);
+  return size.width < 760
+      ? (size.height * 0.62).clamp(380, 620)
+      : (size.height * 0.68).clamp(400, 680);
+}
+
+/// Large banner that goes through the new titles by itself.
+class _HeroCarousel extends StatefulWidget {
+  const _HeroCarousel({
+    required this.cards,
+    required this.onPlay,
+    required this.onDetails,
+    required this.onSearch,
+  });
+
+  final List<MediaCard> cards;
+  final void Function(MediaCard card) onPlay;
+  final void Function(MediaCard card) onDetails;
+  final VoidCallback onSearch;
+
+  @override
+  State<_HeroCarousel> createState() => _HeroCarouselState();
+}
+
+class _HeroCarouselState extends State<_HeroCarousel> {
+  int _index = 0;
+  bool _hovered = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(_HeroCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_index >= widget.cards.length) _index = 0;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    _timer = Timer(const Duration(seconds: 8), () {
+      if (!mounted) return;
+      // Stay put under the mouse and while another page covers this one.
+      final shown = TickerMode.getNotifier(context).value;
+      if (_hovered || !shown) {
+        _schedule();
+      } else {
+        _go(1);
+      }
+    });
+  }
+
+  void _go(int step) {
+    final count = widget.cards.length;
+    if (count > 1) {
+      setState(() => _index = (_index + step) % count);
+      final next = widget.cards[(_index + 1) % count];
+      unawaited(
+        precacheImage(
+          PosterProvider(_heroImageUrl(next.image)),
+          context,
+          onError: (_, _) {},
+        ),
+      );
+    }
+    _schedule();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = widget.cards;
+    final card = cards.isEmpty ? null : cards[_index];
+    final several = cards.length > 1;
+    final wide = MediaQuery.sizeOf(context).width >= 760;
+    final gutter = pagePadding(context).left;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onHorizontalDragEnd: (details) {
+          final speed = details.primaryVelocity ?? 0;
+          if (speed.abs() > 120) _go(speed < 0 ? 1 : -1);
+        },
+        child: Stack(
+          children: [
+            if (wide)
+              Positioned.fill(child: AmbientLight(image: card?.image ?? '')),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 520),
+              // One leaves before the other comes: two titles over each other
+              // cannot be read.
+              switchOutCurve: const Interval(0.6, 1),
+              switchInCurve: const Interval(0.4, 1),
+              child: _Hero(
+                key: ValueKey(card?.url),
+                card: card,
+                onPlay: () => widget.onPlay(card!),
+                onDetails: () => widget.onDetails(card!),
+                onSearch: widget.onSearch,
+              ),
+            ),
+            if (several)
+              Positioned(
+                left: wide ? gutter : 0,
+                right: wide ? null : 0,
+                bottom: 4,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var index = 0; index < cards.length; index++)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _go(index - _index),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 10, 6, 10),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 250),
+                            width: index == _index ? 22 : 10,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: index == _index
+                                  ? AppColors.accent
+                                  : Colors.white30,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            if (several && _hovered)
+              for (final step in const [-1, 1])
+                Positioned(
+                  left: step < 0 ? 8 : null,
+                  right: step > 0 ? 8 : null,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: IconButton.filled(
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.black54,
+                        foregroundColor: Colors.white,
+                      ),
+                      tooltip: step < 0 ? tr('Précédent') : tr('Suivant'),
+                      onPressed: () => _go(step),
+                      icon: Icon(
+                        step < 0
+                            ? Icons.chevron_left_rounded
+                            : Icons.chevron_right_rounded,
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The small poster, already loaded for the rails, then the large one.
+class _HeroImage extends StatelessWidget {
+  const _HeroImage(this.image, {this.alignment = Alignment.center});
+
+  final String image;
+  final Alignment alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final url in {image, _heroImageUrl(image)})
+          Image(
+            image: PosterProvider(url),
+            fit: BoxFit.cover,
+            alignment: alignment,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (context, error, stackTrace) => const SizedBox(),
+          ),
+      ],
+    );
+  }
+}
+
 class _Hero extends StatelessWidget {
   const _Hero({
+    super.key,
     required this.card,
     required this.onPlay,
+    required this.onDetails,
     required this.onSearch,
   });
 
   final MediaCard? card;
   final VoidCallback onPlay;
+  final VoidCallback onDetails;
   final VoidCallback onSearch;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final card = this.card;
-    final title = card?.title ?? 'Tout le streaming,\nsans abonnement.';
-    final subtitle = card == null
-        ? 'Films, séries et live TV réunis dans une interface lisible.'
-        : '${_kindLabel(card.kind)} · ${card.source}';
-    return SizedBox(
-      height: 440,
-      width: double.infinity,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(28),
-        child: Stack(
-          fit: StackFit.expand,
+    final hasImage = card != null && card.image.isNotEmpty;
+    final wide = MediaQuery.sizeOf(context).width >= 760;
+    final gutter = pagePadding(context).left;
+    final height = _heroHeight(context);
+    final copy = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: wide
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      children: [
+        Text(
+          card?.title ?? tr('Tout le streaming,\nsans abonnement.'),
+          maxLines: wide ? 3 : 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: wide ? TextAlign.start : TextAlign.center,
+          style: wide && height > 460
+              ? textTheme.displayLarge
+              : textTheme.headlineSmall,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          card == null
+              ? tr(
+                  'Films, séries et live TV réunis dans une interface lisible.',
+                )
+              : card.kind == 'series'
+              ? tr('Nouvelle série')
+              : tr('Nouveau film'),
+          style: textTheme.bodyLarge?.copyWith(
+            color: AppColors.text.withValues(alpha: 0.75),
+          ),
+        ),
+        const SizedBox(height: 22),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
           children: [
-            if (card != null && card.image.isNotEmpty)
-              Image.network(
-                _heroImageUrl(card.image),
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (context, error, stackTrace) => const SizedBox(),
+            if (card != null)
+              FilledButton.icon(
+                onPressed: onPlay,
+                icon: const Icon(Icons.play_arrow_rounded, size: 24),
+                label: Text(tr('Regarder')),
               ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [
-                    Color(0xF20B0B0F),
-                    Color(0x990B0B0F),
-                    Color(0x22000000),
-                  ],
-                ),
+            OutlinedButton.icon(
+              onPressed: card == null ? onSearch : onDetails,
+              icon: Icon(
+                card == null
+                    ? Icons.search_rounded
+                    : Icons.info_outline_rounded,
+                size: 20,
               ),
+              label: Text(card == null ? tr('Rechercher') : tr('Plus d’infos')),
             ),
+          ],
+        ),
+      ],
+    );
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // A phone is as upright as a poster: it fills the screen.
+          if (hasImage && !wide) ...[
+            _HeroImage(card.image, alignment: Alignment.topCenter),
             const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0x22000000),
-                    Color(0x550B0B0F),
-                    Color(0xDD0B0B0F),
-                  ],
+                  stops: [0.3, 0.72, 0.98],
+                  colors: [Color(0x000B0B0F), Color(0xD90B0B0F), AppColors.bg],
                 ),
               ),
             ),
-            Positioned(
-              right: -40,
-              top: -80,
-              child: Container(
-                width: 320,
-                height: 320,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      AppColors.brandViolet.withValues(alpha: 0.20),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 34,
-              right: 34,
-              bottom: 32,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ],
+          if (wide)
+            Padding(
+              padding: EdgeInsets.fromLTRB(gutter, 32, gutter + 24, 48),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      InfoPill(label: 'Gratuit'),
-                      InfoPill(label: 'Sans pub'),
-                      InfoPill(label: 'Sans compte'),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
-                    child: Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.displayMedium,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    subtitle,
-                    style: textTheme.bodyLarge?.copyWith(color: AppColors.muted),
-                  ),
-                  const SizedBox(height: 22),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      if (card != null)
-                        FilledButton.icon(
-                          onPressed: onPlay,
-                          icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                          label: const Text('Regarder'),
+                  Expanded(child: copy),
+                  const SizedBox(width: 48),
+                  if (hasImage)
+                    AspectRatio(
+                      aspectRatio: 2 / 3,
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
+                          boxShadow: [
+                            BoxShadow(
+                              color: Color(0x99000000),
+                              blurRadius: 40,
+                              offset: Offset(0, 18),
+                            ),
+                          ],
                         ),
-                      OutlinedButton.icon(
-                        onPressed: onSearch,
-                        icon: const Icon(Icons.explore_rounded, size: 18),
-                        label: const Text('Explorer'),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: _HeroImage(card.image),
+                        ),
                       ),
-                    ],
-                  ),
+                    )
+                  else
+                    const BrandMark(size: 120),
                 ],
               ),
-            ),
-            if (card == null)
-              const Positioned(
-                right: 40,
-                top: 34,
-                child: BrandMark(size: 86),
-              ),
-          ],
-        ),
+            )
+          else
+            Positioned(left: gutter, right: gutter, bottom: 40, child: copy),
+        ],
       ),
     );
   }
 }
 
 class _Rail extends StatelessWidget {
-  const _Rail({required this.section});
+  const _Rail({required this.section, required this.gutter});
 
   final HomeSection section;
+  final double gutter;
 
   @override
   Widget build(BuildContext context) {
     final live = section.title == 'Live TV';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SectionHeader(
-          title: section.title,
-          subtitle: '${section.items.length} titres',
-        ),
-        SizedBox(
-          height: live ? 240 : 286,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: section.items.length,
-            separatorBuilder: (context, index) => const SizedBox(width: 14),
-            itemBuilder: (context, index) {
-              final card = section.items[index];
-              return live
-                  ? _LiveCard(card: card)
-                  : _CatalogCard(card: card);
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _CatalogCard extends StatelessWidget {
-  const _CatalogCard({required this.card});
-
-  final MediaCard card;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return SizedBox(
-      width: 154,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => _openDetail(context, card),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: AspectRatio(
-                aspectRatio: 2 / 3,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    PosterImage(
-                      image: card.image,
-                      icon: card.kind == 'series' || card.kind == 'anime'
-                          ? Icons.tv_rounded
-                          : Icons.movie_rounded,
-                    ),
-                    Positioned(
-                      left: 8,
-                      top: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          _kindLabel(card.kind),
-                          style: const TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.text,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 9),
-            Text(
-              card.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.titleSmall,
-            ),
-            const SizedBox(height: 3),
-            Text(
-              card.subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.labelMedium,
-            ),
-          ],
-        ),
-      ),
+    return Rail(
+      title: tr(section.title),
+      gutter: gutter,
+      itemWidth: live ? 270 : null,
+      height: live ? 190 : null,
+      onMore: switch (section.title) {
+        'Live TV' => () => context.go('/schedule?tab=matches'),
+        'Animes' => () => context.go('/schedule'),
+        _ => null,
+      },
+      itemCount: section.items.length,
+      itemBuilder: (context, index) {
+        final card = section.items[index];
+        if (live) return _LiveCard(card: card);
+        return PosterCard(
+          card: card,
+          image: card.image,
+          title: card.title,
+          // The languages of an anime help to choose; the name of the source
+          // does not.
+          subtitle: card.subtitle.startsWith('Anime · ')
+              ? card.subtitle.substring('Anime · '.length)
+              : '',
+          icon: card.kind == 'movie' ? Icons.movie_rounded : Icons.tv_rounded,
+          onTap: () => _openDetail(context, card),
+        );
+      },
     );
   }
 }
@@ -701,7 +868,7 @@ class _LiveCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final isLive = card.subtitle.startsWith('EN DIRECT');
+    final isLive = card.subtitle.startsWith(tr('EN DIRECT'));
     return SizedBox(
       width: 270,
       child: InkWell(
@@ -724,15 +891,17 @@ class _LiveCard extends StatelessWidget {
               Row(
                 children: [
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: (isLive ? AppColors.error : AppColors.warning)
                           .withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(
-                      isLive ? 'EN DIRECT' : 'À VENIR',
+                      isLive ? tr('EN DIRECT') : tr('À VENIR'),
                       style: TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 10,
@@ -743,8 +912,11 @@ class _LiveCard extends StatelessWidget {
                     ),
                   ),
                   const Spacer(),
-                  const Icon(Icons.sports_soccer_rounded,
-                      color: AppColors.accent, size: 20),
+                  const Icon(
+                    Icons.sports_soccer_rounded,
+                    color: AppColors.accent,
+                    size: 20,
+                  ),
                 ],
               ),
               const Spacer(),
@@ -753,12 +925,17 @@ class _LiveCard extends StatelessWidget {
                   width: 52,
                   height: 52,
                   child: ClipOval(
-                    child: Image.network(
-                      card.image,
+                    child: Image(
+                      image: ResizeImage(
+                        PosterProvider(card.image),
+                        width: 104,
+                      ),
                       fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) =>
-                          const Icon(Icons.sports_soccer_rounded,
-                              color: AppColors.border, size: 36),
+                      errorBuilder: (context, error, stackTrace) => const Icon(
+                        Icons.sports_soccer_rounded,
+                        color: AppColors.border,
+                        size: 36,
+                      ),
                     ),
                   ),
                 ),
@@ -784,45 +961,16 @@ class _LiveCard extends StatelessWidget {
   }
 }
 
-class _TuiNotice extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.borderSoft),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.terminal_rounded, color: AppColors.info, size: 18),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'FreeFlix CLI reste disponible pour le terminal : mêmes sources, mêmes lecteurs, avec sixel et chafa.',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(color: AppColors.muted),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-
 class _AniListItem {
   const _AniListItem({
     required this.id,
     required this.title,
     required this.image,
     required this.subtitle,
+    this.rating = '',
   });
 
+  final String rating;
   final String id;
   final String title;
   final String image;
@@ -830,59 +978,30 @@ class _AniListItem {
 }
 
 class _AniListRail extends StatelessWidget {
-  const _AniListRail({required this.items, required this.onTap});
+  const _AniListRail({
+    required this.title,
+    required this.gutter,
+    required this.items,
+    required this.onTap,
+  });
 
+  final String title;
+  final double gutter;
   final List<_AniListItem> items;
   final void Function(_AniListItem item) onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 286,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: items.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 14),
-        itemBuilder: (context, index) {
-          final item = items[index];
-          return SizedBox(
-            width: 154,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: () => onTap(item),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: AspectRatio(
-                      aspectRatio: 2 / 3,
-                      child: PosterImage(
-                        image: item.image,
-                        icon: Icons.auto_awesome_rounded,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 9),
-                  Text(
-                    item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    item.subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Rail(
+    title: title,
+    gutter: gutter,
+    itemCount: items.length,
+    itemBuilder: (context, index) => PosterCard(
+      image: items[index].image,
+      title: items[index].title,
+      subtitle: items[index].subtitle,
+      rating: items[index].rating,
+      icon: Icons.auto_awesome_rounded,
+      onTap: () => onTap(items[index]),
+    ),
+  );
 }

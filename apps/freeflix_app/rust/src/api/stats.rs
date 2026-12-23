@@ -5,18 +5,16 @@
 //! app reads and writes the same file so statistics stay in sync with the TUI.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Mutex;
 
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime};
 use serde_json::{json, Value};
 
-use crate::api::state::{load_progress, save_progress};
+use crate::api::state::{load_progress, progress_lock, save_progress};
 
 const WATCH_EVENTS_KEY: &str = "watch_events";
 const MAX_WATCH_EVENTS: usize = 5000;
 
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug)]
 pub struct StatEntry {
@@ -170,9 +168,7 @@ pub fn stats() -> WatchStats {
 /// Every other key of `progress.json` is preserved. Like the TUI, the log is
 /// bounded to the 5000 most recent events and the file is replaced atomically.
 pub fn record_watch(provider: String, series_title: String, genres: Vec<String>) -> Result<()> {
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|_| anyhow!("journal de visionnage verrouillé"))?;
+    let _guard = progress_lock();
     let mut progress = load_progress();
     let object = progress
         .as_object_mut()
@@ -206,6 +202,7 @@ pub fn record_watch(provider: String, series_title: String, genres: Vec<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::fs;
     use std::path::Path;
 

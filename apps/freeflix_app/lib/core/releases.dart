@@ -1,0 +1,136 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../src/rust/api/releases.dart';
+import 'i18n.dart';
+
+/// Releases of the followed series the viewer has not looked at yet.
+final unseenReleases = ValueNotifier<int>(0);
+
+bool _checking = false;
+Timer? _timer;
+
+/// Look now, then regularly while the application is open. Each series is
+/// asked for every three hours at most, so calling this often costs nothing.
+void watchReleases() {
+  _count();
+  unawaited(checkForReleases());
+  _timer ??= Timer.periodic(
+    const Duration(minutes: 30),
+    (_) => unawaited(checkForReleases()),
+  );
+}
+
+void _count() {
+  try {
+    unseenReleases.value = releases().where((release) => !release.seen).length;
+  } catch (_) {
+    // The bridge is not ready: nothing to count.
+  }
+}
+
+Future<void> checkForReleases() async {
+  if (_checking) return;
+  _checking = true;
+  try {
+    final found = await checkReleases();
+    _count();
+    for (final release in found) {
+      await _notify(release.title, releaseLabel(release));
+    }
+  } catch (_) {
+    // Tried again later.
+  } finally {
+    _checking = false;
+  }
+}
+
+Future<void> releasesSeen() async {
+  if (unseenReleases.value == 0) return;
+  try {
+    await markReleasesSeen();
+    _count();
+  } catch (_) {
+    // They stay marked as new.
+  }
+}
+
+/// "Saison 4 disponible" or "Saison 3, épisode 9 disponible".
+String releaseLabel(Release release) {
+  final season = _shortSeason(release.season);
+  return release.episode == 0
+      ? tr('{0} disponible', [season])
+      : tr('{0}, épisode {1} disponible', [season, release.episode]);
+}
+
+String _shortSeason(String title) {
+  final match = RegExp(
+    r'(saison|season)\s*\d+.*$',
+    caseSensitive: false,
+  ).firstMatch(title);
+  return trName(match?.group(0) ?? title);
+}
+
+/// Through the notifications of the system.
+Future<void> _notify(String title, String text) async {
+  try {
+    if (Platform.isAndroid) {
+      await const MethodChannel('app.freeflix/platform')
+          .invokeMethod<void>('notify', {'title': title, 'text': text});
+    } else if (Platform.isLinux) {
+      await Process.run('notify-send', [
+        '--app-name=FreeFlix',
+        '--icon=freeflix-app',
+        '--',
+        title,
+        text,
+      ]);
+    } else if (Platform.isMacOS) {
+      // As arguments: a title must never be read as a script.
+      await Process.run('osascript', [
+        '-e',
+        'on run argv',
+        '-e',
+        'display notification (item 2 of argv) with title (item 1 of argv)',
+        '-e',
+        'end run',
+        title,
+        text,
+      ]);
+    } else if (Platform.isWindows) {
+      await Process.start(
+        'powershell',
+        ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', _windowsScript],
+        environment: {'FREEFLIX_TITLE': title, 'FREEFLIX_TEXT': text},
+        mode: ProcessStartMode.detached,
+      );
+    }
+  } catch (_) {
+    // The badge in the menu says it as well.
+  }
+}
+
+const _windowsScript = r'''
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$icon = New-Object System.Windows.Forms.NotifyIcon
+$icon.Icon = [System.Drawing.SystemIcons]::Information
+$icon.Visible = $true
+$icon.ShowBalloonTip(8000, $env:FREEFLIX_TITLE, $env:FREEFLIX_TEXT, 'None')
+Start-Sleep -Seconds 9
+$icon.Dispose()
+''';
+
+/// Android asks before the first notification: do it when a series is
+/// followed, when the reason is obvious.
+Future<void> allowNotifications() async {
+  if (!Platform.isAndroid) return;
+  try {
+    await const MethodChannel('app.freeflix/platform')
+        .invokeMethod<void>('allowNotifications');
+  } catch (_) {
+    // Only the badge will show.
+  }
+}

@@ -1,10 +1,40 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
+import '../features/welcome/welcome_page.dart';
 import 'router.dart';
 import 'theme.dart';
 
-class FreeFlixApp extends StatelessWidget {
+class FreeFlixApp extends StatefulWidget {
   const FreeFlixApp({super.key});
+
+  @override
+  State<FreeFlixApp> createState() => _FreeFlixAppState();
+}
+
+class _FreeFlixAppState extends State<FreeFlixApp> {
+  @override
+  void initState() {
+    super.initState();
+    interfaceLanguage.addListener(_translate);
+  }
+
+  @override
+  void dispose() {
+    interfaceLanguage.removeListener(_translate);
+    super.dispose();
+  }
+
+  /// Texts are read while building: build every widget again, constant ones
+  /// included, without losing the state of the pages.
+  void _translate() {
+    void rebuild(Element element) {
+      element.markNeedsBuild();
+      element.visitChildren(rebuild);
+    }
+
+    (context as Element).visitChildren(rebuild);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -15,6 +45,11 @@ class FreeFlixApp extends StatelessWidget {
       darkTheme: buildAppTheme(),
       themeMode: ThemeMode.dark,
       routerConfig: appRouter,
+      builder: (context, child) => ValueListenableBuilder(
+        valueListenable: languagesChosen,
+        builder: (context, chosen, _) =>
+            chosen ? child ?? const SizedBox.shrink() : const WelcomePage(),
+      ),
     );
   }
 }

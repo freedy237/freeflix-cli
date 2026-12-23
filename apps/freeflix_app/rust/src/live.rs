@@ -8,13 +8,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
-use freeflix_http::HttpClient;
+use freeflix_http::{HttpClient, WreqHttpClient};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const KEY: &[u8] = b"c!xZj+N9&G@Ev@vw";
 const UA: &str = "okhttp/4.12.0";
 const FALLBACK_HOSTS: &[&str] = &["def111.ycnapi.com", "def001.ycnapi.com", "def.yacinelive.com"];
 const RC_URL: &str = "https://firebaseremoteconfig.googleapis.com/v1/projects/ycntv-7a08e/namespaces/firebase:fetch?key=AIzaSyDRKL14PPiXzk7qNUNLgV2IsjasxNpWLeU";
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(9);
 
 static HOST_CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
@@ -24,12 +27,28 @@ fn host_cache() -> &'static Mutex<Option<String>> {
 
 fn remember_host(host: &str) {
     if let Ok(mut slot) = host_cache().lock() {
+        if slot.as_deref() == Some(host) {
+            return;
+        }
         *slot = Some(host.to_string());
+    }
+    if let Some(path) = host_file() {
+        let _ = std::fs::write(path, host);
     }
 }
 
 fn cached_host() -> Option<String> {
-    host_cache().lock().ok().and_then(|slot| slot.clone())
+    let mut slot = host_cache().lock().ok()?;
+    if slot.is_none() {
+        *slot = std::fs::read_to_string(host_file()?)
+            .ok()
+            .filter(|host| valid_host(host));
+    }
+    slot.clone()
+}
+
+fn host_file() -> Option<std::path::PathBuf> {
+    Some(crate::api::state::state_dir().ok()?.join("live_host.txt"))
 }
 
 fn valid_host(host: &str) -> bool {
@@ -42,7 +61,7 @@ fn valid_host(host: &str) -> bool {
         && !host.ends_with('-')
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -94,22 +113,30 @@ async fn remote_config_host(http: &Arc<dyn HttpClient>) -> Option<String> {
     }
 }
 
-async fn hosts_to_try(http: &Arc<dyn HttpClient>) -> Vec<String> {
-    let mut hosts = Vec::new();
-    if let Some(host) = cached_host() {
-        hosts.push(host);
+/// Next address to try: the last one that worked, the one the service
+/// announces, then the usual ones. Asking for the announced one takes time, so
+/// only when the first fails.
+async fn next_host(http: &Arc<dyn HttpClient>, tried: &mut Vec<String>) -> Option<String> {
+    // Tests against a local copy of the service.
+    if let Ok(host) = std::env::var("FREEFLIX_LIVE_HOST") {
+        let first = tried.is_empty();
+        tried.push(host.clone());
+        return first.then_some(host);
     }
-    if let Some(host) = remote_config_host(http).await {
-        if !hosts.contains(&host) {
-            hosts.push(host);
-        }
+    let mut next = cached_host().filter(|host| !tried.contains(host));
+    if next.is_none() && !tried.iter().any(|host| host.is_empty()) {
+        // An empty name remembers that the question was asked.
+        tried.push(String::new());
+        next = remote_config_host(http).await.filter(|host| !tried.contains(host));
     }
-    for host in FALLBACK_HOSTS {
-        if !hosts.iter().any(|known| known == host) {
-            hosts.push((*host).to_string());
-        }
-    }
-    hosts
+    let next = next.or_else(|| {
+        FALLBACK_HOSTS
+            .iter()
+            .map(|host| host.to_string())
+            .find(|host| !tried.contains(host))
+    })?;
+    tried.push(next.clone());
+    Some(next)
 }
 
 fn decrypt_payload(payload: &str, timestamp: &str) -> Result<Value> {
@@ -128,22 +155,22 @@ fn decrypt_payload(payload: &str, timestamp: &str) -> Result<Value> {
     serde_json::from_slice(&plain).context("decrypt JSON")
 }
 
-async fn request_json(
-    http: &Arc<dyn HttpClient>,
-    host: &str,
-    path: &str,
-) -> Result<Value> {
-    let headers = [("User-Agent", UA), ("Accept", "application/json")];
+async fn request_json(host: &str, path: &str) -> Result<Value> {
+    let http = WreqHttpClient::new()?;
     let mut last_error = String::from("no scheme answered");
+    // Some networks refuse the encrypted address and accept the plain one.
     for scheme in ["https", "http"] {
         let url = format!("{scheme}://{host}{path}");
-        let response = match tokio::time::timeout(
-            Duration::from_secs(12),
-            http.get_with_headers(&url, &headers),
-        )
-        .await
-        {
-            Ok(Ok(response)) => response,
+        let request = tokio::time::timeout(REQUEST_TIMEOUT, async {
+            let answer = http
+                .open(&url, &[("User-Agent", UA), ("Accept", "application/json")])
+                .await?;
+            let status = answer.status;
+            let stamp = answer.header("t").unwrap_or_default().trim().to_string();
+            anyhow::Ok((status, stamp, answer.text().await?))
+        });
+        let (status, stamp, body) = match request.await {
+            Ok(Ok(answer)) => answer,
             Ok(Err(error)) => {
                 last_error = format!("{scheme}: {error}");
                 continue;
@@ -153,14 +180,19 @@ async fn request_json(
                 continue;
             }
         };
-        if response.status != 200 {
-            last_error = format!("{scheme}: HTTP {}", response.status);
+        if status != 200 {
+            last_error = format!("{scheme}: HTTP {status}");
             continue;
         }
-        let now = unix_now();
-        for offset in [0i64, -1, 1, -2, 2] {
-            let stamp = (now as i64 + offset).max(0).to_string();
-            if let Ok(value) = decrypt_payload(&response.body, &stamp) {
+        // The time of the server is part of the key. The clock of the device
+        // is only a guess, wrong on many phones.
+        let now = unix_now() as i64;
+        let guesses = [0i64, -1, 1, -2, 2].map(|offset| (now + offset).max(0).to_string());
+        for stamp in std::iter::once(stamp).chain(guesses) {
+            if stamp.is_empty() {
+                continue;
+            }
+            if let Ok(value) = decrypt_payload(&body, &stamp) {
                 return Ok(value);
             }
         }
@@ -169,7 +201,60 @@ async fn request_json(
     Err(anyhow!(last_error))
 }
 
-#[derive(Clone, Debug)]
+/// The order to try the streams in. "Multi" is the official feed and holds
+/// when the others are overloaded.
+fn stream_rank(name: &str) -> u8 {
+    let name = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    if has(&["multi"]) {
+        0
+    } else if has(&["4k", "2160", "uhd", "1440", "2k"]) {
+        1
+    } else if has(&["fhd", "1080", "full", "hd"]) {
+        2
+    } else if has(&["low", "360", "240", "480"]) {
+        4
+    } else {
+        3
+    }
+}
+
+/// Streams of a match: every channel at once, best first, each with a name of
+/// its own.
+pub(crate) async fn match_streams(
+    http: &Arc<dyn HttpClient>,
+    event_ids: &str,
+) -> Result<Vec<LiveStream>> {
+    let found = futures::future::join_all(event_ids.split(',').map(|id| streams(http, id))).await;
+    let mut all: Vec<LiveStream> = Vec::new();
+    let mut failure = None;
+    for channel in found {
+        match channel {
+            Ok(channel) => {
+                for stream in channel {
+                    if !all.iter().any(|known| known.url == stream.url) {
+                        all.push(stream);
+                    }
+                }
+            }
+            Err(error) => failure = Some(error),
+        }
+    }
+    if let Some(error) = failure.filter(|_| all.is_empty()) {
+        return Err(error);
+    }
+    all.sort_by_key(|stream| stream_rank(&stream.name));
+    let names: Vec<String> = all.iter().map(|stream| stream.name.clone()).collect();
+    for (index, stream) in all.iter_mut().enumerate() {
+        let same = names[..index].iter().filter(|name| **name == stream.name).count();
+        if same > 0 {
+            stream.name = format!("{} ({})", stream.name, same + 1);
+        }
+    }
+    Ok(all)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct LiveEvent {
     pub id: String,
     pub championship: String,
@@ -250,8 +335,9 @@ fn parse_events(value: &Value) -> Vec<LiveEvent> {
 
 pub(crate) async fn events(http: &Arc<dyn HttpClient>) -> Result<Vec<LiveEvent>> {
     let mut errors = Vec::new();
-    for host in hosts_to_try(http).await {
-        match request_json(http, &host, "/api/events").await {
+    let mut tried = Vec::new();
+    while let Some(host) = next_host(http, &mut tried).await {
+        match request_json(&host, "/api/events").await {
             Ok(value) => {
                 let events = parse_events(&value);
                 if !events.is_empty() {
@@ -268,9 +354,10 @@ pub(crate) async fn events(http: &Arc<dyn HttpClient>) -> Result<Vec<LiveEvent>>
 
 pub(crate) async fn streams(http: &Arc<dyn HttpClient>, event_id: &str) -> Result<Vec<LiveStream>> {
     let mut errors = Vec::new();
-    for host in hosts_to_try(http).await {
+    let mut tried = Vec::new();
+    while let Some(host) = next_host(http, &mut tried).await {
         let path = format!("/api/event/{event_id}");
-        match request_json(http, &host, &path).await {
+        match request_json(&host, &path).await {
             Ok(value) => {
                 let items = value
                     .get("data")
@@ -334,7 +421,13 @@ pub(crate) async fn streams(http: &Arc<dyn HttpClient>, event_id: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freeflix_http::WreqHttpClient;
+
+    #[test]
+    fn streams_are_tried_in_the_right_order() {
+        let mut names = ["Low", "SD", "HD", "4K", "Multi"];
+        names.sort_by_key(|name| stream_rank(name));
+        assert_eq!(names, ["Multi", "4K", "HD", "SD", "Low"]);
+    }
 
     #[tokio::test]
     #[ignore]
@@ -342,6 +435,9 @@ mod tests {
         let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().expect("http"));
         let events = events(&http).await.expect("live catalogue");
         eprintln!("live events: {}", events.len());
+        if let Ok(path) = std::env::var("SAVE_EVENTS") {
+            std::fs::write(path, serde_json::to_vec(&events).unwrap()).unwrap();
+        }
         for event in events.iter().take(5) {
             eprintln!("{} {} vs {}", event.id, event.home, event.away);
         }
