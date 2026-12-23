@@ -1,4 +1,5 @@
 pub mod anilist;
+pub mod anilist_sync;
 pub mod cinemeta;
 pub mod downloads;
 pub mod language;

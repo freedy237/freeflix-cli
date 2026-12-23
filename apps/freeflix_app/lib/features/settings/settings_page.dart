@@ -10,6 +10,7 @@ import '../../design/columns.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/anilist.dart';
+import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/state.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -38,6 +39,17 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     _tokenController.dispose();
     super.dispose();
+  }
+
+  String _lastSync() {
+    final last = anilistLastSync();
+    final cut = last.lastIndexOf(', ');
+    return cut < 0
+        ? tr('Chaque épisode regardé sera ajouté à ta liste AniList.')
+        : tr('Dernier ajout : {0}, épisode {1}', [
+            last.substring(0, cut),
+            last.substring(cut + 2),
+          ]);
   }
 
   Future<AniListStatus?> _fetchAniListStatus() async {
@@ -300,6 +312,13 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                             const SizedBox(height: 14),
                             _AniListStatusView(status: _anilistStatus),
+                            if (_anilistStatus?.hasToken ?? false) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                _lastSync(),
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ],
                             const SizedBox(height: 14),
                             if (!(_anilistStatus?.hasToken ?? false)) ...[
                               const _AniListSteps(),

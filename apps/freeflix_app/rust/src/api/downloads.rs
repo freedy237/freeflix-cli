@@ -44,6 +44,8 @@ pub struct DownloadJob {
     pub quality: String,
     /// Address of the poster.
     pub image: String,
+    /// Where it comes from, empty for the downloads of older versions.
+    pub source: String,
     pub created_at: i64,
 }
 
@@ -205,6 +207,7 @@ fn job_to_json(job: &DownloadJob) -> Value {
         "error": &job.error,
         "quality": &job.quality,
         "image": &job.image,
+        "source": &job.source,
         "created_at": job.created_at,
     })
 }
@@ -289,6 +292,7 @@ fn job_from_value(value: &Value) -> Option<DownloadJob> {
         error: text_field(object, "error"),
         quality: text_field(object, "quality"),
         image: text_field(object, "image"),
+        source: text_field(object, "source"),
         created_at: object
             .get("created_at")
             .and_then(Value::as_i64)
@@ -1701,6 +1705,7 @@ fn enqueue(
                     error: String::new(),
                     quality,
                     image,
+                    source: source.clone(),
                     created_at: now_unix(),
                 },
             );
@@ -1729,7 +1734,7 @@ fn enqueue(
                 out_dir,
                 temp_dir,
                 stem,
-                source,
+                source: source.clone(),
                 players,
                 episode_url,
                 height,
@@ -1756,6 +1761,7 @@ fn enqueue(
                 error: String::new(),
                 quality,
                 image,
+                source: source.clone(),
                 created_at: now_unix(),
             },
         );
@@ -1960,6 +1966,7 @@ mod tests {
             error: String::new(),
             quality: "1080p".to_string(),
             image: String::new(),
+            source: String::new(),
             created_at,
         }
     }

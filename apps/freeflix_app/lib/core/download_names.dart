@@ -151,3 +151,8 @@ String shelfOf(String folder, String title) => folder.isNotEmpty
   if (found == null || found.start == 0) return (folder, '');
   return (seriesName(folder), folder.substring(found.start));
 }
+
+/// Older downloads do not say where they come from; the posters of
+/// Anime-Sama are easy to recognise.
+String sourceOf(String source, String image) =>
+    source.isEmpty && image.contains('Anime-Sama') ? 'Anime-Sama' : source;

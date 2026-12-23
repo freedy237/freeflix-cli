@@ -101,7 +101,7 @@ fn set_token_in_progress(progress: &mut Value, token: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_token() -> String {
+pub(crate) fn read_token() -> String {
     token_from_progress(&state::load_progress())
 }
 

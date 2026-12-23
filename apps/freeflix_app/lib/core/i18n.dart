@@ -527,6 +527,9 @@ const english = <String, String>{
       'This title is no longer on this source.',
   'Recherche de la bonne page…': 'Looking for the right page…',
   'Chercher sur les autres sources': 'Search the other sources',
+  'Chaque épisode regardé sera ajouté à ta liste AniList.':
+      'Every episode you watch will be added to your AniList list.',
+  'Dernier ajout : {0}, épisode {1}': 'Last added: {0}, episode {1}',
   'Automatique': 'Automatic',
   'Recherche d’autres lecteurs…': 'Looking for other players…',
   'Qualité connue au lancement': 'Quality known once started',

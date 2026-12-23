@@ -91,10 +91,21 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
       _snack(tr('Le fichier terminé est introuvable.'));
       return;
     }
+    // What it is, for the AniList list.
+    final (series, season) = seriesAndSeason(job.folder);
     context.push(
       Uri(
         path: '/player',
-        queryParameters: {'url': job.path, 'title': job.title},
+        queryParameters: {
+          'url': job.path,
+          'title': job.title,
+          if (season.isNotEmpty) ...{
+            'source': sourceOf(job.source, job.image),
+            'series': series,
+            'season': season,
+            'episode': episodeOf(job.title),
+          },
+        },
       ).toString(),
     );
   }

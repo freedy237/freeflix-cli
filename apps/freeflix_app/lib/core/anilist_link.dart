@@ -1,6 +1,10 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+/// Grows each time the app writes on the AniList list of the viewer.
+final anilistChanges = ValueNotifier<int>(0);
 
 /// Where AniList lets anyone register a client; it gives the identifier.
 const anilistClientPage = 'https://anilist.co/settings/developer';

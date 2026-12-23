@@ -52,7 +52,7 @@ pub async fn skip_segments(
     }
 }
 
-fn is_anime(source: &str) -> bool {
+pub(crate) fn is_anime(source: &str) -> bool {
     matches!(source, "Anime-Sama" | "HiAnime" | "GoldenAnime" | "French-Manga")
 }
 
@@ -77,17 +77,19 @@ fn plain_words(text: &str) -> String {
     text.to_lowercase().replace('é', "e")
 }
 
-fn episode_number(title: &str) -> Option<u32> {
+pub(crate) fn episode_number(title: &str) -> Option<u32> {
     number_after(title, &["episode", "ep."]).or_else(|| numbers(title).next())
 }
 
-fn season_number(title: &str) -> Option<u32> {
+pub(crate) fn season_number(title: &str) -> Option<u32> {
     number_after(title, &["saison", "season"])
 }
 
 /// Season an AniList title stands for: "2nd Season", "Season 2", "Title 2".
-fn anime_season(name: &str) -> u32 {
+pub(crate) fn anime_season(name: &str) -> u32 {
     let name = name.to_lowercase();
+    // The number of a part is not the one of a season.
+    let name = &name[..part_at(&name).unwrap_or(name.len())];
     if let Some(season) = season_number(&name) {
         return season;
     }
@@ -110,8 +112,24 @@ fn anime_season(name: &str) -> u32 {
     }
 }
 
+/// Where "Part 2" or "Cour 2" starts, in lower case.
+fn part_at(name: &str) -> Option<usize> {
+    [" part ", " cour "].iter().find_map(|word| {
+        let start = name.find(word)?;
+        name[start + word.len()..]
+            .starts_with(|c: char| c.is_ascii_digit())
+            .then_some(start)
+    })
+}
+
+/// "Title Part 2" goes on with the season of "Title".
+pub(crate) fn is_later_part(name: &str) -> bool {
+    let name = name.to_lowercase();
+    part_at(&name).is_some_and(|start| numbers(&name[start..]).next().unwrap_or(1) > 1)
+}
+
 /// Wrong timings are worse than none: the title and the season must match.
-fn pick_anime<'a>(
+pub(crate) fn pick_anime<'a>(
     found: &'a [AniListMedia],
     title: &str,
     season: u32,
@@ -129,6 +147,7 @@ fn pick_anime<'a>(
             media.id_mal > 0
                 && matches!(media.format.as_str(), "TV" | "TV_SHORT" | "ONA")
                 && (media.episodes == 0 || episode <= media.episodes)
+                && !anime_names(media).iter().any(|name| is_later_part(name))
         })
         .collect();
     let exact = fitting.iter().find(|media| named(media, &|name| name == wanted));
@@ -286,6 +305,10 @@ mod tests {
         assert_eq!(anime_season("Jujutsu Kaisen 2nd Season"), 2);
         assert_eq!(anime_season("Attack on Titan Season 3"), 3);
         assert_eq!(anime_season("Overlord II"), 2);
+        assert_eq!(anime_season("Titre Part 2"), 1);
+        assert_eq!(anime_season("Titre 2nd Season Part 2"), 2);
+        assert!(is_later_part("Titre 2nd Season Part 2") && !is_later_part("Titre Part 1"));
+        assert!(!is_later_part("A Part of Me 2"));
         assert_eq!(anime_season("Mob Psycho 100"), 1);
     }
 

@@ -7,6 +7,7 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/anilist.dart';
+import 'api/anilist_sync.dart';
 import 'api/downloads.dart';
 import 'api/language.dart';
 import 'api/media.dart';
