@@ -11,6 +11,7 @@ import 'core/anilist_link.dart';
 import 'core/i18n.dart';
 import 'core/network.dart';
 import 'core/prefs.dart';
+import 'core/series_memory.dart';
 import 'src/rust/api/anilist_sync.dart';
 import 'core/platform_folders.dart';
 import 'core/poster_provider.dart';
@@ -30,6 +31,7 @@ Future<void> main() async {
     debugPrint('Rust bridge unavailable: $error');
   }
   await prefs.load();
+  await SeriesMemory.load();
   applyDownloadChoices();
   prefs.addListener(applyDownloadChoices);
   meteredNetwork.addListener(applyDownloadChoices);

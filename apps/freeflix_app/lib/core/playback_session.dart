@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import '../src/rust/api/media.dart';
+import 'series_memory.dart';
 
 /// One episode of the season playlist carried from the detail page to the
 /// player. [players] may be empty for sources that resolve them lazily.
@@ -133,14 +136,26 @@ int closestQuality(List<int> heights, int wanted) {
 class PlayerMemory {
   static final Map<String, String> _working = {};
 
-  static void remember(String source, PlayOption player) {
+  static void remember(String source, String series, PlayOption player) {
     _working['$source|${player.language}'] = player.name;
+    unawaited(SeriesMemory.set(source, series, 'player', player.name));
   }
 
-  static List<PlayOption> sort(String source, List<PlayOption> players) {
+  /// The player that worked for this series, else for this source, first.
+  static List<PlayOption> sort(
+    String source,
+    String series,
+    List<PlayOption> players,
+  ) {
     if (players.length < 2) return players;
     final language = players.first.language;
-    final name = _working['$source|$language'];
+    final known = SeriesMemory.get(source, series, 'player');
+    final name =
+        players.any(
+          (player) => player.name == known && player.language == language,
+        )
+        ? known
+        : _working['$source|$language'];
     final index = players.indexWhere(
       (player) => player.name == name && player.language == language,
     );
@@ -169,7 +184,9 @@ class PlaybackSessionStore {
       source: source,
       title: title,
       players: List<PlayOption>.unmodifiable(
-        startIndex == 0 ? PlayerMemory.sort(source, players) : players,
+        startIndex == 0
+            ? PlayerMemory.sort(source, metadata.seriesTitle, players)
+            : players,
       ),
       startIndex: players.isEmpty ? 0 : startIndex.clamp(0, players.length - 1),
       metadata: metadata,
