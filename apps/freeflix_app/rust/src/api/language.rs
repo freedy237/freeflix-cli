@@ -875,6 +875,35 @@ mod tests {
 
     /// The same anime from one language to the other, by the name each source
     /// gives it.
+    /// Films too recent for the English servers: the French page exists.
+    #[test]
+    #[ignore = "live"]
+    fn live_films_without_english() {
+        let films = [
+            ("The Further Mis-Adventures of Cliff Booth", "tt36408401"),
+            ("Spider-Man: Brand New Day", "tt22084616"),
+            ("Predator: Badlands", "tt31227572"),
+            ("Disclosure Day", "tt15047880"),
+            ("Crime 101", "tt32430579"),
+            ("Greenland 2: Migration", "tt14850054"),
+            ("War Machine", "tt15940132"),
+            ("Killing Castro", "tt30057115"),
+        ];
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (title, id) in films {
+            let card = MediaCard {
+                source: "GoldenMS".into(),
+                title: title.into(),
+                url: goldenms_media_url("movie", id),
+                image: String::new(),
+                kind: "movie".into(),
+                subtitle: String::new(),
+            };
+            let found = runtime.block_on(find_in_language(card, "fr".into()));
+            println!("FR {title} -> {:?}", found.map(|card| (card.source, card.title, card.url)));
+        }
+    }
+
     #[tokio::test]
     #[ignore = "live"]
     async fn live_labels_do_not_hide_an_anime() {

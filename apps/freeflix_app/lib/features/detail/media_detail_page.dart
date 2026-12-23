@@ -195,7 +195,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       }
     }
     try {
-      final MediaDetail detail;
+      MediaDetail detail;
       try {
         detail = await _openPage();
       } catch (_) {
@@ -207,6 +207,10 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         _snack(_notFoundMessage(contentLanguage.value));
         return await _load();
       }
+      if (detail.kind == 'movie' && detail.players.isEmpty && mounted) {
+        detail = await _playableVersion(detail);
+      }
+      if (!mounted) return;
       var following = false;
       try {
         following = await isFollowed(
@@ -300,9 +304,63 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }
   }
 
+  /// A recent film often exists in one language only. The version that can be
+  /// played is opened, and said, rather than a page without any player.
+  Future<MediaDetail> _playableVersion(MediaDetail empty) async {
+    final language = _languageOf(_source);
+    if (language.isEmpty) return empty;
+    final (source, url) = (_source, _url);
+    if (url != widget.url) {
+      // The page that was clicked is the other version.
+      _source = widget.source;
+      _url = widget.url;
+    } else if (!await _useLanguage(_otherLanguage)) {
+      return empty;
+    }
+    try {
+      final other = await _openPage();
+      if (other.players.isNotEmpty) {
+        if (mounted) _snack(_notFoundMessage(language));
+        return other;
+      }
+    } catch (_) {
+      // Back to the first page.
+    }
+    _source = source;
+    _url = url;
+    return empty;
+  }
+
+  String get _otherLanguage => switch (_languageOf(_source)) {
+    '' => '',
+    'en' => 'fr',
+    _ => 'en',
+  };
+
+  void _offerOtherLanguage(String message) {
+    final other = _otherLanguage;
+    if (other.isEmpty) return _snack(message);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 8),
+          action: SnackBarAction(
+            label: other == 'en'
+                ? tr('Regarder en anglais')
+                : tr('Regarder en français'),
+            onPressed: () {
+              if (mounted && !_busy) _switchLanguage();
+            },
+          ),
+        ),
+      );
+  }
+
   /// Button "Regarder en anglais" / "Regarder en français".
   Future<void> _switchLanguage() async {
-    final wanted = _languageOf(_source) == 'en' ? 'fr' : 'en';
+    final wanted = _otherLanguage;
     setState(() => _busy = true);
     final found = await _useLanguage(wanted);
     if (!mounted) return;
@@ -699,7 +757,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         ).timeout(const Duration(seconds: 50));
       } catch (error) {
         if (mounted) {
-          _snack(tr('Lecteurs indisponibles : {0}', [errorText(error)]));
+          _offerOtherLanguage(
+            tr('Lecteurs indisponibles : {0}', [errorText(error)]),
+          );
         }
         if (mounted) setState(() => _busy = false);
         return;
@@ -708,7 +768,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }
     if (!mounted) return;
     if (players.isEmpty) {
-      _snack(tr('Aucun lecteur disponible pour cet épisode.'));
+      _offerOtherLanguage(tr('Aucun lecteur disponible pour cet épisode.'));
       return;
     }
     final seasonTitle = _season?.title ?? _selectedSeason?.title ?? 'Saison';
@@ -794,10 +854,22 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       startIndex: startIndex,
       metadata: metadata,
     );
-    await context.push(
-      Uri(path: '/player', queryParameters: {'session': id}).toString(),
+    final other = _otherLanguage;
+    final wanted = await context.push<String>(
+      Uri(
+        path: '/player',
+        queryParameters: {'session': id, if (other.isNotEmpty) 'other': other},
+      ).toString(),
     );
-    if (mounted) await _refreshProgress();
+    if (!mounted) return;
+    if (wanted != null && wanted.isNotEmpty && !_busy) {
+      final before = _url;
+      await _switchLanguage();
+      // An episode is picked again: the two versions may be cut differently.
+      if (mounted && _url != before && !_isSeries) await _playMain();
+      return;
+    }
+    await _refreshProgress();
   }
 
   void _snack(String message) {

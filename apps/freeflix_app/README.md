@@ -2,7 +2,7 @@
 
 L’application de bureau FreeFlix : une interface Cinéma Noir pour six sources
 sélectionnables du terminal, avec un noyau Rust partagé et un lecteur
-`media_kit`/libmpv. Version actuelle : **1.0.0**.
+`media_kit`/libmpv. Version actuelle : **1.0.1**.
 
 ## Fonctionnalités
 

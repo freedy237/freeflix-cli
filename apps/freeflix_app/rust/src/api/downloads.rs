@@ -107,6 +107,9 @@ const DOWNLOAD_STATE_VERSION: u64 = 1;
 /// Shown in place of the speed while there is no connection at all.
 /// Everything is there; the file is being put together.
 const JOINING_MESSAGE: &str = "Assemblage de la vidéo…";
+/// Days during which a failed download is tried again when the app opens.
+const RETRY_DAYS: i64 = 7;
+
 const OFFLINE_MESSAGE: &str = "En attente de la connexion…";
 
 fn jobs() -> &'static Mutex<Vec<DownloadJob>> {
@@ -461,7 +464,11 @@ fn normalize_loaded_state(
             job.total = fs::metadata(&job.path).map_or(0.0, |file| file.len() as f64);
         }
         // Closing the app is not asking to stop: what was going on goes on.
+        // What failed lately gets another chance; a damaged file is judged
+        // apart.
+        let recent = now_unix() - job.created_at < RETRY_DAYS * 86_400;
         let status = match job.status.as_str() {
+            "error" if recent && job.error != DAMAGED && specs.contains_key(&job.id) => "queued",
             "queued" | "running" => "queued",
             "pausing" => "paused",
             _ => continue,
@@ -888,14 +895,50 @@ fn start_queued() {
 }
 
 fn finish_with_error(id: &str, error: String) {
+    let again = !error.contains("Disque plein") && !error.contains(native_download::NO_SPACE);
+    let mut failed = false;
     update_job_and_persist(id, |job| {
         if job.status == "running" || job.status == "pausing" {
+            failed = job.status == "running";
             job.status = "error".to_string();
             job.speed.clear();
             job.eta.clear();
             job.error = error;
         }
     });
+    if failed && again {
+        retry_later(id);
+    }
+}
+
+/// A host that refuses today often answers an hour later: nobody should have
+/// to come back and press a button for the missing episode of a season.
+fn retry_later(id: &str) {
+    static TRIES: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+    let Ok(mut tries) = TRIES.lock() else {
+        return;
+    };
+    let done = tries.get_or_insert_default().entry(id.to_string()).or_default();
+    let Some(pause) = retry_pauses().get(*done).copied() else {
+        return;
+    };
+    *done += 1;
+    let id = id.to_string();
+    thread::spawn(move || {
+        thread::sleep(pause);
+        // Still failed: neither removed, stopped nor started again meanwhile.
+        if current_status(&id) == "error" {
+            resume_download(id);
+        }
+    });
+}
+
+fn retry_pauses() -> [Duration; 3] {
+    #[cfg(test)]
+    if tests::HURRY.load(std::sync::atomic::Ordering::Relaxed) {
+        return [Duration::from_secs(1); 3];
+    }
+    [5, 20, 60].map(|minutes| Duration::from_secs(minutes * 60))
 }
 
 /// Settle a job the user paused, cancelled or removed.
@@ -947,7 +990,14 @@ fn players_elsewhere(spec: &DownloadSpec) -> Vec<PlayOption> {
         .and_then(|all| Some(all.iter().find(|job| job.id == spec.id)?.folder.clone()))
         .unwrap_or_default();
     let (series, season, episode) = names_of(&folder, &spec.title);
-    let language = spec.players.first().map(|player| player.language.clone()).unwrap_or_default();
+    // Without a player yet, the folder says it: "Saison 2 (VOSTFR)".
+    let language = match spec.players.first() {
+        Some(player) => player.language.clone(),
+        None => match season.rsplit_once('(') {
+            Some((_, version)) => version.trim_end_matches([')', ' ']).to_string(),
+            None => return Vec::new(),
+        },
+    };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         return Vec::new();
     };
@@ -1151,6 +1201,10 @@ fn run_job(id: &str) {
                     if !wait_for_connection(id, "") {
                         tries += 1;
                         if tries >= ATTEMPTS_PER_PLAYER && current_status(id) == "running" {
+                            let found = players_elsewhere(&spec);
+                            if !found.is_empty() {
+                                break found;
+                            }
                             finish_with_error(id, friendly_error(&error.to_string(), false));
                             return;
                         }
@@ -1247,12 +1301,14 @@ fn run_job(id: &str) {
             }
             if !switched && !full && !looked_elsewhere && current_status(id) == "running" {
                 looked_elsewhere = true;
-                let found = players_elsewhere(&spec);
+                let mut found = players_elsewhere(&spec);
+                found.retain(|new| !spec.players.iter().any(|known| known.url == new.url));
                 if !found.is_empty() {
-                    // The first place is the one of the player that just failed.
-                    spec.players.truncate(1);
+                    // The first place is the one of the player that just
+                    // failed; the others wait behind for a later try.
                     untried = found.len();
-                    spec.players.extend(found);
+                    let at = spec.players.len().min(1);
+                    spec.players.splice(at..at, found);
                     switched = switch_player(&mut spec, &mut untried);
                 }
             }
@@ -2239,6 +2295,8 @@ pub fn remove_download(id: String, delete_file: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Tries again within a second instead of minutes.
+    pub(super) static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub(super) static OFFLINE: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
     use super::*;
@@ -2502,7 +2560,8 @@ mod tests {
         let completed = test_job("job-completed", "completed", 4);
         let error = test_job("job-error", "error", 5);
         let cancelled = test_job("job-cancelled", "cancelled", 6);
-        let jobs = vec![running, pausing, paused, completed, error, cancelled];
+        let recent = test_job("job-recent", "error", now_unix() - 3600);
+        let jobs = vec![running, pausing, paused, completed, error, cancelled, recent];
         let mut specs = HashMap::new();
         for id in [
             "job-running",
@@ -2511,6 +2570,7 @@ mod tests {
             "job-completed",
             "job-error",
             "job-cancelled",
+            "job-recent",
             "job-orphan",
         ] {
             specs.insert(id.to_string(), test_spec(id));
@@ -2533,6 +2593,7 @@ mod tests {
         assert_eq!(find("job-paused").status, "paused");
         assert_eq!(find("job-completed").status, "completed");
         assert_eq!(find("job-error").status, "error");
+        assert_eq!(find("job-recent").status, "queued", "tried again");
         assert_eq!(find("job-cancelled").status, "cancelled");
 
         assert!(loaded.specs.contains_key("job-running"));
@@ -2787,6 +2848,62 @@ mod tests {
         for job in download_jobs() {
             remove_download(job.id, false).unwrap();
         }
+    }
+
+    /// A host down for a while: the episode comes by itself once it is back.
+    #[test]
+    #[ignore = "takes a minute"]
+    fn a_failed_episode_is_tried_again() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static BACK: AtomicBool = AtomicBool::new(false);
+        let _lock = lock_env();
+        let dir = temp_dir("again");
+        let mut env = EnvGuard::new();
+        env.set("FREEFLIX_DOWNLOAD_STATE", dir.0.join("state.json").as_os_str());
+        env.set("FREEFLIX_DOWNLOAD_DIR", dir.0.join("out").as_os_str());
+        env.set("FREEFLIX_NATIVE_DOWNLOADS", "1");
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                thread::spawn(move || {
+                    let _ = stream.read(&mut [0u8; 4096]);
+                    if !BACK.load(Ordering::Relaxed) {
+                        let _ = stream.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                    let mut film = vec![7u8; 400_000];
+                    film[..12].copy_from_slice(b"\0\0\0\x20ftypisom");
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 400000\r\nConnection: close\r\n\r\n");
+                    let _ = stream.write_all(&film);
+                });
+            }
+        });
+        HURRY.store(true, Ordering::Relaxed);
+        let player = PlayOption {
+            name: "busy".to_string(),
+            url: format!("{base}/film.mp4"),
+            headers: Vec::new(),
+            language: String::new(),
+            slot_json: String::new(),
+        };
+        let episode = EpisodeOption { title: "Un".into(), url: "x".into(), players: vec![player] };
+        download_season("GoldenMS".into(), vec![episode], "Panne/Saison 1".into(), 720, String::new()).unwrap();
+        let id = download_jobs()[0].id.clone();
+        let started = Instant::now();
+        let wait = |wanted: &str| {
+            while current_status(&id) != wanted {
+                assert!(started.elapsed().as_secs() < 170, "{:?}", download_jobs());
+                thread::sleep(Duration::from_millis(50));
+            }
+            println!("AGAIN {wanted} after {:?}", started.elapsed());
+        };
+        wait("error");
+        BACK.store(true, Ordering::Relaxed);
+        wait("completed");
+        HURRY.store(false, Ordering::Relaxed);
+        remove_download(id, true).unwrap();
     }
 
     /// A dead player, and the same episode found on another source.

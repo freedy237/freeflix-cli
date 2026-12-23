@@ -825,9 +825,16 @@ def _with_signature(address: str, content: str) -> str:
     if ("vidzy." not in (parts.hostname or "") or "/hls/" not in parts.path
             or "s" not in urllib.parse.parse_qs(parts.query)):
         return content
+
+    def signed(link):
+        if not link or "s=" in link:
+            return link
+        return f"{link}{'&' if '?' in link else '?'}{parts.query}"
+
+    # The sound of a film in several languages has its own list, in a tag.
     return "\n".join(
-        line if not line or line.startswith("#") or "s=" in line
-        else f"{line}{'&' if '?' in line else '?'}{parts.query}"
+        re.sub(r'URI="([^"]*)"', lambda m: f'URI="{signed(m.group(1))}"', line)
+        if line.startswith("#") else signed(line)
         for line in content.splitlines())
 
 

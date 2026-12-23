@@ -29,13 +29,24 @@ pub(crate) fn with_signature(address: &str, body: String) -> String {
     else {
         return body;
     };
+    let signed = |link: &str| {
+        if link.is_empty() || link.contains("s=") {
+            link.to_string()
+        } else {
+            format!("{link}{}{query}", if link.contains('?') { '&' } else { '?' })
+        }
+    };
     body.lines()
         .map(|line| {
-            if line.is_empty() || line.starts_with('#') || line.contains("s=") {
-                line.to_string()
-            } else {
-                format!("{line}{}{query}", if line.contains('?') { '&' } else { '?' })
+            if !line.starts_with('#') {
+                return signed(line);
             }
+            // The sound of a film in several languages has its own list.
+            let link = line.split_once("URI=\"").and_then(|(before, rest)| {
+                let (link, after) = rest.split_once('"')?;
+                Some(format!("{before}URI=\"{}\"{after}", signed(link)))
+            });
+            link.unwrap_or_else(|| line.to_string())
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -47,10 +58,10 @@ mod tests {
 
     #[test]
     fn the_signature_of_vidzy_follows_every_address() {
-        let list = "#EXTM3U\nv/index.m3u8\nb.ts?x=1\nc.ts?s=k".to_string();
+        let list = "#EXTM3U\nv/index.m3u8\nb.ts?x=1\nc.ts?s=k\n#EXT-X-MEDIA:URI=\"a0/i.m3u8\",NAME=\"VF\"".to_string();
         assert_eq!(
             with_signature("https://u14.vidzy.org/hls/a/master.m3u8?s=T&e=9", list.clone()),
-            "#EXTM3U\nv/index.m3u8?s=T&e=9\nb.ts?x=1&s=T&e=9\nc.ts?s=k"
+            "#EXTM3U\nv/index.m3u8?s=T&e=9\nb.ts?x=1&s=T&e=9\nc.ts?s=k\n#EXT-X-MEDIA:URI=\"a0/i.m3u8?s=T&e=9\",NAME=\"VF\""
         );
         for other in ["https://h.org/hls/m.m3u8?s=T", "https://u14.vidzy.org/px/a/m.m3u8"] {
             assert_eq!(with_signature(other, list.clone()), list);

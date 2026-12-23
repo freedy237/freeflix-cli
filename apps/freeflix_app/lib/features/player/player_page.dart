@@ -49,6 +49,7 @@ class PlayerPage extends StatefulWidget {
     this.sessionId = '',
     this.local,
     this.localSource = '',
+    this.otherLanguage = '',
   });
 
   final String url;
@@ -59,6 +60,10 @@ class PlayerPage extends StatefulWidget {
   /// Series, season and episode of a downloaded file, and its source.
   final PlaybackMetadata? local;
   final String localSource;
+
+  /// Language the page that opened the player can look for, "fr" or "en",
+  /// when nothing can be played here. The player then closes with it.
+  final String otherLanguage;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -2649,6 +2654,20 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
                             icon: const Icon(Icons.refresh_rounded, size: 18),
                             label: Text(tr('Réessayer')),
                           ),
+                          if (widget.otherLanguage.isNotEmpty)
+                            OutlinedButton.icon(
+                              onPressed: () =>
+                                  context.pop(widget.otherLanguage),
+                              icon: const Icon(
+                                Icons.translate_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                widget.otherLanguage == 'en'
+                                    ? tr('Regarder en anglais')
+                                    : tr('Regarder en français'),
+                              ),
+                            ),
                         ],
                       ),
                     ],
