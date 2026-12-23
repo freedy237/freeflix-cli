@@ -49,6 +49,10 @@ def _xpass_decrypt_data(body: str, path: str, token: str):
     except Exception:
         return None
 
+#: Seconds left to the players of Xpass to answer, all together.
+_XPASS_PATIENCE = 7
+
+
 class MediaExtractor:
     """
     Movie and Series extractor based on CineStream.
@@ -473,7 +477,7 @@ class MediaExtractor:
         Decrypted JSON is a list of ``{name, url: /mdata/…/playlist.json}``
         and each playlist.json holds the direct ``file`` (m3u8) entries.
         """
-        from concurrent.futures import ThreadPoolExecutor as _Pool
+        from concurrent.futures import ThreadPoolExecutor as _Pool, wait as _wait
 
         if not tmdb_id:
             return []
@@ -540,10 +544,15 @@ class MediaExtractor:
                         })
                 return out
 
+            # A dead host must not hold back those that answered.
+            pool = _Pool(max_workers=8)
+            waiting = [pool.submit(_one, entry) for entry in entries]
+            _wait(waiting, timeout=_XPASS_PATIENCE)
+            pool.shutdown(wait=False, cancel_futures=True)
             results = []
-            with _Pool(max_workers=6) as _pool:
-                for chunk in _pool.map(_one, entries):
-                    results.extend(chunk)
+            for answer in waiting:  # in the order of the site
+                if answer.done() and not answer.cancelled():
+                    results.extend(answer.result())
             return results
         except Exception:
             return []

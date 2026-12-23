@@ -18,8 +18,8 @@
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0">
     <img src="https://img.shields.io/badge/Application-0.9.0%20preview-E8B44A?style=for-the-badge" alt="FreeFlix App 0.9.0 preview">
   </a>
-  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/v3.1.5">
-    <img src="https://img.shields.io/badge/Terminal-3.1.5-E8B44A?style=for-the-badge" alt="FreeFlix CLI 3.1.5">
+  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/v3.2.0">
+    <img src="https://img.shields.io/badge/Terminal-3.2.0-E8B44A?style=for-the-badge" alt="FreeFlix CLI 3.2.0">
   </a>
 </p>
 
@@ -80,7 +80,7 @@ terminal. [Voir la vidéo en haute qualité](docs/demo-cli.mp4).
 
 ## Deux façons de regarder
 
-| Application desktop — **0.9.0 preview** | Terminal — **CLI 3.1.5** |
+| Application desktop — **0.9.0 preview** | Terminal — **CLI 3.2.0** |
 | --- | --- |
 | Six sources sélectionnables et mémorisées | Les dix sources du terminal |
 | Fiches : synopsis, genres, année, casting, saisons, langues | Menu TUI complet, VF/VOSTFR/VO |
@@ -115,9 +115,9 @@ L’application **0.9.0** est une refonte complète :
 
 ### Le terminal, en image
 
-![Interface TUI de FreeFlix CLI 3.1.5](docs/screenshots/cli.webp)
+![Interface TUI de FreeFlix CLI 3.2.0](docs/screenshots/cli.webp)
 
-Le CLI **3.1.5** est le client historique : TUI complète, téléchargements
+Le CLI **3.2.0** est le client historique : TUI complète, téléchargements
 (torrents inclus), Live TV, Anime4K, diagnostic `freeflix --doctor` et
 notifications de nouveaux épisodes.
 
@@ -128,8 +128,8 @@ notifications de nouveaux épisodes.
   Linux `.deb` et `.rpm` (amd64), Windows `.exe` (x86_64), macOS `.dmg` (Apple
   Silicon) et Android `.apk` (préversion). Le RPM dépend de `gtk3`,
   `mpv-libs`, `ffmpeg` et `yt-dlp` (RPM Fusion pour `mpv-libs`/`ffmpeg`).
-- **CLI 3.1.5** :
-  [release v3.1.5](https://github.com/freedy237/freeflix-cli/releases/tag/v3.1.5)
+- **CLI 3.2.0** :
+  [release v3.2.0](https://github.com/freedy237/freeflix-cli/releases/tag/v3.2.0)
   ou [PyPI](https://pypi.org/project/freeflix-cli/).
 
 ```bash
