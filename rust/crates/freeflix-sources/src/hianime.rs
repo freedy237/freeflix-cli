@@ -270,13 +270,12 @@ impl HiAnime {
             if head.contains("japanese") && !value.is_empty() {
                 metadata.original_title = value.clone();
             } else if head.contains("aired") {
-                let year: String = value
-                    .chars()
-                    .filter(|character| character.is_ascii_digit())
-                    .take(4)
-                    .collect();
-                if year.len() == 4 && metadata.year.is_empty() {
-                    metadata.year = year;
+                // "Sep 29, 2023 to Mar 22, 2024": the day is not the year.
+                let year = value
+                    .split(|character: char| !character.is_ascii_digit())
+                    .find(|digits| digits.len() == 4);
+                if let (Some(year), true) = (year, metadata.year.is_empty()) {
+                    metadata.year = year.to_string();
                 }
             } else if head.contains("duration") {
                 metadata.runtime = value;
