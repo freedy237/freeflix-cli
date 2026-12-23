@@ -21,6 +21,9 @@ import '../../design/tokens.dart';
 import '../../core/test_session.dart';
 import '../../src/rust/api/skip.dart';
 import '../../core/anilist_link.dart';
+import '../../core/data_usage.dart';
+import '../../core/prefs.dart';
+import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/subtitles.dart';
@@ -245,6 +248,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       _player.stream.log.listen((log) => _trace('${log.prefix}: ${log.text}'));
     }
     _segmentSub = _player.stream.position.listen(_followSegments);
+    _usageTimer = Timer.periodic(_usageStep, (_) => _countData());
     _errorSub = _player.stream.error.listen(_handleStreamError);
     _completedSub = _player.stream.completed.listen((completed) {
       if (completed) {
@@ -277,13 +281,23 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     final phone = Platform.isAndroid || Platform.isIOS;
     // The file is erased when the video closes. A phone that is nearly full
     // keeps a shorter advance, in memory.
-    final onDisk = !phone || (await freeSpace() ?? 0) > 5e9;
+    // What is read in advance and never watched is lost data.
+    final short = savingData;
+    final onDisk = !short && (!phone || (await freeSpace() ?? 0) > 5e9);
     final properties = <String, String>{
       'cache': 'yes',
       'cache-on-disk': onDisk ? 'yes' : 'no',
-      'cache-secs': onDisk ? '1800' : '900',
-      'demuxer-readahead-secs': onDisk ? '1800' : '900',
-      'demuxer-max-bytes': onDisk ? '2GiB' : '300MiB',
+      for (final name in ['cache-secs', 'demuxer-readahead-secs'])
+        name: short
+            ? '90'
+            : onDisk
+            ? '1800'
+            : '900',
+      'demuxer-max-bytes': onDisk
+          ? '2GiB'
+          : short
+          ? '80MiB'
+          : '300MiB',
       'demuxer-max-back-bytes': onDisk ? '300MiB' : '48MiB',
       // Analyse the start of the stream, not five segments of it: this alone
       // took most of the wait before the first picture.
@@ -363,6 +377,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       }
     }
     _anilistEpisode = episode;
+    if (widget.local != null) unawaited(markDownloadWatched(path: widget.url));
     try {
       final changed = await anilistRecordEpisode(
         source: widget.local == null ? _source : widget.localSource,
@@ -1081,7 +1096,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   static const _heightKey = 'freeflix.play.height';
 
   /// 4K needs three times the connection of 1080p: only on demand.
-  static const _automaticHeight = 1080;
+  static int get _automaticHeight => savingData ? 480 : 1080;
 
   /// List the qualities of the current player. The others are only asked when
   /// the menu opens: the connection belongs to the video.
@@ -1326,6 +1341,20 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     language: contentLanguage.value,
   ).timeout(const Duration(seconds: 45));
 
+  static const _usageStep = Duration(seconds: 3);
+  Timer? _usageTimer;
+
+  Future<void> _countData() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer || !_currentUrl.startsWith('http')) return;
+    try {
+      final speed = double.tryParse(await platform.getProperty('cache-speed'));
+      DataUsage.addVideo((speed ?? 0) * _usageStep.inSeconds);
+    } catch (_) {
+      // Only an indication.
+    }
+  }
+
   Future<void> _loadSegments() async {
     if (_segments.isNotEmpty || !_isSeries) return;
     final episode = _metadata.episodeUrl;
@@ -1432,6 +1461,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       unawaited(SystemChrome.setPreferredOrientations(const []));
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
+    _usageTimer?.cancel();
+    unawaited(DataUsage.save());
     _segmentSub?.cancel();
     _segment.dispose();
     _advanceTimer?.cancel();

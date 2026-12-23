@@ -51,6 +51,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "freeSpace" -> result.success(cacheDir.usableSpace.toDouble())
                     "openLink" -> result.success(openLink(call.arguments as String))
+                    "metered" -> result.success(metered())
                     "volume" -> result.success(volume())
                     "setVolume" -> {
                         setVolume((call.arguments as Number).toDouble())
@@ -190,6 +191,11 @@ class MainActivity : FlutterActivity() {
     }
 
     /** From Android 11 on, an app may write to Download without asking. */
+    /** Mobile data, or a Wi-Fi shared by another phone. */
+    private fun metered(): Boolean =
+        (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)
+            .isActiveNetworkMetered
+
     private fun openLink(address: String): Boolean = try {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
         true

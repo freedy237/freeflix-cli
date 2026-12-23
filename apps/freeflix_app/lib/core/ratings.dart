@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../src/rust/api/media.dart';
+import 'prefs.dart';
 import '../src/rust/api/ratings.dart';
 
 /// Ratings of the posters. Only those on screen are asked for, in small
@@ -22,7 +23,10 @@ class Ratings extends ChangeNotifier {
   String of(MediaCard card) {
     final rating = _load()[card.url];
     if (rating != null) return rating;
-    if (card.url.isNotEmpty && card.kind != 'live' && _asked.add(card.url)) {
+    if (!savingData &&
+        card.url.isNotEmpty &&
+        card.kind != 'live' &&
+        _asked.add(card.url)) {
       _wanted[card.url] = card;
       // A row that is only passing by must not start anything.
       _delay ??= Timer(const Duration(milliseconds: 700), _ask);

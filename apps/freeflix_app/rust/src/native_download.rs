@@ -16,7 +16,7 @@ use futures::StreamExt;
 
 use freeflix_http::{block_on_io, StreamResponse, WreqHttpClient};
 
-use crate::android;
+use crate::{android, limits};
 use crate::api::media::nominal_height;
 
 const CONCURRENT_SEGMENTS: usize = 6;
@@ -52,6 +52,8 @@ impl Report {
 }
 
 pub(crate) type Progress<'a> = &'a (dyn Fn(Report) + Sync);
+
+pub(crate) const NO_SPACE: &str = "Pas assez de place sur le disque";
 
 const REPORT_EVERY: Duration = Duration::from_millis(500);
 
@@ -145,9 +147,24 @@ async fn open(
 }
 
 async fn next_chunk(response: &mut StreamResponse) -> Result<Option<Vec<u8>>> {
-    Ok(tokio::time::timeout(STALL_TIMEOUT, response.chunk())
+    let chunk = tokio::time::timeout(STALL_TIMEOUT, response.chunk())
         .await
-        .map_err(|_| anyhow!("la connexion s'est arrêtée"))??)
+        .map_err(|_| anyhow!("la connexion s'est arrêtée"))??;
+    limits::pace(chunk.as_ref().map_or(0, Vec::len)).await;
+    Ok(chunk)
+}
+
+/// Said at the beginning, not after hours of download.
+fn check_space(folder: &Path, received: u64, total: u64) -> Result<()> {
+    let missing = limits::free_space(folder)
+        .and_then(|free| limits::missing_space(free, received, total));
+    match missing {
+        Some(missing) => bail!(
+            "{NO_SPACE} : il manque environ {} Mo.",
+            missing.div_ceil(1_000_000)
+        ),
+        None => Ok(()),
+    }
 }
 
 async fn bytes(
@@ -482,8 +499,10 @@ async fn hls(
             report.speed = speed.at(started.elapsed().as_secs_f64(), received);
         }
         progress(report);
+        report
     };
     report();
+    let mut space_checked = false;
     let mut work = futures::stream::iter(missing.into_iter().map(|index| {
         let segment = &playlist.segments[index];
         let (keys, received, kept, finished) = (&keys, &received, &kept, &finished);
@@ -526,7 +545,14 @@ async fn hls(
                 }
                 None => break,
             },
-            _ = tick.tick() => report(),
+            _ = tick.tick() => {
+                let report = report();
+                // The size is known once a few pieces are there.
+                if !space_checked && done.load(Ordering::Relaxed) >= 4.min(total) {
+                    space_checked = true;
+                    check_space(request.temp_dir, report.received, report.total)?;
+                }
+            }
         }
     }
     drop(work);
@@ -610,6 +636,8 @@ async fn file(
         offset = 0;
     }
     let total = response.length.map(|length| length + offset);
+    // One copy only: the file grows in place.
+    check_space(request.temp_dir, total.unwrap_or(0), total.unwrap_or(0).saturating_sub(offset))?;
     let mut output = OpenOptions::new()
         .create(true)
         .append(offset > 0)

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/i18n.dart';
 import '../../core/poster_provider.dart';
 import '../../design/poster.dart';
 import '../../design/tokens.dart';
@@ -20,7 +21,11 @@ class ActiveDownload extends StatelessWidget {
     required this.onRemove,
     required this.removeLabel,
     this.error = '',
+    this.onFirst,
   });
+
+  /// Pass before the others that wait.
+  final VoidCallback? onFirst;
 
   final String image;
   final String title;
@@ -102,6 +107,12 @@ class ActiveDownload extends StatelessWidget {
                   style: textTheme.titleMedium,
                 ),
               ),
+              if (onFirst != null)
+                IconButton(
+                  tooltip: tr('Télécharger en premier'),
+                  onPressed: onFirst,
+                  icon: const Icon(Icons.vertical_align_top_rounded),
+                ),
               IconButton(
                 tooltip: actionLabel,
                 onPressed: action,

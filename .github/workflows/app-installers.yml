@@ -226,7 +226,12 @@ jobs:
 
   release:
     name: Attach installers to GitHub Release
-    if: startsWith(github.ref, 'refs/tags/app-v')
+    # A late macOS runner must not hold the others back: run the failed jobs
+    # again and its file joins the release.
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/app-v') &&
+      needs.tests.result == 'success' && needs.linux.result == 'success' &&
+      needs.android.result == 'success' && needs.windows.result == 'success'
     needs: [tests, linux, android, windows, macos]
     runs-on: ubuntu-latest
     steps:

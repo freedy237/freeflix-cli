@@ -8,7 +8,7 @@ import 'media.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active`, `already_there`, `complete_job`, `current_status`, `default`, `discard_partial`, `download_state_path`, `downloads_root`, `enqueue`, `file_stem`, `find_output`, `find_players`, `find_tool`, `finish_with_error`, `folder_name`, `format_seconds`, `format_speed`, `friendly_error`, `headers_field`, `home_dir`, `initial_state`, `is_active`, `is_media_url`, `job_from_value`, `job_percent`, `job_to_json`, `jobs`, `kill_tree`, `load_state_file`, `new_id`, `non_empty`, `normalize_loaded_state`, `now_unix`, `online`, `only_native`, `owns_queue`, `parse_progress`, `persist_lock`, `persist_state`, `player_from_value`, `player_to_json`, `pump_queue`, `remove_spec`, `remove_temp_dir`, `resolve_player`, `resolve_state_path`, `run_download`, `run_job`, `run_native`, `run_ytdlp`, `safe_download_path`, `sanitize_file_name`, `settle_stopped`, `show_downloads`, `snapshot_state`, `spec_from_value`, `spec_to_json`, `specs`, `start_queued`, `started_by_ytdlp`, `startup_state`, `state_to_json`, `store_link`, `switch_player`, `text_field`, `update_job_and_persist`, `update_job`, `wait_for_connection`, `wait_while_running`, `write_state_file`, `ytdlp_arguments`
+// These functions are ignored because they are not marked as `pub`: `active`, `already_there`, `collect_videos`, `complete_job`, `current_status`, `default_root`, `default`, `discard_partial`, `download_state_path`, `downloads_root`, `enqueue`, `file_stem`, `find_output`, `find_players`, `find_tool`, `finish_with_error`, `folder_name`, `forgotten_job`, `format_seconds`, `format_speed`, `friendly_error`, `headers_field`, `home_dir`, `initial_state`, `is_active`, `is_media_url`, `is_video`, `job_from_value`, `job_percent`, `job_to_json`, `jobs`, `kill_tree`, `load_state_file`, `looks_like_video`, `new_id`, `non_empty`, `normalize_loaded_state`, `now_unix`, `online`, `only_native`, `owns_queue`, `parse_progress`, `persist_lock`, `persist_state`, `player_from_value`, `player_to_json`, `pump_queue`, `remove_spec`, `remove_temp_dir`, `resolve_player`, `resolve_state_path`, `run_download`, `run_job`, `run_native`, `run_ytdlp`, `safe_download_path`, `sanitize_file_name`, `settle_stopped`, `show_downloads`, `snapshot_state`, `spec_from_value`, `spec_to_json`, `specs`, `start_queued`, `started_by_ytdlp`, `startup_state`, `state_to_json`, `store_link`, `switch_player`, `text_field`, `update_job_and_persist`, `update_job`, `wait_for_connection`, `wait_while_running`, `writable`, `write_state_file`, `ytdlp_arguments`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DownloadSpec`, `LoadedState`, `Outcome`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
@@ -63,6 +63,50 @@ Future<int> downloadSeason({
 Future<List<DownloadJob>> downloadJobs() =>
     RustLib.instance.api.crateApiDownloadsDownloadJobs();
 
+/// `held` stops everything until it is lifted: a phone that left the Wi-Fi.
+/// `folder` is empty for the usual one; false when it cannot be written.
+bool setDownloadOptions({
+  required int parallel,
+  required int kilobytesPerSecond,
+  required bool held,
+  required String folder,
+}) => RustLib.instance.api.crateApiDownloadsSetDownloadOptions(
+  parallel: parallel,
+  kilobytesPerSecond: kilobytesPerSecond,
+  held: held,
+  folder: folder,
+);
+
+/// Where the videos go.
+String downloadFolder() =>
+    RustLib.instance.api.crateApiDownloadsDownloadFolder();
+
+/// Bytes left where the videos go, 0 when unknown.
+double downloadSpaceLeft() =>
+    RustLib.instance.api.crateApiDownloadsDownloadSpaceLeft();
+
+/// Bytes downloaded since the application started.
+double downloadedBytes() =>
+    RustLib.instance.api.crateApiDownloadsDownloadedBytes();
+
+Future<void> pauseAllDownloads() =>
+    RustLib.instance.api.crateApiDownloadsPauseAllDownloads();
+
+Future<void> resumeAllDownloads() =>
+    RustLib.instance.api.crateApiDownloadsResumeAllDownloads();
+
+/// Next in line, before the others that wait.
+Future<void> downloadFirst({required String id}) =>
+    RustLib.instance.api.crateApiDownloadsDownloadFirst(id: id);
+
+Future<void> markDownloadWatched({required String path}) =>
+    RustLib.instance.api.crateApiDownloadsMarkDownloadWatched(path: path);
+
+/// List again the videos of the folder that the application forgot, after a
+/// new installation for example. Returns how many.
+Future<int> findForgottenDownloads() =>
+    RustLib.instance.api.crateApiDownloadsFindForgottenDownloads();
+
 Future<void> pauseDownload({required String id}) =>
     RustLib.instance.api.crateApiDownloadsPauseDownload(id: id);
 
@@ -105,6 +149,9 @@ class DownloadJob {
 
   /// Where it comes from, empty for the downloads of older versions.
   final String source;
+
+  /// The file was watched to its end.
+  final bool watched;
   final PlatformInt64 createdAt;
 
   const DownloadJob({
@@ -122,6 +169,7 @@ class DownloadJob {
     required this.quality,
     required this.image,
     required this.source,
+    required this.watched,
     required this.createdAt,
   });
 
@@ -141,6 +189,7 @@ class DownloadJob {
       quality.hashCode ^
       image.hashCode ^
       source.hashCode ^
+      watched.hashCode ^
       createdAt.hashCode;
 
   @override
@@ -162,5 +211,6 @@ class DownloadJob {
           quality == other.quality &&
           image == other.image &&
           source == other.source &&
+          watched == other.watched &&
           createdAt == other.createdAt;
 }

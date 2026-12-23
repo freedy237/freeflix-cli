@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `anime_season`, `anime_segments`, `episode_number`, `is_anime`, `json`, `number_after`, `numbers`, `parse_aniskip`, `parse_introdb`, `pick_anime`, `plain_words`, `season_number`, `sensible`, `series_segments`
+// These functions are ignored because they are not marked as `pub`: `anime_season`, `anime_segments`, `episode_number`, `is_anime`, `is_later_part`, `json`, `number_after`, `numbers`, `parse_aniskip`, `parse_introdb`, `part_at`, `pick_anime`, `plain_words`, `season_number`, `sensible`, `series_segments`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
 
 /// Empty when nobody described this episode. `duration` in seconds.

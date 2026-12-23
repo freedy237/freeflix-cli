@@ -539,4 +539,39 @@ const english = <String, String>{
   'Voir': 'View',
   'Recherche d’un lecteur…': 'Looking for a player…',
   'Recommandé : {0}': 'Recommended: {0}',
+  'Connexion et téléchargements': 'Connection and downloads',
+  'Économiser les données': 'Save data',
+  'Lecture en 480p au départ, et peu de vidéo chargée d’avance.':
+      'Playback starts in 480p, with little video loaded in advance.',
+  'Télécharger seulement en Wi-Fi': 'Download on Wi-Fi only',
+  'En données mobiles, les téléchargements attendent.':
+      'On mobile data, downloads wait.',
+  'Téléchargements en même temps': 'Downloads at the same time',
+  'Vitesse maximale': 'Maximum speed',
+  'Sans limite': 'No limit',
+  '{0} Ko/s': '{0} KB/s',
+  'Dossier des vidéos': 'Video folder',
+  'Utiliser ce dossier': 'Use this folder',
+  'Retrouver mes anciennes vidéos': 'Find my older videos',
+  'Les prochains téléchargements iront dans {0}':
+      'The next downloads will go to {0}',
+  'Impossible d’écrire dans ce dossier.': 'This folder cannot be written to.',
+  'Aucune autre vidéo dans le dossier.': 'No other video in the folder.',
+  '{0} vidéo retrouvée': '{0} video found',
+  '{0} vidéos retrouvées': '{0} videos found',
+  'Ce mois-ci : environ {0} en lecture, {1} en téléchargement.':
+      'This month: about {0} watched, {1} downloaded.',
+  '{0} libres': '{0} free',
+  'En attente du Wi-Fi, comme choisi dans les réglages.':
+      'Waiting for Wi-Fi, as chosen in the settings.',
+  'Tout mettre en pause': 'Pause all',
+  'Tout reprendre': 'Resume all',
+  'Supprimer l’épisode vu ({1})': 'Delete the watched episode ({1})',
+  'Supprimer les {0} épisodes vus ({1})':
+      'Delete the {0} watched episodes ({1})',
+  'Supprimer ce qui a été vu ?': 'Delete what has been watched?',
+  'Télécharger en premier': 'Download first',
+  'Vu': 'Watched',
+  '{0}, environ {1}': '{0}, about {1}',
+  'Environ {0} en tout, {1} libres.': 'About {0} in total, {1} free.',
 };

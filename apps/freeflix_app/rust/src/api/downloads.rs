@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-use crate::{android, native_download};
+use crate::{android, limits, native_download};
 
 use super::media::{
     episode_players_inner, nominal_height, probe_stream_inner, resolve_play_inner, EpisodeOption, Header, PlayOption,
@@ -46,6 +46,8 @@ pub struct DownloadJob {
     pub image: String,
     /// Where it comes from, empty for the downloads of older versions.
     pub source: String,
+    /// The file was watched to its end.
+    pub watched: bool,
     pub created_at: i64,
 }
 
@@ -97,7 +99,6 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "webm", "mov", "m4v", "avi", "ts"];
 /// Hosts reset the connection when too many episodes are fetched at once.
-const MAX_ACTIVE_DOWNLOADS: usize = 2;
 const ATTEMPTS_PER_PLAYER: u32 = 3;
 /// Signed links usually live a few hours; renew them well before that.
 const LINK_LIFETIME_SECONDS: i64 = 20 * 60;
@@ -148,7 +149,19 @@ fn home_dir() -> Option<String> {
         .find(|value| !value.trim().is_empty())
 }
 
+/// Folder chosen by the user, empty for the usual one.
+static CHOSEN_ROOT: Mutex<String> = Mutex::new(String::new());
+
 fn downloads_root() -> PathBuf {
+    let chosen = CHOSEN_ROOT.lock().map(|chosen| chosen.clone()).unwrap_or_default();
+    if chosen.is_empty() {
+        default_root()
+    } else {
+        PathBuf::from(chosen)
+    }
+}
+
+fn default_root() -> PathBuf {
     if let Ok(directory) = std::env::var("FREEFLIX_DOWNLOAD_DIR") {
         if !directory.trim().is_empty() {
             return PathBuf::from(directory);
@@ -208,6 +221,7 @@ fn job_to_json(job: &DownloadJob) -> Value {
         "quality": &job.quality,
         "image": &job.image,
         "source": &job.source,
+        "watched": job.watched,
         "created_at": job.created_at,
     })
 }
@@ -293,6 +307,7 @@ fn job_from_value(value: &Value) -> Option<DownloadJob> {
         quality: text_field(object, "quality"),
         image: text_field(object, "image"),
         source: text_field(object, "source"),
+        watched: object.get("watched").and_then(Value::as_bool).unwrap_or(false),
         created_at: object
             .get("created_at")
             .and_then(Value::as_i64)
@@ -514,14 +529,15 @@ fn persist_state() {
 }
 
 fn safe_download_path(path: &Path) -> Option<(PathBuf, PathBuf)> {
-    let parent = path.parent()?;
     let file_name = path.file_name()?;
-    let root = fs::canonicalize(downloads_root()).ok()?;
-    let parent = fs::canonicalize(parent).ok()?;
-    if !parent.starts_with(&root) {
-        return None;
-    }
-    Some((root, parent.join(file_name)))
+    let parent = fs::canonicalize(path.parent()?).ok()?;
+    // The folder may have been changed since.
+    [downloads_root(), default_root()].iter().find_map(|root| {
+        let root = fs::canonicalize(root).ok()?;
+        parent
+            .starts_with(&root)
+            .then(|| (root, parent.join(file_name)))
+    })
 }
 
 fn remove_temp_dir(path: &Path) {
@@ -846,7 +862,7 @@ fn start_queued() {
         };
         // Jobs are inserted at the front: walk from the oldest.
         for job in all.iter_mut().rev() {
-            if active.len() >= MAX_ACTIVE_DOWNLOADS {
+            if active.len() >= limits::parallel() || limits::held() {
                 break;
             }
             if !owns_queue() {
@@ -1183,7 +1199,9 @@ fn run_job(id: &str) {
             .is_some_and(|player| player.url == spec.url && !is_media_url(&spec.url));
         // Never resolved so far (season download): do not insist on a dead one.
         let unresolved = unresolved || spec.url.is_empty();
-        let full = error.contains("No space left") || error.contains("os error 28");
+        let full = error.contains("No space left")
+            || error.contains("os error 28")
+            || error.contains(native_download::NO_SPACE);
         if attempts < ATTEMPTS_PER_PLAYER && !(unresolved && untried > 0) && !full {
             update_job(id, |job| {
                 job.speed.clear();
@@ -1246,8 +1264,8 @@ fn complete_job(id: &str, spec: &DownloadSpec) {
             .map(|metadata| metadata.len() > 0)
             .unwrap_or(false)
     });
-    let Some(path) = path else {
-        finish_with_error(id, "Le fichier téléchargé est introuvable ou vide.".to_string());
+    let Some(path) = path.filter(|path| is_video(Path::new(path))) else {
+        finish_with_error(id, "Le fichier téléchargé est vide ou abîmé.".to_string());
         return;
     };
     remove_temp_dir(&spec.temp_dir);
@@ -1263,6 +1281,23 @@ fn complete_job(id: &str, spec: &DownloadSpec) {
     });
     remove_spec(id);
     persist_state();
+}
+
+/// Whether a file starts like a video: MP4, MPEG-TS, Matroska or AVI.
+fn is_video(path: &Path) -> bool {
+    use std::io::Read;
+    let mut start = Vec::new();
+    let read = fs::File::open(path)
+        .and_then(|file| file.take(400).read_to_end(&mut start));
+    read.is_ok() && looks_like_video(&start)
+}
+
+fn looks_like_video(start: &[u8]) -> bool {
+    let transport = start.first() == Some(&0x47) && start.get(188).is_none_or(|b| *b == 0x47);
+    start.get(4..8) == Some(b"ftyp")
+        || transport
+        || start.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
+        || start.starts_with(b"RIFF")
 }
 
 /// Kill yt-dlp and the ffmpeg it may have started.
@@ -1314,6 +1349,10 @@ fn ytdlp_arguments(spec: &DownloadSpec) -> Vec<String> {
     ]
     .map(str::to_string)
     .to_vec();
+    if limits::speed_limit() > 0 {
+        arguments.push("--limit-rate".to_string());
+        arguments.push(limits::speed_limit().to_string());
+    }
     if spec.height > 0 {
         // Select inside the master playlist: a variant link alone would lose
         // an audio track published separately.
@@ -1706,6 +1745,7 @@ fn enqueue(
                     quality,
                     image,
                     source: source.clone(),
+                    watched: false,
                     created_at: now_unix(),
                 },
             );
@@ -1762,6 +1802,7 @@ fn enqueue(
                 quality,
                 image,
                 source: source.clone(),
+                watched: false,
                 created_at: now_unix(),
             },
         );
@@ -1774,6 +1815,201 @@ pub fn download_jobs() -> Vec<DownloadJob> {
     let mut all = jobs().lock().map(|all| all.clone()).unwrap_or_default();
     all.sort_by(|left, right| right.created_at.cmp(&left.created_at));
     all
+}
+
+/// `held` stops everything until it is lifted: a phone that left the Wi-Fi.
+/// `folder` is empty for the usual one; false when it cannot be written.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_download_options(
+    parallel: u32,
+    kilobytes_per_second: u32,
+    held: bool,
+    folder: String,
+) -> bool {
+    limits::set(parallel as usize, u64::from(kilobytes_per_second) * 1000, held);
+    let folder = folder.trim().to_string();
+    let usable = folder.is_empty() || {
+        let path = Path::new(&folder);
+        path.is_absolute() && fs::create_dir_all(path).is_ok() && writable(path)
+    };
+    if let Ok(mut chosen) = CHOSEN_ROOT.lock() {
+        *chosen = if usable { folder } else { String::new() };
+    }
+    if held {
+        // The workers see it, keep their pieces and leave.
+        for job in download_jobs() {
+            if job.status == "running" {
+                update_job(&job.id, |job| {
+                    job.status = "queued".to_string();
+                    job.speed.clear();
+                    job.eta.clear();
+                });
+            }
+        }
+        persist_state();
+    }
+    thread::spawn(pump_queue);
+    usable
+}
+
+fn writable(folder: &Path) -> bool {
+    let probe = folder.join(".freeflix");
+    let written = fs::write(&probe, b"").is_ok();
+    let _ = fs::remove_file(probe);
+    written
+}
+
+/// Where the videos go.
+#[flutter_rust_bridge::frb(sync)]
+pub fn download_folder() -> String {
+    downloads_root().to_string_lossy().into_owned()
+}
+
+/// Bytes left where the videos go, 0 when unknown.
+#[flutter_rust_bridge::frb(sync)]
+pub fn download_space_left() -> f64 {
+    limits::free_space(&downloads_root()).unwrap_or(0) as f64
+}
+
+/// Bytes downloaded since the application started.
+#[flutter_rust_bridge::frb(sync)]
+pub fn downloaded_bytes() -> f64 {
+    limits::received() as f64
+}
+
+pub fn pause_all_downloads() {
+    for job in download_jobs() {
+        if matches!(job.status.as_str(), "queued" | "running") {
+            pause_download(job.id);
+        }
+    }
+}
+
+pub fn resume_all_downloads() {
+    // The oldest first, as they were.
+    for job in download_jobs().into_iter().rev() {
+        if matches!(job.status.as_str(), "paused" | "error") {
+            resume_download(job.id);
+        }
+    }
+}
+
+/// Next in line, before the others that wait.
+pub fn download_first(id: String) {
+    if let Ok(mut all) = jobs().lock() {
+        if let Some(index) = all.iter().position(|job| job.id == id) {
+            // The queue is read from the end.
+            let job = all.remove(index);
+            all.push(job);
+        }
+    }
+    persist_state();
+}
+
+pub fn mark_download_watched(path: String) {
+    let found = jobs().lock().ok().and_then(|mut all| {
+        let job = all.iter_mut().find(|job| job.path == path && !job.watched)?;
+        job.watched = true;
+        Some(())
+    });
+    if found.is_some() {
+        persist_state();
+    }
+}
+
+/// List again the videos of the folder that the application forgot, after a
+/// new installation for example. Returns how many.
+pub fn find_forgotten_downloads() -> u32 {
+    let root = downloads_root();
+    let mut files = Vec::new();
+    collect_videos(&root, 0, &mut files);
+    let mut added = 0;
+    if let Ok(mut all) = jobs().lock() {
+        for path in files {
+            let name = path.to_string_lossy().into_owned();
+            if all.iter().any(|job| job.path == name) || !is_video(&path) {
+                continue;
+            }
+            let Some(mut job) = forgotten_job(&root, &path) else {
+                continue;
+            };
+            let known = all.iter().find(|other| other.folder == job.folder);
+            job.image = known.map(|other| other.image.clone()).unwrap_or_default();
+            all.insert(0, job);
+            added += 1;
+        }
+    }
+    if added > 0 {
+        persist_state();
+    }
+    added
+}
+
+fn collect_videos(folder: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // `.temp` holds what is still being downloaded.
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            if depth < 3 {
+                collect_videos(&path, depth + 1, files);
+            }
+        } else if path.extension().is_some_and(|extension| {
+            VIDEO_EXTENSIONS.contains(&extension.to_string_lossy().to_lowercase().as_str())
+        }) {
+            files.push(path);
+        }
+    }
+}
+
+fn forgotten_job(root: &Path, path: &Path) -> Option<DownloadJob> {
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let folder = path
+        .parent()?
+        .strip_prefix(root)
+        .ok()?
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/");
+    // "Titre - 1080p"
+    let (title, quality) = match stem.rsplit_once(" - ") {
+        Some((title, end))
+            if end.strip_suffix('p').is_some_and(|rows| rows.parse::<u32>().is_ok()) =>
+        {
+            (title.to_string(), end.to_string())
+        }
+        _ => (stem, String::new()),
+    };
+    let data = fs::metadata(path).ok()?;
+    let created_at = data
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |age| age.as_secs() as i64);
+    Some(DownloadJob {
+        id: new_id(),
+        title,
+        folder,
+        status: "completed".to_string(),
+        percent: 100.0,
+        speed: String::new(),
+        eta: String::new(),
+        received: data.len() as f64,
+        total: data.len() as f64,
+        path: path.to_string_lossy().into_owned(),
+        error: String::new(),
+        quality,
+        image: String::new(),
+        source: String::new(),
+        watched: false,
+        created_at,
+    })
 }
 
 pub fn pause_download(id: String) {
@@ -1967,6 +2203,7 @@ mod tests {
             quality: "1080p".to_string(),
             image: String::new(),
             source: String::new(),
+            watched: false,
             created_at,
         }
     }
@@ -1996,6 +2233,38 @@ mod tests {
             height: 1080,
             resolved_at: 77,
         }
+    }
+
+    #[test]
+    fn forgotten_videos_are_listed_again() {
+        let root = Path::new("/videos");
+        let dir = temp_dir("forgotten");
+        assert!(forgotten_job(root, &dir.0.join("x.mp4")).is_none(), "outside");
+        let season = dir.0.join("From").join("Saison 1");
+        fs::create_dir_all(season.join(".temp")).unwrap();
+        let video = b"\0\0\0\x20ftypisom0000";
+        fs::write(season.join("From - S01E03 - Choosing Day - 1080p.mp4"), video).unwrap();
+        fs::write(season.join("notes.txt"), b"x").unwrap();
+        fs::write(season.join(".temp").join("morceau.mp4"), video).unwrap();
+        let mut files = Vec::new();
+        collect_videos(&dir.0, 0, &mut files);
+        assert_eq!(files.len(), 1);
+        let job = forgotten_job(&dir.0, &files[0]).unwrap();
+        assert_eq!(job.folder, "From/Saison 1");
+        assert_eq!(job.title, "From - S01E03 - Choosing Day");
+        assert_eq!((job.quality.as_str(), job.status.as_str()), ("1080p", "completed"));
+    }
+
+    #[test]
+    fn a_web_page_is_not_a_video() {
+        assert!(looks_like_video(b"\0\0\0\x20ftypisom"));
+        assert!(looks_like_video(&[0x1A, 0x45, 0xDF, 0xA3, 1]));
+        let mut transport = vec![0; 376];
+        transport[0] = 0x47;
+        transport[188] = 0x47;
+        assert!(looks_like_video(&transport));
+        assert!(!looks_like_video(b"<!doctype html>"));
+        assert!(!looks_like_video(b""));
     }
 
     #[test]
