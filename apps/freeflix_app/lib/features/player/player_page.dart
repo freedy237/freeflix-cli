@@ -23,6 +23,8 @@ import '../../src/rust/api/skip.dart';
 import '../../core/anilist_link.dart';
 import '../../core/data_usage.dart';
 import '../../core/prefs.dart';
+import '../../core/preload.dart';
+import '../../core/watching.dart';
 import '../../core/quality_guard.dart';
 import '../../core/series_memory.dart';
 import '../../src/rust/api/downloads.dart';
@@ -241,6 +243,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _headers = _parseHeaders(widget.headersJson);
     _masterUrl = widget.url;
     _currentUrl = widget.url;
+    ensurePlayer();
+    watching.value = true;
     _player = Player(
       configuration: const PlayerConfiguration(bufferSize: 64 * 1024 * 1024),
     );
@@ -1602,6 +1606,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       unawaited(SystemChrome.setPreferredOrientations(const []));
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
+    // Not while the page is being removed: others listen to it.
+    scheduleMicrotask(() => watching.value = false);
     _usageTimer?.cancel();
     _bufferingSub?.cancel();
     unawaited(DataUsage.save());

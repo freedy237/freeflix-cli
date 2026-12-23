@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:ui' show FrameTiming;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/freeflix_app.dart';
@@ -20,6 +19,7 @@ import 'core/rust_bootstrap.dart';
 import 'src/rust/api/downloads.dart';
 
 Future<void> main() async {
+  final clock = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await initRust();
@@ -30,13 +30,14 @@ Future<void> main() async {
     // bridge failure itself instead of blocking the whole app.
     debugPrint('Rust bridge unavailable: $error');
   }
-  await prefs.load();
-  await SeriesMemory.load();
+  await (prefs.load(), SeriesMemory.load()).wait;
   applyDownloadChoices();
   prefs.addListener(applyDownloadChoices);
   meteredNetwork.addListener(applyDownloadChoices);
   watchNetwork();
-  MediaKit.ensureInitialized();
+  // Pictures kept decoded: less on a phone, which closes greedy applications.
+  PaintingBinding.instance.imageCache.maximumSizeBytes =
+      (Platform.isAndroid ? 56 : 140) << 20;
   if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
     try {
       await windowManager.ensureInitialized();
@@ -47,7 +48,14 @@ Future<void> main() async {
       debugPrint('Window manager unavailable: $error');
     }
   }
-  if (const bool.fromEnvironment('PLAYER_TRACE')) _reportSlowFrames();
+  if (const bool.fromEnvironment('PLAYER_TRACE')) {
+    _reportSlowFrames();
+    unawaited(
+      WidgetsBinding.instance.waitUntilFirstFrameRasterized.then(
+        (_) => stderr.writeln('[start] ${clock.elapsedMilliseconds} ms'),
+      ),
+    );
+  }
   runApp(const FreeFlixApp());
   unawaited(PosterProvider.prune());
   // After the first page: opening the app comes first.
