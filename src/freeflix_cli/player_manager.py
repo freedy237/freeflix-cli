@@ -2233,7 +2233,7 @@ def _proxy_download_url(stream_url: str, headers: dict, player_config: dict,
 
         host = (urlparse(stream_url).hostname or "").lower()
         needs_proxy = (
-            (player_config or {}).get("type") in ("fsvid", "uqload")
+            (player_config or {}).get("type") in ("fsvid", "uqload", "moviez")
             or any(h in host for h in ("vidzy", "fsvid", "uqload"))
         )
         if not (".m3u8" in stream_url.lower() and needs_proxy):

@@ -505,7 +505,8 @@ class MediaExtractor:
             if not isinstance(entries, list):
                 return []
 
-            headers = {"Referer": f"{base_url}/"}
+            # Several of its hosts refuse the pieces without the Origin.
+            headers = {"Referer": f"{base_url}/", "Origin": base_url}
 
             def _one(entry):
                 if not isinstance(entry, dict):
@@ -533,6 +534,7 @@ class MediaExtractor:
                             "quality": src.get("label") or "Multi",
                             "url": file_url,
                             "type": ("M3U8" if "m3u8" in file_url.lower()
+                                     or "/master.txt" in file_url.lower()
                                      else "VIDEO"),
                             "headers": dict(headers),
                         })

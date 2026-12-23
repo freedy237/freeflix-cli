@@ -7,6 +7,7 @@ on an expired token (see ``resilient_body``), and serves a small web player.
 Binds to 127.0.0.1 on a random port, started lazily on first playback.
 """
 
+import itertools
 import threading
 import socket
 import json
@@ -780,6 +781,56 @@ def fetch_with_retry(url, headers, method="GET", stream=False, max_retries=4,
                        else min(8.0, 0.5 * (2 ** min(attempt, 4))))
 
 
+# ── What some hosts do to their streams ───────────────────────────────
+_TS_PACKET = 188
+_PICTURE_SEARCHED = 64 * 1024
+_PICTURE_STARTS = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8")
+
+
+def _video_start(piece: bytes):
+    """Where the video starts behind a tiny picture, ``None`` when there is
+    none. Four packets in a row: one byte proves nothing."""
+    last = min(len(piece) - 3 * _TS_PACKET, _PICTURE_SEARCHED + 1)
+    start = piece.find(b"G", 0, max(0, last))
+    while start >= 0:
+        if all(piece[start + n * _TS_PACKET] == 0x47 for n in range(4)):
+            return start
+        start = piece.find(b"G", start + 1, last)
+    return None
+
+
+def _without_picture(chunks):
+    """(bytes removed, chunks) of a piece that may hide behind a picture.
+    Browsers' players skip it; mpv would only see the picture."""
+    chunks = iter(chunks)
+    head = b""
+    for chunk in chunks:
+        head += chunk
+        if len(head) >= 4:
+            break
+    if not head.startswith(_PICTURE_STARTS):
+        return 0, itertools.chain([head], chunks)
+    for chunk in chunks:
+        head += chunk
+        if len(head) > _PICTURE_SEARCHED + 4 * _TS_PACKET:
+            break
+    start = _video_start(head) or 0
+    return start, itertools.chain([head[start:]], chunks)
+
+
+def _with_signature(address: str, content: str) -> str:
+    """Vidzy signs its first playlist only; its own page adds the signature to
+    every address found inside. Other hosts write theirs in full."""
+    parts = urllib.parse.urlparse(address)
+    if ("vidzy." not in (parts.hostname or "") or "/hls/" not in parts.path
+            or "s" not in urllib.parse.parse_qs(parts.query)):
+        return content
+    return "\n".join(
+        line if not line or line.startswith("#") or "s=" in line
+        else f"{line}{'&' if '?' in line else '?'}{parts.query}"
+        for line in content.splitlines())
+
+
 # ── m3u8 manifest rewriting ───────────────────────────────────────────
 _NOT_A_PLAYLIST = object()
 
@@ -822,6 +873,7 @@ def _rewrite_manifest(target_url, headers):
     if "#EXTM3U" not in content[:4096]:
         return _NOT_A_PLAYLIST
     base_uri = get_base_url(target_url)
+    content = _with_signature(target_url, content)
 
     try:
         m3u8_obj = m3u8.loads(content, uri=target_url)
@@ -1232,16 +1284,21 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             pass
         out_headers.setdefault("Content-Type", "video/mp2t")
 
-        self._stream(
-            status, out_headers,
-            resilient_body(target_url, headers, start_offset=start_offset,
-                           first_resp=resp, first_total=total,
-                           # Cap a totally silent upstream at 5 min:
-                           # infinite buffering hid dead CDNs forever.
-                           no_progress_budget=300.0,
-                           client_gone=self._client_gone),
-            total=total,
-        )
+        body = resilient_body(
+            target_url, headers, start_offset=start_offset,
+            first_resp=resp, first_total=total,
+            # Cap a totally silent upstream at 5 min:
+            # infinite buffering hid dead CDNs forever.
+            no_progress_budget=300.0,
+            client_gone=self._client_gone)
+        if status == 200:
+            removed, body = _without_picture(body)
+            if removed:
+                out_headers = {k: v for k, v in out_headers.items()
+                               if k.lower() != "content-type"}
+                out_headers["Content-Type"] = "video/mp2t"
+                total = total - removed if total else total
+        self._stream(status, out_headers, body, total=total)
 
     def _h_video(self, args):
         target_url = args.get("url")

@@ -107,6 +107,9 @@ DEFAULT_PLAYERS = {
         "no-header": True,
     },
     "kakaflix": {"type": "kakaflix"},
+    # api.moviez.ac (French-Stream "mov"): a ticket in the page is exchanged
+    # for the stream; the pieces want the embed's Referer and Origin.
+    "moviez": {"type": "moviez", "origin": True},
     # ansembed.net — Anime-Sama's own embed (JWPlayer). The real stream is a
     # plain vmpx.online HLS (fsvid family, NOT Akamai), served only with the
     # embed's Origin+Referer. This is the player that actually works for recent

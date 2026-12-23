@@ -1322,6 +1322,29 @@ def get_hls_link_voe(url: str, headers: dict) -> str | None:
     return extract_hls_url(decoded) or extract_hls_url(body)
 
 
+_MOVIEZ_TICKET_RE = re.compile(r'window\.P2\s*=\s*\{[^}]*"t"\s*:\s*"([^"]+)"')
+
+
+def get_hls_link_moviez(url: str, headers: dict) -> str | None:
+    """api.moviez.ac: the page holds a short-lived ticket, exchanged for the
+    stream by the embed's own API."""
+    page = _get(url, headers=dict(headers or {}), impersonate="chrome")
+    ticket = _MOVIEZ_TICKET_RE.search(page.text or "")
+    if not ticket:
+        return None
+    parts = urllib.parse.urlparse(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    answer = _scraper().post(
+        f"{origin}/api/v2/stream", json={"t": ticket.group(1)},
+        headers={"Origin": origin, "Referer": url},
+        impersonate="chrome", timeout=20)
+    link = (answer.json() or {}).get("hls") or ""
+    if not link.startswith("http"):
+        return None
+    set_stream_headers(link, {"Referer": f"{origin}/", "Origin": origin})
+    return link
+
+
 def get_hls_link_kokoflix(url: str, headers: dict) -> str | None:
     """
     french-stream's kokoflix.lol proxy (``*_go.php?id=…``).
@@ -1411,7 +1434,8 @@ def _looks_like_stream(link: str) -> bool:
     stream; picking the first ``.mp4`` in a page would play the ad.
     """
     low = (link or "").split("?")[0].lower()
-    return low.endswith(".m3u8") or low.endswith(_NON_STREAM_VIDEO_EXTS)
+    # Some hosts call their playlist "master.txt".
+    return low.endswith((".m3u8", "/master.txt")) or low.endswith(_NON_STREAM_VIDEO_EXTS)
 
 
 def _js_context(page: str) -> str:
@@ -1567,6 +1591,7 @@ def _remember_premium_headers(host: str, stream_url: str, h: dict):
 _EMBED_DEAD_TEXT_MARKERS = (
     "file was locked by administrator",
     "file was deleted",
+    "file is no longer available",
     "file expired",
     "file not found",
     "the file you are looking for",
@@ -1800,6 +1825,8 @@ def get_hls_link(url: str, headers: dict = None) -> str | None:
                     )
                 elif parse_type == "voe":
                     link = get_hls_link_voe(url, headers)
+                elif parse_type == "moviez":
+                    link = get_hls_link_moviez(url, headers)
                 elif parse_type == "kokoflix":
                     link = get_hls_link_kokoflix(url, headers)
             except Exception:
