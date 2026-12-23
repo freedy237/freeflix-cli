@@ -1345,6 +1345,23 @@ def get_hls_link_moviez(url: str, headers: dict) -> str | None:
     return link
 
 
+def get_hls_link_vidara(url: str) -> str | None:
+    """vidara.to: the page asks its own API for the file it is named after."""
+    parts = urllib.parse.urlparse(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    answer = _scraper().post(
+        f"{origin}/api/stream",
+        json={"filecode": parts.path.rstrip("/").rsplit("/", 1)[-1],
+              "device": "web"},
+        headers={"Origin": origin, "Referer": url},
+        impersonate="chrome", timeout=20)
+    link = (answer.json() or {}).get("streaming_url") or ""
+    if not link.startswith("http"):
+        return None
+    set_stream_headers(link, {"Referer": f"{origin}/", "Origin": origin})
+    return link
+
+
 def get_hls_link_kokoflix(url: str, headers: dict) -> str | None:
     """
     french-stream's kokoflix.lol proxy (``*_go.php?id=…``).
@@ -1827,6 +1844,8 @@ def get_hls_link(url: str, headers: dict = None) -> str | None:
                     link = get_hls_link_voe(url, headers)
                 elif parse_type == "moviez":
                     link = get_hls_link_moviez(url, headers)
+                elif parse_type == "vidara":
+                    link = get_hls_link_vidara(url)
                 elif parse_type == "kokoflix":
                     link = get_hls_link_kokoflix(url, headers)
             except Exception:

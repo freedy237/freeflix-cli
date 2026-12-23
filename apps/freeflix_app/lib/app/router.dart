@@ -79,6 +79,7 @@ final appRouter = GoRouter(
           return PlayerPage(url: '', title: '', sessionId: testSession(test));
         }
         return PlayerPage(
+          otherLanguage: query['other'] ?? '',
           url: query['url'] ?? demoStreamUrl,
           title: query['title'] ?? demoStreamTitle,
           headersJson: query['headers'] ?? '',

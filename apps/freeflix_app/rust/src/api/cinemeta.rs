@@ -132,13 +132,35 @@ pub(crate) async fn detail(
         media_type(is_movie),
         encoded(imdb_id)
     );
-    let response = http.get(&url).await.ok()?;
-    if response.status != 200 {
-        return None;
+    if let Some(meta) = KNOWN.lock().ok().and_then(|known| known.get(&url).cloned()) {
+        return Some(meta);
     }
-    let value = serde_json::from_str::<Value>(&response.body).ok()?;
-    value.get("meta").cloned()
+    // Without this page there is neither film nor episode: one refusal of a
+    // busy site is not an answer.
+    for pause in [400, 1200, 0] {
+        match http.get(&url).await {
+            Ok(answer) if answer.status == 200 => {
+                let value = serde_json::from_str::<Value>(&answer.body).ok()?;
+                let meta = value.get("meta").filter(|meta| meta.is_object()).cloned()?;
+                if let Ok(mut known) = KNOWN.lock() {
+                    if known.len() >= 60 {
+                        known.clear();
+                    }
+                    known.insert(url, meta.clone());
+                }
+                return Some(meta);
+            }
+            Ok(answer) if answer.status == 404 => return None,
+            _ if pause > 0 => tokio::time::sleep(std::time::Duration::from_millis(pause)).await,
+            _ => {}
+        }
+    }
+    None
 }
+
+/// Pages already read since the app was opened.
+static KNOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> =
+    std::sync::LazyLock::new(Default::default);
 
 fn json_string(value: &Value) -> String {
     match value {

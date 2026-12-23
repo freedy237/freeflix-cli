@@ -71,6 +71,7 @@ pub enum PlayerKind {
     Dood,
     Vidmoly,
     Moviez,
+    Vidara,
     /// Any other host: try the generic packed-page extractor.
     Generic,
 }
@@ -99,6 +100,8 @@ pub fn kind_for_host(host: &str) -> PlayerKind {
         PlayerKind::Vidmoly
     } else if host_matches(&host, "moviez") {
         PlayerKind::Moviez
+    } else if host_matches(&host, "vidara") {
+        PlayerKind::Vidara
     } else {
         PlayerKind::Generic
     }
@@ -175,10 +178,16 @@ impl PlayerResolver {
                 PlayerKind::Dood => self.resolve_dood(&current_url, &parsed, &current_headers).await,
                 PlayerKind::Vidmoly => self.resolve_vidmoly(&current_url, &current_headers).await,
                 PlayerKind::Moviez => self.resolve_moviez(&current_url, &parsed, &current_headers).await,
+                PlayerKind::Vidara => self.resolve_vidara(&current_url, &parsed).await,
                 PlayerKind::Generic => self.resolve_generic(&current_url, &current_headers).await,
             };
             if result.is_err() && explicit == PlayerKind::Generic && kind == PlayerKind::Voe {
-                return self.resolve_generic(&current_url, &current_headers).await;
+                let result = self.resolve_generic(&current_url, &current_headers).await;
+                // Vidara too has mirrors with throwaway names.
+                return match result {
+                    Err(error) => self.resolve_vidara(&current_url, &parsed).await.map_err(|_| error),
+                    found => found,
+                };
             }
             return result;
         }
@@ -241,6 +250,37 @@ impl PlayerResolver {
             .and_then(|data| data["hls"].as_str().map(str::to_string))
             .filter(|link| link.starts_with("http"))
             .ok_or_else(|| Error::Unsupported("no moviez stream found".to_string()))?;
+        Ok(ResolvedStream {
+            url: link,
+            headers: vec![
+                ("Referer".to_string(), format!("{origin}/")),
+                ("Origin".to_string(), origin),
+            ],
+        })
+    }
+
+    /// The page asks its own API for the stream of the file it is named after.
+    async fn resolve_vidara(&self, url: &str, parsed: &Url) -> Result<ResolvedStream> {
+        let missing = || Error::Unsupported("no vidara stream found".to_string());
+        let code = parsed
+            .path_segments()
+            .and_then(|mut parts| parts.rfind(|part| !part.is_empty()))
+            .ok_or_else(missing)?;
+        let origin = parsed.origin().ascii_serialization();
+        let answer = self
+            .http
+            .post_json(
+                &format!("{origin}/api/stream"),
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Origin", &origin),
+                    ("Referer", url),
+                ],
+                &serde_json::json!({ "filecode": code, "device": "web" }).to_string(),
+            )
+            .await
+            .map_err(|error| Error::Http(error.to_string()))?;
+        let link = vidara_stream(&answer.body).ok_or_else(missing)?;
         Ok(ResolvedStream {
             url: link,
             headers: vec![
@@ -858,6 +898,14 @@ fn voe_stream_from_config(text: &str) -> Option<String> {
     None
 }
 
+fn vidara_stream(body: &str) -> Option<String> {
+    serde_json::from_str::<Value>(body)
+        .ok()?["streaming_url"]
+        .as_str()
+        .filter(|link| link.starts_with("http"))
+        .map(str::to_string)
+}
+
 fn moviez_ticket(body: &str) -> Option<String> {
     Regex::new(r#"window\.P2\s*=\s*\{[^}]*"t"\s*:\s*"([^"]+)""#)
         .unwrap()
@@ -1108,6 +1156,14 @@ mod tests {
 
     fn b64(bytes: &[u8]) -> String {
         base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    #[test]
+    fn vidara_stream_is_read() {
+        let answer = r#"{"filecode":"Y","streaming_url":"https://s1.a.com/hls/x/master.m3u8?token=t","subtitles":null}"#;
+        assert_eq!(vidara_stream(answer).as_deref(), Some("https://s1.a.com/hls/x/master.m3u8?token=t"));
+        assert_eq!(vidara_stream(r#"{"streaming_url":""}"#), None);
+        assert_eq!(kind_for_host("vidara.to"), PlayerKind::Vidara);
     }
 
     #[test]

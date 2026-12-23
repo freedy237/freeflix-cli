@@ -30,11 +30,13 @@ def test_other_pieces_are_untouched(data):
 
 
 def test_vidzy_signature_follows_every_address():
-    text = "#EXTM3U\nv/index.m3u8\nb.ts?x=1\nc.ts?s=k"
+    text = "#EXTM3U\nv/index.m3u8\nb.ts?x=1\nc.ts?s=k\n" \
+           '#EXT-X-MEDIA:URI="a0/i.m3u8",NAME="VF"'
     signed = proxy._with_signature(
         "https://u14.vidzy.org/hls/a/master.m3u8?s=T&e=9", text)
     assert signed == ("#EXTM3U\nv/index.m3u8?s=T&e=9\n"
-                      "b.ts?x=1&s=T&e=9\nc.ts?s=k")
+                      "b.ts?x=1&s=T&e=9\nc.ts?s=k\n"
+                      '#EXT-X-MEDIA:URI="a0/i.m3u8?s=T&e=9",NAME="VF"')
     for other in ("https://h.org/hls/m.m3u8?s=T",
                   "https://u14.vidzy.org/px/a/m.m3u8"):
         assert proxy._with_signature(other, text) == text

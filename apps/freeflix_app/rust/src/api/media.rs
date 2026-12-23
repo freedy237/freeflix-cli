@@ -1576,7 +1576,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                 _ => bail!("URL GoldenMS de fiche invalide"),
             };
             let Some(meta) = cinemeta::detail(&http, &imdb_id, is_movie).await else {
-                bail!("métadonnées Cinemeta introuvables pour {imdb_id}");
+                bail!("La fiche de ce titre ne répond pas. Réessaie dans un instant.");
             };
             let title = cinemeta::title(&meta);
             let year = cinemeta::year(&meta);
@@ -2304,7 +2304,7 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
             };
             let meta = cinemeta::detail(&http, &imdb_id, false)
                 .await
-                .ok_or_else(|| anyhow!("métadonnées Cinemeta introuvables pour {imdb_id}"))?;
+                .ok_or_else(|| anyhow!("La fiche de ce titre ne répond pas. Réessaie dans un instant."))?;
             let episodes = grouped_cinemeta_videos(&meta)
                 .remove(&season)
                 .unwrap_or_default()
@@ -2532,7 +2532,7 @@ pub(crate) async fn episode_players_inner(source: String, url: String) -> Result
             };
             let meta = cinemeta::detail(&http, &imdb_id, false)
                 .await
-                .ok_or_else(|| anyhow!("métadonnées Cinemeta introuvables pour {imdb_id}"))?;
+                .ok_or_else(|| anyhow!("La fiche de ce titre ne répond pas. Réessaie dans un instant."))?;
             let title = cinemeta::title(&meta);
             if title.is_empty() {
                 bail!("titre Cinemeta introuvable pour {imdb_id}");
@@ -4467,6 +4467,120 @@ mod version_tests {
                 println!("VERSION    suivant {} {}", next.episode_title, next.episode_url);
                 assert_eq!(next.episode_url, url);
             }
+        }
+    }
+}
+
+/// Every title of the home page, as if it had been clicked.
+#[cfg(test)]
+mod home_audit {
+    use super::*;
+    use futures::StreamExt;
+    use std::time::Duration;
+
+    async fn works(source: &str, player: PlayOption) -> std::result::Result<(), String> {
+        let label = format!("{} {}", player.name, player.language);
+        let host = url::Url::parse(&player.url).ok().and_then(|u| u.host_str().map(str::to_string));
+        let attempt = async {
+            let stream = resolve_play(source.into(), player).await?;
+            probe_stream(stream.url, stream.headers, 0, String::new()).await
+        };
+        match tokio::time::timeout(Duration::from_secs(25), attempt).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => Err(format!("{label} [{}] {error}", host.unwrap_or_default())),
+            Err(_) => Err(format!("{label} [{}] too slow", host.unwrap_or_default())),
+        }
+    }
+
+    async fn first_players(source: &str, url: &str) -> Result<(Vec<PlayOption>, String, String)> {
+        let page = open_media(source.into(), url.into()).await?;
+        let Some(season) = page.seasons.first() else {
+            return Ok((page.players, "Film".into(), page.title));
+        };
+        let opened = open_season(source.into(), season.url.clone()).await?;
+        for group in opened.groups {
+            for episode in group.episodes {
+                let players = if episode.players.is_empty() {
+                    episode_players(source.into(), episode.url).await.unwrap_or_default()
+                } else {
+                    episode.players
+                };
+                if !players.is_empty() {
+                    return Ok((players, season.title.clone(), episode.title));
+                }
+            }
+        }
+        Ok((Vec::new(), season.title.clone(), String::new()))
+    }
+
+    async fn check(rail: String, card: MediaCard) -> String {
+        let head = format!("HOME {rail} | {} | {}", card.source, card.title);
+        let found = tokio::time::timeout(Duration::from_secs(40), first_players(&card.source, &card.url)).await;
+        let (players, season, episode) = match found {
+            Err(_) => return format!("BAD {head} | PAGE too slow {}", card.url),
+            Ok(Err(error)) => return format!("BAD {head} | PAGE {error} {}", card.url),
+            Ok(Ok(found)) => found,
+        };
+        let total = players.len();
+        let language = players.first().map(|player| player.language.clone()).unwrap_or_default();
+        let results = futures::future::join_all(
+            players.into_iter().take(6).map(|player| works(&card.source, player)),
+        )
+        .await;
+        let good = results.iter().filter(|result| result.is_ok()).count();
+        if good > 0 {
+            return format!("GOOD {head} | {good}/{total}");
+        }
+        let why: Vec<_> = results.into_iter().filter_map(|r| r.err()).map(|e| e.chars().take(110).collect::<String>()).collect();
+        let more = super::super::elsewhere::look_elsewhere(&card.source, &card.title, &season, &episode, &language).await;
+        let count = more.len();
+        let others = futures::future::join_all(more.into_iter().take(8).map(|player| works(&card.source, player))).await;
+        let saved = others.iter().filter(|result| result.is_ok()).count();
+        format!("{} {head} | 0/{total} | ailleurs {saved}/{count} | {} | {}", if saved > 0 { "SAVED" } else { "BAD" }, card.url, why.join(" ; "))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live network"]
+    async fn live_every_home_title() {
+        let shard: usize = std::env::var("PART").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
+        let mut cards = Vec::new();
+        for part in ["catalogue", "anime", "anime_vo"] {
+            for section in home_part(part.into(), std::env::var("HOME_LANG").unwrap_or("fr".into())).await.sections {
+                cards.extend(section.items.into_iter().map(|card| (section.title.clone(), card)));
+            }
+        }
+        println!("TOTAL {}", cards.len());
+        let cards = cards.into_iter().enumerate().filter(|(n, (rail, _))| n % 3 == shard && rail.contains(&std::env::var("RAIL").unwrap_or_default())).map(|(_, c)| c);
+        let mut done = futures::stream::iter(cards.map(|(rail, card)| check(rail, card))).buffer_unordered(std::env::var("AT_ONCE").ok().and_then(|n| n.parse().ok()).unwrap_or(3));
+        while let Some(line) = done.next().await {
+            println!("{}", line.replace('\n', " "));
+        }
+    }
+
+    /// ONE="Source url" : every player of one page, one after the other.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live network"]
+    async fn live_one_page() {
+        let one = std::env::var("ONE").unwrap_or_default();
+        let (source, url) = one.split_once(' ').unwrap();
+        let (players, season, episode) = match first_players(source, url).await {
+            Ok(found) => found,
+            Err(error) => return println!("ONE page {error}"),
+        };
+        println!("ONE {season} {episode} {}", players.len());
+        for player in players {
+            let started = std::time::Instant::now();
+            let name = format!("{} {} {}", player.name, player.language, player.url);
+            let stream = tokio::time::timeout(Duration::from_secs(25), resolve_play(source.into(), player)).await;
+            let outcome = match stream {
+                Err(_) => "RESOLVE slow".to_string(),
+                Ok(Err(error)) => format!("RESOLVE {error}"),
+                Ok(Ok(stream)) => match probe_stream(stream.url.clone(), stream.headers, 0, String::new()).await {
+                    Ok(probe) => format!("OK {:?}", probe.variants.iter().map(|v| v.height).collect::<Vec<_>>()),
+                    Err(error) => format!("STREAM {error} <- {}", stream.url),
+                },
+            };
+            println!("ONE {name} | {:.1}s | {}", started.elapsed().as_secs_f32(), outcome.replace('\n', " "));
         }
     }
 }

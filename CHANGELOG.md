@@ -1,8 +1,8 @@
 # Changelog
 
-## À venir
+## 3.2.1 — mpv se comporte comme le lecteur de l'application
 
-**mpv se comporte comme le lecteur de l'application.**
+**Les mêmes touches, la même suite d'épisodes et les mêmes choix retenus, dans le terminal et dans l'application.**
 
 - **Passer l'intro, le résumé et le générique** (`I` ou `Entrée`), avec les repères d'AniSkip, IntroDB et TheIntroDB.
 - **Épisode suivant** depuis mpv (`N`, ou tout seul après 8 s à la fin), avec le même lecteur et la même qualité, sans repasser par les menus.
@@ -10,8 +10,9 @@
 - **Mémoire** : langue audio et sous-titres par série, volume, volume égalisé (`Y`).
 - **Touches de l'application** : 10 s avec `←` `→` `J` `L`, volume avec `↑` `↓`.
 - **Démarrage plus rapide**, vidéos cachées derrière une autre extension acceptées.
+- **Vidara** (French-Stream « filmoon ») : nouveau lecteur pris en charge.
+- **Vidzy** : les films en plusieurs langues, refusés jusqu'ici, se lisent.
 - **Téléchargement repris** : une vidéo à laquelle il manque un passage est refusée et reprise proprement, au lieu d'être déclarée terminée.
-- **Application** : la miniature est retirée : en glissant, seuls le temps visé et le saut s'affichent ; un téléchargement a sa liste d'épisodes, l'épisode suivant, le bouton « Passer l'intro » et la reprise là où il a été laissé.
 
 ## 3.2.0 — les lecteurs de l'application arrivent dans le terminal
 
