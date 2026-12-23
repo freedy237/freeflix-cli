@@ -100,8 +100,9 @@ def test_modernz_is_downloaded_into_the_freeflix_mpv_dir(tmp_path, monkeypatch):
         "fonts/modernz-icons.ttf",          # the buttons would be tofu without it
         "scripts/thumbfast.lua",            # seek-bar thumbnails
         "script-opts/thumbfast.conf",
-        "scripts/freeflix_osc.lua",         # keyboard seeks reveal the bar
     ]
+    # Our own script goes with the version of the package, not the repository.
+    assert (tmp_path / "scripts" / "freeflix_osc.lua").read_bytes().startswith(b"-- FreeFlix")
 
 
 def test_modernz_can_be_disabled_or_removed_by_the_user(tmp_path, monkeypatch):

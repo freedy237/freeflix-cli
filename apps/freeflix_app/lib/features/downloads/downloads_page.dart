@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
 import '../../core/download_names.dart';
+import '../../core/local_episodes.dart';
 import '../../core/error_text.dart';
 import '../../design/columns.dart';
 import '../../design/poster.dart';
@@ -95,19 +96,19 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
       _snack(tr('Le fichier terminé est introuvable.'));
       return;
     }
-    // What it is, for the AniList list.
-    final (series, season) = seriesAndSeason(job.folder);
+    // What it is, for the AniList list and the list of episodes.
+    final about = localMetadata(job);
     context.push(
       Uri(
         path: '/player',
         queryParameters: {
           'url': job.path,
           'title': job.title,
-          if (season.isNotEmpty) ...{
+          if (about != null) ...{
             'source': sourceOf(job.source, job.image),
-            'series': series,
-            'season': season,
-            'episode': episodeOf(job.title),
+            'series': about.seriesTitle,
+            'season': about.seasonTitle,
+            'episode': about.episodeTitle,
           },
         },
       ).toString(),

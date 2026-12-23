@@ -168,7 +168,7 @@ def _anilist_anime_sama_flow(media_title, romaji_title, media_id, next_episode_n
             return
 
     target_season_num = _anilist_target_season(media_title, romaji_title)
-    from .playback import play_episode_flow
+    from .playback import go_to_next, play_episode_flow
 
     previews = [
         make_preview(
@@ -301,13 +301,10 @@ def _anilist_anime_sama_flow(media_title, romaji_title, media_id, next_episode_n
                         logo_url=series.img,
                         headers={"Referer": anime_sama.website_origin},
                         anilist_callback=_anilist_update,
+                        has_next=ep_idx + 1 < len(episodes),
                     )
-                    if success and ep_idx + 1 < len(episodes) and \
-                            select_from_list(
-                                [t("Yes"), t("No")],
-                                f"{t('Play next:')} {episodes[ep_idx + 1].title} ?",
-                                clear_on_back=False, inline=True,
-                            ) == 0:
+                    if success and ep_idx + 1 < len(episodes) and go_to_next(
+                            f"{t('Play next:')} {episodes[ep_idx + 1].title} ?"):
                         ep_idx += 1
                         continue
 

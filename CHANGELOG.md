@@ -1,5 +1,17 @@
 # Changelog
 
+## À venir
+
+**mpv se comporte comme le lecteur de l'application.**
+
+- **Passer l'intro, le résumé et le générique** (`I` ou `Entrée`), avec les repères d'AniSkip, IntroDB et TheIntroDB.
+- **Épisode suivant** depuis mpv (`N`, ou tout seul après 8 s à la fin), avec le même lecteur et la même qualité, sans repasser par les menus.
+- **Lecteur mort** : le suivant est essayé tout seul.
+- **Mémoire** : langue audio et sous-titres par série, volume, volume égalisé (`Y`).
+- **Touches de l'application** : 10 s avec `←` `→` `J` `L`, volume avec `↑` `↓`.
+- **Démarrage plus rapide**, vidéos cachées derrière une autre extension acceptées.
+- **Application** : la miniature de la barre ne montre plus les boutons du lecteur ; un téléchargement a sa liste d'épisodes, l'épisode suivant, le bouton « Passer l'intro » et la reprise là où il a été laissé.
+
 ## 3.2.0 — les lecteurs de l'application arrivent dans le terminal
 
 **Les réparations faites dans l'application desktop et mobile valent aussi pour le CLI.**

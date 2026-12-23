@@ -1505,6 +1505,27 @@ def _modernz_files() -> list:
     ]
 
 
+# Versions of our own script shipped before. A copy someone edited has another
+# fingerprint and is left alone.
+_FF_OSC_OLD = (
+    "14c767157813caa84dd2483f68c5551ddf0d76be44ed4ac1852b8a54bcca9136",
+)
+
+
+def refresh_player_script() -> bool:
+    """Bring an installed ``freeflix_osc.lua`` to the version of this package."""
+    import hashlib
+
+    dest = get_mpv_config_dir() / "scripts" / _FF_OSC
+    try:
+        data = dest.read_bytes().replace(b"\r\n", b"\n")
+    except OSError:
+        return False  # never installed, or removed on purpose
+    if hashlib.sha256(data).hexdigest() not in _FF_OSC_OLD:
+        return False
+    return _bundled_modernz(dest)
+
+
 def _bundled_modernz(dest: Path) -> bool:
     """Install ModernZ from the copy shipped INSIDE the package.
 
@@ -1614,7 +1635,9 @@ def install_modernz(quiet: bool = False) -> bool:
                 print_info(f"  • {dest.name} {t('already installed — kept')}")
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if _download(url, dest, quiet=True) or _bundled_modernz(dest):
+        # Our own script goes with this very version of the package.
+        if (dest.name == _FF_OSC and _bundled_modernz(dest)) \
+                or _download(url, dest, quiet=True) or _bundled_modernz(dest):
             if not quiet:
                 print_success(f"  ✓ {dest.name}")
         else:

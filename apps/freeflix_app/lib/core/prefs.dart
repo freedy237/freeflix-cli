@@ -32,6 +32,9 @@ class Prefs extends ChangeNotifier {
   /// Answer times of the sources, see [SourcePace].
   String get sourcePace => _store?.getString(_key('search.pace')) ?? '';
 
+  /// Places in the downloaded videos, see [LocalPositions].
+  String get localPositions => _store?.getString(_key('play.local')) ?? '{}';
+
   double get subtitleScale => _store?.getDouble(_key('subtitle.scale')) ?? 1;
 
   static String _key(String name) => 'freeflix.$name';
@@ -47,7 +50,8 @@ class Prefs extends ChangeNotifier {
   }
 
   /// [name] without its prefix; the type of [value] decides how it is kept.
-  Future<void> set(String name, Object value) async {
+  /// Something noted [quietly] changes nothing on the screen.
+  Future<void> set(String name, Object value, {bool quietly = false}) async {
     final store = _store;
     if (store == null) return;
     final key = _key(name);
@@ -57,7 +61,7 @@ class Prefs extends ChangeNotifier {
       final double value => store.setDouble(key, value),
       _ => store.setString(key, '$value'),
     };
-    notifyListeners();
+    if (!quietly) notifyListeners();
   }
 }
 

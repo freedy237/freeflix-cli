@@ -14,7 +14,10 @@ from ..cli_utils import (
     pause,
     spinner,
 )
-from ..player_manager import play_video, analyze_stream_quality, format_quality_label
+from ..player_manager import (
+    analyze_stream_quality, format_quality_label, next_episode_asked,
+    play_video, prepare_playback,
+)
 from ..tracker import tracker
 from ..icons import icon
 from ..i18n import t
@@ -471,6 +474,8 @@ def _flow_goldenanime_stream(
         or selection["type"].lower() == "mp4"
     )
 
+    prepare_playback("GoldenAnime", display_title, "", f"Episode {episode}",
+                     has_next=True)
     success = play_video(
         final_url,
         headers=headers,
@@ -523,6 +528,9 @@ def handle_goldenanime_episode(
         )
         if success:
             next_ep = episode + 1
+            if next_episode_asked():
+                episode = next_ep
+                continue
             choice = select_from_list(
                 [f"{icon('play')} {t('Play Episode')} {next_ep}", t("← Back")],
                 f"{t('Episode')} {episode} {t('finished:')}",

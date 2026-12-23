@@ -19,8 +19,10 @@ from ..tracker import tracker
 from ..anilist import anilist_client
 from ..i18n import t
 from ..icons import icon
-from .playback import play_episode_flow, download_episodes_batch, _pick_player_for_batch
-from ..player_manager import episode_badges
+from .playback import (
+    play_episode_flow, download_episodes_batch, _pick_player_for_batch, go_to_next,
+)
+from ..player_manager import episode_badges, next_episode_asked
 import re
 import threading
 
@@ -666,6 +668,7 @@ def _anime_sama_series_flow(series) -> bool:
                         anilist_callback=lambda _se=season, _ep=selected_episode:
                             _update_anilist_progress(series, _se, _ep),
                         genres=getattr(series, "genres", None),
+                        has_next=ep_idx + 1 < len(episodes),
                     )
                     if not success:
                         break  # play returned Back → episode picker
@@ -673,7 +676,9 @@ def _anime_sama_series_flow(series) -> bool:
                         from ..player_manager import last_playback_finished_naturally
                         from ..cli_utils import confirm_or_timeout
                         nxt = episodes[ep_idx + 1].title
-                        if last_playback_finished_naturally():
+                        if next_episode_asked():
+                            go = True
+                        elif last_playback_finished_naturally():
                             go = confirm_or_timeout(
                                 f"{t('Next episode')}: {nxt}", seconds=6, default=True)
                         else:
@@ -788,16 +793,13 @@ def resume_anime_sama(data):
             headers={"Referer": anime_sama.website_origin},
             anilist_callback=lambda _ep=selected_episode:
                 _update_anilist_progress(series_dummy, season, _ep),
+            has_next=ep_idx + 1 < len(episodes),
         )
 
         if success:
             if ep_idx + 1 < len(episodes):
                 next_ep = episodes[ep_idx + 1]
-                choice = select_from_list(
-                    [t("Yes"), t("No")], f"{t('Play next episode:')} {next_ep.title}?",
-                    clear_on_back=False, inline=True,
-                )
-                if choice == 0:
+                if go_to_next(f"{t('Play next episode:')} {next_ep.title}?"):
                     ep_idx += 1
                     continue
             break

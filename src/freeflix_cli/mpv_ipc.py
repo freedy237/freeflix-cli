@@ -228,13 +228,18 @@ class PlaybackMonitor:
         if mon.finished_naturally(): play_next()
     """
 
-    def __init__(self, path: str, on_position=None, poll: float = 3.0):
+    def __init__(self, path: str, on_position=None, poll: float = 3.0,
+                 find_segments=None):
         self.path = path
         self.on_position = on_position
         self.poll = poll
         self.end_reason = None          # "eof" | "quit" | "stop" | "error" | None
         self.last_pos = None
         self.last_dur = None
+        self.next_requested = False     # "next episode" chosen inside mpv
+        # duration -> opening and credits; slow, so it runs on its own.
+        self.find_segments = find_segments
+        self._outbox: "queue.Queue[tuple]" = queue.Queue()
         self._stop = threading.Event()
         self._thread = None
         self._pending = {}   # request_id -> property name
@@ -271,6 +276,8 @@ class PlaybackMonitor:
                     self._pending[client.send_command("get_property", "time-pos")] = "time-pos"
                     self._pending[client.send_command("get_property", "duration")] = "duration"
                     next_poll = now + self.poll
+                while not self._outbox.empty():
+                    client.send_command(*self._outbox.get_nowait())
                 msg = client._next_line(timeout=0.5)
                 if msg is None:
                     # timeout or mpv closed the socket
@@ -289,12 +296,30 @@ class PlaybackMonitor:
                     pass
             client.close()
 
+    def _look_for_segments(self) -> None:
+        find, self.find_segments = self.find_segments, None
+        duration = self.last_dur
+
+        def _work():
+            try:
+                found = find(duration)
+            except Exception:
+                return
+            if found:
+                self._outbox.put(("script-message-to", "freeflix_osc",
+                                  "freeflix-segments", json.dumps(found)))
+
+        threading.Thread(target=_work, daemon=True).start()
+
     def _handle(self, msg: dict) -> None:
         if not isinstance(msg, dict):
             return
         if "event" in msg:
             if msg["event"] == "end-file":
                 self.end_reason = msg.get("reason") or self.end_reason
+            elif (msg["event"] == "client-message"
+                    and (msg.get("args") or [None])[0] == "freeflix-next"):
+                self.next_requested = True
             return
         # get_property reply : {"data": <val>, "error": "success", "request_id"}.
         # Map it back to the property we asked for via the request_id.
@@ -307,6 +332,8 @@ class PlaybackMonitor:
             return
         if prop == "duration":
             self.last_dur = float(data)
+            if self.find_segments and self.last_dur > 0:
+                self._look_for_segments()
         elif prop == "time-pos":
             self.last_pos = float(data)
             if self.on_position:

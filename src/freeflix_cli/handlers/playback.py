@@ -12,6 +12,9 @@ from ..cli_utils import (
     spinner,
 )
 from ..player_manager import (
+    next_episode_asked,
+    prepare_playback,
+    stream_was_dead,
     play_video, analyze_stream_quality, format_quality_label,
     estimate_episode_seconds, clean_season_title, clean_episode_title,
     is_likely_ad_placeholder,
@@ -289,6 +292,15 @@ def _copy_player_url(players: list, headers: dict, labels: list) -> None:
         print_info(escape(text))
 
 
+def go_to_next(question: str) -> bool:
+    """Go on with the next episode: asked in the player, or asked here."""
+    if next_episode_asked():
+        return True
+    return select_from_list(
+        [t("Yes"), t("No")], question, clear_on_back=False, inline=True,
+    ) == 0
+
+
 def play_episode_flow(
     provider_name: str,
     series_title: str,
@@ -300,6 +312,7 @@ def play_episode_flow(
     headers: dict = None,
     anilist_callback: callable = None,
     genres=None,
+    has_next: bool = False,
 ) -> bool:
     """
     Handle the playback flow for a single episode:
@@ -312,6 +325,11 @@ def play_episode_flow(
     Returns:
         bool: True if playback was successful, False otherwise (back/cancel).
     """
+
+    # Reached from the player of the previous episode: go on with the same
+    # server and quality, without a question.
+    auto = next_episode_asked()
+    tried = set()
 
     if not episode.players:
         print_warning(t("No players found for this episode."))
@@ -444,13 +462,23 @@ def play_episode_flow(
         except Exception:
             pass
 
-        player_idx = select_from_list(
-            player_options,
-            f"{icon('gamepad')} {t('Select Player:')}",
-            default_index=default_idx,
-            clear_on_back=False,  # Back → episode list, same series view
-            inline=True,
-        )
+        # A dead host: the next one is tried at once, as in the application.
+        relay = next((i for i, p in enumerate(supported_players)
+                      if id(p) not in tried), None) if tried else None
+        if auto and not tried:
+            player_idx = default_idx
+        elif relay is not None:
+            player_idx = relay
+            print_info(f"{t('This player is dead, trying the next one:')} "
+                       f"{supported_players[relay].name}")
+        else:
+            player_idx = select_from_list(
+                player_options,
+                f"{icon('gamepad')} {t('Select Player:')}",
+                default_index=default_idx,
+                clear_on_back=False,  # Back → episode list, same series view
+                inline=True,
+            )
 
         if player_idx == copy_idx:  # Copy a stream URL, then back to this menu
             _copy_player_url(supported_players, headers, player_labels)
@@ -459,7 +487,8 @@ def play_episode_flow(
             return False
 
         selected_player = supported_players[player_idx]
-        tracker.set_last_server(selected_player.name)
+        if not tried:  # a stand-in is not a preference
+            tracker.set_last_server(selected_player.name)
 
         # Signed slot → mint the real media URL now (fresh per playback).
         direct_media = bool((getattr(selected_player, "meta", None) or {})
@@ -470,6 +499,7 @@ def play_episode_flow(
             if not resolved:
                 print_error(t("This player could not be opened by the site."))
                 print_info(t("Pick another player, or try again in a moment."))
+                auto = False
                 continue
             direct_media = True
 
@@ -478,6 +508,8 @@ def play_episode_flow(
         clean_episode = clean_episode_title(series_title, season_title, episode.title)
         window_title = f"{series_title} - {clean_season} - {clean_episode}"
 
+        prepare_playback(provider_name, series_title, season_title,
+                         episode.title, has_next=has_next, auto=auto)
         success = play_video(
             selected_player.url,
             headers=headers,
@@ -518,6 +550,12 @@ def play_episode_flow(
             return True
         else:
             # Playback failed
+            if stream_was_dead():
+                tried.add(id(selected_player))
+                if len(tried) < len(supported_players):
+                    continue
+            tried.clear()
+            auto = False
             retry = select_from_list(
                 [t("Try another server/player"), t("← Back to main menu")],
                 t("What would you like to do?"),

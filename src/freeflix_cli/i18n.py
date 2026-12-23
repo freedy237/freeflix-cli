@@ -333,6 +333,8 @@ _FR = {
     "no": "non",
     "auto in": "auto dans",
     "Next episode": "Épisode suivant",
+    "This player is dead, trying the next one:":
+        "Ce lecteur est mort, essai du suivant :",
     "Under proot, Android's 'am' can't launch apps. Run FreeFlix directly in Termux.":
         "Sous proot, l’« am » d’Android ne peut pas lancer d’application. "
         "Lance FreeFlix directement dans Termux.",

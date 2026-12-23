@@ -491,6 +491,7 @@ const english = <String, String>{
   'Passer l’intro ou le générique': 'Skip the intro or the credits',
   'Programme': 'Schedule',
   'Le sport en direct': 'Live sport',
+  'Téléchargés': 'Downloaded',
   'Les sorties de la semaine': 'This week’s releases',
   'Matchs': 'Matches',
   'Pas de connexion : dernier programme connu.':

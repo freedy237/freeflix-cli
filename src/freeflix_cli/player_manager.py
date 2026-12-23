@@ -39,6 +39,8 @@ DEFAULT_USER_AGENT = (
 # Set after each mpv playback (via IPC) : did the video reach end-of-file
 # (finished) or did the user quit? Consumed by the auto-play-next / binge flow.
 _LAST_PLAYBACK = {"finished": False}
+# What the next play_video() call is about, for the player (see below).
+_NEXT_PLAYBACK = {}
 _VLC_KEEPALIVE = []  # proxies kept alive when VLC detaches its window
 
 
@@ -79,6 +81,30 @@ def last_playback_finished_naturally() -> bool:
     """True if the last mpv playback ended at EOF (not a user quit). Only
     meaningful right after a play_video() call that used mpv + IPC."""
     return bool(_LAST_PLAYBACK.get("finished"))
+
+
+def prepare_playback(source: str, series: str, season: str, episode: str,
+                     has_next: bool = False, auto: bool = False) -> None:
+    """Describe the episode the NEXT play_video() call opens.
+
+    It gives mpv what the player of the application has: skip the opening and
+    the credits, go on to the next episode, keep the languages of the series.
+    ``auto``: the viewer asked for this episode from the player, so the
+    quality of the previous one is kept without a question.
+    """
+    _NEXT_PLAYBACK.clear()
+    _NEXT_PLAYBACK.update(source=source, series=series, season=season or "",
+                          episode=episode or "", has_next=has_next, auto=auto)
+
+
+def next_episode_asked() -> bool:
+    """The viewer asked for the next episode inside the player."""
+    return bool(_LAST_PLAYBACK.get("next"))
+
+
+def stream_was_dead() -> bool:
+    """The last play_video() failed because the host gave no video."""
+    return bool(_LAST_PLAYBACK.get("dead"))
 
 
 # ─── Live terminal title + EQ ──────────────────────────────────────
@@ -309,6 +335,17 @@ def _mpv_resilience_args() -> list:
     stream_opts = (
         "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"
     )
+    # Same start as the application.
+    start = [
+        # Analyse the start of the stream, not five segments of it: this alone
+        # takes most of the wait before the first picture.
+        "--demuxer-lavf-analyzeduration=0.1",
+        "--demuxer-lavf-probesize=200000",
+        # Several hosts hide video segments behind .jpg, .html or nothing.
+        "--demuxer-lavf-o=extension_picky=0,allowed_extensions=ALL",
+        # Under hardware decoding the usual screenshot can fail.
+        "--screenshot-sw=yes",
+    ]
     if tracker.get_disk_cache():
         # Aggressive DISK cache : buffer FAR ahead (up to ~30 min / 2 GiB) onto
         # disk, not RAM — so "leave the video buffering" works and a network
@@ -323,6 +360,7 @@ def _mpv_resilience_args() -> list:
             "--demuxer-max-back-bytes=300MiB",
             "--network-timeout=0",            # never give up while proxy retries
             stream_opts,
+            *start,
         ]
     # Modest RAM cache (kept for anyone who turns disk cache off in Settings).
     return [
@@ -333,6 +371,7 @@ def _mpv_resilience_args() -> list:
         "--demuxer-readahead-secs=120",
         "--network-timeout=0",         # survive a long outage / network switch
         stream_opts,
+        *start,
     ]
 
 
@@ -349,6 +388,11 @@ def _mpv_config_args() -> list:
     except OSError:
         pass
     if os.path.isfile(os.path.join(cfg, "mpv.conf")):
+        try:
+            from .setup_assistant import refresh_player_script
+            refresh_player_script()
+        except Exception:
+            pass
         return [f"--config-dir={cfg}"]
     return ["--no-config"]
 
@@ -550,6 +594,25 @@ def _safe_probe_text(sess, url: str, headers: dict, timeout: int = 12,
     if len(text) > limit:
         return None
     return text
+
+
+def _same_quality(variants: list):
+    """For an episode reached from the player: the quality being watched, or
+    the closest below. None to ask, {} for the best one."""
+    if not (_LAST_PLAYBACK.get("about") or {}).get("auto"):
+        return None
+    wanted = _LAST_PLAYBACK.get("height")
+    if wanted is None:
+        return None
+    if not wanted:
+        return {}
+    sized = [v for v in variants if v.get("height")]
+    if not sized:
+        return {}
+    below = [v for v in sized if v["height"] <= wanted]
+    if below:
+        return max(below, key=lambda v: v["height"])
+    return min(sized, key=lambda v: v["height"])
 
 
 def _prompt_hls_quality(variants: list):
@@ -1637,6 +1700,14 @@ def _mpv_position_args(title: str):
     )
 
     args = [f"--script-opts=freeflix-key={key},freeflix-out={out_path}"]
+    about = _LAST_PLAYBACK.get("about") or {}
+    args.append(f"--script-opts-append=freeflix-lang={tracker.get_language() or 'en'}")
+    if about.get("series"):
+        name = f"{about['source']}|{about['series']}".lower()
+        args.append("--script-opts-append=freeflix-series="
+                    + hashlib.md5(name.encode("utf-8")).hexdigest())
+    if about.get("has_next"):
+        args.append("--script-opts-append=freeflix-next=1")
 
     saved = tracker.get_episode_position(key)
     if saved and saved > 30:
@@ -1690,6 +1761,42 @@ def _save_mpv_position(out_path: str, key: str, completion_threshold: float = 0.
         tracker.set_episode_position(key, pos)
 
 
+def _segment_finder():
+    """Function giving the opening and the credits of the episode, or None."""
+    about = dict(_LAST_PLAYBACK.get("about") or {})
+    if not about.get("series"):
+        return None
+
+    def _find(duration):
+        from . import skip
+        if skip.episode_number(about["episode"]) is None:
+            return []
+        found = skip.segments(about["source"], about["series"],
+                              about["season"], about["episode"], duration)
+        # Nobody described the credits: offer the next episode at the end.
+        if (about.get("has_next") and duration > 600
+                and not any(s["kind"] == "outro" for s in found)):
+            found.append({"kind": "outro", "start": duration - 35,
+                          "end": duration})
+        return found
+
+    return _find
+
+
+def _after_mpv(monitor, key: str) -> None:
+    """Keep what the viewer did in mpv for the flow of episodes."""
+    if not monitor:
+        return
+    _LAST_PLAYBACK["finished"] = monitor.finished_naturally()
+    if not getattr(monitor, "next_requested", False):
+        return
+    _LAST_PLAYBACK["next"] = True
+    # Left during the credits: the episode is over, nothing to resume.
+    pos, dur = monitor.last_pos, monitor.last_dur
+    if key and pos and dur and pos / dur >= 0.8:
+        tracker.clear_episode_position(key)
+
+
 def _mpv_ipc_args(key: str):
     """
     Set up mpv's JSON IPC so we can save the position LIVE (survives a crash,
@@ -1722,7 +1829,8 @@ def _mpv_ipc_args(key: str):
             pass
 
     try:
-        mon = mpv_ipc.PlaybackMonitor(path, on_position=_save, poll=10.0)
+        mon = mpv_ipc.PlaybackMonitor(path, on_position=_save, poll=10.0,
+                                      find_segments=_segment_finder())
     except Exception:
         return [], None
     return [f"--input-ipc-server={path}"], mon
@@ -3025,6 +3133,7 @@ def _play_dash_mpv(player_executable, stream_url, headers, title,
         pos_file = pos_key = None
         ipc_monitor = None
     else:
+        cmd.append("--network-timeout=20")  # straight to the host, no proxy
         pos_args, pos_file, pos_key = _mpv_position_args(title)
         cmd.extend(pos_args)
         ipc_args, ipc_monitor = _mpv_ipc_args(pos_key)
@@ -3039,6 +3148,9 @@ def _play_dash_mpv(player_executable, stream_url, headers, title,
                        **_no_console_window())
         if not live:
             _save_mpv_position(pos_file, pos_key)
+            if ipc_monitor:
+                ipc_monitor.stop()
+                _after_mpv(ipc_monitor, pos_key)
         print_success(t("Playback completed successfully!"))
         return True
     except subprocess.CalledProcessError as e:
@@ -3984,6 +4096,9 @@ def play_video(
     from . import proxy
 
     _LAST_PLAYBACK["finished"] = False  # reset the auto-next signal per playback
+    _LAST_PLAYBACK["next"] = _LAST_PLAYBACK["dead"] = False
+    _LAST_PLAYBACK["about"] = dict(_NEXT_PLAYBACK)
+    _NEXT_PLAYBACK.clear()
 
     if hasattr(player, "new_url") and isinstance(player.new_url, dict):
         for old, new in player.new_url.items():
@@ -4031,11 +4146,13 @@ def play_video(
         except Exception as e:
             if not output_suppressed:
                 print_error(f"{t('Error resolving stream URL:')} {e}")
+            _LAST_PLAYBACK["dead"] = True
             return False
 
     if not stream_url:
         if not output_suppressed:
             print_error(t("Could not resolve stream URL."))
+        _LAST_PLAYBACK["dead"] = True
         return False
 
     # Merge headers learned by the resolver (Vidzy's gate Cookie/Referer).
@@ -4160,12 +4277,16 @@ def play_video(
                     "→ Pick ANOTHER source from the list (e.g. Vidlink, another "
                     "server), or try again later."
                 ))
+                _LAST_PLAYBACK["dead"] = True
                 return False
             _variants = probe.get("variants", [])
             if len(_variants) > 1:
-                chosen = _prompt_hls_quality(_variants)
+                chosen = _same_quality(_variants)
+                if chosen is None:
+                    chosen = _prompt_hls_quality(_variants)
                 if chosen is False:
                     return False  # ← Back → previous level (don't play)
+                _LAST_PLAYBACK["height"] = (chosen or {}).get("height") or 0
                 if chosen and chosen.get("bandwidth"):
                     selected_hls_bitrate = chosen["bandwidth"]
                     selected_quality = chosen.get("height")
@@ -4548,6 +4669,7 @@ def play_video(
                     _set_term_title("FreeFlix CLI")
                 if player_name == "mpv":
                     _save_mpv_position(pos_file, pos_key)
+                    _after_mpv(ipc_monitor, pos_key)
                 # mpv exits within a couple of seconds when the demuxer could
                 # not open the stream (expired manifest, CDN hiccup). A real
                 # playback, even a short one, always lasts longer than this.
@@ -4560,6 +4682,7 @@ def play_video(
                             print_info(t("Reopen the episode or pick another source to get a fresh link."))
                         else:
                             print_error(t("The stream is offline (no playable data)."))
+                        _LAST_PLAYBACK["dead"] = True
                         return False
                     print_info(t("mpv closed immediately — retrying once."))
                     _run_with_data_meter(cmd, env=run_env, quiet=False)
@@ -4673,6 +4796,9 @@ def play_video(
                         f"--http-header-fields={headers_mpv}",
                         f"--title={title}",
                     ]
+                    # No proxy retries behind this one: a lost connection must
+                    # not freeze the video for good.
+                    cmd.append("--network-timeout=20")
                     if selected_hls_bitrate:
                         cmd.append(f"--hls-bitrate={selected_hls_bitrate}")
                     if local_subtitle_path:
@@ -4694,6 +4820,7 @@ def play_video(
                             _LAST_PLAYBACK["finished"] = ipc_mon_d.finished_naturally()
                         _set_term_title("FreeFlix CLI")
                     _save_mpv_position(pos_file_d, pos_key_d)
+                    _after_mpv(ipc_mon_d, pos_key_d)
 
                 print_success(t("Playback completed successfully!"))
                 return True

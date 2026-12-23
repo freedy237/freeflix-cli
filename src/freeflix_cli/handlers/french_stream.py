@@ -18,8 +18,10 @@ from ..cli_utils import (
 from ..tracker import tracker
 from ..icons import icon
 from ..i18n import t
-from .playback import play_episode_flow, download_episodes_batch, _pick_player_for_batch
-from ..player_manager import episode_badges
+from .playback import (
+    play_episode_flow, download_episodes_batch, _pick_player_for_batch, go_to_next,
+)
+from ..player_manager import episode_badges, next_episode_asked
 
 
 def _series_from_season_page(title: str) -> str:
@@ -300,7 +302,7 @@ def handle_french_stream():
                     if ep_idx > len(episodes):
                         break  # → language (or results when single)
 
-                    play_episode_flow(
+                    while play_episode_flow(
                         provider_name="French-Stream",
                         series_title=series_name,
                         season_title=season_name,
@@ -308,7 +310,9 @@ def handle_french_stream():
                         season_url=content.url,
                         headers={"Referer": french_stream.website_origin},
                         episode=episodes[ep_idx],
-                    )
+                        has_next=ep_idx + 1 < len(episodes),
+                    ) and ep_idx + 1 < len(episodes) and next_episode_asked():
+                        ep_idx += 1
                     # Back from players → episodes list again.
 
                 if len(langs) == 1:
@@ -422,18 +426,12 @@ def resume_french_stream(data):
                 season_url=content.url,
                 headers={"Referer": french_stream.website_origin},
                 episode=selected_episode,
+                has_next=ep_idx + 1 < len(episodes),
             )
 
             if success:
                 if ep_idx + 1 < len(episodes):
-                    if (
-                        select_from_list(
-                            [t("Yes"), t("No")],
-                            f"{t('Play next:')} {episodes[ep_idx+1].title} ?",
-                            clear_on_back=False, inline=True,
-                        )
-                        == 0
-                    ):
+                    if go_to_next(f"{t('Play next:')} {episodes[ep_idx+1].title} ?"):
                         ep_idx += 1
                         continue
             break

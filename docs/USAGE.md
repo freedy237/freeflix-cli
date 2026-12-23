@@ -72,8 +72,27 @@ plafonné à la variante choisie (`--hls-bitrate`) ; en DASH, mpv uniquement.
 
 ### Raccourcis mpv
 
-`CTRL+1` Anime4K VL, `CTRL+2` Anime4K S, `CTRL+0` off, `#` audio, `j`
-sous-titres, `_`/`ALT+V` vidéo, `i` stats, `Échap` retour FreeFlix.
+Les mêmes que dans le lecteur de l'application :
+
+| Touche | Effet |
+| --- | --- |
+| `←` `→` ou `J` `L` | reculer, avancer de 10 s (`Ctrl` : 30 s, `Maj` : 1 s) |
+| `↑` `↓` | volume |
+| `Espace` ou `K` | pause |
+| `I` ou `Entrée` | passer l'intro, le résumé ou le générique |
+| `N` | épisode suivant, avec le même lecteur et la même qualité |
+| `A`, `C` | piste audio, sous-titres |
+| `Y` | volume égalisé |
+| `F`, `M`, `S` | plein écran, muet, capture |
+| `Q` | quitter |
+
+À la fin d'un épisode, le suivant démarre après 8 s (`Échap` pour rester).
+La langue choisie est retenue pour chaque série, le volume pour toutes.
+Un lecteur mort est remplacé tout seul par le suivant.
+
+`CTRL+1` Anime4K VL, `CTRL+2` Anime4K S, `CTRL+0` off, `_`/`ALT+V` vidéo,
+`8`/`9` qualité maximum ou minimum. `I` affiche les statistiques quand il n'y
+a rien à passer.
 
 ## Téléchargements
 

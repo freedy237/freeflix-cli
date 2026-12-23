@@ -68,18 +68,38 @@ class _SeekPreviewState extends State<SeekPreview> {
     super.dispose();
   }
 
+  /// The picture alone. A `Video` placed under another one takes over its
+  /// settings, buttons included: the whole player was drawn in the thumbnail.
+  Widget _picture() => ValueListenableBuilder<PlatformVideoController?>(
+    valueListenable: _controller.notifier,
+    builder: (context, platform, _) => platform == null
+        ? const SizedBox.shrink()
+        : ListenableBuilder(
+            listenable: Listenable.merge([platform.id, platform.rect]),
+            builder: (context, _) {
+              final id = platform.id.value;
+              final size = platform.rect.value?.size;
+              // One pixel wide until the first picture.
+              if (id == null || size == null || size.width <= 1) {
+                return const SizedBox.shrink();
+              }
+              return FittedBox(
+                child: SizedBox.fromSize(
+                  size: size,
+                  child: Texture(textureId: id),
+                ),
+              );
+            },
+          ),
+  );
+
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(10),
     child: SizedBox(
       width: 192,
       height: 108,
-      child: ColoredBox(
-        color: Colors.black,
-        child: _ready
-            ? Video(controller: _controller, controls: NoVideoControls)
-            : null,
-      ),
+      child: ColoredBox(color: Colors.black, child: _ready ? _picture() : null),
     ),
   );
 }
