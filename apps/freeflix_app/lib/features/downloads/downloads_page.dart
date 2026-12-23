@@ -39,6 +39,7 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
   @override
   void initState() {
     super.initState();
+    unawaited(checkDownloads().catchError((_) {}));
     _refresh();
     _timer = Timer.periodic(const Duration(milliseconds: 700), (_) {
       if (shown) _refresh();

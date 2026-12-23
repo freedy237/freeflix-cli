@@ -590,4 +590,7 @@ const english = <String, String>{
   'Chercher une mise à jour': 'Look for an update',
   'Signaler un problème': 'Report a problem',
   'Rapport copié, sans donnée personnelle. Colle-le dans la page qui s’ouvre et décris le problème.': 'Report copied, without personal data. Paste it in the page that opens and describe the problem.',
+  'Télécharger aussi les sous-titres': 'Download the subtitles too',
+  'Rangés à côté de la vidéo, dans la langue de l’application.':
+      'Kept beside the video, in the language of the application.',
 };

@@ -105,7 +105,39 @@ pub fn mark_releases_seen() -> Result<()> {
 /// Look at the followed series that were not checked lately, one after the
 /// other to leave the connection to the video. Returns the new releases.
 pub async fn check_releases() -> Vec<Release> {
-    tokio::task::spawn_blocking(|| {
+    tokio::task::spawn_blocking(look_for_releases)
+        .await
+        .unwrap_or_default()
+}
+
+/// Without the interface: Android asks for it with the application closed.
+/// One release per line, its title and its text separated by a tab.
+#[cfg(target_os = "android")]
+pub(crate) fn news_in_background() -> String {
+    let french = super::language::language_prefs().interface != "en";
+    look_for_releases()
+        .iter()
+        .map(|release| format!("{}\t{}\n", release.title, announcement(release, french)))
+        .collect()
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn announcement(release: &Release, french: bool) -> String {
+    let number = season_number(&release.season);
+    let season = match (number, french) {
+        (0, _) => release.season.clone(),
+        (_, true) => format!("Saison {number}"),
+        (_, false) => format!("Season {number}"),
+    };
+    match (release.episode, french) {
+        (0, true) => format!("{season} disponible"),
+        (0, false) => format!("{season} is available"),
+        (episode, true) => format!("{season}, épisode {episode} disponible"),
+        (episode, false) => format!("{season}, episode {episode} is available"),
+    }
+}
+
+fn look_for_releases() -> Vec<Release> {
         let mut found = Vec::new();
         for series in followed_series() {
             let key = format!("{}|{}", series.source, series.title);
@@ -114,7 +146,8 @@ pub async fn check_releases() -> Vec<Release> {
             if known.as_ref().is_some_and(|known| now - known.checked < PAUSE) {
                 continue;
             }
-            let work = tokio::time::timeout(Duration::from_secs(45), look(&series));
+            // The timer is made inside: there is no runtime here when Android asks.
+            let work = async { tokio::time::timeout(Duration::from_secs(45), look(&series)).await };
             // No answer: nothing is concluded, and it is asked again next time.
             let Ok(Ok(Some((seasons, current, episodes)))) = freeflix_http::block_on_io(work)
             else {
@@ -144,9 +177,6 @@ pub async fn check_releases() -> Vec<Release> {
             found.extend(news);
         }
         found
-    })
-    .await
-    .unwrap_or_default()
 }
 
 /// Titles of the seasons, the latest one, and its number of episodes.
@@ -230,6 +260,23 @@ mod tests {
 
     fn titles(count: u32) -> Vec<String> {
         (1..=count).map(|number| format!("Saison {number}")).collect()
+    }
+
+    #[test]
+    fn news_are_told_in_the_language_of_the_application() {
+        let mut release = Release {
+            source: String::new(),
+            title: "From".to_string(),
+            url: String::new(),
+            image: String::new(),
+            season: "From - Saison 3".to_string(),
+            episode: 9,
+            found_at: 0,
+            seen: false,
+        };
+        assert_eq!(announcement(&release, true), "Saison 3, épisode 9 disponible");
+        release.episode = 0;
+        assert_eq!(announcement(&release, false), "Season 3 is available");
     }
 
     #[test]

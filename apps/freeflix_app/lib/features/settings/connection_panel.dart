@@ -106,6 +106,12 @@ class _ConnectionPanelState extends State<ConnectionPanel> {
           tr('Économiser les données'),
           tr('Lecture en 480p au départ, et peu de vidéo chargée d’avance.'),
         ),
+        _switch(
+          'download.subtitles',
+          prefs.subtitles,
+          tr('Télécharger aussi les sous-titres'),
+          tr('Rangés à côté de la vidéo, dans la langue de l’application.'),
+        ),
         if (Platform.isAndroid)
           _switch(
             'download.wifi',

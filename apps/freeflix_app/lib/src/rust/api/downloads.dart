@@ -8,7 +8,7 @@ import 'media.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `active`, `already_there`, `collect_videos`, `complete_job`, `current_status`, `default_root`, `default`, `discard_partial`, `download_state_path`, `downloads_root`, `enqueue`, `file_stem`, `find_output`, `find_players`, `find_tool`, `finish_with_error`, `folder_name`, `forgotten_job`, `format_seconds`, `format_speed`, `friendly_error`, `headers_field`, `home_dir`, `initial_state`, `is_active`, `is_media_url`, `is_video`, `job_from_value`, `job_percent`, `job_to_json`, `jobs`, `kill_tree`, `load_state_file`, `looks_like_video`, `new_id`, `non_empty`, `normalize_loaded_state`, `now_unix`, `online`, `only_native`, `owns_queue`, `parse_progress`, `persist_lock`, `persist_state`, `player_from_value`, `player_to_json`, `pump_queue`, `remove_spec`, `remove_temp_dir`, `resolve_player`, `resolve_state_path`, `run_download`, `run_job`, `run_native`, `run_ytdlp`, `safe_download_path`, `sanitize_file_name`, `settle_stopped`, `show_downloads`, `snapshot_state`, `spec_from_value`, `spec_to_json`, `specs`, `start_queued`, `started_by_ytdlp`, `startup_state`, `state_to_json`, `store_link`, `switch_player`, `text_field`, `update_job_and_persist`, `update_job`, `wait_for_connection`, `wait_while_running`, `writable`, `write_state_file`, `ytdlp_arguments`
+// These functions are ignored because they are not marked as `pub`: `active`, `already_there`, `clear_damaged`, `collect_videos`, `complete_job`, `current_status`, `default_root`, `default`, `discard_partial`, `download_state_path`, `downloads_root`, `enqueue`, `file_stem`, `find_output`, `find_players`, `find_tool`, `finish_with_error`, `folder_name`, `forgotten_job`, `format_seconds`, `format_speed`, `friendly_error`, `headers_field`, `home_dir`, `initial_state`, `is_active`, `is_media_url`, `is_video`, `job_from_value`, `job_percent`, `job_to_json`, `jobs`, `judge`, `kill_tree`, `load_state_file`, `looks_like_video`, `new_id`, `non_empty`, `normalize_loaded_state`, `now_unix`, `online`, `only_native`, `owns_queue`, `parse_progress`, `persist_lock`, `persist_state`, `player_from_value`, `player_to_json`, `pump_queue`, `remove_temp_dir`, `resolve_player`, `resolve_state_path`, `run_download`, `run_job`, `run_native`, `run_ytdlp`, `safe_download_path`, `sanitize_file_name`, `settle_stopped`, `show_downloads`, `snapshot_state`, `spec_from_value`, `spec_to_json`, `specs`, `start_queued`, `started_by_ytdlp`, `startup_state`, `state_to_json`, `store_link`, `switch_player`, `text_field`, `update_job_and_persist`, `update_job`, `wait_for_connection`, `wait_while_running`, `writable`, `write_state_file`, `ytdlp_arguments`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DownloadSpec`, `LoadedState`, `Outcome`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
@@ -88,6 +88,11 @@ double downloadSpaceLeft() =>
 /// Bytes downloaded since the application started.
 double downloadedBytes() =>
     RustLib.instance.api.crateApiDownloadsDownloadedBytes();
+
+/// Look at the finished videos: one that was cut or deleted is said so, and
+/// is downloaded again on demand. One that came back, with its disk, is fine.
+Future<void> checkDownloads() =>
+    RustLib.instance.api.crateApiDownloadsCheckDownloads();
 
 Future<void> pauseAllDownloads() =>
     RustLib.instance.api.crateApiDownloadsPauseAllDownloads();

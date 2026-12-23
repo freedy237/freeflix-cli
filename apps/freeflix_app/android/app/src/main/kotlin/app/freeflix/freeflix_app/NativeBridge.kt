@@ -30,6 +30,17 @@ object NativeBridge {
     @JvmStatic
     external fun attach()
 
+    /** New releases of the followed series, whose list is in [state]. */
+    @JvmStatic
+    external fun releases(state: String): String
+
+    /** A video is ready to be watched. */
+    @Keep
+    @JvmStatic
+    fun finished(title: String, text: String) {
+        app?.let { Notices.show(it, title, text) }
+    }
+
     /** [waiting] counts the downloads left; zero lets the phone rest. */
     @Keep
     @JvmStatic

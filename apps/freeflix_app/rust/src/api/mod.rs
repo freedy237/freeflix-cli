@@ -6,6 +6,7 @@ pub mod language;
 pub mod known_pages;
 pub mod media;
 pub mod remote;
+pub mod sidecar;
 pub mod notifications;
 pub mod ratings;
 pub mod releases;

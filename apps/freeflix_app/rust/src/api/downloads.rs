@@ -473,8 +473,7 @@ fn normalize_loaded_state(
     }
     let before = specs.len();
     specs.retain(|id, _| {
-        jobs.iter()
-            .any(|job| job.id == *id && job.status != "completed")
+        jobs.iter().any(|job| job.id == *id)
     });
     if specs.len() != before {
         changed = true;
@@ -673,12 +672,6 @@ fn update_job(id: &str, update: impl FnOnce(&mut DownloadJob)) {
 fn update_job_and_persist(id: &str, update: impl FnOnce(&mut DownloadJob)) {
     update_job(id, update);
     persist_state();
-}
-
-fn remove_spec(id: &str) {
-    if let Ok(mut all) = specs().lock() {
-        all.remove(id);
-    }
 }
 
 fn current_status(id: &str) -> String {
@@ -1276,11 +1269,31 @@ fn complete_job(id: &str, spec: &DownloadSpec) {
         job.eta.clear();
         job.total = fs::metadata(&path).map_or(0.0, |file| file.len() as f64);
         job.received = job.total;
-        job.path = path;
+        job.path = path.clone();
         job.error.clear();
     });
-    remove_spec(id);
+    // Its players stay known: a file damaged later can be repaired.
     persist_state();
+    let (folder, title) = jobs()
+        .lock()
+        .ok()
+        .and_then(|all| {
+            let job = all.iter().find(|job| job.id == id)?;
+            Some((job.folder.clone(), job.title.clone()))
+        })
+        .unwrap_or_default();
+    // One notice per series, the last episode replacing the others.
+    let series = folder.split('/').next().filter(|_| folder.contains('/'));
+    let ready = if super::language::language_prefs().interface == "en" {
+        "Ready to watch"
+    } else {
+        "Prêt à regarder"
+    };
+    match series {
+        Some(series) => android::tell_finished(series, &format!("{title} · {ready}")),
+        None => android::tell_finished(&title, ready),
+    }
+    super::sidecar::fetch(PathBuf::from(path), folder, title);
 }
 
 /// Whether a file starts like a video: MP4, MPEG-TS, Matroska or AVI.
@@ -1877,6 +1890,58 @@ pub fn downloaded_bytes() -> f64 {
     limits::received() as f64
 }
 
+const DAMAGED: &str = "Ce fichier a disparu ou est abîmé : relance-le pour le réparer.";
+
+/// Look at the finished videos: one that was cut or deleted is said so, and
+/// is downloaded again on demand. One that came back, with its disk, is fine.
+pub fn check_downloads() {
+    let known: HashSet<String> = specs()
+        .lock()
+        .map(|all| all.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut changed = false;
+    if let Ok(mut all) = jobs().lock() {
+        for job in all.iter_mut().filter(|job| known.contains(&job.id)) {
+            changed |= judge(job);
+        }
+    }
+    if changed {
+        persist_state();
+    }
+}
+
+fn judge(job: &mut DownloadJob) -> bool {
+    let whole = || {
+        let path = Path::new(&job.path);
+        let size = fs::metadata(path).map_or(0.0, |file| file.len() as f64);
+        size > 0.0 && size >= job.total && is_video(path)
+    };
+    if job.status == "completed" && !whole() {
+        job.status = "error".to_string();
+        job.error = DAMAGED.to_string();
+        return true;
+    }
+    if job.status == "error" && job.error == DAMAGED && whole() {
+        job.status = "completed".to_string();
+        job.error.clear();
+        return true;
+    }
+    false
+}
+
+/// The damaged file leaves its place to the new one.
+fn clear_damaged(id: &str) {
+    let path = jobs().lock().ok().and_then(|mut all| {
+        let job = all.iter_mut().find(|job| job.id == id && job.error == DAMAGED)?;
+        job.percent = 0.0;
+        job.received = 0.0;
+        Some(std::mem::take(&mut job.path))
+    });
+    if let Some((_, file)) = path.and_then(|path| safe_download_path(Path::new(&path))) {
+        let _ = fs::remove_file(file);
+    }
+}
+
 pub fn pause_all_downloads() {
     for job in download_jobs() {
         if matches!(job.status.as_str(), "queued" | "running") {
@@ -2027,6 +2092,7 @@ pub fn pause_download(id: String) {
 }
 
 pub fn resume_download(id: String) {
+    clear_damaged(&id);
     update_job_and_persist(&id, |job| {
         match job.status.as_str() {
             "error" | "paused" | "cancelled" => job.error.clear(),
@@ -2100,6 +2166,7 @@ pub fn remove_download(id: String, delete_file: bool) -> Result<()> {
         if let Some((root, target)) = safe_download_path(&path) {
             if target.is_file() {
                 fs::remove_file(&target)?;
+                super::sidecar::remove(&target);
                 // An empty season folder has no use left.
                 let folders = target.ancestors().skip(1);
                 for folder in folders.take_while(|folder| *folder != root) {
@@ -2233,6 +2300,26 @@ mod tests {
             height: 1080,
             resolved_at: 77,
         }
+    }
+
+    #[test]
+    fn a_damaged_video_is_noticed_and_forgiven() {
+        let dir = temp_dir("damaged");
+        let path = dir.0.join("Film.mp4");
+        let video = b"\0\0\0\x20ftypisom-------------";
+        fs::write(&path, video).unwrap();
+        let mut job = forgotten_job(&dir.0, &path).unwrap();
+        assert!(!judge(&mut job), "nothing to say about a good file");
+        fs::write(&path, &video[..12]).unwrap();
+        assert!(judge(&mut job));
+        assert_eq!((job.status.as_str(), job.error.as_str()), ("error", DAMAGED));
+        assert!(!judge(&mut job), "said once");
+        // The disk was only unplugged.
+        fs::write(&path, video).unwrap();
+        assert!(judge(&mut job));
+        assert_eq!(job.status, "completed");
+        fs::remove_file(&path).unwrap();
+        assert!(judge(&mut job));
     }
 
     #[test]
@@ -2392,7 +2479,8 @@ mod tests {
         assert!(loaded.specs.contains_key("job-paused"));
         assert!(loaded.specs.contains_key("job-error"));
         assert!(loaded.specs.contains_key("job-cancelled"));
-        assert!(!loaded.specs.contains_key("job-completed"));
+        // Kept to repair the file one day.
+        assert!(loaded.specs.contains_key("job-completed"));
         assert!(!loaded.specs.contains_key("job-orphan"));
 
         let persisted = load_state_file(&path);
@@ -2402,7 +2490,7 @@ mod tests {
             .find(|job| job.id == "job-running")
             .expect("persisted job");
         assert_eq!(persisted_running.status, "queued");
-        assert!(!persisted.specs.contains_key("job-completed"));
+        assert!(persisted.specs.contains_key("job-completed"));
         assert!(persisted.specs.contains_key("job-running"));
     }
 
@@ -2546,8 +2634,12 @@ mod tests {
                     if stream.write_all(head.as_bytes()).is_err() || request.starts_with("HEAD") {
                         return;
                     }
-                    for _ in 0..(size - start).div_ceil(50_000) {
-                        if stream.write_all(&[7u8; 50_000]).is_err() {
+                    for part in 0..(size - start).div_ceil(50_000) {
+                        let mut data = [7u8; 50_000];
+                        if start == 0 && part == 0 {
+                            data[..12].copy_from_slice(b"\0\0\0\x20ftypisom");
+                        }
+                        if stream.write_all(&data).is_err() {
                             return;
                         }
                         thread::sleep(Duration::from_millis(50));
@@ -2622,6 +2714,15 @@ mod tests {
             assert!(Instant::now() < end, "partial files left behind");
             thread::sleep(Duration::from_millis(50));
         }
+        // A file cut later is noticed, then downloaded again.
+        let file = out.join("Un.mp4");
+        fs::write(&file, b"\0\0\0\x20ftypisom").unwrap();
+        check_downloads();
+        assert_eq!(current_status(&first), "error");
+        resume_download(first.clone());
+        wait(&first, "completed");
+        assert_eq!(fs::metadata(&file).unwrap().len(), 3_000_000, "repaired");
+
         for job in download_jobs() {
             remove_download(job.id, false).unwrap();
         }
