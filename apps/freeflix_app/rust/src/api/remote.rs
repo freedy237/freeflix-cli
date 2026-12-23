@@ -121,13 +121,25 @@ pub async fn app_update(current: String, system: String) -> Option<AppUpdate> {
 }
 
 /// "rpm" or "deb" when this very application was installed by the system; a
-/// copy in the personal folder is not the business of a package.
+/// copy in the personal folder is not the business of a package. Fedora can
+/// have dpkg and Debian rpm: only the owner of the file tells.
 fn linux_packages() -> &'static str {
-    let installed = std::env::current_exe().is_ok_and(|path| path.starts_with("/usr/"));
+    let Ok(program) = std::env::current_exe() else {
+        return "";
+    };
+    if !program.starts_with("/usr/") {
+        return "";
+    }
+    let owns = |tool: &str, question: &str| {
+        std::process::Command::new(tool)
+            .arg(question)
+            .arg(&program)
+            .output()
+            .is_ok_and(|answer| answer.status.success())
+    };
     match () {
-        _ if !installed => "",
-        _ if Path::new("/usr/bin/rpm").exists() && !Path::new("/usr/bin/dpkg").exists() => "rpm",
-        _ if Path::new("/usr/bin/dpkg").exists() => "deb",
+        _ if owns("rpm", "-qf") => "rpm",
+        _ if owns("dpkg", "-S") => "deb",
         _ => "",
     }
 }

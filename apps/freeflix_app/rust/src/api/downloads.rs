@@ -2787,6 +2787,43 @@ mod tests {
         }
     }
 
+    /// A dead player, and the same episode found on another source.
+    #[test]
+    #[ignore = "live"]
+    fn live_download_goes_on_elsewhere() {
+        let _lock = lock_env();
+        let dir = temp_dir("elsewhere");
+        let mut env = EnvGuard::new();
+        env.set("FREEFLIX_DOWNLOAD_STATE", dir.0.join("state.json").as_os_str());
+        env.set("FREEFLIX_DOWNLOAD_DIR", dir.0.join("out").as_os_str());
+        let dead = PlayOption {
+            name: "luluvid".to_string(),
+            url: "https://vidhsareup.io/embed-q3iw2pkw2ybl.html".to_string(),
+            headers: Vec::new(),
+            language: "VF".to_string(),
+            slot_json: String::new(),
+        };
+        let episode = EpisodeOption {
+            title: "Frieren - S02E01".to_string(),
+            url: "x".to_string(),
+            players: vec![dead],
+        };
+        let folder = "Frieren/Saison 2".to_string();
+        download_season("French-Manga".into(), vec![episode], folder, 480, String::new()).unwrap();
+        let started = Instant::now();
+        loop {
+            let job = download_jobs().remove(0);
+            if job.percent > 0.5 || job.status == "error" || started.elapsed().as_secs() > 90 {
+                println!("DL {} {:.1} % {:?} {}", job.status, job.percent, started.elapsed(), job.error);
+                assert!(job.percent > 0.5);
+                break;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        let _ = cancel_download(download_jobs()[0].id.clone());
+        thread::sleep(Duration::from_secs(1));
+    }
+
     /// Every failure a host can cause, against a local server:
     /// FAILURE_SERVER=http://127.0.0.1:18801, run once for each engine.
     #[test]

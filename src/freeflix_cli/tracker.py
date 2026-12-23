@@ -1,7 +1,10 @@
+import contextlib
+import copy
 import json
 import re
 import os
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -10,7 +13,95 @@ from urllib.parse import urlparse
 from .i18n import t
 
 
+@contextlib.contextmanager
+def _shared_lock(path: Path, patience: float = 2.0):
+    """Lock shared with the desktop app, which writes the same file.
+
+    A frozen program must not block the other one: after `patience` seconds
+    the save goes on without the lock.
+    """
+    try:
+        handle = open(path, "a+b")
+    except OSError:
+        yield
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            def lock():
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+            def unlock():
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            def lock():
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def unlock():
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+        held = False
+        end = time.monotonic() + patience
+        while not held:
+            try:
+                lock()
+                held = True
+            except OSError:
+                if time.monotonic() >= end:
+                    break
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            if held:
+                with contextlib.suppress(OSError):
+                    unlock()
+    finally:
+        handle.close()
+
+
+def _merge_changes(base: Dict[str, Any], ours: Dict[str, Any], disk: Dict[str, Any]) -> Dict[str, Any]:
+    """What is on disk, plus what changed here between `base` and `ours`."""
+    merged = dict(disk)
+    for key in {**base, **ours}:
+        if key not in ours:
+            merged.pop(key, None)
+            continue
+        mine, before, theirs = ours[key], base.get(key), disk.get(key)
+        if key in base and mine == before:
+            continue
+        if isinstance(mine, dict) and isinstance(theirs, dict):
+            before = before if isinstance(before, dict) else {}
+            table = dict(theirs)
+            for name in before:
+                if name not in mine:
+                    table.pop(name, None)
+            for name, value in mine.items():
+                if name not in before or before[name] != value:
+                    table[name] = value
+            merged[key] = table
+        elif key in ("watched_episodes", "watch_events") and isinstance(theirs, list):
+            before = before if isinstance(before, list) else []
+            # Only ever added to: what is new here goes after what is there.
+            known = {json.dumps(item, sort_keys=True) for item in before + theirs}
+            merged[key] = theirs + [
+                item for item in mine if json.dumps(item, sort_keys=True) not in known
+            ]
+        else:
+            merged[key] = mine
+    return merged
+
+
 class ProgressTracker:
+    # The file as last read or written: what differs from it was changed here.
+    _base: Dict[str, Any] = {}
+    _seen = None
+
     def __init__(self):
         self.app_name = "AutoFlixCLI"
         self.app_author = "PaulExplorer"
@@ -18,6 +109,7 @@ class ProgressTracker:
         self.data_file = self.data_dir / "progress.json"
 
         self.data = self._load_data()
+        self._remember()
 
     # Container keys whose shape the rest of the code assumes. A manual edit,
     # an old version or a downgrade can leave e.g. history as a list; rather
@@ -52,13 +144,43 @@ class ProgressTracker:
                 data.pop(key, None)
         return data
 
+    def _stamp(self):
+        try:
+            stat = os.stat(self.data_file)
+        except OSError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+    def _remember(self):
+        """The file and the memory are the same at this moment."""
+        self._base = copy.deepcopy(self.data)
+        self._seen = self._stamp()
+
+    def _take_in(self):
+        """Take in what the desktop app wrote meanwhile, keeping our changes."""
+        stamp = self._stamp()
+        if stamp in (None, self._seen):
+            return
+        disk = self._load_data()
+        if disk:
+            merged = _merge_changes(self._base, self.data, disk)
+            self.data.clear()
+            self.data.update(merged)
+            self._base, self._seen = copy.deepcopy(disk), stamp
+
     def _save_data(self):
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        with _shared_lock(self.data_dir / "progress.lock"):
+            self._take_in()
+            self._write_data()
+            self._remember()
+
+    def _write_data(self):
         """
         Save progress data ATOMICALLY: write to a temp file in the same dir then
         os.replace() it over the real file. A crash/power-loss mid-write can no
         longer corrupt progress.json (which held ALL history + settings).
         """
-        self.data_dir.mkdir(parents=True, exist_ok=True)
         try:
             fd, tmp = tempfile.mkstemp(dir=self.data_dir, prefix=".progress-", suffix=".tmp")
             try:
@@ -210,6 +332,7 @@ class ProgressTracker:
 
     def get_history(self) -> list[Dict[str, Any]]:
         """Get all history entries sorted by last_watched (descending)."""
+        self._take_in()
         if "history" not in self.data:
             return []
 
