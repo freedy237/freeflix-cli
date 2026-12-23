@@ -1950,6 +1950,7 @@ pub async fn resume_episode(
     season_url: String,
     episode_url: String,
     image: String,
+    language: String,
 ) -> Result<ResumedEpisode> {
     tokio::task::spawn_blocking(move || -> Result<ResumedEpisode> {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1964,6 +1965,7 @@ pub async fn resume_episode(
             season_url,
             episode_url,
             image,
+            language,
         ))
     })
     .await?
@@ -2069,6 +2071,7 @@ async fn resume_episode_inner(
     season_url: String,
     episode_url: String,
     image: String,
+    language: String,
 ) -> Result<ResumedEpisode> {
     if source == "GoldenMS" && !series_url.starts_with("goldenms:") {
         let http = client()?;
@@ -2122,7 +2125,7 @@ async fn resume_episode_inner(
 
     let season = open_season_inner(source.clone(), season_url_to_use.clone()).await?;
     let mut found: Option<EpisodeOption> = None;
-    for group in &season.groups {
+    for group in in_version_first(season.groups, &language, &episode_url) {
         if let Some(episode) = group
             .episodes
             .iter()
@@ -2259,22 +2262,12 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
         "HiAnime" => {
             let hianime = HiAnime::new(http, super::remote::address("HiAnime"));
             let show = hianime.show(&url).await?;
-            let episodes = show
-                .episodes
-                .into_iter()
-                .map(|episode| EpisodeOption {
-                    title: episode.title,
-                    url: episode.url,
-                    players: Vec::new(),
-                })
-                .collect();
+            let episodes: Vec<_> =
+                show.episodes.into_iter().map(|episode| (episode.title, episode.url)).collect();
             Ok(SeasonDetail {
                 title: season_of_page(&show.title),
                 url,
-                groups: vec![LanguageEpisodes {
-                    language: "SUB / DUB".to_string(),
-                    episodes,
-                }],
+                groups: english_versions(&episodes, show.dubbed),
             })
         }
         "French-Manga" => {
@@ -2371,20 +2364,13 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
                 .await
                 .ok_or_else(|| anyhow!("média AniList introuvable"))?;
             let count = media.episodes.max(1);
-            let episodes = (1..=count)
-                .map(|episode| EpisodeOption {
-                    title: format!("Episode {episode}"),
-                    url: format!("anilist:{id}:{episode}"),
-                    players: Vec::new(),
-                })
+            let episodes: Vec<_> = (1..=count)
+                .map(|episode| (format!("Episode {episode}"), format!("anilist:{id}:{episode}")))
                 .collect();
             Ok(SeasonDetail {
                 title: "Saison 1".to_string(),
                 url,
-                groups: vec![LanguageEpisodes {
-                    language: "VO / SUB / DUB".to_string(),
-                    episodes,
-                }],
+                groups: english_versions(&episodes, episodes.len()),
             })
         }
         "Nyaa" => {
@@ -2440,16 +2426,58 @@ pub async fn episode_players(source: String, url: String) -> Result<Vec<PlayOpti
     .await?
 }
 
+/// The subtitled and the dubbed episodes apart, as VOSTFR and VF are: the
+/// version is written at the end of the address of the episode.
+fn english_versions(episodes: &[(String, String)], dubbed: usize) -> Vec<LanguageEpisodes> {
+    [("SUB", episodes.len()), ("DUB", dubbed)]
+        .into_iter()
+        .map(|(language, count)| LanguageEpisodes {
+            language: language.to_string(),
+            episodes: episodes
+                .iter()
+                .take(count)
+                .map(|(title, url)| EpisodeOption {
+                    title: title.clone(),
+                    url: format!("{url}#{}", language.to_lowercase()),
+                    players: Vec::new(),
+                })
+                .collect(),
+        })
+        .filter(|group| !group.episodes.is_empty())
+        .collect()
+}
+
+/// Address of an episode and its version: "sub", "dub", or empty for both.
+fn split_version(url: &str) -> (&str, &str) {
+    match url.rsplit_once('#') {
+        Some((address, version @ ("sub" | "dub"))) => (address, version),
+        _ => (url, ""),
+    }
+}
+
+/// The version being watched first, then the others.
+fn in_version_first(groups: Vec<LanguageEpisodes>, language: &str, url: &str) -> Vec<LanguageEpisodes> {
+    let wanted = if language.is_empty() { split_version(url).1 } else { language };
+    let (mut first, others): (Vec<_>, Vec<_>) = groups
+        .into_iter()
+        .partition(|group| !wanted.is_empty() && group.language.eq_ignore_ascii_case(wanted));
+    first.extend(others);
+    first
+}
+
 pub(crate) async fn episode_players_inner(source: String, url: String) -> Result<Vec<PlayOption>> {
     let http = client()?;
     match source.as_str() {
         "HiAnime" => {
             let hianime = HiAnime::new(http, super::remote::address("HiAnime"));
-            let players = hianime.episode_players(&url).await?;
+            let (id, version) = split_version(&url);
+            let versions = if version.is_empty() { vec!["sub", "dub"] } else { vec![version] };
+            let players = hianime.episode_players_in(id, &versions).await?;
             Ok(players.into_iter().map(play_option).collect())
         }
         "GoldenAnime" => {
-            let Some((id, episode)) = anilist_url(&url) else {
+            let (address, version) = split_version(&url);
+            let Some((id, episode)) = anilist_url(address) else {
                 bail!("identifiant AniList invalide");
             };
             let media = anilist::media(&http, id)
@@ -2459,10 +2487,24 @@ pub(crate) async fn episode_players_inner(source: String, url: String) -> Result
             let players = golden
                 .extract_vo(Some(&media.title), Some(id), episode.unwrap_or(1))
                 .await;
+            let players: Vec<_> = players
+                .into_iter()
+                .map(play_option)
+                .map(|mut player| {
+                    // The original voices, with English subtitles.
+                    if player.language == "VO" {
+                        player.language = "SUB".to_string();
+                    }
+                    player
+                })
+                .filter(|player| {
+                    version.is_empty() || player.language.eq_ignore_ascii_case(version)
+                })
+                .collect();
             if players.is_empty() {
                 bail!("aucun lecteur GoldenAnime pour cet épisode");
             }
-            Ok(players.into_iter().map(play_option).collect())
+            Ok(players)
         }
         "Nyaa" => {
             let parts = parse_nyaa_url(&url).ok_or_else(|| anyhow!("URL Nyaa invalide"))?;
@@ -2563,6 +2605,7 @@ pub async fn next_episode(
     series_url: String,
     episode_url: String,
     image: String,
+    language: String,
 ) -> Result<Option<NextEpisode>> {
     tokio::task::spawn_blocking(move || -> Result<Option<NextEpisode>> {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -2577,6 +2620,7 @@ pub async fn next_episode(
             series_url,
             episode_url,
             image,
+            language,
         ))
     })
     .await?
@@ -2591,15 +2635,24 @@ async fn next_episode_inner(
     series_url: String,
     episode_url: String,
     image: String,
+    language: String,
 ) -> Result<Option<NextEpisode>> {
     if episode_title.trim().is_empty() || season_url.trim().is_empty() {
         return Ok(None);
     }
     let season = open_season_inner(source.clone(), season_url.clone()).await?;
-    let mut episodes = Vec::new();
-    for group in season.groups {
-        episodes.extend(group.episodes);
-    }
+    // Never from the end of a version to the beginning of another.
+    let episodes = in_version_first(season.groups, &language, &episode_url)
+        .into_iter()
+        .map(|group| group.episodes)
+        .find(|episodes| {
+            let number = |title: &str| leading_episode_number(title).or_else(|| last_number(title));
+            episodes.iter().any(|episode| {
+                episode.title == episode_title
+                    || number(&episode.title).is_some_and(|n| number(&episode_title) == Some(n))
+            })
+        })
+        .unwrap_or_default();
     let mut index = episodes
         .iter()
         .position(|episode| episode.title == episode_title);
@@ -3654,6 +3707,7 @@ mod other_tests {
             detail.url.clone(),
             first.url.clone(),
             detail.image.clone(),
+            String::new(),
         )
         .await
         .expect("next episode query")
@@ -4352,5 +4406,67 @@ async fn whole_home() -> HomeFeed {
     let parts = futures::future::join_all(HOME_PARTS.map(|part| home_part(part.to_string(), "fr".to_string()))).await;
     HomeFeed {
         sections: parts.into_iter().flat_map(|feed| feed.sections).collect(),
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    fn season() -> Vec<LanguageEpisodes> {
+        let episodes: Vec<_> =
+            (1..=3).map(|n| (format!("Episode {n}"), format!("10{n}"))).collect();
+        english_versions(&episodes, 2)
+    }
+
+    #[test]
+    fn subtitled_and_dubbed_are_apart() {
+        let groups = season();
+        assert_eq!(groups.len(), 2);
+        assert_eq!((groups[0].language.as_str(), groups[0].episodes.len()), ("SUB", 3));
+        assert_eq!((groups[1].language.as_str(), groups[1].episodes.len()), ("DUB", 2));
+        assert_eq!(split_version(&groups[1].episodes[0].url), ("101", "dub"));
+        assert_eq!(split_version("anilist:5:2#sub"), ("anilist:5:2", "sub"));
+        // History of before: no version, and an address with its own mark.
+        assert_eq!(split_version("101"), ("101", ""));
+        assert_eq!(split_version("/a#panel=2"), ("/a#panel=2", ""));
+        assert_eq!(english_versions(&[("Episode 1".into(), "1".into())], 0).len(), 1);
+    }
+
+    #[test]
+    fn the_version_being_watched_goes_on() {
+        let first = |language: &str, url: &str| {
+            in_version_first(season(), language, url)[0].language.clone()
+        };
+        assert_eq!(first("DUB", ""), "DUB");
+        assert_eq!(first("", "102#dub"), "DUB");
+        assert_eq!(first("SUB", "102#dub"), "SUB");
+        assert_eq!(first("", ""), "SUB");
+        assert_eq!(first("VF", ""), "SUB");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live"]
+    async fn live_english_versions() {
+        let list = [("HiAnime", "https://hianime.at/attack-on-titan-240"), ("GoldenAnime", "anilist:16498")];
+        for (source, page) in list {
+            let season = open_season(source.into(), page.into()).await.unwrap();
+            for group in &season.groups {
+                let url = group.episodes[1].url.clone();
+                let started = std::time::Instant::now();
+                let players = episode_players(source.into(), url.clone()).await.unwrap_or_default();
+                println!("VERSION {source} {} {} ep. {url} {:?}", group.language, group.episodes.len(), started.elapsed());
+                for player in players {
+                    let link = resolve_play(source.into(), player.clone()).await;
+                    println!("VERSION    {} [{}] {}", player.name, player.language, link.is_ok());
+                    assert_eq!(player.language, group.language);
+                }
+                let next = next_episode(source.into(), "x".into(), season.title.clone(), page.into(),
+                    group.episodes[0].title.clone(), page.into(), String::new(), String::new(), group.language.clone())
+                    .await.unwrap().unwrap();
+                println!("VERSION    suivant {} {}", next.episode_title, next.episode_url);
+                assert_eq!(next.episode_url, url);
+            }
+        }
     }
 }

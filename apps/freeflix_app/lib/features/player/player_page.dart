@@ -1780,8 +1780,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         url: _metadata.seasonUrl,
       ).timeout(const Duration(seconds: 40));
       if (!mounted) return;
+      final language = _players.firstOrNull?.language ?? '';
       final lists = [
-        for (final group in season.groups)
+        // The version being watched first.
+        for (final group in [
+          ...season.groups.where((group) => group.language == language),
+          ...season.groups.where((group) => group.language != language),
+        ])
           [
             for (final episode in group.episodes)
               PlaylistEntry(
@@ -1792,7 +1797,6 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           ],
       ].where((list) => list.isNotEmpty).toList();
       if (lists.isEmpty) return;
-      final language = _players.isEmpty ? '' : _players.first.language;
       final list = lists.firstWhere(
         (list) =>
             _currentEntry(list) >= 0 &&
@@ -1872,6 +1876,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         seriesUrl: _metadata.seriesUrl,
         episodeUrl: _metadata.episodeUrl,
         image: _metadata.image,
+        language: _players.firstOrNull?.language ?? '',
       ).timeout(const Duration(seconds: 45));
       if (!mounted || next == null) return;
       setState(() => _nextEpisode = next);

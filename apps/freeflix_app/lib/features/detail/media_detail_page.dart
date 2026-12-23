@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -24,6 +23,7 @@ import '../../design/columns.dart';
 import '../../design/tokens.dart';
 import '../../core/platform_folders.dart';
 import '../../core/playback_session.dart';
+import '../../core/series_memory.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/language.dart';
@@ -470,10 +470,10 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         _season = loaded;
         _seasonLoading = false;
         // VF or VOSTFR, sub or dub: as the last time.
-        _languageIndex = math.max(
-          0,
-          loaded.groups.indexWhere((group) => group.language == preferred),
-        );
+        final known = SeriesMemory.get(_source, _title, 'language');
+        _languageIndex = [known, preferred]
+            .map((name) => loaded.groups.indexWhere((g) => g.language == name))
+            .firstWhere((index) => index >= 0, orElse: () => 0);
       });
       unawaited(_refreshProgress());
     } catch (error) {
@@ -497,6 +497,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
   void _pickVersion(int index, String language) {
     setState(() => _languageIndex = index);
+    unawaited(SeriesMemory.set(_source, _title, 'language', language));
     unawaited(() async {
       try {
         await (await SharedPreferences.getInstance()).setString(
@@ -1674,6 +1675,8 @@ String _languageLabel(String language) {
     'default' => tr('Par défaut'),
     'vostfr' => 'VOSTFR',
     'vf' => 'VF',
+    'sub' => tr('Sous-titré anglais'),
+    'dub' => tr('Doublé anglais'),
     _ => language,
   };
 }

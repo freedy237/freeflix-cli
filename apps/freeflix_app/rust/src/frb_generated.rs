@@ -1662,6 +1662,7 @@ fn wire__crate__api__media__next_episode_impl(
             let api_series_url = <String>::sse_decode(&mut deserializer);
             let api_episode_url = <String>::sse_decode(&mut deserializer);
             let api_image = <String>::sse_decode(&mut deserializer);
+            let api_language = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -1675,6 +1676,7 @@ fn wire__crate__api__media__next_episode_impl(
                             api_series_url,
                             api_episode_url,
                             api_image,
+                            api_language,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2265,6 +2267,7 @@ fn wire__crate__api__media__resume_episode_impl(
             let api_season_url = <String>::sse_decode(&mut deserializer);
             let api_episode_url = <String>::sse_decode(&mut deserializer);
             let api_image = <String>::sse_decode(&mut deserializer);
+            let api_language = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -2278,6 +2281,7 @@ fn wire__crate__api__media__resume_episode_impl(
                             api_season_url,
                             api_episode_url,
                             api_image,
+                            api_language,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)

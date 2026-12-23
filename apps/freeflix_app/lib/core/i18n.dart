@@ -334,6 +334,8 @@ const english = <String, String>{
   'Films, séries, saisons': 'French films and series',
   'Films, séries, épisodes': 'French films and series',
   'Animes VO sub/dub': 'English anime, sub or dub',
+  'Sous-titré anglais': 'English subtitles',
+  'Doublé anglais': 'English dub',
   'Animes VF/VOSTFR': 'French anime, dubbed or subtitled',
   'Films et séries EN via Cinemeta': 'English films and series',
   'Application': 'App',
