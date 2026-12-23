@@ -6,6 +6,11 @@ import '../src/rust/api/media.dart';
 import '../src/rust/api/skip.dart';
 import 'playback_session.dart';
 
+const _series = String.fromEnvironment(
+  'TEST_SERIES',
+  defaultValue: 'Série test',
+);
+
 /// Season made of local files, to try the player without a source. Only
 /// reachable in builds made with `--dart-define=PLAYER_TRACE=true`.
 String testSession(String server) {
@@ -39,7 +44,7 @@ String testSession(String server) {
         for (final entry in playlist.take(3))
           EpisodeOption(
             title: DownloadName.episode(
-              series: 'Série test',
+              series: _series,
               season: 'Saison 1',
               episode: entry.title,
             ).title,
@@ -47,7 +52,7 @@ String testSession(String server) {
             players: entry.players,
           ),
       ],
-      subfolder: 'Série test/Saison 1',
+      subfolder: '$_series/Saison 1',
       height: 1080,
       image: const String.fromEnvironment('TEST_IMAGE'),
     ),
@@ -57,7 +62,7 @@ String testSession(String server) {
     title: 'Episode 1',
     players: players(1),
     metadata: PlaybackMetadata(
-      seriesTitle: 'Série test',
+      seriesTitle: _series,
       seasonTitle: 'Saison 1',
       episodeTitle: 'Episode 1',
       seriesUrl: server,

@@ -288,13 +288,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     await _load();
   }
 
-  static int? _seasonNumber(String title) => int.tryParse(
-    RegExp(
-          r'(?:saison|season)\s*(\d+)',
-          caseSensitive: false,
-        ).firstMatch(title)?.group(1) ??
-        '',
-  );
+  static int? _seasonNumber(String title) => seasonIn(title);
 
   String get _title {
     final detailTitle = _detail?.title ?? '';
