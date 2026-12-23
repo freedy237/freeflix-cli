@@ -98,9 +98,10 @@ class _DesktopShell extends StatelessWidget {
     return Scaffold(
       body: Row(
         children: [
-          SizedBox(
-            width: 104,
-            child: SafeArea(
+          SafeArea(
+            right: false,
+            child: SizedBox(
+              width: 104,
               child: Column(
                 children: [
                   const Padding(

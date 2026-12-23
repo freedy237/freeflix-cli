@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import org.json.JSONArray
 import org.json.JSONException
 
@@ -38,6 +39,17 @@ class Reminders : BroadcastReceiver() {
             schedule(context, list)
         }
 
+        /** On time when the phone allows it, otherwise within ten minutes. */
+        private fun set(alarms: AlarmManager, at: Long, alarm: PendingIntent) {
+            val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                alarms.canScheduleExactAlarms()
+            if (exact) {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
+            } else {
+                alarms.setWindow(AlarmManager.RTC_WAKEUP, at, 600_000, alarm)
+            }
+        }
+
         private fun schedule(context: Context, given: String? = null) {
             val store = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
             val alarms = context.getSystemService(AlarmManager::class.java)
@@ -61,7 +73,7 @@ class Reminders : BroadcastReceiver() {
                 )
                 alarms.cancel(alarm)
                 if (at > System.currentTimeMillis()) {
-                    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm)
+                    set(alarms, at, alarm)
                 }
             }
             store.edit().putInt(COUNT, all.length()).apply()
