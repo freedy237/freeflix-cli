@@ -111,7 +111,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       if (widget.kind == 'live') rethrow;
       failure = error;
     }
-    if (_searchedAgain || !mounted) throw failure;
+    // An address of GoldenMS is the number of the title: it never moves.
+    if (_searchedAgain || !mounted || _source == 'GoldenMS') throw failure;
     _searchedAgain = true;
     setState(() => _loadingMessage = tr('Recherche de la bonne page…'));
     try {
@@ -198,17 +199,13 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       MediaDetail detail;
       try {
         detail = await _openPage();
-      } catch (_) {
-        // The version in the chosen language does not open: the page that
-        // was clicked is still better than an error.
-        if (_url == widget.url || !mounted) rethrow;
-        _source = widget.source;
-        _url = widget.url;
-        _snack(_notFoundMessage(contentLanguage.value));
-        return await _load();
-      }
-      if (detail.kind == 'movie' && detail.players.isEmpty && mounted) {
-        detail = await _playableVersion(detail);
+      } catch (error) {
+        // What is already on screen is good enough, and a slow connection
+        // will not be faster elsewhere.
+        if (known != null || error is TimeoutException || !mounted) rethrow;
+        final other = await _otherVersion();
+        if (other == null) rethrow;
+        detail = other;
       }
       if (!mounted) return;
       var following = false;
@@ -304,31 +301,29 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }
   }
 
-  /// A recent film often exists in one language only. The version that can be
-  /// played is opened, and said, rather than a page without any player.
-  Future<MediaDetail> _playableVersion(MediaDetail empty) async {
+  /// A recent film often exists in one language only, or its page is gone in
+  /// the other. The version that can be played is opened, and said.
+  Future<MediaDetail?> _otherVersion() async {
     final language = _languageOf(_source);
-    if (language.isEmpty) return empty;
+    if (language.isEmpty) return null;
     final (source, url) = (_source, _url);
     if (url != widget.url) {
       // The page that was clicked is the other version.
       _source = widget.source;
       _url = widget.url;
     } else if (!await _useLanguage(_otherLanguage)) {
-      return empty;
+      return null;
     }
     try {
       final other = await _openPage();
-      if (other.players.isNotEmpty) {
-        if (mounted) _snack(_notFoundMessage(language));
-        return other;
-      }
+      if (mounted) _snack(_notFoundMessage(language));
+      return other;
     } catch (_) {
-      // Back to the first page.
+      // Back to the first page, and to its own error.
+      _source = source;
+      _url = url;
+      return null;
     }
-    _source = source;
-    _url = url;
-    return empty;
   }
 
   String get _otherLanguage => switch (_languageOf(_source)) {
