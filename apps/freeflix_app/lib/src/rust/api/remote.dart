@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `address`, `get`, `newer`, `numbers`, `parse_addresses`, `published`
+// These functions are ignored because they are not marked as `pub`: `address`, `fetch_update`, `fingerprint`, `get`, `linux_packages`, `newer`, `numbers`, `parse_addresses`, `published`, `receive`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 /// Twice a day at most.
@@ -23,6 +23,15 @@ Future<AppUpdate?> appUpdate({
   current: current,
   system: system,
 );
+
+/// From 0 to 1.
+double updateProgress() => RustLib.instance.api.crateApiRemoteUpdateProgress();
+
+/// Download the file of an update in `folder` and check it against the
+/// fingerprint published with it. Returns its path. What was received before a
+/// cut is kept, and the next call goes on from there.
+Future<String> downloadUpdate({required String url, required String folder}) =>
+    RustLib.instance.api.crateApiRemoteDownloadUpdate(url: url, folder: folder);
 
 class AppUpdate {
   final String version;

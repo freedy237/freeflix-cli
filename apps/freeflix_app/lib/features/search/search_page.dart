@@ -663,22 +663,24 @@ class _SearchPageState extends State<SearchPage> {
                         title: tr('Recherche'),
                         subtitle: tr('Films, séries et animes'),
                       ),
-                      TextField(
-                        controller: _controller,
-                        onSubmitted: (_) => _submit(),
-                        onChanged: _onChanged,
-                        autofocus: _lastQuery.isEmpty && !Platform.isAndroid,
-                        textInputAction: TextInputAction.search,
-                        decoration: InputDecoration(
-                          hintText: tr('Un film, une série, un anime…'),
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          suffixIcon: IconButton(
-                            tooltip: tr('Choisir les sources'),
-                            onPressed: () =>
-                                setState(() => _showSources = !_showSources),
-                            icon: Icon(
-                              Icons.tune_rounded,
-                              color: _showSources ? AppColors.accent : null,
+                      RemoteField(
+                        child: TextField(
+                          controller: _controller,
+                          onSubmitted: (_) => _submit(),
+                          onChanged: _onChanged,
+                          autofocus: _lastQuery.isEmpty && !Platform.isAndroid,
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            hintText: tr('Un film, une série, un anime…'),
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            suffixIcon: IconButton(
+                              tooltip: tr('Choisir les sources'),
+                              onPressed: () =>
+                                  setState(() => _showSources = !_showSources),
+                              icon: Icon(
+                                Icons.tune_rounded,
+                                color: _showSources ? AppColors.accent : null,
+                              ),
                             ),
                           ),
                         ),

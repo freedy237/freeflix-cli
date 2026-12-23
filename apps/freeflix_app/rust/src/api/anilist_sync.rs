@@ -176,6 +176,16 @@ enum Sent {
     Unknown,
 }
 
+/// Entry of AniList for a title of the history, when it was recognised before.
+pub(crate) fn known_entry(source: &str, series: &str, season: &str, url: &str) -> Option<i64> {
+    if let Some(rest) = url.strip_prefix("anilist:") {
+        return rest.split(':').next()?.parse().ok();
+    }
+    let key = format!("{source}|{series}|{season}");
+    let found = load().found.get(&key).copied();
+    found.or_else(|| load_progress()["anilist_mappings"][&key].as_i64())
+}
+
 /// What was written. An error means that it has to be tried again.
 async fn send(
     http: &Arc<dyn HttpClient>,
@@ -408,7 +418,7 @@ fn remember(key: &str, id: i64) {
     }
 }
 
-async fn ask(
+pub(crate) async fn ask(
     http: &Arc<dyn HttpClient>,
     token: &str,
     query: &str,

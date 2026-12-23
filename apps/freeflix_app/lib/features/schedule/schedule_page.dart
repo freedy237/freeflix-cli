@@ -7,6 +7,7 @@ import '../../core/error_text.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
 import '../../core/poster_provider.dart';
+import '../../core/reminders.dart';
 import '../../core/schedule.dart';
 import '../../design/rail.dart';
 import '../../design/tokens.dart';
@@ -667,6 +668,17 @@ class _ReleaseCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 10),
+                      if (release.time > DateTime.now().unix &&
+                          release.state.isEmpty)
+                        _Bell(
+                          Reminder(
+                            title: release.title,
+                            text: tr('{0} : sortie prévue maintenant.', [
+                              trName(release.episode),
+                            ]),
+                            at: release.time,
+                          ),
+                        ),
                       _Tag(status, color),
                       const SizedBox(width: 6),
                       if (release.language.isNotEmpty &&
@@ -682,6 +694,44 @@ class _ReleaseCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Told ten minutes before a match: time to find a channel.
+const _early = 600;
+
+extension on DateTime {
+  int get unix => millisecondsSinceEpoch ~/ 1000;
+}
+
+/// Asks to be told when it starts.
+class _Bell extends StatelessWidget {
+  const _Bell(this.reminder);
+
+  final Reminder reminder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: reminders,
+    builder: (context, _) {
+      final on = reminders.has(reminder);
+      return SizedBox.square(
+        dimension: 32,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          iconSize: 20,
+          tooltip: on ? tr('Ne plus me prévenir') : tr('Me prévenir'),
+          isSelected: on,
+          color: on ? AppColors.accent : AppColors.muted,
+          onPressed: () => reminders.toggle(reminder),
+          icon: Icon(
+            on
+                ? Icons.notifications_active_rounded
+                : Icons.notification_add_outlined,
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _NoPicture extends StatelessWidget {
@@ -727,7 +777,18 @@ class _MatchCard extends StatelessWidget {
                     style: textTheme.labelMedium,
                   ),
                 ),
-                if (live) _Tag(tr('EN DIRECT'), AppColors.error),
+                if (live)
+                  _Tag(tr('EN DIRECT'), AppColors.error)
+                else if (match.start - _early > DateTime.now().unix)
+                  _Bell(
+                    Reminder(
+                      title: '${match.home} - ${match.away}',
+                      text: tr('Le match commence à {0}.', [
+                        hourLabel(unixTime(match.start)),
+                      ]),
+                      at: match.start - _early,
+                    ),
+                  ),
               ],
             ),
             Expanded(

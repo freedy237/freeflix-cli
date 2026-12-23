@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/device.dart';
 import '../core/i18n.dart';
+import '../design/focus_ring.dart';
 import '../features/welcome/welcome_page.dart';
 import 'router.dart';
 import 'theme.dart';
@@ -36,6 +38,8 @@ class _FreeFlixAppState extends State<FreeFlixApp> {
     (context as Element).visitChildren(rebuild);
   }
 
+  static Widget _framed(Widget child) => isTv ? FocusRing(child: child) : child;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
@@ -45,10 +49,12 @@ class _FreeFlixAppState extends State<FreeFlixApp> {
       darkTheme: buildAppTheme(),
       themeMode: ThemeMode.dark,
       routerConfig: appRouter,
-      builder: (context, child) => ValueListenableBuilder(
-        valueListenable: languagesChosen,
-        builder: (context, chosen, _) =>
-            chosen ? child ?? const SizedBox.shrink() : const WelcomePage(),
+      builder: (context, child) => _framed(
+        ValueListenableBuilder(
+          valueListenable: languagesChosen,
+          builder: (context, chosen, _) =>
+              chosen ? child ?? const SizedBox.shrink() : const WelcomePage(),
+        ),
       ),
     );
   }

@@ -16,6 +16,7 @@ import '../../design/tokens.dart';
 import '../../core/history_actions.dart';
 import '../../core/poster_provider.dart';
 import '../../design/widgets.dart';
+import '../../src/rust/api/for_you.dart';
 import '../../src/rust/api/anilist.dart' as anilist;
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/state.dart';
@@ -34,6 +35,8 @@ const _railOrder = [
   'Films du moment',
   'Nouveaux films',
   'Nouvelles séries',
+  'Pour toi',
+  'Animes pour toi',
   'Films',
   'Séries',
   'Animes',
@@ -198,6 +201,10 @@ class _HomePageState extends State<HomePage> with ShownAware {
             name: part,
             language: _language,
           ).timeout(const Duration(seconds: 40)).then(_addPart),
+        // Computed once a day; the page does without when it fails.
+        forYou(language: _language)
+            .timeout(const Duration(seconds: 40))
+            .then(_addPart, onError: (_) {}),
       ]);
       final feed = _feed;
       if (feed != null && feed.sections.isNotEmpty) {

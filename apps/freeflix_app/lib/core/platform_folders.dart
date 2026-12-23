@@ -17,6 +17,12 @@ Future<void> preparePlatformFolders() async {
   setPlatformFolders(state: state, downloads: downloads);
 }
 
+/// Folder of the videos on a phone, in reach of its other applications.
+Future<String> publicDownloads() async {
+  final folders = await _channel.invokeMapMethod<String, String>('folders');
+  return folders!['downloads']!;
+}
+
 /// Ask for the right to write in the Download folder, on the Android versions
 /// that need it.
 Future<bool> ensureDownloadAccess() async {

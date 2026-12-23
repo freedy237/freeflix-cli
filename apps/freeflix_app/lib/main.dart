@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/freeflix_app.dart';
 import 'core/anilist_link.dart';
+import 'core/device.dart';
 import 'core/i18n.dart';
 import 'core/network.dart';
 import 'core/prefs.dart';
@@ -16,6 +17,7 @@ import 'core/memory.dart';
 import 'core/platform_folders.dart';
 import 'core/poster_provider.dart';
 import 'core/releases.dart';
+import 'core/reminders.dart';
 import 'core/rust_bootstrap.dart';
 import 'core/updates.dart';
 import 'src/rust/api/downloads.dart';
@@ -26,7 +28,7 @@ Future<void> main() async {
   final clock = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
   try {
-    await initRust();
+    await (initRust(), readDevice()).wait;
     await preparePlatformFolders();
     loadLanguages();
   } catch (error) {
@@ -62,6 +64,7 @@ Future<void> main() async {
     );
   }
   runApp(const FreeFlixApp());
+  unawaited(reminders.load());
   unawaited(PosterProvider.prune());
   // After the first page: opening the app comes first.
   Timer(const Duration(seconds: 4), () {

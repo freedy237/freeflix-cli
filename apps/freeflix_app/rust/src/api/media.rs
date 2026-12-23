@@ -984,7 +984,7 @@ fn home_cache_path(language: &str) -> Option<std::path::PathBuf> {
     Some(super::state::state_dir().ok()?.join(name))
 }
 
-fn home_to_json(feed: &HomeFeed) -> Value {
+pub(crate) fn home_to_json(feed: &HomeFeed) -> Value {
     let sections: Vec<Value> = feed
         .sections
         .iter()
@@ -1011,7 +1011,7 @@ fn home_to_json(feed: &HomeFeed) -> Value {
     json!({"version": 1, "sections": sections})
 }
 
-fn home_from_json(value: &Value) -> HomeFeed {
+pub(crate) fn home_from_json(value: &Value) -> HomeFeed {
     let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
     let sections = value["sections"]
         .as_array()

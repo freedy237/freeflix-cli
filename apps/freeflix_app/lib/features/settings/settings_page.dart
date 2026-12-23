@@ -13,6 +13,7 @@ import '../../src/rust/api/anilist.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/state.dart';
 import 'connection_panel.dart';
+import 'transfer_panel.dart';
 import 'version_panel.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -303,6 +304,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                           ],
                         ),
+                      ),
+                      _SettingsPanel(
+                        title: tr('Historique sur plusieurs appareils'),
+                        child: const TransferPanel(),
                       ),
                       _SettingsPanel(
                         title: tr('Compte AniList'),
