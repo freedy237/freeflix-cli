@@ -677,16 +677,37 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     // once every other player had its chance.
     final slow = <int>{};
     var alone = startIndex > 0;
-    while (waiting.isNotEmpty ||
-        running.isNotEmpty ||
-        await _lookElsewhere(waiting, token)) {
-      if (!mounted || token != _token) return;
+    // Nobody answers quickly: the other sources are asked meanwhile.
+    var silent = true;
+    Future<void>? search;
+    while (true) {
+      if (waiting.isEmpty && running.isEmpty) {
+        await _lookElsewhere(waiting, token);
+        if (!mounted || token != _token) return;
+        if (waiting.isEmpty) break;
+      }
       while (waiting.isNotEmpty && running.length < (alone ? 1 : 5)) {
         final index = waiting.removeAt(0);
         running[index] = _takeAhead(index) ?? _resolvePlayer(index);
       }
       alone = false;
-      final resolved = await _firstReady(running);
+      final first = _firstReady(running);
+      if (silent) {
+        search ??= Future<void>.delayed(const Duration(seconds: 4)).then((_) {
+          if (silent && token == _token) return _lookElsewhere(waiting, token);
+        });
+        final early = await Future.any<_ResolvedPlayer?>([
+          first,
+          search.then((_) => null),
+        ]);
+        if (!mounted || token != _token) return;
+        if (early == null) {
+          silent = false;
+          continue;
+        }
+      }
+      final resolved = await first;
+      if (resolved.stream != null) silent = false;
       _trace(
         'link ${resolved.index} ${resolved.error ?? resolved.stream?.url}',
       );
@@ -784,13 +805,20 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     });
   }
 
-  /// Episode already looked for on the other sources.
+  /// Episode already looked for on the other sources, and that search.
   PlaybackMetadata? _soughtElsewhere;
+  Future<void>? _elsewhere;
 
   /// No player answers here: add those of the same episode on another source.
-  Future<bool> _lookElsewhere(List<int> waiting, int token) async {
-    if (_isLive || identical(_soughtElsewhere, _metadata)) return false;
+  Future<void> _lookElsewhere(List<int> waiting, int token) {
+    final known = _elsewhere;
+    if (known != null && identical(_soughtElsewhere, _metadata)) return known;
     _soughtElsewhere = _metadata;
+    return _elsewhere = _addFromElsewhere(waiting, token);
+  }
+
+  Future<void> _addFromElsewhere(List<int> waiting, int token) async {
+    if (_isLive) return;
     if (!_hasPlayed) {
       setState(() => _status = tr('Recherche sur une autre source…'));
     }
@@ -804,16 +832,15 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         language: _players.firstOrNull?.language ?? '',
       );
     } catch (_) {
-      return false;
+      return;
     }
     _trace('elsewhere ${found.length} players');
-    if (!mounted || token != _token || found.isEmpty) return false;
+    if (!mounted || token != _token || found.isEmpty) return;
     waiting.addAll([
       for (var index = 0; index < found.length; index++)
         _players.length + index,
     ]);
     setState(() => _players = [..._players, ...found]);
-    return true;
   }
 
   Future<_ResolvedPlayer> _resolvePlayer(int index) =>
