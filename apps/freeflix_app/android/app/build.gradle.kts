@@ -43,6 +43,10 @@ android {
         }
     }
 
+    // Libraries compressed in the APK: less than half the download, and only
+    // those of the phone's processor are then unpacked.
+    packaging.jniLibs.useLegacyPackaging = true
+
     buildTypes {
         release {
             // The debug key of this machine otherwise.

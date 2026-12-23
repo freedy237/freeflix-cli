@@ -687,10 +687,11 @@ impl GoldenMs {
         if !playlist_url.starts_with("http") {
             playlist_url = format!("{}{}", self.xpass_api, playlist_url);
         }
-        let headers = vec![(
-            "Referer".to_string(),
-            format!("{}/", self.xpass_api),
-        )];
+        // Its video servers answer 403 without the origin.
+        let headers = vec![
+            ("Referer".to_string(), format!("{}/", self.xpass_api)),
+            ("Origin".to_string(), self.xpass_api.clone()),
+        ];
         let Some(response) = self
             .get(&playlist_url, &headers, REQUEST_TIMEOUT)
             .await

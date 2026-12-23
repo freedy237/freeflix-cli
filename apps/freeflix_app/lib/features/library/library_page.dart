@@ -74,6 +74,11 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
     if (mounted) await _load();
   }
 
+  Future<void> _openPage(HistoryEntry entry) async {
+    await openHistoryPage(context, entry);
+    if (mounted) await _load();
+  }
+
   Future<void> _openFollowed(FollowedSeries entry) async {
     await openFollowedSeries(context, entry);
     if (mounted) await _load();
@@ -211,6 +216,7 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                             _HistoryTile(
                               entry: entry,
                               onTap: () => _resume(entry),
+                              onDetails: () => _openPage(entry),
                               onDelete: () => _deleteHistory(entry),
                             ),
                         ],
@@ -231,11 +237,13 @@ class _HistoryTile extends StatelessWidget {
   const _HistoryTile({
     required this.entry,
     required this.onTap,
+    required this.onDetails,
     required this.onDelete,
   });
 
   final HistoryEntry entry;
   final VoidCallback onTap;
+  final VoidCallback onDetails;
   final VoidCallback onDelete;
 
   @override
@@ -272,7 +280,17 @@ class _HistoryTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(entry.seriesTitle, style: textTheme.titleMedium),
+                    Tooltip(
+                      message: tr('Voir la fiche'),
+                      child: InkWell(
+                        onTap: onDetails,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Text(
+                          entry.seriesTitle,
+                          style: textTheme.titleMedium,
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 3),
                     Text(
                       [

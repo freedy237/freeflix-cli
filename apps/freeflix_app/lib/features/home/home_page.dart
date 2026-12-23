@@ -243,6 +243,11 @@ class _HomePageState extends State<HomePage> with ShownAware {
     if (mounted) unawaited(_refreshHistory());
   }
 
+  Future<void> _openHistory(HistoryEntry entry) async {
+    await openHistoryPage(context, entry);
+    if (mounted) unawaited(_refreshHistory());
+  }
+
   void _openAniList(_AniListItem item) {
     context.push(
       Uri(
@@ -346,6 +351,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
                   _HistoryRail(
                     history: _history,
                     onTap: _resumeHistory,
+                    onTitle: _openHistory,
                     gutter: gutter,
                   ),
                 if (_anilistContinue.isNotEmpty)
@@ -414,11 +420,13 @@ class _HistoryRail extends StatelessWidget {
   const _HistoryRail({
     required this.history,
     required this.onTap,
+    required this.onTitle,
     required this.gutter,
   });
 
   final List<HistoryEntry> history;
   final Future<void> Function(HistoryEntry entry) onTap;
+  final Future<void> Function(HistoryEntry entry) onTitle;
   final double gutter;
 
   static String _where(HistoryEntry entry) {
@@ -450,6 +458,7 @@ class _HistoryRail extends StatelessWidget {
             ? (entry.position / entry.duration).clamp(0.0, 1.0)
             : 0,
         onTap: () => onTap(entry),
+        onTitle: () => onTitle(entry),
       );
     },
   );

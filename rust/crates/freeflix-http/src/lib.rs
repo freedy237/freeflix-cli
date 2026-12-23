@@ -139,7 +139,8 @@ impl WreqHttpClient {
             .emulation(Emulation::Chrome149)
             .cookie_store(true)
             // wreq defaults to Policy::none() (reqwest follows by default).
-            .redirect(wreq::redirect::Policy::default())
+            // Voe goes through a dozen throwaway hosts, and adds some regularly.
+            .redirect(wreq::redirect::Policy::limited(30))
             // No call in the clients may hang a screen forever. Downloads run
             // through yt-dlp and have their own retry policy.
             .timeout(Duration::from_secs(30))

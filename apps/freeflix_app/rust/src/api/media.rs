@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use super::cinemeta::{self, CinemetaItem};
 use super::subtitles::cinemeta_meta;
-use crate::{live, playlist_server};
+use crate::{disguise, live, playlist_server};
 
 
 /// The site, or a local copy of it in tests.
@@ -2686,10 +2686,8 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
                 headers: header_list(stream.headers),
             });
         }
-        return Ok(StreamResult {
-            url: resolved.url,
-            headers: header_list(resolved.headers),
-        });
+        // The web page of a player is not a video: say so, to try the next one.
+        bail!("ce lecteur n'a pas donné de vidéo");
     }
     let origin = match source.as_str() {
         "Anime-Sama" => anime_origin(),
@@ -2795,8 +2793,17 @@ pub(crate) async fn probe_stream_inner(
         .iter()
         .map(|header| (header.name.as_str(), header.value.as_str()))
         .collect();
-    if !url.to_ascii_lowercase().contains("m3u8") {
-        first_piece(&http, url, &pairs).await?;
+    let lower = url.to_ascii_lowercase();
+    if !lower.contains("m3u8") && !lower.contains("/master.txt") {
+        if lower.split('?').next().is_some_and(|path| path.ends_with(".mpd")) {
+            // A DASH list is a text, like the error pages refused below.
+            let list = http.get_with_headers(url, &pairs).await?;
+            if list.status != 200 || !list.body.contains("<MPD") {
+                bail!("http status {}", list.status);
+            }
+        } else if first_piece(&http, url, &pairs).await? {
+            bail!("Le flux ne démarre pas.");
+        }
         return Ok(StreamProbe {
             variants: Vec::new(),
             checked: String::new(),
@@ -2841,10 +2848,18 @@ pub(crate) async fn probe_stream_inner(
         }
         playlist(&http, sound, &pairs).await
     });
-    video?;
+    let hidden = video?;
     let sound_body = sound_body?;
-    let mut play_url =
-        playlist_server::publish(address, &body).unwrap_or_else(|| address.to_string());
+    let mut play_url = if hidden {
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|header| (header.name.clone(), header.value.clone()))
+            .collect();
+        playlist_server::publish_undisguised(address, &body, &headers)
+            .ok_or_else(|| anyhow!("Le flux ne démarre pas."))?
+    } else {
+        playlist_server::publish(address, &body).unwrap_or_else(|| address.to_string())
+    };
     if !sound.is_empty() {
         // Picture and sound in one address: mpv opens and keeps them together.
         let sound_url =
@@ -2866,26 +2881,30 @@ async fn playlist(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> R
     if response.status != 200 || !response.body.trim_start().starts_with("#EXTM3U") {
         bail!("http status {}", response.status);
     }
-    Ok(response.body)
+    Ok(disguise::with_signature(url, response.body))
 }
 
-async fn first_piece(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<()> {
+/// Whether the video is hidden behind a picture. An error page served as a
+/// success is refused.
+async fn first_piece(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<bool> {
     let mut response = http.open(url, pairs).await?;
     if !matches!(response.status, 200 | 206) {
         bail!("http status {}", response.status);
     }
-    match response.chunk().await? {
-        Some(piece) if !is_disguised(&piece) => Ok(()),
-        _ => bail!("Le flux ne démarre pas."),
+    let mut start = Vec::new();
+    while let Some(piece) = response.chunk().await? {
+        start.extend_from_slice(&piece);
+        if !disguise::is_disguised(&start) {
+            return Ok(false);
+        }
+        if disguise::video_start(&start).is_some() {
+            return Ok(true);
+        }
+        if start.len() > disguise::SEARCHED {
+            break;
+        }
     }
-}
-
-/// An error page served as a success, or video hidden behind a picture: some
-/// hosts do that and only their own web page can undo it. mpv sees an image.
-fn is_disguised(piece: &[u8]) -> bool {
-    const PICTURES: [&[u8]; 4] = [b"\x89PNG", b"\xFF\xD8\xFF", b"GIF8", b"<"];
-    let piece = piece.trim_ascii_start();
-    PICTURES.iter().any(|start| piece.starts_with(start))
+    bail!("Le flux ne démarre pas.")
 }
 
 /// Default sound playlist of each `EXT-X-MEDIA` audio group.
@@ -3094,10 +3113,10 @@ mod tests {
 
     #[test]
     fn pictures_and_error_pages_are_not_videos() {
-        assert!(is_disguised(b"\x89PNG\r\n\x1a\n...."));
-        assert!(is_disguised(b"\n<html>"));
-        assert!(!is_disguised(b"\x47\x40\x11\x10"));
-        assert!(!is_disguised(b"\0\0\0\x20ftypisom"));
+        assert!(disguise::is_disguised(b"\x89PNG\r\n\x1a\n...."));
+        assert!(disguise::is_disguised(b"\n<html>"));
+        assert!(!disguise::is_disguised(b"\x47\x40\x11\x10"));
+        assert!(!disguise::is_disguised(b"\0\0\0\x20ftypisom"));
     }
 
     #[test]
@@ -3312,6 +3331,130 @@ mod other_tests {
                 }
             })
         });
+        for task in tasks {
+            let _ = task.await;
+        }
+    }
+
+    /// Every player of every source, down to its first piece of video.
+    /// AUDIT=French-Stream limits it to one source, AUDIT_ALL=1 keeps the
+    /// players of the same host instead of three of each.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live network"]
+    async fn live_audit_of_every_player() {
+        use crate::api::media::{episode_players, open_media, open_season, probe_stream, resolve_play, PlayOption};
+        use std::time::Duration;
+
+        async fn players_of(source: &str, url: &str) -> anyhow::Result<Vec<PlayOption>> {
+            let page = open_media(source.into(), url.into()).await?;
+            let Some(season) = page.seasons.first() else {
+                return Ok(page.players);
+            };
+            let season = open_season(source.into(), season.url.clone()).await?;
+            let mut players = Vec::new();
+            for group in season.groups {
+                // Neither the first nor the last: often special cases.
+                let Some(episode) = group.episodes.get(1).or(group.episodes.first()) else {
+                    continue;
+                };
+                let found = if episode.players.is_empty() {
+                    episode_players(source.into(), episode.url.clone()).await?
+                } else {
+                    episode.players.clone()
+                };
+                players.extend(found.into_iter().map(|mut player| {
+                    if player.language.is_empty() {
+                        player.language = group.language.clone();
+                    }
+                    player
+                }));
+            }
+            Ok(players)
+        }
+
+        let only = std::env::var("AUDIT").unwrap_or_default();
+        let every = std::env::var("AUDIT_ALL").is_ok();
+        let cases = [
+            ("Anime-Sama", "naruto"),
+            ("Anime-Sama", "jujutsu kaisen"),
+            ("Anime-Sama", "solo leveling"),
+            ("French-Stream", "tracker"),
+            ("French-Stream", "from"),
+            ("French-Stream", "inception"),
+            ("French-Stream", "oppenheimer"),
+            ("Coflix", "from"),
+            ("Coflix", "inception"),
+            ("Coflix", "oppenheimer"),
+            ("HiAnime", "naruto"),
+            ("HiAnime", "solo leveling"),
+            ("French-Manga", "naruto"),
+            ("French-Manga", "solo leveling"),
+            ("GoldenMS", "goldenms:movie:tt1375666"),
+            ("GoldenMS", "goldenms:series:tt9813792"),
+            ("GoldenAnime", "anilist:16498"),
+            ("GoldenAnime", "anilist:151807"),
+        ];
+        let tasks = cases
+            .into_iter()
+            .filter(|(source, _)| only.is_empty() || *source == only)
+            .map(|(source, title)| {
+                tokio::spawn(async move {
+                    let mut urls = vec![(title.to_string(), title.to_string())];
+                    if !title.contains(':') {
+                        let hits = crate::api::search::search_source(title.into(), source.into(), false).await;
+                        let mut hits = match hits {
+                            Ok(hits) => hits,
+                            Err(error) => return println!("AUDIT {source} | {title} | - | SEARCH {error}"),
+                        };
+                        hits.sort_by_key(|hit| !hit.title.to_lowercase().starts_with(title));
+                        urls = hits.into_iter().take(1).map(|hit| (hit.title, hit.url)).collect();
+                    }
+                    let Some((name, url)) = urls.pop() else {
+                        return println!("AUDIT {source} | {title} | - | SEARCH nothing");
+                    };
+                    let players = match tokio::time::timeout(Duration::from_secs(45), players_of(source, &url)).await {
+                        Ok(Ok(players)) => players,
+                        Ok(Err(error)) => return println!("AUDIT {source} | {name} | - | PAGE {error}"),
+                        Err(_) => return println!("AUDIT {source} | {name} | - | PAGE too slow"),
+                    };
+                    if players.is_empty() {
+                        return println!("AUDIT {source} | {name} | - | PAGE no player");
+                    }
+                    let mut seen = std::collections::HashMap::new();
+                    for player in players {
+                        let host = url::Url::parse(&player.url)
+                            .ok()
+                            .and_then(|url| url.host_str().map(str::to_string))
+                            .unwrap_or_default();
+                        let label = format!("{} {} [{host}]", player.name, player.language);
+                        let count = seen.entry(format!("{host}{}", player.name)).or_insert(0);
+                        *count += 1;
+                        if *count > 2 && !every {
+                            continue;
+                        }
+                        let started = std::time::Instant::now();
+                        let address = player.url.clone();
+                        let stream = tokio::time::timeout(
+                            Duration::from_secs(25),
+                            resolve_play(source.into(), player),
+                        );
+                        let outcome = match stream.await {
+                            Err(_) => "RESOLVE too slow".to_string(),
+                            Ok(Err(error)) => format!("RESOLVE {error}"),
+                            Ok(Ok(stream)) => {
+                                match probe_stream(stream.url.clone(), stream.headers, 360, String::new()).await {
+                                    Ok(probe) => format!("OK {} qualities", probe.variants.len()),
+                                    Err(error) => format!("STREAM {error} <- {}", stream.url.chars().take(130).collect::<String>()),
+                                }
+                            }
+                        };
+                        let outcome = outcome.replace('\n', " ").chars().take(260).collect::<String>();
+                        let suffix = if outcome.starts_with("OK") { String::new() } else { format!(" @ {address}") };
+                        println!("AUDIT {source} | {name} | {label} | {outcome} | {:.1}s{suffix}", started.elapsed().as_secs_f32());
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
         for task in tasks {
             let _ = task.await;
         }

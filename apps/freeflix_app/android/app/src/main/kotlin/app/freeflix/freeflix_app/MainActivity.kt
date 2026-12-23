@@ -49,6 +49,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "freeSpace" -> result.success(cacheDir.usableSpace.toDouble())
                     "openLink" -> result.success(openLink(call.arguments as String))
+                    "memory" -> result.success(memory())
                     "metered" -> result.success(metered())
                     "volume" -> result.success(volume())
                     "setVolume" -> {
@@ -189,6 +190,14 @@ class MainActivity : FlutterActivity() {
     }
 
     /** From Android 11 on, an app may write to Download without asking. */
+    /** Memory of the phone in bytes, halved when Android calls it short of it. */
+    private fun memory(): Double {
+        val manager = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        return if (manager.isLowRamDevice) info.totalMem / 2.0 else info.totalMem.toDouble()
+    }
+
     /** Mobile data, or a Wi-Fi shared by another phone. */
     private fun metered(): Boolean =
         (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)

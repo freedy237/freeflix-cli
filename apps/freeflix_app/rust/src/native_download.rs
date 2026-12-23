@@ -16,7 +16,7 @@ use futures::StreamExt;
 
 use freeflix_http::{block_on_io, StreamResponse, WreqHttpClient};
 
-use crate::{android, limits};
+use crate::{android, disguise, limits};
 use crate::api::media::nominal_height;
 
 const CONCURRENT_SEGMENTS: usize = 6;
@@ -421,6 +421,17 @@ fn decrypt(mut data: Vec<u8>, key: &[u8], iv: [u8; 16]) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+fn undisguised(mut data: Vec<u8>) -> Result<Vec<u8>> {
+    if disguise::is_disguised(&data) {
+        // Asking again would not help: another player will.
+        let start = disguise::video_start(&data).ok_or_else(|| anyhow!("{ONLY_PICTURES}"))?;
+        data.drain(..start);
+    }
+    Ok(data)
+}
+
+const ONLY_PICTURES: &str = "ce lecteur envoie des images";
+
 fn segment_path(directory: &Path, index: usize) -> PathBuf {
     directory.join(format!("segment-{index:06}"))
 }
@@ -438,10 +449,12 @@ async fn hls(
     progress: Progress<'_>,
 ) -> Result<()> {
     let mut playlist_url = request.url.to_string();
+    body = disguise::with_signature(&playlist_url, body);
     let mut sound = None;
     if body.contains("#EXT-X-STREAM-INF") {
         (playlist_url, sound) = pick_variant(&playlist_url, &body, request.height)?;
         body = text(http, &playlist_url, request.headers).await?;
+        body = disguise::with_signature(&playlist_url, body);
     }
     let mut playlist = parse_playlist(&playlist_url, &body)?;
     // The pieces of the sound follow those of the picture.
@@ -530,6 +543,7 @@ async fn hls(
                 }
                 None => data,
             };
+            let data = undisguised(data)?;
             write_whole(&segment_path(request.temp_dir, index), &data)?;
             Ok(())
         }
@@ -597,7 +611,7 @@ fn join_pieces(directory: &Path, pieces: std::ops::Range<usize>, target: &Path) 
 
 fn refused(error: &anyhow::Error) -> bool {
     let text = error.to_string();
-    ["HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410"]
+    [ONLY_PICTURES, "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410"]
         .iter()
         .any(|code| text.contains(code))
 }

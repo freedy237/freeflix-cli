@@ -23,6 +23,7 @@ class PosterCard extends StatefulWidget {
     this.watched = false,
     this.rating = '',
     this.card,
+    this.onTitle,
   });
 
   /// Room for one line of title and one of subtitle.
@@ -34,6 +35,9 @@ class PosterCard extends StatefulWidget {
   final String subtitle;
   final IconData icon;
   final VoidCallback onTap;
+
+  /// What the name opens, when it is not what the picture does.
+  final VoidCallback? onTitle;
 
   /// From 0 to 1; 0 shows nothing.
   final double progress;
@@ -73,9 +77,28 @@ class _PosterCardState extends State<PosterCard> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final still = MediaQuery.disableAnimationsOf(context);
-    return Semantics(
+    final onTitle = widget.onTitle;
+    final name = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: textTheme.titleSmall,
+        ),
+        if (widget.subtitle.isNotEmpty)
+          Text(
+            widget.subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.labelMedium,
+          ),
+      ],
+    );
+    final picture = Semantics(
       button: true,
-      label: widget.title,
+      label: onTitle == null ? widget.title : tr('Lire {0}', [widget.title]),
       excludeSemantics: true,
       child: InkWell(
         onTap: widget.onTap,
@@ -139,23 +162,28 @@ class _PosterCardState extends State<PosterCard> {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              widget.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.titleSmall,
-            ),
-            if (widget.subtitle.isNotEmpty)
-              Text(
-                widget.subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.labelMedium,
-              ),
+            if (onTitle == null) ...[const SizedBox(height: 8), name],
           ],
         ),
       ),
+    );
+    if (onTitle == null) return picture;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        picture,
+        Tooltip(
+          message: tr('Voir la fiche'),
+          child: InkWell(
+            onTap: onTitle,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SizedBox(width: double.infinity, child: name),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

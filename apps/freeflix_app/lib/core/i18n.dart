@@ -292,6 +292,10 @@ const english = <String, String>{
   'Colle ton token personnel AniList': 'Paste your personal AniList token',
   'Enregistrer et tester': 'Save and test',
   'Supprimer le token': 'Remove the token',
+  'Lire {0}': 'Play {0}',
+  'Voir la fiche': 'See the page',
+  'Introuvables sur AniList, à ajouter à la main : {0}':
+      'Not found on AniList, add them by hand: {0}',
   'Le champ est masqué. Le token est écrit dans progress.json sous la clé anilist_token, sans modifier les autres clés.': 'The field is hidden. The token is written to progress.json under anilist_token, without changing anything else.',
   'Synchronisation': 'Sync',
   'Partagé avec le terminal': 'Shared with the terminal',

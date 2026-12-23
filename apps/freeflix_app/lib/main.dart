@@ -12,6 +12,7 @@ import 'core/network.dart';
 import 'core/prefs.dart';
 import 'core/series_memory.dart';
 import 'src/rust/api/anilist_sync.dart';
+import 'core/memory.dart';
 import 'core/platform_folders.dart';
 import 'core/poster_provider.dart';
 import 'core/releases.dart';
@@ -41,7 +42,7 @@ Future<void> main() async {
   watchNetwork();
   // Pictures kept decoded: less on a phone, which closes greedy applications.
   PaintingBinding.instance.imageCache.maximumSizeBytes =
-      (Platform.isAndroid ? 56 : 140) << 20;
+      pictureMemory(await deviceMemory(), phone: Platform.isAndroid) << 20;
   if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
     try {
       await windowManager.ensureInitialized();
@@ -73,12 +74,12 @@ Future<void> main() async {
   });
   Timer(const Duration(seconds: 10), () {
     watchReleases();
-    // Episodes watched without a connection.
-    unawaited(
-      anilistSendWaiting().then((changed) {
-        if (changed) anilistChanges.value++;
-      }, onError: (_) {}),
-    );
+    // Episodes watched without a connection. Costs nothing when none waits.
+    Future<void> send() => anilistSendWaiting().then((changed) {
+      if (changed) anilistChanges.value++;
+    }, onError: (_) {});
+    unawaited(send());
+    Timer.periodic(const Duration(minutes: 5), (_) => unawaited(send()));
   });
 }
 

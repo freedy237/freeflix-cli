@@ -10,7 +10,15 @@ mixin ShownAware<T extends StatefulWidget> on State<T> {
   ValueListenable<bool>? _signal;
   bool _was = true;
 
-  bool get shown => _signal?.value ?? true;
+  /// Nothing is on screen either when the application is in the background.
+  bool get shown =>
+      (_signal?.value ?? true) &&
+      switch (WidgetsBinding.instance.lifecycleState) {
+        AppLifecycleState.hidden ||
+        AppLifecycleState.paused ||
+        AppLifecycleState.detached => false,
+        _ => true,
+      };
 
   /// Back on screen; not called the first time.
   void onShown();
