@@ -35,21 +35,28 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 980 || isTv) {
-          return _DesktopShell(
+    // Back goes to the home page first, and only leaves from there.
+    return PopScope(
+      canPop: shell.currentIndex == 0,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) shell.goBranch(0);
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 980 || isTv) {
+            return _DesktopShell(
+              selectedIndex: shell.currentIndex,
+              onSelected: _open,
+              child: shell,
+            );
+          }
+          return _MobileShell(
             selectedIndex: shell.currentIndex,
             onSelected: _open,
             child: shell,
           );
-        }
-        return _MobileShell(
-          selectedIndex: shell.currentIndex,
-          onSelected: _open,
-          child: shell,
-        );
-      },
+        },
+      ),
     );
   }
 }

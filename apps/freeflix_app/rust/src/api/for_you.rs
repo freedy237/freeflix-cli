@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use freeflix_http::{HttpClient, WreqHttpClient};
+use freeflix_sources::anilist;
 use serde_json::{json, Value};
 
 use super::anilist_sync::{ask, known_entry};
 use super::cinemeta;
 use super::language::{plain_title, without_season};
 use super::media::{goldenms_media_url, home_from_json, home_to_json, HomeFeed, HomeSection, MediaCard};
-use super::skip::is_anime;
+use super::skip::{is_anime, pick_anime};
 use super::state::{load_progress, state_dir};
 
 const FILE: &str = "gui-foryou.json";
@@ -109,8 +110,14 @@ async fn similar_animes(
     seen: &HashSet<String>,
 ) -> Vec<MediaCard> {
     let mut ids: Vec<i64> = Vec::new();
-    for one in history.iter().filter(|one| is_anime(&one.source)) {
-        let id = known_entry(&one.source, &one.title, &one.season, &one.url);
+    for one in history.iter().filter(|one| is_anime(&one.source)).take(2 * RECENT) {
+        let mut id = known_entry(&one.source, &one.title, &one.season, &one.url);
+        if id.is_none() {
+            // Without an account nothing was recognised yet: the title tells.
+            let title = without_season(&one.title);
+            let found = anilist::search(http, &title).await;
+            id = pick_anime(&found, &title, 1, 0).map(|media| media.id);
+        }
         if let Some(id) = id.filter(|id| !ids.contains(id)) {
             ids.push(id);
         }
