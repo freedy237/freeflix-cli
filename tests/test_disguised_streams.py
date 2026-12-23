@@ -67,3 +67,30 @@ def test_master_txt_is_a_stream_and_expired_files_are_not():
     assert not player._looks_like_stream("https://a.b/readme.txt")
     assert player.embed_is_placeholder(
         "File is no longer available as it expired")
+
+
+def test_a_dead_xpass_host_does_not_hold_the_others(monkeypatch):
+    import threading
+    import time
+
+    from freeflix_cli.scraping import goldenms
+
+    stuck = threading.Event()
+    file = {"playlist": [{"sources": [{"file": "https://c.d/m.m3u8"}]}]}
+
+    def get(url, **kw):
+        if "slow" in url:
+            stuck.wait(5)
+        return types.SimpleNamespace(
+            text='var dataUrl="/data/movie?token=t"', json=lambda: file)
+
+    monkeypatch.setattr(goldenms, "_get", get)
+    monkeypatch.setattr(goldenms, "_XPASS_PATIENCE", 0.3)
+    monkeypatch.setattr(goldenms, "_xpass_decrypt_data", lambda *a: [
+        {"name": "A", "url": "/slow"}, {"name": "B", "url": "/fast"}])
+    started = time.time()
+    found = goldenms.MediaExtractor().search_xpass(1)
+    stuck.set()
+    assert [entry["source"] for entry in found] == ["Xpass (B)"]
+    assert found[0]["headers"]["Origin"]
+    assert time.time() - started < 2

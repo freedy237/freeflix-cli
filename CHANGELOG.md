@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.2.0 — les lecteurs de l'application arrivent dans le terminal
+
+**Les réparations faites dans l'application desktop et mobile valent aussi pour le CLI.**
+
+- **French-Stream « mov »** (api.moviez.ac) : nouveau lecteur pris en charge. Le ticket de la page est échangé contre le flux.
+- **Xpass** : les hôtes qui refusaient les morceaux de vidéo reçoivent maintenant l'`Origin` attendu.
+- **Vidzy** : la signature de la première liste est reportée sur toutes les adresses qu'elle contient.
+- **Vidéos cachées derrière une image** : le proxy local retire l'image placée devant chaque morceau, que mpv prenait pour la vidéo.
+- Les listes nommées `master.txt` sont reconnues, les fichiers expirés ne sont plus proposés.
+
 ## 3.1.5 — affiches French-Stream et Coflix réparées
 
 **Les listes de résultats affichent enfin les posters de toutes les sources de films.**

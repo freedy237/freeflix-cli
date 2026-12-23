@@ -3,15 +3,21 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use anyhow::{bail, Result};
 use freeflix_http::{HttpClient, WreqHttpClient};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 const ADDRESSES: &str =
     "https://raw.githubusercontent.com/freedy237/freeflix-cli/main/apps/freeflix_app/sources.json";
 const RELEASES: &str = "https://api.github.com/repos/freedy237/freeflix-cli/releases?per_page=12";
+const OUR_FILES: &str = "https://github.com/freedy237/freeflix-cli/releases/download/";
 const FILE: &str = "sources.json";
 const ASK_EVERY: Duration = Duration::from_secs(12 * 3600);
 
@@ -110,7 +116,126 @@ pub struct AppUpdate {
 /// A version newer than `current`, with the file for `system` ("linux",
 /// "windows", "macos" or "android").
 pub async fn app_update(current: String, system: String) -> Option<AppUpdate> {
+    let system = if system == "linux" { linux_packages().to_string() } else { system };
     newer(&serde_json::from_str(&get(RELEASES).await?).ok()?, &current, &system)
+}
+
+/// "rpm" or "deb" when this very application was installed by the system; a
+/// copy in the personal folder is not the business of a package.
+fn linux_packages() -> &'static str {
+    let installed = std::env::current_exe().is_ok_and(|path| path.starts_with("/usr/"));
+    match () {
+        _ if !installed => "",
+        _ if Path::new("/usr/bin/rpm").exists() && !Path::new("/usr/bin/dpkg").exists() => "rpm",
+        _ if Path::new("/usr/bin/dpkg").exists() => "deb",
+        _ => "",
+    }
+}
+
+/// Bytes received and expected by the transfer under way.
+static RECEIVED: AtomicU64 = AtomicU64::new(0);
+static EXPECTED: AtomicU64 = AtomicU64::new(0);
+
+/// From 0 to 1.
+#[flutter_rust_bridge::frb(sync)]
+pub fn update_progress() -> f64 {
+    let expected = EXPECTED.load(Ordering::Relaxed);
+    if expected == 0 {
+        return 0.0;
+    }
+    (RECEIVED.load(Ordering::Relaxed) as f64 / expected as f64).min(1.0)
+}
+
+/// Download the file of an update in `folder` and check it against the
+/// fingerprint published with it. Returns its path. What was received before a
+/// cut is kept, and the next call goes on from there.
+pub async fn download_update(url: String, folder: String) -> Result<String> {
+    if !url.starts_with(OUR_FILES) {
+        bail!("adresse de mise à jour inconnue");
+    }
+    fetch_update(url, PathBuf::from(folder)).await
+}
+
+async fn fetch_update(url: String, folder: PathBuf) -> Result<String> {
+    tokio::task::spawn_blocking(move || {
+        let http = WreqHttpClient::new()?;
+        freeflix_http::block_on_io(async move {
+            let name = url.rsplit('/').next().unwrap_or_default().to_string();
+            fs::create_dir_all(&folder)?;
+            let (file, partial) = (folder.join(&name), folder.join(format!("{name}.part")));
+            // Those of the previous versions.
+            for old in fs::read_dir(&folder)?.flatten() {
+                if old.path() != file && old.path() != partial {
+                    let _ = fs::remove_file(old.path());
+                }
+            }
+            let sum = http.get(&format!("{url}.sha256")).await?;
+            let sum = sum.body.split_whitespace().next().unwrap_or_default().to_lowercase();
+            if sum.len() != 64 {
+                bail!("empreinte de la mise à jour introuvable");
+            }
+            if fingerprint(&file).is_ok_and(|known| known == sum) {
+                return Ok(file.to_string_lossy().into_owned());
+            }
+            let mut failures = 0;
+            while let Err(error) = receive(&http, &url, &partial).await {
+                failures += 1;
+                if failures == 5 {
+                    return Err(error);
+                }
+                tokio::time::sleep(Duration::from_secs(failures * 2)).await;
+            }
+            if fingerprint(&partial)? != sum {
+                let _ = fs::remove_file(&partial);
+                bail!("le fichier reçu est abîmé, réessaie");
+            }
+            fs::rename(&partial, &file)?;
+            Ok(file.to_string_lossy().into_owned())
+        })?
+    })
+    .await?
+}
+
+/// Everything that is missing at the end of `partial`.
+async fn receive(http: &WreqHttpClient, url: &str, partial: &Path) -> Result<()> {
+    let known = fs::metadata(partial).map(|file| file.len()).unwrap_or(0);
+    let range = format!("bytes={known}-");
+    let headers = [("Range", range.as_str())];
+    let mut answer = http.open(url, if known > 0 { &headers } else { &[] }).await?;
+    let going_on = answer.status == 206;
+    match answer.status {
+        200 | 206 => {}
+        // Everything is there already: the fingerprint tells.
+        416 if known > 0 => return Ok(()),
+        status => bail!("HTTP {status}"),
+    }
+    let start = if going_on { known } else { 0 };
+    RECEIVED.store(start, Ordering::Relaxed);
+    let expected = answer.length.map(|length| start + length);
+    EXPECTED.store(expected.unwrap_or(0), Ordering::Relaxed);
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(going_on)
+        .truncate(!going_on)
+        .open(partial)?;
+    while let Some(piece) = tokio::time::timeout(Duration::from_secs(30), answer.chunk()).await?? {
+        file.write_all(&piece)?;
+        RECEIVED.fetch_add(piece.len() as u64, Ordering::Relaxed);
+    }
+    let received = RECEIVED.load(Ordering::Relaxed);
+    if expected.is_some_and(|expected| received < expected) {
+        bail!("connexion coupée");
+    }
+    Ok(())
+}
+
+/// SHA-256 of a file, read piece by piece.
+fn fingerprint(path: &Path) -> Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash)?;
+    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn numbers(version: &str) -> Vec<u32> {
@@ -128,7 +253,9 @@ fn newer(releases: &Value, current: &str, system: &str) -> Option<AppUpdate> {
         "android" => ".apk",
         "windows" => ".exe",
         "macos" => ".dmg",
-        // Deb or rpm: the page explains which one.
+        "deb" => ".deb",
+        "rpm" => ".rpm",
+        // The page explains what to do.
         _ => "",
     };
     let (version, release) = releases
@@ -160,6 +287,62 @@ fn newer(releases: &Value, current: &str, system: &str) -> Option<AppUpdate> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Serves "update-content", but hangs up after six bytes the first time.
+    fn release_server(sum: String) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
+        use std::io::Read;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/app.apk", server.local_addr().unwrap());
+        let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            const BODY: &str = "update-content";
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = [0u8; 4096];
+                let size = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..size]).to_lowercase();
+                let range = request.lines().find_map(|line| line.strip_prefix("range: bytes="));
+                let from: Option<usize> = range.and_then(|range| range.trim_end_matches('-').parse().ok());
+                let answer = if request.starts_with("get /app.apk.sha256") {
+                    let text = format!("{sum}  app.apk\n");
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len())
+                } else {
+                    log.lock().unwrap().push(range.unwrap_or("all").to_string());
+                    let rest = &BODY[from.unwrap_or(0)..];
+                    let sent = if from.is_none() { &rest[..6] } else { rest };
+                    let status = if from.is_none() { "200 OK" } else { "206 Partial Content" };
+                    format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sent}", rest.len())
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        (address, asked)
+    }
+
+    #[tokio::test]
+    async fn an_update_goes_on_after_a_cut_and_is_checked() {
+        let folder = std::env::temp_dir().join(format!("freeflix-update-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("old.apk"), "old").unwrap();
+        let sum = Sha256::digest(b"update-content").iter().map(|b| format!("{b:02x}")).collect();
+        let (url, asked) = release_server(sum);
+        let path = fetch_update(url.clone(), folder.clone()).await.unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "update-content");
+        assert_eq!(*asked.lock().unwrap(), ["all", "6-"]);
+        assert!(!folder.join("old.apk").exists());
+        // Already there: nothing is asked again.
+        fetch_update(url, folder.clone()).await.unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 2);
+
+        // Not the file that was published: never kept.
+        let (url, _) = release_server("0".repeat(64));
+        let other = folder.join("other");
+        assert!(fetch_update(url, other.clone()).await.is_err());
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+        assert!(download_update("https://a.b/app.apk".into(), "x".into()).await.is_err());
+        let _ = fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn only_plain_addresses_of_known_sources() {
