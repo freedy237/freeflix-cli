@@ -64,6 +64,20 @@
 Gestes pour le son, la luminosité et l’avance, image dans l’image, et des
 téléchargements qui continuent écran éteint.
 
+## Dans le terminal
+
+<p align="center">
+  <a href="docs/demo-cli.mp4"><img src="docs/demo-cli.webp" alt="FreeFlix CLI en action : ouverture, recherche avec images et planning" width="800"></a>
+</p>
+
+```bash
+uv tool install --upgrade freeflix-cli
+freeflix
+```
+
+Les mêmes sources, le même historique, et les images directement dans le
+terminal. [Voir la vidéo en haute qualité](docs/demo-cli.mp4).
+
 ## Deux façons de regarder
 
 | Application desktop — **0.9.0 preview** | Terminal — **CLI 3.1.5** |
