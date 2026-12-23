@@ -83,13 +83,18 @@ Future<String> _folder() async {
   if (Platform.isAndroid) {
     return (await _channel.invokeMethod<String>('updateFolder'))!;
   }
+  final home = Platform.environment['HOME'];
+  // The temporary folder of Linux is open to everybody, and this file will be
+  // installed with every right.
+  if (Platform.isLinux && home != null) return '$home/.cache/freeflix-update';
   return '${Directory.systemTemp.path}${Platform.pathSeparator}freeflix-update';
 }
 
 /// Open the version that was just installed in place of this one.
 Future<void> restartApplication() async {
   await Process.start(
-    Platform.resolvedExecutable,
+    // What Linux adds to the name of a program that was just replaced.
+    Platform.resolvedExecutable.replaceFirst(RegExp(r' \(deleted\)$'), ''),
     const [],
     mode: ProcessStartMode.detached,
   );

@@ -18,6 +18,9 @@ freeflix-resolver = { path = "../../../rust/crates/freeflix-resolver" }
 freeflix-sources = { path = "../../../rust/crates/freeflix-sources" }
 fs4 = "0.13"
 futures = "0.3"
+# The HTML reader notes every element it looks at. On Android each note goes to
+# the journal of the system: seconds of work for a single page.
+log = { version = "0.4", features = ["release_max_level_warn"] }
 md-5 = "0.10"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
