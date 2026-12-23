@@ -2,6 +2,10 @@ name: FreeFlix app installers
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'One job to run alone: tests, linux, android, windows or macos'
+        default: ''
   push:
     branches: [main, feat/app-rust-flutter]
     tags: ['app-v*']
@@ -19,6 +23,7 @@ permissions:
 jobs:
   tests:
     name: App tests
+    if: ${{ !inputs.only || inputs.only == 'tests' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -41,6 +46,7 @@ jobs:
 
   linux:
     name: Linux .deb + .rpm
+    if: ${{ !inputs.only || inputs.only == 'linux' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -74,6 +80,7 @@ jobs:
 
   android:
     name: Android APK
+    if: ${{ !inputs.only || inputs.only == 'android' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -140,6 +147,9 @@ jobs:
           # time: the cache avoids most requests, the pauses outlast the rest.
           for pause in 60 150 300 0; do
             if flutter build apk --release; then exit 0; fi
+            # What was not found is remembered for a day: ask again for real.
+            rm -rf ~/.gradle/caches/modules-2/metadata-*
+            curl -sIL -o /dev/null -w 'google %{http_code}\n' https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/maven-metadata.xml || true
             [ "$pause" -gt 0 ] && sleep "$pause"
           done
           exit 1
@@ -165,6 +175,7 @@ jobs:
 
   windows:
     name: Windows installer
+    if: ${{ !inputs.only || inputs.only == 'windows' }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -193,6 +204,7 @@ jobs:
 
   macos:
     name: macOS DMG
+    if: ${{ !inputs.only || inputs.only == 'macos' }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
