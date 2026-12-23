@@ -9,6 +9,7 @@
 import 'api/anilist.dart';
 import 'api/anilist_sync.dart';
 import 'api/downloads.dart';
+import 'api/for_you.dart';
 import 'api/known_pages.dart';
 import 'api/language.dart';
 import 'api/media.dart';
@@ -24,6 +25,7 @@ import 'api/skip.dart';
 import 'api/state.dart';
 import 'api/stats.dart';
 import 'api/subtitles.dart';
+import 'api/transfer.dart';
 
 import 'dart:async';
 import 'dart:convert';

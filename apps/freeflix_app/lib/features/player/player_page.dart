@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../core/device.dart';
 import '../../core/memory.dart';
 import '../../core/i18n.dart';
 import '../../core/error_text.dart';
@@ -2701,6 +2702,8 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
+    _remote.dispose();
+    _playFocus.dispose();
     _positionNotifier.dispose();
     _durationNotifier.dispose();
     _bufferNotifier.dispose();
@@ -2716,6 +2719,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     if (!_playing) return;
     _hideTimer = Timer(const Duration(seconds: 4), () {
       if (!mounted) return;
+      if (isTv) _remote.requestFocus();
       setState(() => _visible = false);
     });
   }
@@ -3011,6 +3015,59 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     if (!played && mounted) {
       _showNotice(tr('Aucun épisode suivant.'));
     }
+  }
+
+  /// Holds the focus on a television while the buttons are hidden.
+  final _remote = FocusNode(debugLabel: 'remote');
+  final _playFocus = FocusNode(debugLabel: 'play');
+
+  /// Nothing on screen: the remote drives the video, and up or down brings the
+  /// buttons. Once they are there, it moves among them.
+  KeyEventResult _onRemoteKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.mediaPlayPause ||
+        key == LogicalKeyboardKey.mediaPlay ||
+        key == LogicalKeyboardKey.mediaPause) {
+      if (event is KeyDownEvent) _togglePlay();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaFastForward ||
+        key == LogicalKeyboardKey.mediaRewind) {
+      _seekBy(key == LogicalKeyboardKey.mediaRewind ? -30 : 30);
+      return KeyEventResult.handled;
+    }
+    if (_visible && !_remote.hasPrimaryFocus) {
+      _bump();
+      return KeyEventResult.ignored;
+    }
+    switch (key) {
+      case LogicalKeyboardKey.arrowLeft:
+        _seekBy(-10);
+      case LogicalKeyboardKey.arrowRight:
+        _seekBy(10);
+      case LogicalKeyboardKey.select || LogicalKeyboardKey.enter:
+        if (event is! KeyDownEvent) break;
+        if (widget.playerPage._segment.value != null) {
+          unawaited(widget.playerPage._skipSegment());
+        } else {
+          _togglePlay();
+          _showButtons();
+        }
+      case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown:
+        _showButtons();
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _showButtons() {
+    _lastBump = null;
+    _bump();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _visible) _playFocus.requestFocus();
+    });
   }
 
   bool _handleKeyEvent(KeyEvent event) {
@@ -4145,12 +4202,21 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             dimension: 76,
             child: IconButton(
               tooltip: _playing ? tr('Pause') : tr('Lecture'),
+              focusNode: _playFocus,
               onPressed: _togglePlay,
-              style: IconButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: Colors.black,
-                shape: const CircleBorder(),
-              ),
+              style:
+                  IconButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: Colors.black,
+                    shape: const CircleBorder(),
+                  ).copyWith(
+                    // Seen from the sofa.
+                    side: WidgetStateProperty.resolveWith(
+                      (states) => isTv && states.contains(WidgetState.focused)
+                          ? const BorderSide(color: Colors.white, width: 4)
+                          : null,
+                    ),
+                  ),
               icon: _buffering && _playing
                   ? const SizedBox.square(
                       dimension: 30,
@@ -4273,7 +4339,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             ? null
             : () => unawaited(page._chooseSubtitle(host: context)),
       ),
-      if (_onPhone)
+      if (isTv)
+        const SizedBox.shrink()
+      else if (_onPhone)
         _PlayerIconButton(
           icon: Icons.screen_rotation_rounded,
           tooltip: page._portrait
@@ -4670,7 +4738,15 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            content,
+            if (isTv)
+              Focus(
+                focusNode: _remote,
+                autofocus: true,
+                onKeyEvent: _onRemoteKey,
+                child: content,
+              )
+            else
+              content,
             IgnorePointer(
               child: ValueListenableBuilder<_Flash?>(
                 valueListenable: _flash,

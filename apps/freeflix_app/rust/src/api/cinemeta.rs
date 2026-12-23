@@ -65,6 +65,19 @@ pub(crate) async fn search(
     parse_search(&response.body)
 }
 
+/// The most watched titles of a genre.
+pub(crate) async fn top(
+    http: &Arc<dyn HttpClient>,
+    genre: &str,
+    is_movie: bool,
+) -> Vec<CinemetaItem> {
+    let url = format!("{BASE}/catalog/{}/top/genre={genre}.json", media_type(is_movie));
+    match http.get(&url).await {
+        Ok(answer) if answer.status == 200 => parse_search(&answer.body),
+        _ => Vec::new(),
+    }
+}
+
 fn parse_search(body: &str) -> Vec<CinemetaItem> {
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         return Vec::new();

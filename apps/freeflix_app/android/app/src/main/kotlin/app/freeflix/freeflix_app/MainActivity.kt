@@ -19,6 +19,7 @@ import android.provider.Settings
 import android.util.Rational
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -50,6 +51,15 @@ class MainActivity : FlutterActivity() {
                     "freeSpace" -> result.success(cacheDir.usableSpace.toDouble())
                     "openLink" -> result.success(openLink(call.arguments as String))
                     "memory" -> result.success(memory())
+                    "reminders" -> {
+                        Reminders.plan(this, call.arguments as String)
+                        result.success(null)
+                    }
+                    "tv" -> result.success(
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
+                    )
+                    "updateFolder" -> result.success(File(cacheDir, "updates").path)
+                    "install" -> result.success(install(File(call.arguments as String)))
                     "metered" -> result.success(metered())
                     "volume" -> result.success(volume())
                     "setVolume" -> {
@@ -189,7 +199,28 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    /** From Android 11 on, an app may write to Download without asking. */
+    /** False when the user must first allow it, in the page that opens. */
+    private fun install(update: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+            return false
+        }
+        val address = FileProvider.getUriForFile(this, "$packageName.files", update)
+        startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(address, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+        return true
+    }
+
     /** Memory of the phone in bytes, halved when Android calls it short of it. */
     private fun memory(): Double {
         val manager = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
@@ -220,6 +251,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** From Android 11 on, an app may write to Download without asking. */
     private fun requestStorage(result: MethodChannel.Result) {
         allowNotifications()
         val permission = Manifest.permission.WRITE_EXTERNAL_STORAGE

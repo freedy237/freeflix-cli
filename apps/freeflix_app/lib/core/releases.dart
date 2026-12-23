@@ -41,7 +41,7 @@ Future<void> checkForReleases() async {
     final found = await checkReleases();
     _count();
     for (final release in found) {
-      await _notify(release.title, releaseLabel(release));
+      await notifySystem(release.title, releaseLabel(release));
     }
   } catch (_) {
     // Tried again later.
@@ -77,7 +77,7 @@ String _shortSeason(String title) {
 }
 
 /// Through the notifications of the system.
-Future<void> _notify(String title, String text) async {
+Future<void> notifySystem(String title, String text) async {
   try {
     if (Platform.isAndroid) {
       await const MethodChannel('app.freeflix/platform')

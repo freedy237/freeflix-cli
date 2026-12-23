@@ -68,3 +68,5 @@ Name: "{autodesktop}\FreeFlix"; Filename: "{app}\freeflix_app.exe"; IconFilename
 
 [Run]
 Filename: "{app}\freeflix_app.exe"; Description: "{cm:LaunchProgram,FreeFlix}"; Flags: nowait postinstall skipifsilent
+; An update started from the application opens it again.
+Filename: "{app}\freeflix_app.exe"; Flags: nowait skipifnotsilent

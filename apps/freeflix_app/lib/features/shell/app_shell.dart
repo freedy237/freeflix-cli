@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/device.dart';
 import '../../core/i18n.dart';
 import '../../core/releases.dart';
+import '../../core/updates.dart';
 import '../../design/brand_mark.dart';
 import '../../design/tokens.dart';
 
@@ -35,7 +37,7 @@ class AppShell extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 980) {
+        if (constraints.maxWidth >= 980 || isTv) {
           return _DesktopShell(
             selectedIndex: shell.currentIndex,
             onSelected: _open,
@@ -137,6 +139,13 @@ class _MenuIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final child = Icon(icon, size: size, color: color);
+    if (icon == Icons.tune_rounded) {
+      return ValueListenableBuilder(
+        valueListenable: newVersion,
+        builder: (context, update, _) =>
+            Badge(isLabelVisible: update != null, child: child),
+      );
+    }
     if (icon != Icons.bookmark_rounded) return child;
     return ValueListenableBuilder(
       valueListenable: unseenReleases,
@@ -227,7 +236,7 @@ class _MobileShell extends StatelessWidget {
             isSelected: inSettings,
             color: inSettings ? AppColors.accent : AppColors.muted,
             onPressed: () => onSelected(settings),
-            icon: const Icon(Icons.tune_rounded),
+            icon: const _MenuIcon(Icons.tune_rounded),
           ),
           const SizedBox(width: 8),
         ],
