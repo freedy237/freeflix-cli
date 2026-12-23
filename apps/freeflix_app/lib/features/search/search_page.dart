@@ -8,7 +8,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/i18n.dart';
 import '../../core/download_names.dart';
+import '../../core/titles.dart';
 import '../../core/error_text.dart';
+import '../../core/prefs.dart';
 import '../../design/rail.dart';
 import '../../design/tokens.dart';
 import '../home/home_page.dart' show suggestedSections;
@@ -144,8 +146,7 @@ SearchHit? sameTitle(List<SearchHit> hits, String title, {int? season}) {
 /// it as a word, 3 anything else.
 int titleMatchRank(String query, String title) {
   String clean(String value) =>
-      withoutLabels(value)
-          .toLowerCase()
+      plain(withoutLabels(value))
           .replaceAll(RegExp(r'\s*[-–:(]?\s*(saison|season)\s*\d+.*$'), '')
           .replaceAll(RegExp(r'\s*\(?(19|20)\d\d\)?$'), '')
           .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
@@ -156,6 +157,27 @@ int titleMatchRank(String query, String title) {
   if (found == wanted) return 0;
   if (found.startsWith('$wanted ')) return 1;
   return ' $found '.contains(' $wanted ') ? 2 : 3;
+}
+
+/// The same title on several sources makes one group, the first hit leading.
+/// Seasons, and two titles of one source, stay apart.
+@visibleForTesting
+List<List<SearchHit>> groupHits(List<SearchHit> hits) {
+  final groups = <String, List<SearchHit>>{};
+  var alone = 0;
+  for (final hit in hits) {
+    final title = plain(withoutLabels(hit.title))
+        .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+        .trim();
+    final key = '${hit.kind}|$title';
+    final group = groups.putIfAbsent(key, () => []);
+    if (title.isEmpty || group.any((other) => other.source == hit.source)) {
+      groups['$key|${alone++}'] = [hit];
+    } else {
+      group.add(hit);
+    }
+  }
+  return groups.values.where((group) => group.isNotEmpty).toList();
 }
 
 class SearchPage extends StatefulWidget {
@@ -313,12 +335,78 @@ class _SearchPageState extends State<SearchPage> {
     _typing?.cancel();
     searchRequest.removeListener(_answerRequest);
     _controller.dispose();
+    _suggesting?.cancel();
     super.dispose();
   }
 
   /// Search while typing, once the user pauses.
+  List<String> _suggestions = const [];
+  Timer? _suggesting;
+
+  /// Titles already seen first: they are there without a connection.
+  Iterable<String> get _knownTitles => [
+    for (final section in suggestedSections)
+      for (final card in section.items) seriesName(card.title),
+    ..._recent,
+  ];
+
+  void _suggest(String text) {
+    _suggesting?.cancel();
+    final wanted = plain(text).trim();
+    if (wanted.length < 2) {
+      if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
+      return;
+    }
+    List<String> merge(Iterable<String> others) => {
+      for (final title in [
+        ..._knownTitles.where((title) => plain(title).contains(wanted)),
+        ...others,
+      ])
+        if (plain(title).trim() != wanted) plain(title): title,
+    }.values.take(6).toList();
+    setState(() => _suggestions = merge(const []));
+    if (savingData) return;
+    _suggesting = Timer(const Duration(milliseconds: 220), () async {
+      try {
+        final found = await suggestTitles(query: text);
+        if (mounted && _controller.text == text) {
+          setState(() => _suggestions = merge(found));
+        }
+      } catch (_) {
+        // Typing the whole title still works.
+      }
+    });
+  }
+
+  void _use(String title) {
+    _controller.text = title;
+    unawaited(_submit());
+  }
+
+  /// The title that was meant, once every source has answered.
+  String? _correction(List<SearchHit> visible) {
+    if (_loading || _query.isEmpty) return null;
+    final found = visible.any((hit) => titleMatchRank(_query, hit.title) < 3);
+    if (found) return null;
+    return correction(_query, [
+      ..._knownTitles.where((title) => title != _query),
+      ..._suggestions,
+      for (final hit in visible) seriesName(hit.title),
+    ]);
+  }
+
+  Widget _titles(Iterable<String> titles) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final title in titles)
+        ActionChip(label: Text(title), onPressed: () => _use(title)),
+    ],
+  );
+
   void _onChanged(String text) {
     _typing?.cancel();
+    _suggest(text);
     if (text.trim().length < 3) return;
     _typing = Timer(const Duration(milliseconds: 650), () {
       if (mounted && _controller.text.trim() != _query) {
@@ -336,6 +424,8 @@ class _SearchPageState extends State<SearchPage> {
 
   Future<void> _submit({bool remember = true}) async {
     _typing?.cancel();
+    // Chosen: no more proposals. While typing they stay.
+    if (remember) _suggestions = const [];
     final query = _controller.text.trim();
     ++_requestId;
     _lastQuery = query;
@@ -500,7 +590,12 @@ class _SearchPageState extends State<SearchPage> {
       for (final source in _searchSources) source: _sourceRank(source),
     };
     final matches = {
-      for (final hit in filtered) hit.title: titleMatchRank(_query, hit.title),
+      // Among the others, a title typed with a mistake comes first.
+      for (final hit in filtered)
+        hit.title: switch (titleMatchRank(_query, hit.title)) {
+          3 when !looksMistyped(_query, seriesName(hit.title)) => 4,
+          final rank => rank,
+        },
     };
     indexed.sort((left, right) {
       final byTitle = matches[left.value.title]!.compareTo(
@@ -522,6 +617,8 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final visible = _visibleResults();
+    final groups = groupHits(visible);
+    final meant = _correction(visible);
     final hasHits = _hits.isNotEmpty;
     final loading = _loading;
     final runs = _activeRuns.toList();
@@ -631,6 +728,21 @@ class _SearchPageState extends State<SearchPage> {
                           tr('Seuls les fournisseurs cochés sont interrogés.'),
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(color: AppColors.muted),
+                        ),
+                      ],
+                      if (_suggestions.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        _titles(_suggestions),
+                      ],
+                      if (meant != null) ...[
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(tr('Tu voulais peut-être dire')),
+                            _titles([meant]),
+                          ],
                         ),
                       ],
                       if (_query.isEmpty && _recent.isNotEmpty) ...[
@@ -743,7 +855,7 @@ class _SearchPageState extends State<SearchPage> {
                         )
                       else ...[
                         Text(
-                          '${trCount(visible.length, '{0} résultat pour « {1} »', '{0} résultats pour « {1} »', [_query])}${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
+                          '${trCount(groups.length, '{0} résultat pour « {1} »', '{0} résultats pour « {1} »', [_query])}${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 14),
@@ -790,7 +902,7 @@ class _SearchPageState extends State<SearchPage> {
               if (hasHits && visible.isNotEmpty)
                 SliverPadding(
                   padding: EdgeInsets.symmetric(horizontal: side),
-                  sliver: _ResultGrid(results: visible, width: width),
+                  sliver: _ResultGrid(results: groups, width: width),
                 ),
               if (hasHits &&
                   hianime != null &&
@@ -925,7 +1037,7 @@ class _Searching extends StatelessWidget {
 class _ResultGrid extends StatelessWidget {
   const _ResultGrid({required this.results, required this.width});
 
-  final List<SearchHit> results;
+  final List<List<SearchHit>> results;
   final double width;
 
   @override
@@ -948,10 +1060,12 @@ class _ResultGrid extends StatelessWidget {
       ),
       itemCount: results.length,
       itemBuilder: (context, index) {
-        final hit = results[index];
+        final group = results[index];
+        final hit = group.first;
         return _SearchResultCard(
           key: ValueKey('${hit.source}|${hit.url}'),
           hit: hit,
+          others: group.skip(1).toList(),
         );
       },
     );
@@ -959,18 +1073,74 @@ class _ResultGrid extends StatelessWidget {
 }
 
 class _SearchResultCard extends StatelessWidget {
-  const _SearchResultCard({super.key, required this.hit});
+  const _SearchResultCard({
+    super.key,
+    required this.hit,
+    this.others = const [],
+  });
 
   final SearchHit hit;
 
+  /// The same title elsewhere.
+  final List<SearchHit> others;
+
+  Future<void> _choose(BuildContext context) async {
+    final chosen = await showModalBottomSheet<SearchHit>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final each in [hit, ...others])
+              ListTile(
+                leading: Icon(_sourceIcon(each.source)),
+                title: Text(each.source),
+                subtitle: Text(each.title),
+                onTap: () => Navigator.pop(context, each),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null && context.mounted) _openDetail(context, chosen);
+  }
+
   @override
-  Widget build(BuildContext context) => PosterCard(
-    image: hit.image,
-    title: hit.title,
-    subtitle: '${_kindLabel(hit.kind)}, ${hit.source}',
-    icon: _sourceIcon(hit.source),
-    onTap: () => _openDetail(context, hit),
-  );
+  Widget build(BuildContext context) {
+    final image = [hit, ...others]
+        .map((each) => each.image)
+        .firstWhere((i) => i.isNotEmpty, orElse: () => '');
+    final card = PosterCard(
+      image: image,
+      title: hit.title,
+      subtitle: '${_kindLabel(hit.kind)}, ${hit.source}',
+      icon: _sourceIcon(hit.source),
+      onTap: () => _openDetail(context, hit),
+    );
+    if (others.isEmpty) return card;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        card,
+        Positioned(
+          top: 6,
+          right: 6,
+          child: TextButton(
+            onPressed: () => _choose(context),
+            style: TextButton.styleFrom(
+              backgroundColor: const Color(0xD90B0B0F),
+              foregroundColor: AppColors.text,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              minimumSize: const Size(0, 32),
+            ),
+            child: Text(tr('{0} sources', [others.length + 1])),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 void _openDetail(BuildContext context, SearchHit hit) {

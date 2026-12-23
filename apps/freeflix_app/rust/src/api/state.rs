@@ -125,11 +125,29 @@ pub(crate) fn load_progress() -> Value {
     let Ok(path) = progress_path() else {
         return json!({});
     };
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
+    let Ok(text) = fs::read_to_string(&path) else {
+        return json!({});
+    };
+    match serde_json::from_str::<Value>(&text) {
+        Ok(progress) if progress.is_object() => progress,
+        // Starting again from nothing would erase everything at the next save.
+        _ => backup_folder()
+            .and_then(|folder| crate::backup::rescue(&path, &folder))
+            .unwrap_or_else(|| json!({})),
+    }
+}
+
+fn backup_folder() -> Option<PathBuf> {
+    Some(state_dir().ok()?.join("backups"))
+}
+
+/// One copy of the history a day, for seven days.
+pub fn back_up_history() {
+    let _guard = progress_lock();
+    if let (Ok(path), Some(folder)) = (progress_path(), backup_folder()) {
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        crate::backup::keep(&path, &folder, &day);
+    }
 }
 
 pub(crate) fn save_progress(value: &Value) -> Result<()> {
@@ -148,18 +166,9 @@ pub(crate) fn save_progress(value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn origin(source: &str) -> Option<&'static str> {
-    match source {
-        "Anime-Sama" => Some("https://anime-sama.tv"),
-        "French-Stream" => Some("https://fs26.lol"),
-        "Coflix" => Some("https://coflix.ac"),
-        "HiAnime" => Some("https://hianime.at"),
-        "French-Manga" => Some("https://w16.french-manga.net"),
-        // Synthetic URLs (Cinemeta IMDb / Papystreaming TMDB / YTS / Nyaa):
-        // no HTTP origin.
-        "GoldenMS" | "Papystreaming" | "YTS" | "Nyaa" => None,
-        _ => None,
-    }
+/// Synthetic URLs (IMDb, TMDB, YTS, Nyaa) have no address of their own.
+fn origin(source: &str) -> Option<String> {
+    Some(super::remote::address(source)).filter(|address| !address.is_empty())
 }
 
 fn absolute_url(source: &str, value: &str) -> String {
@@ -187,7 +196,7 @@ pub(crate) fn current_address(source: &str, value: &str) -> String {
     };
     let base = match source {
         "Anime-Sama" => super::media::anime_origin(),
-        _ => origin(source).unwrap_or_default().to_string(),
+        _ => origin(source).unwrap_or_default(),
     };
     let (Ok(old), Ok(new)) = (url::Url::parse(value), url::Url::parse(&base)) else {
         return value.to_string();

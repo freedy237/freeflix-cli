@@ -24,6 +24,10 @@ Future<List<SearchHit>> searchSource({
   full: full,
 );
 
+/// Titles close to what is being typed, spelling mistakes included.
+Future<List<String>> suggestTitles({required String query}) =>
+    RustLib.instance.api.crateApiSearchSuggestTitles(query: query);
+
 /// Posters of a small batch of content pages, in the order of `urls`. A page
 /// that fails or is too slow yields an empty string, the others are kept.
 Future<List<String>> fetchPosters({

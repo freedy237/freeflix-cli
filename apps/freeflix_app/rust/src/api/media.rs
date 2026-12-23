@@ -25,7 +25,6 @@ use super::cinemeta::{self, CinemetaItem};
 use super::subtitles::cinemeta_meta;
 use crate::{live, playlist_server};
 
-const ANIME_ORIGIN: &str = "https://anime-sama.tv";
 
 /// The site, or a local copy of it in tests.
 pub(crate) fn anime_origin() -> String {
@@ -40,7 +39,7 @@ pub(crate) fn anime_origin() -> String {
             })
             .clone()
     });
-    moved.unwrap_or_else(|| ANIME_ORIGIN.to_string())
+    moved.unwrap_or_else(|| super::remote::address("Anime-Sama"))
 }
 
 const MOVED_FILE: &str = "anime_origin.txt";
@@ -75,10 +74,6 @@ fn follow_anime_move(origin: &str) {
     }
 }
 
-const FRENCH_ORIGIN: &str = "https://fs26.lol";
-const COFLIX_ORIGIN: &str = "https://coflix.ac";
-const HIANIME_ORIGIN: &str = "https://hianime.at";
-const FRENCH_MANGA_ORIGIN: &str = "https://w16.french-manga.net";
 const HOME_LIMIT: usize = 10;
 
 #[derive(Clone, Debug)]
@@ -1127,7 +1122,7 @@ async fn home_catalogue(
             cards("French-Stream", latest.popular, "movie"),
         );
     }
-    let coflix = Coflix::new(http, COFLIX_ORIGIN);
+    let coflix = Coflix::new(http, super::remote::address("Coflix"));
     let (movies, series) = tokio::join!(
         home_source(coflix.catalog("movies", HOME_LIMIT)),
         home_source(coflix.catalog("series", HOME_LIMIT)),
@@ -1151,7 +1146,7 @@ async fn home_part_inner(part: &str, language: &str) -> HomeFeed {
     let mut live_events = None;
     match part {
         "catalogue" => {
-            let french = FrenchStream::new(http.clone(), FRENCH_ORIGIN);
+            let french = FrenchStream::new(http.clone(), super::remote::address("French-Stream"));
             catalogue = home_catalogue(french, http.clone()).await;
             if language == "en" {
                 let (films, series, popular) = catalogue;
@@ -1167,7 +1162,7 @@ async fn home_part_inner(part: &str, language: &str) -> HomeFeed {
             anime_planning = home_source(anime.planning()).await;
         }
         "anime_vo" => {
-            let hianime = HiAnime::new(http, HIANIME_ORIGIN);
+            let hianime = HiAnime::new(http, super::remote::address("HiAnime"));
             hianime_popular = home_source(hianime.popular(HOME_LIMIT)).await;
         }
         "live" => {
@@ -1418,7 +1413,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
             Ok(detail)
         }
         "French-Stream" => {
-            let french = FrenchStream::new(http.clone(), FRENCH_ORIGIN);
+            let french = FrenchStream::new(http.clone(), super::remote::address("French-Stream"));
             match french.content(&url).await? {
                 FrenchContent::Movie(movie) => {
                     let info = media_info(&movie.metadata);
@@ -1475,7 +1470,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
             }
         }
         "Coflix" => {
-            let coflix = Coflix::new(http.clone(), COFLIX_ORIGIN);
+            let coflix = Coflix::new(http.clone(), super::remote::address("Coflix"));
             match coflix.content(&url).await? {
                 CoflixContent::Movie(movie) => {
                     let info = media_info(&movie.metadata);
@@ -1517,7 +1512,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
             }
         }
         "HiAnime" => {
-            let hianime = HiAnime::new(http.clone(), HIANIME_ORIGIN);
+            let hianime = HiAnime::new(http.clone(), super::remote::address("HiAnime"));
             let show = hianime.show(&url).await?;
             let info = media_info(&show.metadata);
             let mut detail = MediaDetail {
@@ -1541,7 +1536,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
             Ok(detail)
         }
         "French-Manga" => {
-            let source_client = FrenchManga::new(http.clone(), FRENCH_MANGA_ORIGIN);
+            let source_client = FrenchManga::new(http.clone(), super::remote::address("French-Manga"));
             let show = source_client.show(&url).await?;
             let info = media_info(&show.metadata);
             let episodes = show.languages.values().map(Vec::len).sum::<usize>();
@@ -2217,7 +2212,7 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
             })
         }
         "French-Stream" => {
-            let french = FrenchStream::new(http, FRENCH_ORIGIN);
+            let french = FrenchStream::new(http, super::remote::address("French-Stream"));
             let FrenchContent::Season(season) = french.content(&url).await? else {
                 bail!("cet épisode n'est pas une saison");
             };
@@ -2255,7 +2250,7 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
             })
         }
         "HiAnime" => {
-            let hianime = HiAnime::new(http, HIANIME_ORIGIN);
+            let hianime = HiAnime::new(http, super::remote::address("HiAnime"));
             let show = hianime.show(&url).await?;
             let episodes = show
                 .episodes
@@ -2276,7 +2271,7 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
             })
         }
         "French-Manga" => {
-            let source_client = FrenchManga::new(http.clone(), FRENCH_MANGA_ORIGIN);
+            let source_client = FrenchManga::new(http.clone(), super::remote::address("French-Manga"));
             let show = source_client.show(&url).await?;
             let groups = show
                 .languages
@@ -2402,7 +2397,7 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
             })
         }
         "Coflix" => {
-            let coflix = Coflix::new(http, COFLIX_ORIGIN);
+            let coflix = Coflix::new(http, super::remote::address("Coflix"));
             let season = coflix.season(&url).await?;
             let episodes = season
                 .episodes
@@ -2442,7 +2437,7 @@ pub(crate) async fn episode_players_inner(source: String, url: String) -> Result
     let http = client()?;
     match source.as_str() {
         "HiAnime" => {
-            let hianime = HiAnime::new(http, HIANIME_ORIGIN);
+            let hianime = HiAnime::new(http, super::remote::address("HiAnime"));
             let players = hianime.episode_players(&url).await?;
             Ok(players.into_iter().map(play_option).collect())
         }
@@ -2541,7 +2536,7 @@ pub(crate) async fn episode_players_inner(source: String, url: String) -> Result
             Ok(players.into_iter().map(play_option).collect())
         }
         "Coflix" => {
-            let coflix = Coflix::new(http, COFLIX_ORIGIN);
+            let coflix = Coflix::new(http, super::remote::address("Coflix"));
             let episode = coflix.episode(&url).await?;
             Ok(episode.players.into_iter().map(play_option).collect())
         }
@@ -2697,12 +2692,8 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
         });
     }
     let origin = match source.as_str() {
-        "Anime-Sama" => ANIME_ORIGIN,
-        "French-Stream" => FRENCH_ORIGIN,
-        "Coflix" => COFLIX_ORIGIN,
-        "HiAnime" => HIANIME_ORIGIN,
-        "French-Manga" => FRENCH_MANGA_ORIGIN,
-        _ => "",
+        "Anime-Sama" => anime_origin(),
+        other => super::remote::address(other),
     };
     let mut headers = option.headers;
     if !origin.is_empty()

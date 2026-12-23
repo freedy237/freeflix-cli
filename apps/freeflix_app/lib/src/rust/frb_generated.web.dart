@@ -15,6 +15,7 @@ import 'api/media.dart';
 import 'api/notifications.dart';
 import 'api/ratings.dart';
 import 'api/releases.dart';
+import 'api/remote.dart';
 import 'api/schedule.dart';
 import 'api/search.dart';
 import 'api/simple.dart';
@@ -60,10 +61,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings dco_decode_app_settings(dynamic raw);
 
   @protected
+  AppUpdate dco_decode_app_update(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
   AppSettings dco_decode_box_autoadd_app_settings(dynamic raw);
+
+  @protected
+  AppUpdate dco_decode_box_autoadd_app_update(dynamic raw);
 
   @protected
   HomeFeed dco_decode_box_autoadd_home_feed(dynamic raw);
@@ -221,6 +228,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NextEpisode dco_decode_next_episode(dynamic raw);
 
   @protected
+  AppUpdate? dco_decode_opt_box_autoadd_app_update(dynamic raw);
+
+  @protected
   MediaCard? dco_decode_opt_box_autoadd_media_card(dynamic raw);
 
   @protected
@@ -313,10 +323,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppSettings sse_decode_app_settings(SseDeserializer deserializer);
 
   @protected
+  AppUpdate sse_decode_app_update(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
   AppSettings sse_decode_box_autoadd_app_settings(SseDeserializer deserializer);
+
+  @protected
+  AppUpdate sse_decode_box_autoadd_app_update(SseDeserializer deserializer);
 
   @protected
   HomeFeed sse_decode_box_autoadd_home_feed(SseDeserializer deserializer);
@@ -492,6 +508,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NextEpisode sse_decode_next_episode(SseDeserializer deserializer);
 
   @protected
+  AppUpdate? sse_decode_opt_box_autoadd_app_update(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaCard? sse_decode_opt_box_autoadd_media_card(
     SseDeserializer deserializer,
   );
@@ -597,11 +618,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_settings(AppSettings self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_update(AppUpdate self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_app_settings(
     AppSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_app_update(
+    AppUpdate self,
     SseSerializer serializer,
   );
 
@@ -847,6 +877,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_next_episode(NextEpisode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_app_update(
+    AppUpdate? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_media_card(
