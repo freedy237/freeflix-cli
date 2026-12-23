@@ -1,25 +1,22 @@
-FreeFlix — Android (préversion)
-================================
+FreeFlix — Android
+==================
 
-Installation sans compte ni store
----------------------------------
-1. Copiez freeflix-app-android-universal-debug-signed.apk sur le téléphone.
-2. Ouvrez le fichier. Android demandera d'autoriser l'installation depuis cette
-   source (Paramètres → Sécurité → Installer des applications inconnues).
-3. Installez, puis ouvrez FreeFlix depuis le tiroir d'applications.
+Installation
+------------
+1. Ouvrez le fichier .apk depuis le téléphone (Téléchargements ou navigateur).
+2. Si Android le demande, autorisez cette source à installer des applications.
+3. Confirmez. FreeFlix apparaît dans la liste des applications.
 
-L'APK contient arm64-v8a, armeabi-v7a et x86_64.
+Un seul fichier convient à tous les téléphones et à Android TV. Android 7 ou
+plus récent est nécessaire.
 
-Signature
----------
-Cette préversion est signée avec la clé de debug Android : elle s'installe,
-mais une future version publiée devra être signée avec une clé de release
-stable (les mises à jour imposeront alors une réinstallation si la clé change).
+Mises à jour
+------------
+Un point apparaît sur Réglages quand une version est sortie. « Mettre à jour » la
+télécharge et la vérifie, puis Android demande de confirmer. L'historique et les
+réglages sont gardés.
 
-État
-----
-La recherche des trois sources via le noyau Rust est branchée. Le lecteur lit
-un flux HLS de démonstration ; les fiches détaillées, la lecture d'un résultat,
-Ma liste et les téléchargements sont en cours.
+Si Android refuse d'installer par-dessus une version antérieure à la 0.9.0, il
+faut désinstaller celle-ci d'abord : elle portait une autre signature.
 
 Licence : GPL-3.0-or-later.

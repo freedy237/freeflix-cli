@@ -3,8 +3,8 @@ FreeFlix — application de bureau
 
 Installation (Ubuntu / Debian)
 ------------------------------
-Double-cliquez sur le fichier .deb et validez l'installation dans la logique
-d'installation (ou utilisez le Centre de logiciels). Le paquet installe aussi
+Double-cliquez sur le fichier .deb et validez l'installation dans le Centre de
+logiciels. Le paquet installe aussi
 les bibliothèques système nécessaires, dont libmpv2.
 
 Une fois installée, l'application apparaît dans le menu des applications sous
@@ -17,11 +17,12 @@ mode.
 Désinstallation
 ---------------
 Le désinstalleur du système (Applications installées, ou Gestionnaire de
-logiciels) retire FreeFlix et ses fichiers. Les données personnelles ne sont
-pas encore écrites par cette préversion.
+logiciels) retire FreeFlix et ses fichiers. L'historique et les réglages restent
+dans ~/.local/share/AutoFlixCLI : ils sont partagés avec la version terminal.
 
-Ce paquet est une préversion : la recherche fonctionne, le lecteur intégré lit
-un flux de démonstration. Les fiches détaillées, la lecture d'un résultat et
-les téléchargements sont en cours de branchement.
+Mises à jour
+------------
+Un point apparaît sur Réglages quand une version est sortie. « Mettre à jour » la
+télécharge, la vérifie et demande le mot de passe pour l'installer.
 
 Licence : GPL-3.0-or-later. Voir /usr/share/doc/freeflix-app/LICENSE.

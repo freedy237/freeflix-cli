@@ -35,7 +35,7 @@ Ouvrez le .dmg, glissez FreeFlix dans Applications, puis lancez-le.
 L'application n'est pas notariée par Apple (pas de compte développeur payant) :
 au premier lancement, clic droit -> Ouvrir -> Ouvrir, ou
 Réglages Système -> Confidentialité et sécurité -> Ouvrir quand même.
-Préversion : recherche réelle des trois sources, lecteur de démonstration.
+Mises à jour : un point apparaît sur Réglages quand une version est sortie.
 TXT
 DMG="$OUT/freeflix-app-${VERSION}-macos-${ARCH_LABEL}.dmg"
 rm -f "$DMG"
