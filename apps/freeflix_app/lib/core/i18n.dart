@@ -574,4 +574,11 @@ const english = <String, String>{
   'Vu': 'Watched',
   '{0}, environ {1}': '{0}, about {1}',
   'Environ {0} en tout, {1} libres.': 'About {0} in total, {1} free.',
+  'Même volume partout': 'Same volume everywhere',
+  'Les voix faibles montent, les bruits forts baissent.':
+      'Quiet voices go up, loud noises go down.',
+  'Moins': 'Less',
+  'Plus': 'More',
+  'Taille': 'Size',
+  'Décalage': 'Delay',
 };

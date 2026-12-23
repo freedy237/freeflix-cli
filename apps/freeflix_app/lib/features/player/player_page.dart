@@ -23,12 +23,15 @@ import '../../src/rust/api/skip.dart';
 import '../../core/anilist_link.dart';
 import '../../core/data_usage.dart';
 import '../../core/prefs.dart';
+import '../../core/quality_guard.dart';
+import '../../core/series_memory.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/subtitles.dart';
 import '../../src/rust/api/state.dart';
 import '../../src/rust/api/stats.dart';
+import 'seek_preview.dart';
 
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
@@ -249,6 +252,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     }
     _segmentSub = _player.stream.position.listen(_followSegments);
     _usageTimer = Timer.periodic(_usageStep, (_) => _countData());
+    _bufferingSub = _player.stream.buffering.listen(_onBuffering);
     _errorSub = _player.stream.error.listen(_handleStreamError);
     _completedSub = _player.stream.completed.listen((completed) {
       if (completed) {
@@ -466,11 +470,32 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       }
       if (state.completed && !cut) return;
       stuck += 2;
+      if (stuck == 4 && !_isLive) _askRelay();
       final patience = _isLive ? (cut ? 2 : 10) : (_troubled || cut ? 8 : 24);
       if (stuck < patience) return;
       _stallTimer?.cancel();
       unawaited(_recover(state.position));
     });
+  }
+
+  /// Another player gets ready while there is still hope for this one.
+  (int, DateTime, Future<_ResolvedPlayer>)? _relay;
+
+  void _askRelay() {
+    final known = _relay;
+    if (known != null && DateTime.now().difference(known.$2).inMinutes < 3) {
+      return;
+    }
+    final language = _players[math.max(0, _attemptIndex)].language;
+    final index = _players.indexed
+        .where(
+          (entry) => entry.$1 != _attemptIndex && entry.$2.language == language,
+        )
+        .firstOrNull
+        ?.$1;
+    if (index != null) {
+      _relay = (index, DateTime.now(), _resolvePlayer(index));
+    }
   }
 
   /// The picture stays, with its waiting circle, until another player is
@@ -497,9 +522,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     // The player being watched first; for a match, ask them all at once.
     if (_isLive && others.remove(_attemptIndex))
       others.insert(0, _attemptIndex);
+    final relay = _relay;
+    _relay = null;
     final asked = {
       if (_isLive)
-        for (final index in others.take(4)) index: _resolvePlayer(index),
+        for (final index in others.take(4)) index: _resolvePlayer(index)
+      else if (relay != null)
+        relay.$1: relay.$3,
     };
     for (final index in others.take(4)) {
       final resolved = await (asked[index] ?? _resolvePlayer(index));
@@ -515,7 +544,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       if (leave()) return;
       if (failure != null) continue;
       _trace('recovered with $index');
-      PlayerMemory.remember(_source, _players[index]);
+      PlayerMemory.remember(_source, _metadata.seriesTitle, _players[index]);
       setState(() {
         _choice = choice;
         _attemptIndex = index;
@@ -626,7 +655,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     if (!mounted || token != _token) return;
     final resumeAt = resume == null
         ? null
-        : Duration(milliseconds: (resume.position * 1000).round());
+        // A few seconds before, to find the thread again.
+        : Duration(milliseconds: ((resume.position - 5) * 1000).round());
     // Ask several players at once and play the first that answers: a dead one
     // can take half a minute to say so. A player picked by hand goes alone.
     final waiting = [
@@ -643,7 +673,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     while (waiting.isNotEmpty || running.isNotEmpty) {
       while (waiting.isNotEmpty && running.length < (alone ? 1 : 5)) {
         final index = waiting.removeAt(0);
-        running[index] = _resolvePlayer(index);
+        running[index] = _takeAhead(index) ?? _resolvePlayer(index);
       }
       alone = false;
       final resolved = await _firstReady(running);
@@ -706,9 +736,14 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
             _error = null;
             _hasPlayed = true;
           });
-          PlayerMemory.remember(_source, _players[resolved.index]);
+          PlayerMemory.remember(
+            _source,
+            _metadata.seriesTitle,
+            _players[resolved.index],
+          );
           unawaited(_exploreQualities(resolved.variants));
           unawaited(_restoreSubtitles());
+          unawaited(_restoreSound());
           _startTracking(resume);
           _watchStalls();
           unawaited(_loadPlaylist());
@@ -739,11 +774,14 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     });
   }
 
-  Future<_ResolvedPlayer> _resolvePlayer(int index) async {
+  Future<_ResolvedPlayer> _resolvePlayer(int index) =>
+      _resolveOption(index, _players[index]);
+
+  Future<_ResolvedPlayer> _resolveOption(int index, PlayOption option) async {
     try {
       final stream = await resolvePlay(
         source: _source,
-        option: _players[index],
+        option: option,
       ).timeout(const Duration(seconds: 25));
       final probe = await probeStream(
         url: stream.url,
@@ -853,6 +891,9 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       if (duration > Duration.zero &&
           _player.state.position.inSeconds > duration.inSeconds * 0.85) {
         unawaited(_prepareNextEpisode());
+        if (duration - _player.state.position < const Duration(seconds: 90)) {
+          _resolveAhead();
+        }
       }
       _saveProgress();
     });
@@ -1282,7 +1323,11 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     } else if (failure == null) {
       _attemptIndex = choice.player >= 0 ? choice.player : _attemptIndex;
       if (choice.player >= 0) {
-        PlayerMemory.remember(_source, _players[choice.player]);
+        PlayerMemory.remember(
+          _source,
+          _metadata.seriesTitle,
+          _players[choice.player],
+        );
       }
       unawaited(_rememberHeight(automatic ? 0 : choice.height));
     }
@@ -1313,9 +1358,58 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         ),
       );
 
+  String _remembered(String name) =>
+      SeriesMemory.get(_source, _metadata.seriesTitle, name);
+
+  void _rememberChoice(String name, String value) =>
+      unawaited(SeriesMemory.set(_source, _metadata.seriesTitle, name, value));
+
+  /// Sound chosen for the series, and the same loudness when wanted.
+  Future<void> _restoreSound() async {
+    await _evenVolume();
+    final wanted = _remembered('audio');
+    if (wanted.isEmpty) return;
+    final track = _player.state.tracks.audio
+        .where((track) => track.language == wanted)
+        .firstOrNull;
+    if (track != null && _player.state.track.audio.id != track.id) {
+      await _player.setAudioTrack(track);
+    }
+  }
+
+  Future<void> _evenVolume() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(
+        'af',
+        prefs.evenVolume ? 'lavfi=[dynaudnorm=f=300:g=21:p=0.9:m=6]' : '',
+      );
+    } catch (_) {
+      // The sound stays as it is in the file.
+    }
+  }
+
+  double _subtitleDelay = 0;
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _delaySubtitles(double seconds) async {
+    _subtitleDelay = seconds;
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      await platform.setProperty('sub-delay', seconds.toStringAsFixed(1));
+    }
+  }
+
   /// Subtitles chosen for an episode come back with the next one.
   Future<void> _restoreSubtitles() async {
-    final wanted = _subtitleLanguage;
+    if (_subtitleDelay != 0) await _delaySubtitles(0);
+    final wanted = _subtitleLanguage.isEmpty
+        ? _remembered('subtitle')
+        : _subtitleLanguage;
     if (wanted.isEmpty || _selectedSubtitle != null) return;
     final token = _token;
     try {
@@ -1341,10 +1435,56 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     language: contentLanguage.value,
   ).timeout(const Duration(seconds: 45));
 
+  final _guard = QualityGuard();
+  StreamSubscription<bool>? _bufferingSub;
+  Duration _seen = Duration.zero;
+
+  /// After a jump or an opening, waiting is normal.
+  DateTime _settled = DateTime.now();
+
+  void _notePosition(Duration position) {
+    if ((position - _seen).abs() > const Duration(seconds: 3)) {
+      _settled = DateTime.now().add(const Duration(seconds: 10));
+    }
+    _seen = position;
+  }
+
+  void _onBuffering(bool buffering) {
+    final now = DateTime.now();
+    if (!buffering || _trying || _switching || _isLive || !_hasPlayed) return;
+    if (_preferredHeight != 0 || now.isBefore(_settled)) return;
+    if (_player.state.position == Duration.zero) return;
+    if (_guard.cut(now)) unawaited(_adapt(lower: true));
+  }
+
+  /// One step down or up with the same player, only in automatic quality.
+  Future<void> _adapt({required bool lower}) async {
+    final current = _choice;
+    if (current == null || _preferredHeight != 0) return;
+    final steps = [
+      for (final choice in _qualities.value)
+        if (choice.player == current.player && choice.height > 0)
+          if (lower
+              ? choice.height < current.height
+              : choice.height > current.height &&
+                    choice.height <= _automaticHeight)
+            choice,
+    ]..sort((a, b) => a.height.compareTo(b.height));
+    if (steps.isEmpty) return;
+    _trace('quality ${lower ? 'down' : 'up'}');
+    await _selectChoice(lower ? steps.last : steps.first, automatic: true);
+  }
+
   static const _usageStep = Duration(seconds: 3);
   Timer? _usageTimer;
 
   Future<void> _countData() async {
+    final ahead = _player.state.buffer - _player.state.position;
+    if (_player.state.playing &&
+        !_switching &&
+        _guard.mayRaise(DateTime.now(), ahead)) {
+      unawaited(_adapt(lower: false));
+    }
     final platform = _player.platform;
     if (platform is! NativePlayer || !_currentUrl.startsWith('http')) return;
     try {
@@ -1387,6 +1527,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   void _followSegments(Duration position) {
+    _notePosition(position);
     unawaited(_syncAniList());
     if (_segments.isEmpty) return;
     final seconds = position.inMilliseconds / 1000;
@@ -1462,6 +1603,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
     _usageTimer?.cancel();
+    _bufferingSub?.cancel();
     unawaited(DataUsage.save());
     _segmentSub?.cancel();
     _segment.dispose();
@@ -1658,6 +1800,36 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     }
   }
 
+  /// Link of the next episode, asked just before the end of this one.
+  (String, DateTime, Future<_ResolvedPlayer>)? _ahead;
+
+  void _resolveAhead() {
+    final next = _nextEpisode;
+    if (next == null || next.players.isEmpty) return;
+    final known = _ahead;
+    if (known != null && known.$1 == next.episodeUrl) return;
+    final first = PlayerMemory.sort(
+      _source,
+      _metadata.seriesTitle,
+      next.players,
+    ).first;
+    _ahead = (next.episodeUrl, DateTime.now(), _resolveOption(0, first));
+    _trace('next episode asked');
+  }
+
+  /// These links do not live long: an old one is asked again.
+  Future<_ResolvedPlayer>? _takeAhead(int index) {
+    final ahead = _ahead;
+    if (index != 0 || ahead == null) return null;
+    if (ahead.$1 != _metadata.episodeUrl) return null;
+    _ahead = null;
+    final fresh = DateTime.now().difference(ahead.$2).inMinutes < 4;
+    if (!fresh) return null;
+    return ahead.$3.then(
+      (found) => found.stream == null ? _resolvePlayer(index) : found,
+    );
+  }
+
   Future<void> _playNextEpisode() async {
     final next = _nextEpisode;
     if (next == null) return;
@@ -1700,11 +1872,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     setState(() {
       _trying = false;
       // The player being watched goes first.
-      _players = PlayerMemory.sort(_source, players);
+      _players = PlayerMemory.sort(_source, metadata.seriesTitle, players);
       _attemptIndex = -1;
       _failedPlayers.clear();
       _title = title;
       _metadata = metadata;
+      _relay = null;
+      _guard.reset();
       _watchRecorded = false;
       _selectedSubtitle = null;
       _nextEpisode = null;
@@ -2092,6 +2266,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
                       _applySubtitle(null, host: host);
                     },
                   ),
+                  _SubtitleTuning(page: this),
                   const Divider(height: 1),
                   Flexible(
                     child: ListView.builder(
@@ -2148,6 +2323,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         _selectedSubtitle = option;
         _subtitleLanguage = option?.language ?? '';
       });
+      _rememberChoice('subtitle', _subtitleLanguage);
       if (host != null && !host.mounted) return;
       _message(
         option == null
@@ -2176,6 +2352,18 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
                 controller: _controller,
                 fit: BoxFit.contain,
                 pauseUponEnteringBackgroundMode: false,
+                subtitleViewConfiguration: SubtitleViewConfiguration(
+                  style: TextStyle(
+                    height: 1.35,
+                    fontSize: 32 * prefs.subtitleScale,
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    shadows: const [
+                      Shadow(blurRadius: 6),
+                      Shadow(blurRadius: 2, offset: Offset(0, 1)),
+                    ],
+                  ),
+                ),
                 controls: (state) => _PlayerOverlay(
                   playerPage: this,
                   videoState: state,
@@ -2308,6 +2496,61 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 /// Modern mpv-like overlay : title bar, buffered seek bar and a bottom row
 /// with playlist, audio, quality, volume, ±10 s, cache, screenshot, mini
 /// player, subtitles and fullscreen.
+/// Size and timing of the subtitles, for a file that is early or late.
+class _SubtitleTuning extends StatefulWidget {
+  const _SubtitleTuning({required this.page});
+
+  final _PlayerPageState page;
+
+  @override
+  State<_SubtitleTuning> createState() => _SubtitleTuningState();
+}
+
+class _SubtitleTuningState extends State<_SubtitleTuning> {
+  Widget _row(String label, String value, void Function(int) change) => Row(
+    children: [
+      Expanded(child: Text(label)),
+      IconButton(
+        tooltip: tr('Moins'),
+        onPressed: () => change(-1),
+        icon: const Icon(Icons.remove_rounded),
+      ),
+      SizedBox(width: 62, child: Text(value, textAlign: TextAlign.center)),
+      IconButton(
+        tooltip: tr('Plus'),
+        onPressed: () => change(1),
+        icon: const Icon(Icons.add_rounded),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final page = widget.page;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 12, 6),
+      child: Column(
+        children: [
+          _row(tr('Taille'), '${(prefs.subtitleScale * 100).round()} %', (
+            step,
+          ) async {
+            final scale = (prefs.subtitleScale + step * 0.1).clamp(0.6, 2.0);
+            await prefs.set('subtitle.scale', scale);
+            page._refresh();
+            if (mounted) setState(() {});
+          }),
+          _row(tr('Décalage'), '${page._subtitleDelay.toStringAsFixed(1)} s', (
+            step,
+          ) async {
+            await page._delaySubtitles(page._subtitleDelay + step * 0.5);
+            if (mounted) setState(() {});
+          }),
+        ],
+      ),
+    );
+  }
+}
+
 class _PlayerOverlay extends StatefulWidget {
   const _PlayerOverlay({
     required this.playerPage,
@@ -3080,11 +3323,33 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                           onTap: () {
                             Navigator.pop(sheetContext);
                             unawaited(_player.setAudioTrack(track));
+                            widget.playerPage._rememberChoice(
+                              'audio',
+                              track.language ?? '',
+                            );
                           },
                         );
                       },
                     ),
                   ),
+                ListenableBuilder(
+                  listenable: prefs,
+                  builder: (context, _) => SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 22),
+                    title: Text(tr('Même volume partout')),
+                    subtitle: Text(
+                      tr(
+                        'Les voix faibles montent, les bruits forts baissent.',
+                      ),
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
+                    value: prefs.evenVolume,
+                    onChanged: (value) async {
+                      await prefs.set('play.even', value);
+                      await widget.playerPage._evenVolume();
+                    },
+                  ),
+                ),
                 const SizedBox(height: 8),
               ],
             ),
@@ -3569,6 +3834,35 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       ],
     );
   }
+
+  /// Picture of the place aimed at, for a downloaded video.
+  Widget _buildPreview() => ValueListenableBuilder<Duration?>(
+    valueListenable: _dragPositionNotifier,
+    builder: (context, target, _) => target == null
+        ? const SizedBox.shrink()
+        : Align(
+            alignment: const Alignment(0, 0.35),
+            child: IgnorePointer(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SeekPreview(
+                    path: widget.playerPage.widget.url,
+                    position: target,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _formatDuration(target),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+  );
 
   Widget _buildQualityChip() {
     final page = widget.playerPage;
@@ -4293,6 +4587,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                 if (_visible && _onPhone && !widget.playerPage._trying)
                   _buildCenterTransport(),
                 if (_visible) ...[_buildTopBar(), _buildBottomBar()],
+                if (widget.playerPage.widget.local != null) _buildPreview(),
                 _buildSkipButton(),
                 if (_notice != null)
                   Positioned(
