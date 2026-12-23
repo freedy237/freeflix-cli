@@ -11,7 +11,7 @@
 - **Touches de l'application** : 10 s avec `←` `→` `J` `L`, volume avec `↑` `↓`.
 - **Démarrage plus rapide**, vidéos cachées derrière une autre extension acceptées.
 - **Téléchargement repris** : une vidéo à laquelle il manque un passage est refusée et reprise proprement, au lieu d'être déclarée terminée.
-- **Application** : la miniature de la barre ne montre plus les boutons du lecteur ; un téléchargement a sa liste d'épisodes, l'épisode suivant, le bouton « Passer l'intro » et la reprise là où il a été laissé.
+- **Application** : la miniature est retirée : en glissant, seuls le temps visé et le saut s'affichent ; un téléchargement a sa liste d'épisodes, l'épisode suivant, le bouton « Passer l'intro » et la reprise là où il a été laissé.
 
 ## 3.2.0 — les lecteurs de l'application arrivent dans le terminal
 
