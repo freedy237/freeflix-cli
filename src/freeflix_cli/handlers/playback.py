@@ -292,6 +292,10 @@ def _copy_player_url(players: list, headers: dict, labels: list) -> None:
         print_info(escape(text))
 
 
+# Series -> server that really played, even as a stand-in for a dead one.
+_LAST_SERVER = {}
+
+
 def go_to_next(question: str) -> bool:
     """Go on with the next episode: asked in the player, or asked here."""
     if next_episode_asked():
@@ -329,6 +333,7 @@ def play_episode_flow(
     # Reached from the player of the previous episode: go on with the same
     # server and quality, without a question.
     auto = next_episode_asked()
+    watched_on = _LAST_SERVER.get(series_title) if auto else None
     tried = set()
 
     if not episode.players:
@@ -445,7 +450,7 @@ def play_episode_flow(
         copy_idx = len(supported_players)
 
         # Pre-select the last server the user picked, for fewer clicks.
-        last = tracker.get_last_server()
+        last = watched_on or tracker.get_last_server()
         default_idx = next(
             (i for i, p in enumerate(supported_players) if p.name == last), 0
         )
@@ -519,6 +524,8 @@ def play_episode_flow(
         )
 
         if success:
+            _LAST_SERVER.clear()
+            _LAST_SERVER[series_title] = selected_player.name
             # Mark this episode watched (✓ badge in the lists).
             import hashlib
             tracker.mark_episode_watched(

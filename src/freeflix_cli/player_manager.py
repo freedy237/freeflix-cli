@@ -1792,7 +1792,9 @@ def _after_mpv(monitor, key: str) -> None:
         return
     _LAST_PLAYBACK["next"] = True
     # Left during the credits: the episode is over, nothing to resume.
-    pos, dur = monitor.last_pos, monitor.last_dur
+    # The monitor only looks every ten seconds; the file knows the last one.
+    pos = max(monitor.last_pos or 0, tracker.get_episode_position(key) or 0)
+    dur = monitor.last_dur
     if key and pos and dur and pos / dur >= 0.8:
         tracker.clear_episode_position(key)
 

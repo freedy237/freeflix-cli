@@ -35,6 +35,10 @@ class _SeekPreviewState extends State<SeekPreview> {
 
   Future<void> _open() async {
     try {
+      // The picture has to be plugged in first: a file opened without it plays
+      // blind, and the thumbnail stays black.
+      await _controller.platform.future;
+      if (!mounted) return;
       final platform = _player.platform;
       if (platform is NativePlayer) {
         // The nearest full picture is enough, and immediate.
