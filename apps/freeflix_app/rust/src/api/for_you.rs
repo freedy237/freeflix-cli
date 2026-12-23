@@ -52,14 +52,20 @@ fn cache_path() -> Option<PathBuf> {
 
 async fn suggestions(language: &str) -> HomeFeed {
     let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let progress = load_progress();
+    let history = recent_first(&progress);
+    // Another title watched changes what to suggest, another episode does not.
+    let mut from: Vec<&str> = history.iter().take(RECENT).map(|one| one.title.as_str()).collect();
+    from.sort_unstable();
+    let from = from.join("|");
     let kept = cache_path()
         .and_then(|path| fs::read(path).ok())
         .and_then(|body| serde_json::from_slice::<Value>(&body).ok());
-    if let Some(kept) = kept.filter(|kept| kept["day"] == day.as_str() && kept["language"] == language) {
+    if let Some(kept) = kept.filter(|kept| {
+        kept["day"] == day.as_str() && kept["language"] == language && kept["from"] == from.as_str()
+    }) {
         return home_from_json(&kept["feed"]);
     }
-    let progress = load_progress();
-    let history = recent_first(&progress);
     let Ok(client) = WreqHttpClient::new() else {
         return HomeFeed { sections: Vec::new() };
     };
@@ -82,7 +88,7 @@ async fn suggestions(language: &str) -> HomeFeed {
         .collect();
     let feed = HomeFeed { sections };
     if let (false, Some(path)) = (feed.sections.is_empty(), cache_path()) {
-        let kept = json!({ "day": day, "language": language, "feed": home_to_json(&feed) });
+        let kept = json!({ "day": day, "language": language, "from": from, "feed": home_to_json(&feed) });
         let _ = fs::write(path, kept.to_string());
     }
     feed
