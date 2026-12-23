@@ -24,8 +24,6 @@ class Prefs extends ChangeNotifier {
   /// Same loudness from one episode to the next.
   bool get evenVolume => _bool('play.even');
 
-  /// Download what comes out in the followed series.
-  bool get autoDownload => _bool('download.followed');
   double get subtitleScale => _store?.getDouble(_key('subtitle.scale')) ?? 1;
 
   static String _key(String name) => 'freeflix.$name';

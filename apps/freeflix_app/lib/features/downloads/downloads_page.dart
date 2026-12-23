@@ -464,7 +464,7 @@ class _DownloadRow extends StatelessWidget {
         details: details,
         progress: job.percent / 100,
         active: running,
-        error: failed ? job.error : '',
+        error: failed ? _reason(job.error) : '',
         action: job.status == 'pausing' ? null : action,
         actionIcon: icon,
         actionLabel: tooltip,
@@ -652,6 +652,12 @@ class _FolderHeader extends StatelessWidget {
     );
   }
 }
+
+/// The engine explains itself in French; what the network says is technical.
+String _reason(String error) =>
+    RegExp(r'request failed|error sending|https?://|HTTP \d').hasMatch(error)
+    ? errorText(error)
+    : error;
 
 String _statusLabel(String status) => switch (status) {
   'queued' => tr('En attente'),

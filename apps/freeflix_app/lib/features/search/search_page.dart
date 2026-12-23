@@ -343,6 +343,9 @@ class _SearchPageState extends State<SearchPage> {
   List<String> _suggestions = const [];
   Timer? _suggesting;
 
+  /// Text already searched: its late proposals are not shown.
+  String _chosen = '';
+
   /// Titles already seen first: they are there without a connection.
   Iterable<String> get _knownTitles => [
     for (final section in suggestedSections)
@@ -352,6 +355,7 @@ class _SearchPageState extends State<SearchPage> {
 
   void _suggest(String text) {
     _suggesting?.cancel();
+    _chosen = '';
     final wanted = plain(text).trim();
     if (wanted.length < 2) {
       if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
@@ -369,7 +373,7 @@ class _SearchPageState extends State<SearchPage> {
     _suggesting = Timer(const Duration(milliseconds: 220), () async {
       try {
         final found = await suggestTitles(query: text);
-        if (mounted && _controller.text == text) {
+        if (mounted && _controller.text == text && _chosen != text) {
           setState(() => _suggestions = merge(found));
         }
       } catch (_) {
@@ -425,7 +429,11 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _submit({bool remember = true}) async {
     _typing?.cancel();
     // Chosen: no more proposals. While typing they stay.
-    if (remember) _suggestions = const [];
+    if (remember) {
+      _suggesting?.cancel();
+      _suggestions = const [];
+      _chosen = _controller.text;
+    }
     final query = _controller.text.trim();
     ++_requestId;
     _lastQuery = query;
