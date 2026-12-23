@@ -198,6 +198,10 @@ pub(crate) fn current_address(source: &str, value: &str) -> String {
         "Anime-Sama" => super::media::anime_origin(),
         _ => origin(source).unwrap_or_default(),
     };
+    // The terminal version keeps only the end of some addresses.
+    if value.starts_with('/') && !value.starts_with("//") && !base.is_empty() {
+        return format!("{}{value}", base.trim_end_matches('/'));
+    }
     let (Ok(old), Ok(new)) = (url::Url::parse(value), url::Url::parse(&base)) else {
         return value.to_string();
     };

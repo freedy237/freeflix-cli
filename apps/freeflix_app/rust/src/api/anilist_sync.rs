@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 use super::anilist::read_token;
 use super::language::without_season;
+use super::media::open_media_inner;
 use super::skip::{anime_season, episode_number, is_anime, is_later_part, pick_anime, season_number};
 use super::state::{load_progress, progress_lock, save_progress, state_dir};
 
@@ -51,6 +52,8 @@ struct Book {
     /// Entry of AniList for each season already recognised.
     found: BTreeMap<String, i64>,
     last: String,
+    /// Titles that AniList does not know under that name, latest last.
+    unknown: Vec<String>,
 }
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -83,6 +86,12 @@ fn change(edit: impl FnOnce(&mut Book)) {
 #[flutter_rust_bridge::frb(sync)]
 pub fn anilist_last_sync() -> String {
     load().last
+}
+
+/// Titles watched that could not be found there, so that it is not a secret.
+#[flutter_rust_bridge::frb(sync)]
+pub fn anilist_unknown_titles() -> Vec<String> {
+    load().unknown
 }
 
 /// Remember an episode that was watched, then send what is waiting. Returns
@@ -131,8 +140,8 @@ pub async fn anilist_send_waiting() -> bool {
         let mut changed = false;
         for (key, watched) in load().waiting {
             let work = tokio::time::timeout(Duration::from_secs(40), send(&http, &token, &watched));
-            let title = match freeflix_http::block_on_io(work) {
-                Ok(Ok(Ok(title))) => title,
+            let sent = match freeflix_http::block_on_io(work) {
+                Ok(Ok(Ok(sent))) => sent,
                 // No connection, or AniList is busy: the others would fail too.
                 _ => break,
             };
@@ -141,11 +150,16 @@ pub async fn anilist_send_waiting() -> bool {
                 if book.waiting.get(&key) == Some(&watched) {
                     book.waiting.remove(&key);
                 }
-                if let Some(title) = &title {
-                    book.last = title.clone();
+                book.unknown.retain(|title| title != &watched.series);
+                match &sent {
+                    Sent::Written(title) => book.last = title.clone(),
+                    Sent::Unknown => book.unknown.push(watched.series.clone()),
+                    Sent::Nothing => {}
                 }
+                let extra = book.unknown.len().saturating_sub(5);
+                book.unknown.drain(..extra);
             });
-            changed |= title.is_some();
+            changed |= matches!(sent, Sent::Written(_));
         }
         changed
     })
@@ -153,15 +167,23 @@ pub async fn anilist_send_waiting() -> bool {
     .unwrap_or(false)
 }
 
-/// What was written, `None` when there was nothing to write. An error means
-/// that it has to be tried again.
+#[flutter_rust_bridge::frb(ignore)]
+#[derive(Debug, PartialEq)]
+enum Sent {
+    Written(String),
+    /// The list was already there.
+    Nothing,
+    Unknown,
+}
+
+/// What was written. An error means that it has to be tried again.
 async fn send(
     http: &Arc<dyn HttpClient>,
     token: &str,
     watched: &Watched,
-) -> Result<Option<String>> {
+) -> Result<Sent> {
     let Some(mut id) = find_media(http, token, watched).await? else {
-        return Ok(None);
+        return Ok(Sent::Unknown);
     };
     let season = season_number(&watched.season)
         .or_else(|| season_number(&watched.series))
@@ -175,14 +197,14 @@ async fn send(
             break;
         }
         let Some(next) = next_part(&media, season) else {
-            return Ok(None);
+            return Ok(Sent::Unknown);
         };
         episode -= total;
         id = next;
         media = ask(http, token, LOOK, json!({ "id": id })).await?["Media"].clone();
     }
     let Some(status) = new_status(&media, episode) else {
-        return Ok(None);
+        return Ok(Sent::Nothing);
     };
     let variables = json!({ "id": id, "progress": episode, "status": status });
     ask(http, token, SAVE, variables).await?;
@@ -190,7 +212,7 @@ async fn send(
         .iter()
         .find_map(|language| media["title"][*language].as_str())
         .unwrap_or(&watched.series);
-    Ok(Some(format!("{title}, {episode}")))
+    Ok(Sent::Written(format!("{title}, {episode}")))
 }
 
 /// Status to write with the progress, `None` when the list is already there.
@@ -241,15 +263,19 @@ async fn find_media(
     let title = without_season(&watched.series);
     let numbered = season_number(&watched.season).or_else(|| season_number(&watched.series));
     // "Film", "OAV"…: episode 1 of a film is not episode 1 of the series.
-    let Some(season) = numbered.or(watched.season.trim().is_empty().then_some(1)) else {
+    let Some(season) = numbered.or(says_nothing(&watched.season).then_some(1)) else {
         return Ok(None);
     };
-    let results = source::search(http, &title).await;
-    // Any episode: the entry may be only the first part of the season.
-    let mut id = pick_anime(&results, &title, season, 0).map(|media| media.id);
-    if id.is_none() && season > 1 {
-        if let Some(first) = pick_anime(&results, &title, 1, 0) {
-            id = season_after(http, token, first.id, season).await?;
+    let mut id = look_for(http, token, &title, season).await?;
+    if id.is_none() && !watched.url.is_empty() {
+        // The page of the source often holds the original title.
+        if let Ok(page) = open_media_inner(watched.source.clone(), watched.url.clone()).await {
+            let original = without_season(&page.info.original_title);
+            for name in original.split([',', '/', '|']).map(str::trim).take(3) {
+                if id.is_none() && !name.is_empty() && name != title {
+                    id = look_for(http, token, name, season).await?;
+                }
+            }
         }
     }
     let progress = load_progress();
@@ -266,10 +292,58 @@ async fn find_media(
     if season == 1 && chosen.is_some() {
         return Ok(chosen);
     }
-    if results.is_empty() {
-        bail!("AniList did not answer");
-    }
     Ok(None)
+}
+
+async fn look_for(
+    http: &Arc<dyn HttpClient>,
+    token: &str,
+    title: &str,
+    season: u32,
+) -> Result<Option<i64>> {
+    let results = source::search(http, title).await;
+    if results.is_empty() {
+        // Unknown title or no connection? A title that does not exist must not
+        // hold the others back. Fails when AniList cannot be reached.
+        ask(http, token, LOOK, json!({ "id": 21 })).await?;
+        return Ok(None);
+    }
+    // Any episode: the entry may be only the first part of the season.
+    if let Some(media) = pick_anime(&results, title, season, 0) {
+        return Ok(Some(media.id));
+    }
+    // The title in Japanese is the one of the first season.
+    let first = pick_anime(&results, title, 1, 0).or_else(|| {
+        results.iter().find(|media| {
+            media.title_native == title && matches!(media.format.as_str(), "TV" | "TV_SHORT" | "ONA")
+        })
+    });
+    if let Some(first) = first {
+        return match season {
+            1 => Ok(Some(first.id)),
+            _ => season_after(http, token, first.id, season).await,
+        };
+    }
+    if season > 1 {
+        return Ok(None);
+    }
+    // "Title 2", season 1: the number belongs to the title.
+    let named = anime_season(title);
+    Ok((named > 1)
+        .then(|| pick_anime(&results, title, named, 0))
+        .flatten()
+        .map(|media| media.id))
+}
+
+/// Several sources write the language where the season goes.
+fn says_nothing(season: &str) -> bool {
+    season
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .all(|word| {
+            ["vo", "vf", "vostfr", "vost", "sub", "dub", "multi", "raw"]
+                .contains(&word.to_lowercase().as_str())
+        })
 }
 
 /// Seasons with a name instead of a number ("Stone Wars", "New World"): go
@@ -501,8 +575,17 @@ mod tests {
         for episode in [1, 2, 3, 12, 15] {
             said.push(send(&http, "secret", &watched(episode)).await.unwrap());
         }
-        let said: Vec<Option<&str>> = said.iter().map(Option::as_deref).collect();
-        assert_eq!(said, [None, None, Some("Titre, 3"), Some("Titre, 12"), Some("Titre, 3")]);
+        let written = |text: &str| Sent::Written(text.into());
+        assert_eq!(
+            said,
+            [
+                Sent::Nothing,
+                Sent::Nothing,
+                written("Titre, 3"),
+                written("Titre, 12"),
+                written("Titre, 3")
+            ]
+        );
         assert_eq!(
             *account.0.lock().unwrap(),
             [
@@ -511,6 +594,79 @@ mod tests {
                 json!({"id": 8, "progress": 3, "status": "CURRENT"}),
             ]
         );
+    }
+
+    #[test]
+    fn a_language_is_not_a_season() {
+        for season in ["", "VO", "VF", "VOSTFR", "Sub / Dub"] {
+            assert!(says_nothing(season), "{season}");
+        }
+        for season in ["Film", "OAV", "Saison 2", "Kai"] {
+            assert!(!says_nothing(season), "{season}");
+        }
+    }
+
+    /// A whole season, one episode after the other, as in the player.
+    #[tokio::test]
+    async fn every_episode_of_a_season_is_written() {
+        let account = Arc::new(Account(Mutex::new(Vec::new())));
+        let http: Arc<dyn HttpClient> = account.clone();
+        for episode in 3..=24 {
+            let watched = Watched {
+                source: "HiAnime".into(),
+                series: "Titre".into(),
+                season: "VO".into(),
+                episode,
+                url: "anilist:7".into(),
+            };
+            send(&http, "secret", &watched).await.unwrap();
+        }
+        let written: Vec<(i64, i64)> = account
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|sent| (sent["id"].as_i64().unwrap(), sent["progress"].as_i64().unwrap()))
+            .collect();
+        let expected: Vec<(i64, i64)> = (3..=12)
+            .map(|episode| (7, episode))
+            // The fake account already holds two episodes of each part.
+            .chain((3..=12).map(|episode| (8, episode)))
+            .collect();
+        assert_eq!(written, expected);
+    }
+
+    /// `TITLES` is a file of lines "source|series|season|address". Reads only, and
+    /// needs a state folder of its own.
+    #[tokio::test]
+    #[ignore = "live"]
+    async fn live_history_is_recognised() {
+        let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().expect("http"));
+        for line in fs::read_to_string(std::env::var("TITLES").unwrap()).unwrap().lines() {
+            let mut parts = line.split('|').map(String::from);
+            let mut next = || parts.next().unwrap_or_default();
+            let watched = Watched {
+                source: next(),
+                series: next(),
+                season: next(),
+                episode: 1,
+                url: next(),
+            };
+            let found = find_media(&http, "", &watched).await;
+            let title = match &found {
+                Ok(Some(id)) => {
+                    let media = ask(&http, "", LOOK, json!({ "id": id })).await;
+                    media.map(|media| media["Media"]["title"]["romaji"].to_string())
+                }
+                _ => Ok(String::new()),
+            };
+            if matches!(found, Ok(None)) {
+                let page = open_media_inner(watched.source.clone(), watched.url.clone()).await;
+                println!("PAGE {:?}", page.map(|page| (page.title, page.info.original_title)));
+            }
+            println!("HISTORY {line} => {found:?} {title:?}");
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+        }
     }
 
     /// Reads only: nothing is written on the account.

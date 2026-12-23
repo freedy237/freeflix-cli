@@ -33,3 +33,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 
 [dev-dependencies]
 async-trait = "0.1"
+
+# The library is carried by the APK once per kind of processor.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Decrypting video is the one heavy computation here.
+[profile.release.package.aes]
+opt-level = 3

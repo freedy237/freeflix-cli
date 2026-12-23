@@ -23,6 +23,7 @@ const EMBED_DEAD_MARKERS: &[&str] = &[
     "file was locked by administrator",
     "file was deleted",
     "file expired",
+    "file is no longer available",
     "file not found",
     "the file you are looking for",
     "video was removed",
@@ -69,6 +70,7 @@ pub enum PlayerKind {
     Vidoza,
     Dood,
     Vidmoly,
+    Moviez,
     /// Any other host: try the generic packed-page extractor.
     Generic,
 }
@@ -95,6 +97,8 @@ pub fn kind_for_host(host: &str) -> PlayerKind {
         PlayerKind::Dood
     } else if host_matches(&host, "vidmoly") {
         PlayerKind::Vidmoly
+    } else if host_matches(&host, "moviez") {
+        PlayerKind::Moviez
     } else {
         PlayerKind::Generic
     }
@@ -170,6 +174,7 @@ impl PlayerResolver {
                 PlayerKind::Vidoza => self.resolve_vidoza(&current_url, &parsed, &current_headers).await,
                 PlayerKind::Dood => self.resolve_dood(&current_url, &parsed, &current_headers).await,
                 PlayerKind::Vidmoly => self.resolve_vidmoly(&current_url, &current_headers).await,
+                PlayerKind::Moviez => self.resolve_moviez(&current_url, &parsed, &current_headers).await,
                 PlayerKind::Generic => self.resolve_generic(&current_url, &current_headers).await,
             };
             if result.is_err() && explicit == PlayerKind::Generic && kind == PlayerKind::Voe {
@@ -205,6 +210,44 @@ impl PlayerResolver {
             h.push((name.to_string(), value.to_string()));
         }
         self.resolve_generic(url, &h).await
+    }
+
+    /// The page holds a short-lived ticket, exchanged for the stream.
+    async fn resolve_moviez(
+        &self,
+        url: &str,
+        parsed: &Url,
+        headers: &[(String, String)],
+    ) -> Result<ResolvedStream> {
+        let page = self.fetch(url, headers).await?;
+        let ticket = moviez_ticket(&page.body)
+            .ok_or_else(|| Error::Unsupported("no moviez ticket found".to_string()))?;
+        let origin = parsed.origin().ascii_serialization();
+        let answer = self
+            .http
+            .post_json(
+                &format!("{origin}/api/v2/stream"),
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Origin", &origin),
+                    ("Referer", url),
+                ],
+                &serde_json::json!({ "t": ticket }).to_string(),
+            )
+            .await
+            .map_err(|error| Error::Http(error.to_string()))?;
+        let link = serde_json::from_str::<Value>(&answer.body)
+            .ok()
+            .and_then(|data| data["hls"].as_str().map(str::to_string))
+            .filter(|link| link.starts_with("http"))
+            .ok_or_else(|| Error::Unsupported("no moviez stream found".to_string()))?;
+        Ok(ResolvedStream {
+            url: link,
+            headers: vec![
+                ("Referer".to_string(), format!("{origin}/")),
+                ("Origin".to_string(), origin),
+            ],
+        })
     }
 
     async fn fetch(
@@ -482,7 +525,8 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
 
 fn looks_like_stream(link: &str) -> bool {
     let low = link.split('?').next().unwrap_or("").to_lowercase();
-    low.ends_with(".m3u8") || VIDEO_EXTS.iter().any(|ext| low.ends_with(ext))
+    // Some hosts call their playlist "master.txt".
+    low.ends_with(".m3u8") || low.ends_with("/master.txt") || VIDEO_EXTS.iter().any(|ext| low.ends_with(ext))
 }
 
 fn embed_is_placeholder(body: &str) -> bool {
@@ -814,6 +858,13 @@ fn voe_stream_from_config(text: &str) -> Option<String> {
     None
 }
 
+fn moviez_ticket(body: &str) -> Option<String> {
+    Regex::new(r#"window\.P2\s*=\s*\{[^}]*"t"\s*:\s*"([^"]+)""#)
+        .unwrap()
+        .captures(body)
+        .map(|found| found[1].to_string())
+}
+
 fn voe_redirect(body: &str) -> Option<String> {
     let head: String = body.chars().take(4000).collect();
     Regex::new(r#"window\.location\.href\s*=\s*['"](https?://[^'"]+)['"]"#)
@@ -1057,6 +1108,16 @@ mod tests {
 
     fn b64(bytes: &[u8]) -> String {
         base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    #[test]
+    fn moviez_ticket_is_read() {
+        let page = r#"<script>window.P2 = {"lang": "vf", "subs": 0, "t": "bW92.JJ-_"};</script>"#;
+        assert_eq!(moviez_ticket(page).as_deref(), Some("bW92.JJ-_"));
+        assert_eq!(kind_for_host("api.moviez.ac"), PlayerKind::Moviez);
+        assert!(looks_like_stream("https://a.b/x_n/master.txt?t=1"));
+        assert!(!looks_like_stream("https://a.b/readme.txt"));
+        assert!(embed_is_placeholder("File is no longer available as it expired"));
     }
 
     #[test]

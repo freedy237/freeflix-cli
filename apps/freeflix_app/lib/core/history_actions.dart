@@ -58,7 +58,13 @@ Future<void> resumeHistoryEntry(
     );
   } catch (_) {
     if (!context.mounted) return;
-    await context.push(
+    await openHistoryPage(context, entry);
+  }
+}
+
+/// The page of a title already started, on the season it was left at.
+Future<void> openHistoryPage(BuildContext context, HistoryEntry entry) =>
+    context.push(
       Uri(
         path: '/detail',
         queryParameters: {
@@ -71,8 +77,6 @@ Future<void> resumeHistoryEntry(
         },
       ).toString(),
     );
-  }
-}
 
 Future<void> openFollowedSeries(
   BuildContext context,

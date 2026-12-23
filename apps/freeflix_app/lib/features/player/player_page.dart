@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../core/memory.dart';
 import '../../core/i18n.dart';
 import '../../core/error_text.dart';
 import '../../core/picture_in_picture.dart';
@@ -293,6 +294,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     // What is read in advance and never watched is lost data.
     final short = savingData;
     final onDisk = !short && (!phone || (await freeSpace() ?? 0) > 5e9);
+    final inMemory = videoMemory(await deviceMemory());
     final properties = <String, String>{
       'cache': 'yes',
       'cache-on-disk': onDisk ? 'yes' : 'no',
@@ -304,10 +306,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
             : '900',
       'demuxer-max-bytes': onDisk
           ? '2GiB'
-          : short
-          ? '80MiB'
-          : '300MiB',
-      'demuxer-max-back-bytes': onDisk ? '300MiB' : '48MiB',
+          : '${short ? inMemory.clamp(48, 80) : inMemory}MiB',
+      'demuxer-max-back-bytes': onDisk ? '300MiB' : '${inMemory ~/ 4}MiB',
       // Analyse the start of the stream, not five segments of it: this alone
       // took most of the wait before the first picture.
       'demuxer-lavf-analyzeduration': '0.1',

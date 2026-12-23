@@ -324,6 +324,21 @@ class _SettingsPageState extends State<SettingsPage> {
                                 _lastSync(),
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
+                              if (anilistUnknownTitles() case final unknown
+                                  when unknown.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    tr(
+                                      'Introuvables sur AniList, à ajouter à la main : {0}',
+                                      [unknown.join(', ')],
+                                    ),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(color: AppColors.muted),
+                                  ),
+                                ),
                             ],
                             const SizedBox(height: 14),
                             if (!(_anilistStatus?.hasToken ?? false)) ...[
