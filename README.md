@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0">
-    <img src="https://img.shields.io/badge/Application-0.9.0%20preview-E8B44A?style=for-the-badge" alt="FreeFlix App 0.9.0 preview">
+  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v1.0.0">
+    <img src="https://img.shields.io/badge/Application-1.0.0-E8B44A?style=for-the-badge" alt="FreeFlix App 1.0.0">
   </a>
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/v3.2.0">
     <img src="https://img.shields.io/badge/Terminal-3.2.0-E8B44A?style=for-the-badge" alt="FreeFlix CLI 3.2.0">
@@ -48,13 +48,13 @@
 
 ## Installer
 
-| Système | Fichier à prendre dans la [version 0.9.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0) |
+| Système | Fichier à prendre dans la [version 1.0.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v1.0.0) |
 | --- | --- |
 | Android 7 ou plus récent | `app-release.apk` |
-| Windows | `freeflix-app-0.9.0-windows-x86_64-setup.exe` |
-| macOS (Apple Silicon) | `freeflix-app-0.9.0-macos-arm64.dmg` |
-| Debian, Ubuntu | `freeflix-app_0.9.0-1_amd64.deb` |
-| Fedora | `freeflix-app-0.9.0-1.x86_64.rpm` |
+| Windows | `freeflix-app-1.0.0-windows-x86_64-setup.exe` |
+| macOS (Apple Silicon) | `freeflix-app-1.0.0-macos-arm64.dmg` |
+| Debian, Ubuntu | `freeflix-app_1.0.0-1_amd64.deb` |
+| Fedora | `freeflix-app-1.0.0-1.x86_64.rpm` |
 | Terminal | `uv tool install --upgrade freeflix-cli` |
 
 ## Sur téléphone
@@ -80,7 +80,7 @@ terminal. [Voir la vidéo en haute qualité](docs/demo-cli.mp4).
 
 ## Deux façons de regarder
 
-| Application desktop — **0.9.0 preview** | Terminal — **CLI 3.2.0** |
+| Application desktop — **1.0.0** | Terminal — **CLI 3.2.0** |
 | --- | --- |
 | Six sources sélectionnables et mémorisées | Les dix sources du terminal |
 | Fiches : synopsis, genres, année, casting, saisons, langues | Menu TUI complet, VF/VOSTFR/VO |
@@ -92,26 +92,32 @@ terminal. [Voir la vidéo en haute qualité](docs/demo-cli.mp4).
 
 ### L’application, en images
 
-![Accueil de FreeFlix App 0.9.0](docs/screenshots/home.webp)
+![Accueil de FreeFlix App 1.0.0](docs/screenshots/home.webp)
 
 ![Recherche multi-sources avec filtres et affiches](docs/screenshots/search_results.webp)
 
 ![Programme : animes de la semaine et matchs](docs/screenshots/schedule.webp)
 
-L’application **0.9.0** est une refonte complète :
+L’application **1.0.0** est la première version stable :
 
-- **Interface** : l’affiche éclaire la page, menu étroit, rangées pleine
-  largeur, notes sur les affiches, changement d’onglet immédiat.
-- **Programme** : les animes de la semaine, jour par jour, et les matchs en
-  direct avec leurs chaînes.
+- **Programme** : les animes de la semaine, jour par jour, avec un rappel à
+  l’heure de l’épisode, et les matchs en direct avec leurs chaînes.
 - **Lecteur** : qualités de tous les lecteurs réunies, relève silencieuse,
-  passer l’intro et le générique, liste des épisodes, miniature, gestes sur
-  téléphone.
+  passer l’intro et le générique, liste des épisodes, gestes sur téléphone.
+  Quand tous les lecteurs d’un épisode sont morts, il est cherché sur une autre
+  source, dans la même langue.
+- **Langues** : interface et contenus en français ou en anglais. Un anime est
+  reconnu sous tous ses noms, et la version choisie (VF, VOSTFR, doublé ou
+  sous-titré anglais) reste la même d’un épisode à l’autre.
 - **Téléchargements** : saison entière, qualité au choix ou la plus proche,
-  reprise après une coupure ou une fermeture, fichiers rangés par série.
-- **Langues** : interface et contenus en français ou en anglais, choisis
-  séparément.
-- **Suivi** : prévenu quand un épisode ou une saison sort vraiment.
+  sous-titres, reprise après une coupure, fichiers rangés par série.
+- **Suivi** : épisodes vus inscrits sur AniList, même hors connexion, et
+  notification quand un épisode ou une saison sort vraiment.
+- **Suggestions** : « Pour toi », d’après ce qui a été regardé.
+- **Historique** : partagé avec le terminal, sauvegardé chaque jour, et
+  transportable d’un appareil à l’autre par un fichier.
+- **Mises à jour** : téléchargées et vérifiées dans l’application.
+- **Android TV** : utilisable à la télécommande.
 
 ### Le terminal, en image
 
@@ -123,10 +129,10 @@ notifications de nouveaux épisodes.
 
 ## Les versions en détail
 
-- **Application 0.9.0 (préversion)** :
-  [release app-v0.9.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0).
+- **Application 1.0.0** :
+  [release app-v1.0.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v1.0.0).
   Linux `.deb` et `.rpm` (amd64), Windows `.exe` (x86_64), macOS `.dmg` (Apple
-  Silicon) et Android `.apk` (préversion). Le RPM dépend de `gtk3`,
+  Silicon) et Android `.apk`. Le RPM dépend de `gtk3`,
   `mpv-libs`, `ffmpeg` et `yt-dlp` (RPM Fusion pour `mpv-libs`/`ffmpeg`).
 - **CLI 3.2.0** :
   [release v3.2.0](https://github.com/freedy237/freeflix-cli/releases/tag/v3.2.0)
@@ -140,8 +146,9 @@ freeflix
 
 Les paquets de l’application s’installent sans commande. Les installateurs
 Windows et macOS ne sont pas signés : SmartScreen ou Gatekeeper demandent une
-confirmation. L’application est une préversion ; le CLI reste le client le plus
-complet, en particulier pour les torrents.
+confirmation. L’application est surtout essayée sous Linux et Android : sous
+Windows et macOS, les [retours](https://github.com/freedy237/freeflix-cli/issues)
+sont bienvenus. Le CLI reste le client le plus complet pour les torrents.
 
 ## Une seule mémoire
 
