@@ -349,6 +349,10 @@ pub(crate) async fn events(http: &Arc<dyn HttpClient>) -> Result<Vec<LiveEvent>>
             Err(error) => errors.push(format!("{host}: {error}")),
         }
     }
+    // It answered, and has nothing to announce: not the same as no answer.
+    if errors.iter().any(|error| error.ends_with("empty catalogue")) {
+        return Ok(Vec::new());
+    }
     bail!("catalogue live indisponible: {}", errors.join("; "))
 }
 

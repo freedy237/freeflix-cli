@@ -209,10 +209,26 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
   /// Waiting, failed or empty; null when there is something to show.
   Widget? _buildState(_Feed<Object?> feed, String empty) {
     if (feed.items.isNotEmpty) return null;
-    // Nothing published, or a service at rest: for the viewer it is the same,
-    // and the page asks again by itself.
-    if (_showMatches && (feed.error != null || feed.updated != null)) {
+    // Only an answer without any match means that there is none. A service
+    // that cannot be reached must not pass for a day without football.
+    if (_showMatches &&
+        (feed.updated != null ||
+            '${feed.error ?? ''}'.contains('le programme reçu est vide'))) {
       return _noMatch();
+    }
+    if (_showMatches && feed.error != null) {
+      return EmptyState(
+        icon: Icons.cloud_off_rounded,
+        title: tr('Service des matchs injoignable'),
+        message: tr(
+          'Il y a peut-être des matchs aujourd’hui, mais leur source ne répond plus.',
+        ),
+        action: FilledButton.icon(
+          onPressed: () => unawaited(_refresh(force: true)),
+          icon: const Icon(Icons.refresh_rounded),
+          label: Text(tr('Réessayer')),
+        ),
+      );
     }
     if (feed.error != null) {
       return EmptyState(
