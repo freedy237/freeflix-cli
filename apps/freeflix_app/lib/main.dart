@@ -9,6 +9,8 @@ import 'package:window_manager/window_manager.dart';
 import 'app/freeflix_app.dart';
 import 'core/anilist_link.dart';
 import 'core/i18n.dart';
+import 'core/network.dart';
+import 'core/prefs.dart';
 import 'src/rust/api/anilist_sync.dart';
 import 'core/platform_folders.dart';
 import 'core/poster_provider.dart';
@@ -27,6 +29,11 @@ Future<void> main() async {
     // bridge failure itself instead of blocking the whole app.
     debugPrint('Rust bridge unavailable: $error');
   }
+  await prefs.load();
+  applyDownloadChoices();
+  prefs.addListener(applyDownloadChoices);
+  meteredNetwork.addListener(applyDownloadChoices);
+  watchNetwork();
   MediaKit.ensureInitialized();
   if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
     try {

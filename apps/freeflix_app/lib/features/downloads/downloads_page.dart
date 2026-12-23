@@ -11,6 +11,9 @@ import '../../core/download_names.dart';
 import '../../core/error_text.dart';
 import '../../design/columns.dart';
 import '../../design/poster.dart';
+import '../../core/network.dart';
+import '../../core/prefs.dart';
+import '../../core/sizes.dart';
 import '../../design/tokens.dart';
 import 'active_download.dart';
 import '../../design/widgets.dart';
@@ -110,6 +113,34 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
     );
   }
 
+  Future<void> _deleteWatched(List<DownloadJob> watched) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(tr('Supprimer ce qui a été vu ?')),
+        content: Text(
+          watched.map((job) => trName(job.title)).take(8).join('\n') +
+              (watched.length > 8 ? '\n…' : ''),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Annuler')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Supprimer')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    for (final job in watched) {
+      await _act(() => removeDownload(id: job.id, deleteFile: true));
+    }
+  }
+
   Future<void> _delete(DownloadJob job) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -170,7 +201,25 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
         .where((job) => job.status == 'completed')
         .fold<double>(0, (sum, job) => sum + job.total);
     final files = _jobs.where((job) => job.status == 'completed').length;
+    final left = downloadSpaceLeft();
+    final moving = _jobs.any(
+      (job) => job.status == 'running' || job.status == 'queued',
+    );
+    final stopped = _jobs
+        .where((job) => job.status == 'paused' || job.status == 'error')
+        .length;
+    final watched = _jobs
+        .where((job) => job.watched && job.status == 'completed')
+        .toList();
+    final held = prefs.wifiOnly && meteredNetwork.value && moving;
     return [
+      if (held) ...[
+        Text(
+          tr('En attente du Wi-Fi, comme choisi dans les réglages.'),
+          style: const TextStyle(color: AppColors.warning),
+        ),
+        const SizedBox(height: 14),
+      ],
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -194,13 +243,48 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
               child: Text(
                 [
                   trCount(files, '{0} vidéo prête', '{0} vidéos prêtes'),
-                  if (used > 0) _size(used),
+                  if (used > 0) sizeLabel(used),
+                  if (left > 0) tr('{0} libres', [sizeLabel(left)]),
                 ].join(', '),
                 style: const TextStyle(color: AppColors.muted),
               ),
             ),
         ],
       ),
+      if (moving || stopped > 1 || watched.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            if (moving)
+              OutlinedButton.icon(
+                onPressed: () => _act(pauseAllDownloads),
+                icon: const Icon(Icons.pause_rounded, size: 18),
+                label: Text(tr('Tout mettre en pause')),
+              ),
+            if (stopped > 1 || (stopped > 0 && moving))
+              OutlinedButton.icon(
+                onPressed: () => _act(resumeAllDownloads),
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: Text(tr('Tout reprendre')),
+              ),
+            if (watched.isNotEmpty)
+              OutlinedButton.icon(
+                onPressed: () => _deleteWatched(watched),
+                icon: const Icon(Icons.auto_delete_outlined, size: 18),
+                label: Text(
+                  trCount(
+                    watched.length,
+                    'Supprimer l’épisode vu ({1})',
+                    'Supprimer les {0} épisodes vus ({1})',
+                    [sizeLabel(watched.fold(0, (sum, job) => sum + job.total))],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
       const SizedBox(height: 24),
       for (final MapEntry(key: folder, value: jobs) in folders.entries)
         if (filter.isEmpty || (filter == 'films') == _isFilms(folder)) ...[
@@ -230,6 +314,7 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
                   onCancel: () => _act(() => cancelDownload(id: job.id)),
                   onPlay: () => _playLocal(job),
                   onDelete: () => _delete(job),
+                  onFirst: () => _act(() => downloadFirst(id: job.id)),
                 ),
             ],
           ),
@@ -324,6 +409,7 @@ class _DownloadRow extends StatelessWidget {
     required this.onCancel,
     required this.onPlay,
     required this.onDelete,
+    required this.onFirst,
   });
 
   final DownloadJob job;
@@ -333,6 +419,7 @@ class _DownloadRow extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback onPlay;
   final VoidCallback onDelete;
+  final VoidCallback onFirst;
 
   @override
   Widget build(BuildContext context) {
@@ -363,9 +450,10 @@ class _DownloadRow extends StatelessWidget {
         _statusLabel(job.status),
       if (started && job.received > 0)
         job.total > 0
-            ? tr('{0} sur {1}', [_size(job.received), _size(job.total)])
-            : _size(job.received),
-      if (completed && job.total > 0) _size(job.total),
+            ? tr('{0} sur {1}', [sizeLabel(job.received), sizeLabel(job.total)])
+            : sizeLabel(job.received),
+      if (completed && job.total > 0) sizeLabel(job.total),
+      if (job.watched) tr('Vu'),
       if (running && job.eta.isNotEmpty) tr('reste {0}', [job.eta]),
       if (job.quality.isNotEmpty) job.quality,
     ].join('   ');
@@ -382,6 +470,7 @@ class _DownloadRow extends StatelessWidget {
         actionLabel: tooltip,
         onRemove: running || waiting ? onCancel : onDelete,
         removeLabel: running || waiting ? tr('Annuler') : tr('Supprimer'),
+        onFirst: waiting ? onFirst : null,
       );
     }
     return Material(
@@ -507,7 +596,7 @@ class _FolderHeader extends StatelessWidget {
       films
           ? trCount(jobs.length, '{0} film', '{0} films')
           : trCount(jobs.length, '{0} épisode', '{0} épisodes'),
-      if (size > 0) _size(size),
+      if (size > 0) sizeLabel(size),
     ].join(', ');
     return Row(
       children: [
@@ -562,14 +651,6 @@ class _FolderHeader extends StatelessWidget {
       ],
     );
   }
-}
-
-/// "312 Mo", "1,1 Go".
-String _size(double bytes) {
-  final megabytes = bytes / 1e6;
-  return megabytes >= 1000
-      ? tr('{0} Go', [(megabytes / 1000).toStringAsFixed(1)])
-      : tr('{0} Mo', [megabytes.toStringAsFixed(megabytes < 10 ? 1 : 0)]);
 }
 
 String _statusLabel(String status) => switch (status) {

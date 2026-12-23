@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::limits;
 use anyhow::{anyhow, Result};
 use freeflix_http::{HttpClient, WreqHttpClient};
 use freeflix_sources::anime_sama::AnimeSama;
@@ -47,7 +48,13 @@ pub async fn search_source(
         else {
             return Err(anyhow!("runtime de recherche indisponible"));
         };
-        runtime.block_on(search_source_inner(query, source, full))
+        // Asked again when it had time to come back.
+        if limits::resting(&source) {
+            return Err(anyhow!("cette source se repose après plusieurs échecs"));
+        }
+        let found = runtime.block_on(search_source_inner(query, source.clone(), full));
+        limits::answered(&source, found.is_ok());
+        found
     })
     .await
     .map_err(|error| anyhow!("recherche interrompue: {error}"))?

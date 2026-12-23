@@ -12,6 +12,7 @@ import '../../design/widgets.dart';
 import '../../src/rust/api/anilist.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/state.dart';
+import 'connection_panel.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -256,6 +257,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                           ],
                         ),
+                      ),
+                      _SettingsPanel(
+                        title: tr('Connexion et téléchargements'),
+                        child: const ConnectionPanel(),
                       ),
                       _SettingsPanel(
                         title: tr('Qualité de téléchargement'),

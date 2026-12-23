@@ -11,6 +11,7 @@ import '../../core/error_text.dart';
 import '../../design/poster.dart';
 import '../../core/download_names.dart';
 import '../../core/facts.dart';
+import '../../core/sizes.dart';
 import '../../src/rust/api/search.dart';
 import '../search/search_page.dart' show sameTitle, searchRequest;
 import '../../core/releases.dart';
@@ -511,6 +512,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
               ),
               const SizedBox(height: 16),
               Text(
+                tr('Environ {0} en tout, {1} libres.', [
+                  sizeLabel(
+                    estimatedSize(
+                          height: height == 0 ? 1080 : height,
+                          minutes: _minutes,
+                        ) *
+                        episodes.length,
+                  ),
+                  sizeLabel(downloadSpaceLeft()),
+                ]),
+              ),
+              const SizedBox(height: 10),
+              Text(
                 tr(
                   'Si un épisode n’a pas cette qualité, la plus proche est prise. Les épisodes déjà présents sont ignorés.',
                 ),
@@ -844,6 +858,24 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     _showDownloadQuality(stream, candidates, variants, title, subfolder);
   }
 
+  double get _minutes {
+    final known = minutesIn(_detail?.info.runtime ?? '');
+    if (known > 0) return known;
+    return _kind == 'anime' ? 24 : (_isSeries ? 45 : 110);
+  }
+
+  /// "1080p, environ 1.9 Go"
+  String _variantLabel(StreamVariant variant) => tr('{0}, environ {1}', [
+    variant.label,
+    sizeLabel(
+      estimatedSize(
+        height: variant.height,
+        minutes: _minutes,
+        bandwidth: variant.bandwidth.toDouble(),
+      ),
+    ),
+  ]);
+
   void _showDownloadQuality(
     StreamResult stream,
     List<PlayOption> players,
@@ -882,7 +914,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                 const SizedBox(height: 16),
                 for (final option in [
                   (null, tr('Auto (meilleure qualité adaptative)')),
-                  for (final variant in variants) (variant, variant.label),
+                  for (final variant in variants)
+                    (variant, _variantLabel(variant)),
                 ])
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),

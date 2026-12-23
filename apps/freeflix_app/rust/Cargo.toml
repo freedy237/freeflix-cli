@@ -16,6 +16,7 @@ freeflix-core = { path = "../../../rust/crates/freeflix-core" }
 freeflix-http = { path = "../../../rust/crates/freeflix-http" }
 freeflix-resolver = { path = "../../../rust/crates/freeflix-resolver" }
 freeflix-sources = { path = "../../../rust/crates/freeflix-sources" }
+fs4 = "0.13"
 futures = "0.3"
 md-5 = "0.10"
 regex = "1"
