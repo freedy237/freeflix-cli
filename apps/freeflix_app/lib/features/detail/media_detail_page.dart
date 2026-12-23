@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +12,8 @@ import '../../core/error_text.dart';
 import '../../design/poster.dart';
 import '../../core/download_names.dart';
 import '../../core/facts.dart';
+import '../../core/preload.dart';
+import '../../src/rust/api/known_pages.dart';
 import '../../core/sizes.dart';
 import '../../src/rust/api/search.dart';
 import '../search/search_page.dart' show sameTitle, searchRequest;
@@ -95,9 +98,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   Future<MediaDetail> _openPage() async {
     Object failure;
     try {
-      final detail = await openMedia(
-        source: _source,
-        url: _url,
+      final detail = await Preload.open(
+        _source,
+        _url,
       ).timeout(const Duration(seconds: 50));
       if (!_isEmpty(detail) || widget.kind == 'live') return detail;
       failure = tr('Ce titre n’est plus sur cette source.');
@@ -172,6 +175,24 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         if (!found) _snack(_notFoundMessage(wanted));
       }
     }
+    // The page as it was the last time, while the source answers.
+    MediaDetail? known;
+    Future<void>? opening;
+    if (_detail == null && widget.kind != 'live') {
+      try {
+        known = await knownPage(source: _source, url: _url);
+      } catch (_) {
+        // The source will answer.
+      }
+      if (!mounted) return;
+      if (known != null) {
+        setState(() {
+          _detail = known;
+          _loading = false;
+        });
+        opening = _openCurrentSeason();
+      }
+    }
     try {
       final MediaDetail detail;
       try {
@@ -202,7 +223,16 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         _loading = false;
       });
       if (_isSeries) {
-        await _openCurrentSeason();
+        await opening;
+        // A new season came out since: choose again.
+        if (known == null || !listEquals(known.seasons, detail.seasons)) {
+          // The one on screen may have moved or failed to load.
+          if (!detail.seasons.contains(_selectedSeason) ||
+              _seasonError != null) {
+            _selectedSeason = null;
+          }
+          await _openCurrentSeason();
+        }
       } else {
         await _refreshLastWatched();
       }
@@ -212,6 +242,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       }
     } catch (error) {
       if (!mounted) return;
+      // What is on screen is better than an error.
+      if (known != null) return;
       setState(() {
         _loading = false;
         _error = errorText(error);
@@ -1415,11 +1447,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
               for (final season in detail.seasons)
                 ChoiceChip(
                   label: Text(_shortSeason(season.title)),
-                  selected: identical(season, _selectedSeason),
+                  selected: season == _selectedSeason,
                   onSelected: _busy
                       ? null
                       : (_) {
-                          if (!identical(season, _selectedSeason)) {
+                          if (season != _selectedSeason) {
                             _loadSeason(season);
                           }
                         },

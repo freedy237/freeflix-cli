@@ -1371,7 +1371,9 @@ pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        runtime.block_on(open_media_inner(source, url))
+        let page = runtime.block_on(open_media_inner(source, url.clone()))?;
+        super::known_pages::remember(&url, &page);
+        Ok(page)
     })
     .await??;
     if !live && (!page.players.is_empty() || !page.seasons.is_empty()) {

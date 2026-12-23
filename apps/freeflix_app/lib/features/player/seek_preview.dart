@@ -17,7 +17,7 @@ class SeekPreview extends StatefulWidget {
 }
 
 class _SeekPreviewState extends State<SeekPreview> {
-  final _player = Player(
+  late final _player = Player(
     configuration: const PlayerConfiguration(bufferSize: 4 * 1024 * 1024),
   );
   late final _controller = VideoController(

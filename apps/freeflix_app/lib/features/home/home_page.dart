@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/anilist_link.dart';
 import '../../core/i18n.dart';
+import '../../core/prefs.dart';
 import '../../core/shown.dart';
+import '../../core/watching.dart';
 import '../../core/error_text.dart';
 import '../../design/brand_mark.dart';
 import '../../design/ambient.dart';
@@ -71,6 +73,25 @@ class _HomePageState extends State<HomePage> with ShownAware {
   String? _error;
 
   int _anilistSeen = anilistChanges.value;
+  Timer? _renewal;
+  DateTime _asked = DateTime.now();
+
+  /// The home follows what comes out even when nobody leaves it. What is on
+  /// screen stays until the answer is there.
+  void _renew() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    final hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+    if (!shown || hidden || watching.value) return;
+    final lifetime = savingData ? _feedLifetime * 4 : _feedLifetime;
+    if (DateTime.now().difference(_asked) > lifetime) unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _renewal?.cancel();
+    super.dispose();
+  }
 
   @override
   void onShown() {
@@ -90,6 +111,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
   @override
   void initState() {
     super.initState();
+    _renewal = Timer.periodic(const Duration(minutes: 1), (_) => _renew());
     final loadedAt = _sessionFeedAt;
     if (loadedAt != null &&
         _feed != null &&
@@ -157,6 +179,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
   }
 
   Future<void> _load() async {
+    _asked = DateTime.now();
     if (mounted) {
       setState(() {
         _loading = _feed == null;

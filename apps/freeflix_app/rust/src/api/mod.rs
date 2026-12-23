@@ -3,6 +3,7 @@ pub mod anilist_sync;
 pub mod cinemeta;
 pub mod downloads;
 pub mod language;
+pub mod known_pages;
 pub mod media;
 pub mod notifications;
 pub mod ratings;

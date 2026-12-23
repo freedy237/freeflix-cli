@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/i18n.dart';
+import '../core/preload.dart';
 import '../core/ratings.dart';
 import '../src/rust/api/media.dart';
 import 'poster.dart';
@@ -46,6 +49,25 @@ class PosterCard extends StatefulWidget {
 
 class _PosterCardState extends State<PosterCard> {
   bool _active = false;
+  Timer? _rest;
+
+  @override
+  void dispose() {
+    _rest?.cancel();
+    super.dispose();
+  }
+
+  void _hover(bool active) {
+    setState(() => _active = active);
+    _rest?.cancel();
+    final card = widget.card;
+    if (active && card != null) {
+      _rest = Timer(
+        const Duration(milliseconds: 280),
+        () => Preload.page(card),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +79,7 @@ class _PosterCardState extends State<PosterCard> {
       excludeSemantics: true,
       child: InkWell(
         onTap: widget.onTap,
-        onHover: (active) => setState(() => _active = active),
+        onHover: _hover,
         onFocusChange: (active) => setState(() => _active = active),
         splashFactory: NoSplash.splashFactory,
         overlayColor: const WidgetStatePropertyAll(Colors.transparent),
@@ -298,6 +320,10 @@ class _RailState extends State<Rail> {
                   ListView.builder(
                     controller: _scroll,
                     scrollDirection: Axis.horizontal,
+                    // The next posters are ready before they are seen.
+                    scrollCacheExtent: ScrollCacheExtent.pixels(
+                      (width + _gap) * 4,
+                    ),
                     // A hovered poster grows over the edge of the row.
                     clipBehavior: Clip.none,
                     padding: EdgeInsets.only(

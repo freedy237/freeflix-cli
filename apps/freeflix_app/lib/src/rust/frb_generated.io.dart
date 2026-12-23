@@ -6,6 +6,7 @@
 import 'api/anilist.dart';
 import 'api/anilist_sync.dart';
 import 'api/downloads.dart';
+import 'api/known_pages.dart';
 import 'api/language.dart';
 import 'api/media.dart';
 import 'api/notifications.dart';
@@ -67,6 +68,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaCard dco_decode_box_autoadd_media_card(dynamic raw);
+
+  @protected
+  MediaDetail dco_decode_box_autoadd_media_detail(dynamic raw);
 
   @protected
   NextEpisode dco_decode_box_autoadd_next_episode(dynamic raw);
@@ -218,6 +222,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaCard? dco_decode_opt_box_autoadd_media_card(dynamic raw);
 
   @protected
+  MediaDetail? dco_decode_opt_box_autoadd_media_detail(dynamic raw);
+
+  @protected
   NextEpisode? dco_decode_opt_box_autoadd_next_episode(dynamic raw);
 
   @protected
@@ -314,6 +321,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaCard sse_decode_box_autoadd_media_card(SseDeserializer deserializer);
+
+  @protected
+  MediaDetail sse_decode_box_autoadd_media_detail(SseDeserializer deserializer);
 
   @protected
   NextEpisode sse_decode_box_autoadd_next_episode(SseDeserializer deserializer);
@@ -485,6 +495,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  MediaDetail? sse_decode_opt_box_autoadd_media_detail(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   NextEpisode? sse_decode_opt_box_autoadd_next_episode(
     SseDeserializer deserializer,
   );
@@ -597,6 +612,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_media_card(
     MediaCard self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_media_detail(
+    MediaDetail self,
     SseSerializer serializer,
   );
 
@@ -828,6 +849,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_media_card(
     MediaCard? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_media_detail(
+    MediaDetail? self,
     SseSerializer serializer,
   );
 

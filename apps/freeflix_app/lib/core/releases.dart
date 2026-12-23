@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../src/rust/api/releases.dart';
 import 'i18n.dart';
+import 'watching.dart';
 
 /// Releases of the followed series the viewer has not looked at yet.
 final unseenReleases = ValueNotifier<int>(0);
@@ -33,7 +34,8 @@ void _count() {
 }
 
 Future<void> checkForReleases() async {
-  if (_checking) return;
+  // Asked again at the next round.
+  if (_checking || watching.value) return;
   _checking = true;
   try {
     final found = await checkReleases();
