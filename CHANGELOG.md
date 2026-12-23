@@ -8,6 +8,7 @@
 - **Xpass** : les hôtes qui refusaient les morceaux de vidéo reçoivent maintenant l'`Origin` attendu.
 - **Vidzy** : la signature de la première liste est reportée sur toutes les adresses qu'elle contient.
 - **Vidéos cachées derrière une image** : le proxy local retire l'image placée devant chaque morceau, que mpv prenait pour la vidéo.
+- **Historique partagé** : ouverts en même temps, le terminal et l'application ne s'effacent plus l'un l'autre. Chacun n'écrit que ce qu'il a changé.
 - Les listes nommées `master.txt` sont reconnues, les fichiers expirés ne sont plus proposés.
 
 ## 3.1.5 — affiches French-Stream et Coflix réparées
