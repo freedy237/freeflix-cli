@@ -39,7 +39,6 @@ import '../../src/rust/api/sidecar.dart';
 import '../../src/rust/api/subtitles.dart';
 import '../../src/rust/api/state.dart';
 import '../../src/rust/api/stats.dart';
-import 'seek_preview.dart';
 
 class PlayerPage extends StatefulWidget {
   const PlayerPage({
@@ -2975,8 +2974,6 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         if (target < Duration.zero) target = Duration.zero;
         if (target > _durationNotifier.value) target = _durationNotifier.value;
         _dragPositionNotifier.value = target;
-        // The thumbnail of a downloaded video already says it all.
-        if (widget.playerPage._isFile) return;
         _showFlash(
           _Flash(
             _FlashKind.scrub,
@@ -4072,41 +4069,6 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     );
   }
 
-  /// Picture of the place aimed at, for a downloaded video.
-  Widget _buildPreview() => ValueListenableBuilder<Duration?>(
-    valueListenable: _dragPositionNotifier,
-    builder: (context, target, _) => target == null
-        ? const SizedBox.shrink()
-        : Align(
-            alignment: const Alignment(0, 0.35),
-            child: IgnorePointer(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SeekPreview(path: widget.playerPage._file, position: target),
-                  const SizedBox(height: 6),
-                  Text(
-                    _previewLabel(target),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      shadows: [Shadow(blurRadius: 6)],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-  );
-
-  /// The time aimed at, and the jump when the finger slides on the video.
-  String _previewLabel(Duration target) {
-    final time = _formatDuration(target);
-    if (_drag != _Drag.seek) return time;
-    final jump = (target - _dragFrom).inSeconds;
-    return '$time  (${jump < 0 ? '−' : '+'}${jump.abs()} s)';
-  }
-
   Widget _buildQualityChip() {
     final page = widget.playerPage;
     final choice = page._choice;
@@ -4839,17 +4801,16 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                 if (widget.playerPage._trying)
                   Center(child: _buildLoadingBadge()),
                 if (_visible && _onPhone && !widget.playerPage._trying)
-                  // The buttons leave their place to the thumbnail.
+                  // The buttons leave their place to the time aimed at.
                   ValueListenableBuilder<Duration?>(
                     valueListenable: _dragPositionNotifier,
                     builder: (context, target, child) => Visibility(
-                      visible: target == null || !widget.playerPage._isFile,
+                      visible: target == null || _drag != _Drag.seek,
                       child: child!,
                     ),
                     child: _buildCenterTransport(),
                   ),
                 if (_visible) ...[_buildTopBar(), _buildBottomBar()],
-                if (widget.playerPage._isFile) _buildPreview(),
                 _buildSkipButton(),
                 if (_notice != null)
                   Positioned(
