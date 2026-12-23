@@ -277,7 +277,10 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       final card = await findInLanguage(
         card: MediaCard(
           source: _source,
-          title: title,
+          // Some sources have a page per season.
+          title: (_wantedSeason ?? 1) > 1 && _seasonNumber(title) == null
+              ? '$title - Saison $_wantedSeason'
+              : title,
           url: _url,
           image: _image,
           kind: _kind,
