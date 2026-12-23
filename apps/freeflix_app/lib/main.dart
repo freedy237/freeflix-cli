@@ -7,7 +7,9 @@ import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/freeflix_app.dart';
+import 'core/anilist_link.dart';
 import 'core/i18n.dart';
+import 'src/rust/api/anilist_sync.dart';
 import 'core/platform_folders.dart';
 import 'core/poster_provider.dart';
 import 'core/releases.dart';
@@ -43,7 +45,15 @@ Future<void> main() async {
   Timer(const Duration(seconds: 4), () {
     unawaited(resumeInterruptedDownloads().catchError((_) {}));
   });
-  Timer(const Duration(seconds: 10), watchReleases);
+  Timer(const Duration(seconds: 10), () {
+    watchReleases();
+    // Episodes watched without a connection.
+    unawaited(
+      anilistSendWaiting().then((changed) {
+        if (changed) anilistChanges.value++;
+      }, onError: (_) {}),
+    );
+  });
 }
 
 /// One line per batch of frames: how many took longer than a 60 Hz screen

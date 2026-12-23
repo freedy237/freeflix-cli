@@ -102,6 +102,9 @@ class DownloadJob {
 
   /// Address of the poster.
   final String image;
+
+  /// Where it comes from, empty for the downloads of older versions.
+  final String source;
   final PlatformInt64 createdAt;
 
   const DownloadJob({
@@ -118,6 +121,7 @@ class DownloadJob {
     required this.error,
     required this.quality,
     required this.image,
+    required this.source,
     required this.createdAt,
   });
 
@@ -136,6 +140,7 @@ class DownloadJob {
       error.hashCode ^
       quality.hashCode ^
       image.hashCode ^
+      source.hashCode ^
       createdAt.hashCode;
 
   @override
@@ -156,5 +161,6 @@ class DownloadJob {
           error == other.error &&
           quality == other.quality &&
           image == other.image &&
+          source == other.source &&
           createdAt == other.createdAt;
 }

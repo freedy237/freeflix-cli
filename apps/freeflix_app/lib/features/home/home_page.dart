@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/anilist_link.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
 import '../../core/error_text.dart';
@@ -69,8 +70,14 @@ class _HomePageState extends State<HomePage> with ShownAware {
   bool _loading = true;
   String? _error;
 
+  int _anilistSeen = anilistChanges.value;
+
   @override
   void onShown() {
+    if (_anilistSeen != anilistChanges.value) {
+      _anilistSeen = anilistChanges.value;
+      unawaited(_loadAniList());
+    }
     final loadedAt = _sessionFeedAt;
     if (loadedAt == null ||
         DateTime.now().difference(loadedAt) > _feedLifetime) {

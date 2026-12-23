@@ -20,7 +20,8 @@ import '../../core/screen_controls.dart';
 import '../../design/tokens.dart';
 import '../../core/test_session.dart';
 import '../../src/rust/api/skip.dart';
-import '../../src/rust/api/anilist.dart' as anilist;
+import '../../core/anilist_link.dart';
+import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/subtitles.dart';
 import '../../src/rust/api/state.dart';
@@ -33,12 +34,18 @@ class PlayerPage extends StatefulWidget {
     required this.title,
     this.headersJson = '',
     this.sessionId = '',
+    this.local,
+    this.localSource = '',
   });
 
   final String url;
   final String title;
   final String headersJson;
   final String sessionId;
+
+  /// Series, season and episode of a downloaded file, and its source.
+  final PlaybackMetadata? local;
+  final String localSource;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -242,7 +249,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _completedSub = _player.stream.completed.listen((completed) {
       if (completed) {
         _saveProgress();
-        unawaited(_syncAniListCompleted());
+        unawaited(_syncAniList(completed: true));
         unawaited(_recordWatchOnce());
         unawaited(_prepareNextEpisode().then((_) => _startCountdown()));
       }
@@ -331,40 +338,42 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 
   String get _displayTitle => _title.isEmpty ? widget.title : _title;
 
-  /// Mirror GoldenAnime progress to the linked AniList account, if any.
-  ///
-  /// The shared TUI flow advances AniList after an episode. We do the same
-  /// here, but never rewind a progress that is already ahead (for example
-  /// when replaying an earlier episode). Any missing token, network failure
-  /// or invalid list entry is silently ignored: playback is never affected.
-  Future<void> _syncAniListCompleted() async {
-    if (_source != 'GoldenAnime') return;
-    final url = _metadata.seriesUrl;
-    if (!url.startsWith('anilist:')) return;
-    final parts = url.split(':');
-    if (parts.length < 2) return;
-    final mediaId = int.tryParse(parts[1]);
-    final episode = _episodeNumber(_metadata.episodeTitle);
-    if (mediaId == null || episode == null || episode <= 0) return;
-    try {
-      final entries = await anilist.anilistContinue().timeout(
-        const Duration(seconds: 12),
-      );
-      int? current;
-      for (final entry in entries) {
-        if (entry.mediaId == mediaId) {
-          current = entry.progress;
-          break;
-        }
+  /// Episode already written on AniList, or being written.
+  String _anilistEpisode = '';
+
+  /// Share of an episode after which it counts as watched: before the credits.
+  static const _watchedShare = 0.85;
+
+  /// Write the episode on the AniList account, if there is one. Never says
+  /// anything over the picture; what fails is sent another time.
+  Future<void> _syncAniList({bool completed = false}) async {
+    // A downloaded file says itself what it is.
+    final metadata = widget.local ?? _metadata;
+    final episode = widget.local == null ? metadata.episodeUrl : widget.url;
+    if (!metadata.resumable || episode.isEmpty || episode == _anilistEpisode) {
+      return;
+    }
+    if (!completed) {
+      final state = _player.state;
+      if (_trying ||
+          state.duration <= Duration.zero ||
+          state.position.inMilliseconds <
+              state.duration.inMilliseconds * _watchedShare) {
+        return;
       }
-      // Completed shows are absent from CURRENT; never create a lower
-      // progress on them just because the user replayed an early episode.
-      if (current == null || episode <= current) return;
-      await anilist
-          .anilistUpdateProgress(mediaId: mediaId, progress: episode)
-          .timeout(const Duration(seconds: 12));
+    }
+    _anilistEpisode = episode;
+    try {
+      final changed = await anilistRecordEpisode(
+        source: widget.local == null ? _source : widget.localSource,
+        seriesTitle: metadata.seriesTitle,
+        seasonTitle: metadata.seasonTitle,
+        episodeTitle: metadata.episodeTitle,
+        seriesUrl: metadata.seriesUrl,
+      );
+      if (changed) anilistChanges.value++;
     } catch (_) {
-      // AniList sync is best effort and must stay invisible to playback.
+      // Playback never depends on it.
     }
   }
 
@@ -385,12 +394,6 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     } catch (_) {
       // Statistics must never interrupt playback.
     }
-  }
-
-  int? _episodeNumber(String title) {
-    final matches = RegExp(r'(\d+)').allMatches(title);
-    if (matches.isEmpty) return null;
-    return int.tryParse(matches.last.group(1) ?? '');
   }
 
   void _handleStreamError(String message) {
@@ -1355,6 +1358,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   void _followSegments(Duration position) {
+    unawaited(_syncAniList());
     if (_segments.isEmpty) return;
     final seconds = position.inMilliseconds / 1000;
     final current = _trying

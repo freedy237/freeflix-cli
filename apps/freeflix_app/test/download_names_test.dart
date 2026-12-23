@@ -65,6 +65,20 @@ void main() {
     );
   });
 
+  test('a downloaded episode can be followed', () {
+    final name = DownloadName.episode(
+      series: 'Frieren',
+      season: 'Saison 2',
+      episode: 'Episode 4 - Le voyage',
+      version: 'VOSTFR',
+    );
+    expect(seriesAndSeason(name.folder), ('Frieren', 'Saison 2 (VOSTFR)'));
+    expect(episodeOf(name.title), 'Episode 4 - Le voyage');
+    expect(sourceOf('', 'https://x/Anime-Sama/IMG/a.webp'), 'Anime-Sama');
+    expect(sourceOf('', 'https://image.tmdb.org/a.jpg'), '');
+    expect(sourceOf('HiAnime', ''), 'HiAnime');
+  });
+
   test('a film has its year', () {
     final film = DownloadName.film('Club Kid', year: '- 2026');
     expect('${film.folder} | ${film.title}', 'Films | Club Kid (2026)');

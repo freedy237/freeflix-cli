@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../core/demo.dart';
 import '../core/i18n.dart';
+import '../core/playback_session.dart';
 import '../features/downloads/downloads_page.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
@@ -82,6 +83,14 @@ final appRouter = GoRouter(
           title: query['title'] ?? demoStreamTitle,
           headersJson: query['headers'] ?? '',
           sessionId: query['session'] ?? '',
+          localSource: query['source'] ?? '',
+          local: (query['series'] ?? '').isEmpty
+              ? null
+              : PlaybackMetadata(
+                  seriesTitle: query['series']!,
+                  seasonTitle: query['season'] ?? '',
+                  episodeTitle: query['episode'] ?? '',
+                ),
         );
       },
     ),
