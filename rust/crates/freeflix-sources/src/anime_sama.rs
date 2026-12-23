@@ -59,6 +59,30 @@ pub struct PlanningEntry {
     pub date_label: String,
 }
 
+/// One release of the week. The same series comes back for each language and
+/// for each day.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScheduleCard {
+    pub title: String,
+    /// Series catalogue page.
+    pub url: String,
+    pub image: String,
+    pub language: String,
+    /// "Saison 1 · Épisode 9".
+    pub episode: String,
+    pub day: String,
+    pub date_label: String,
+    /// Unix time, 0 while the hour is unknown.
+    pub release_ts: i64,
+    pub released: bool,
+    /// "Reporté", "Annulé" or empty.
+    pub state: String,
+    /// Season link, the key of the upload table.
+    link: String,
+    started_ts: i64,
+}
+
 pub struct AnimeSama {
     http: Arc<dyn HttpClient>,
     origin: String,
@@ -194,6 +218,21 @@ impl AnimeSama {
             languages: valid_languages,
             episodes,
         })
+    }
+
+    /// Every anime release of the week, with what is already out.
+    pub async fn schedule(&self) -> Result<Vec<ScheduleCard>> {
+        let page = format!("{}/planning", self.origin);
+        let uploads = format!("{page}/sorties.php");
+        let (page, uploads) = futures::future::join(self.get(&page), self.get(&uploads)).await;
+        let page = page?;
+        Self::check_status(&page, 200)?;
+        let mut cards = parse_schedule(&page.body, &self.origin);
+        // The page is a snapshot; this table says what was uploaded since.
+        if let Some(uploads) = uploads.ok().filter(|answer| answer.status == 200) {
+            apply_uploads(&mut cards, &uploads.body);
+        }
+        Ok(cards)
     }
 
     /// Current-week planning cards (anime series only), deduplicated by series
@@ -1413,118 +1452,160 @@ fn planning_abs(origin: &str, path: &str) -> String {
     format!("{}/{}", origin.trim_end_matches('/'), path.trim_start_matches('/'))
 }
 
-/// Parse the current Anime-Sama planning page.
-///
-/// The site currently exposes the card title in `data-title` and the language
-/// in `data-carte-langue` (the older `data-nom`/`as-carte-anime` layout is
-/// still accepted as a fallback).
+/// Series of the current week, once each: see [`parse_schedule`].
 fn parse_planning(html: &str, origin: &str) -> Vec<PlanningEntry> {
-    // Rust's regex crate has no lookahead, so locate each day header and then
-    // slice the block up to the next header ourselves.
-    let Ok(day_re) = Regex::new(
-        r#"(?s)<div id="\d+"[^>]*class="[^"]*"[^>]*>\s*<h2[^>]*>\s*(.*?)\s*</h2>\s*<p[^>]*>\s*(\d{1,2}/\d{1,2})\s*</p>"#,
-    ) else {
-        return Vec::new();
-    };
-    let Ok(card_re) = Regex::new(
-        r#"(?s)<div class="([^"]*planning-card[^"]*)"([^>]*)>(.*?)</a>\s*</div>"#,
-    ) else {
-        return Vec::new();
-    };
-    let Ok(title_re) = Regex::new(r#"data-(?:title|nom)="([^"]*)""#) else {
-        return Vec::new();
-    };
-    let Ok(lang_re) = Regex::new(r#"data-carte-langue="([^"]*)""#) else {
-        return Vec::new();
-    };
-    let Ok(type_re) = Regex::new(r#"data-card-type="([^"]*)""#) else {
-        return Vec::new();
-    };
-    let Ok(href_re) = Regex::new(r#"<a[^>]+href="([^"]+)""#) else {
-        return Vec::new();
-    };
-    let Ok(img_re) = Regex::new(r#"<img[^>]+src="([^"]+)""#) else {
-        return Vec::new();
-    };
-
     let mut entries: Vec<PlanningEntry> = Vec::new();
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let days: Vec<(usize, usize, String, String)> = day_re
-        .captures_iter(html)
-        .filter_map(|day| {
-            let whole = day.get(0)?;
-            Some((
-                whole.start(),
-                whole.end(),
-                clean_text(&day[1]),
-                day[2].to_string(),
-            ))
-        })
-        .collect();
-    for (day_index, (_start, end, day_name, date_label)) in days.iter().enumerate() {
-        let next_start = days
-            .get(day_index + 1)
-            .map(|(start, _, _, _)| *start)
-            .unwrap_or(html.len());
-        let block = &html[*end..next_start];
-        for card in card_re.captures_iter(block) {
-            let classes = &card[1];
-            let attrs = &card[2];
-            let inner = &card[3];
-            if let Some(card_type) = type_re.captures(attrs) {
-                if !card_type[1].eq_ignore_ascii_case("anime") {
-                    continue;
-                }
-            }
-            let Some(title) = title_re.captures(attrs) else {
-                continue;
-            };
-            let title = clean_text(&html_escape::decode_html_entities(&title[1]));
-            if title.is_empty() {
-                continue;
-            }
-            let Some(href) = href_re.captures(inner) else {
-                continue;
-            };
-            let href = planning_abs(origin, &href[1]);
-            let url = if let Some(index) = href.find("/saison") {
-                format!("{}/", href[..index].trim_end_matches('/'))
-            } else {
-                href.clone()
-            };
-            let language = lang_re
-                .captures(attrs)
-                .map(|cap| clean_text(&cap[1]))
-                .filter(|lang| !lang.is_empty())
-                .unwrap_or_else(|| {
-                    if classes.to_lowercase().contains("vostfr") {
-                        "VOSTFR".to_string()
-                    } else if classes.to_lowercase().contains("vf") {
-                        "VF".to_string()
-                    } else {
-                        String::new()
-                    }
-                });
-            let image = img_re
-                .captures(inner)
-                .map(|cap| planning_abs(origin, &cap[1]))
-                .unwrap_or_default();
-            if let Some(index) = seen.get(&url).copied() {
-                if !language.is_empty() && !entries[index].languages.contains(&language) {
-                    entries[index].languages.push(language);
-                }
+    for card in parse_schedule(html, origin) {
+        let languages = Some(card.language).filter(|language| !language.is_empty());
+        if let Some(known) = entries.iter_mut().find(|entry| entry.url == card.url) {
+            known.languages.extend(languages.filter(|name| !known.languages.contains(name)));
+            continue;
+        }
+        entries.push(PlanningEntry {
+            title: card.title,
+            url: card.url,
+            image: card.image,
+            languages: languages.into_iter().collect(),
+            day: card.day,
+            date_label: card.date_label,
+        });
+    }
+    entries
+}
+
+fn apply_uploads(cards: &mut [ScheduleCard], body: &str) {
+    let Ok(uploads) = serde_json::from_str::<HashMap<String, serde_json::Value>>(body) else {
+        return;
+    };
+    for card in cards.iter_mut().filter(|card| card.state.is_empty()) {
+        let uploaded = uploads.get(&card.link).and_then(|time| time.as_i64()).unwrap_or(0);
+        // Older than this week's column: the previous episode.
+        card.released |= uploaded > 0 && uploaded >= card.started_ts;
+    }
+}
+
+/// Parse the Anime-Sama planning page: one column per day, one card per
+/// release. The scans of the same page are left out. Cards are cut from one
+/// opening tag to the next, because what they contain changes often.
+fn parse_schedule(html: &str, origin: &str) -> Vec<ScheduleCard> {
+    let regex = |pattern: &str| Regex::new(pattern).expect("static pattern");
+    let day_re = regex(
+        r#"(?s)<div id="\d+"[^>]*>\s*<h2[^>]*>\s*(.*?)\s*</h2>\s*<p[^>]*>\s*(\d{1,2}/\d{1,2})\s*</p>"#,
+    );
+    let card_re = regex(r#"<div class="([^"]*planning-card[^"]*)"([^>]*)>"#);
+    let attribute_re = regex(r#"data-([a-z-]+)="([^"]*)""#);
+    let href_re = regex(r#"<a[^>]+href="([^"]+)""#);
+    let img_re = regex(r#"<img[^>]+src="([^"]+)""#);
+    let info_re = regex(r#"(?s)class="as-carte-info"[^>]*>.*?<span>([^<]*)</span>"#);
+    let text = |value: &str| clean_text(&html_escape::decode_html_entities(value));
+
+    let mut cards = Vec::new();
+    let days: Vec<_> = day_re.captures_iter(html).collect();
+    for (index, day) in days.iter().enumerate() {
+        let start = day.get(0).map_or(0, |found| found.end());
+        let end = days
+            .get(index + 1)
+            .and_then(|next| next.get(0))
+            .map_or(html.len(), |found| found.start());
+        let block = &html[start..end];
+        let found: Vec<_> = card_re.captures_iter(block).collect();
+        for (index, card) in found.iter().enumerate() {
+            let classes = card[1].to_lowercase();
+            let attributes: HashMap<String, String> = attribute_re
+                .captures_iter(&card[2])
+                .map(|part| (part[1].to_string(), text(&part[2])))
+                .collect();
+            let get = |name: &str| attributes.get(name).cloned().unwrap_or_default();
+            let kind = get("card-type").to_lowercase();
+            if classes.contains("as-carte-scan") || !(kind.is_empty() || kind == "anime") {
                 continue;
             }
-            seen.insert(url.clone(), entries.len());
-            entries.push(PlanningEntry {
+            let from = card.get(0).map_or(0, |found| found.end());
+            let to = found
+                .get(index + 1)
+                .and_then(|next| next.get(0))
+                .map_or(block.len(), |found| found.start());
+            let inner = &block[from..to];
+            let first = |regex: &Regex| {
+                regex.captures(inner).map(|found| text(&found[1])).unwrap_or_default()
+            };
+            let title = [get("nom"), get("title")].into_iter().find(|name| !name.is_empty());
+            let link = [get("lien"), first(&href_re)].into_iter().find(|link| !link.is_empty());
+            let (Some(title), Some(link)) = (title, link) else {
+                continue;
+            };
+            let url = planning_abs(origin, &link);
+            let url = match url.find("/saison") {
+                Some(index) => format!("{}/", url[..index].trim_end_matches('/')),
+                None => url,
+            };
+            let language = match get("carte-langue") {
+                known if !known.is_empty() => known,
+                _ if classes.contains("vostfr") => "VOSTFR".to_string(),
+                _ if classes.split_whitespace().any(|word| word == "vf") => "VF".to_string(),
+                _ => String::new(),
+            };
+            let image = Some(first(&img_re)).filter(|image| !image.is_empty());
+            let time = |name: &str| get(name).parse::<i64>().unwrap_or(0);
+            cards.push(ScheduleCard {
                 title,
                 url,
-                image,
-                languages: if language.is_empty() { Vec::new() } else { vec![language] },
-                day: day_name.clone(),
-                date_label: date_label.clone(),
+                image: image.map(|image| planning_abs(origin, &image)).unwrap_or_default(),
+                language,
+                episode: first(&info_re),
+                day: text(&day[1]),
+                date_label: day[2].to_string(),
+                release_ts: if time("release-ts") > 0 { time("release-ts") } else { time("heure-ts") },
+                released: classes.contains("pl-sorti"),
+                state: get("etat-db"),
+                link,
+                started_ts: time("debut"),
             });
         }
     }
-    entries
+    cards
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+
+    const PAGE: &str = r#"
+<div id="0" class="selectedRow "><h2 class="t"> Lundi </h2> <p class="x">21/12</p>
+<div class="as-carte as-carte-anime planning-card Anime VOSTFR  pl-sorti" data-nom="Psyren &amp; Co" data-title="psyren" data-release-ts="1797864600" data-lien="/catalogue/psyren/saison1/vostfr/" data-debut="1797786000" data-etat-db="" data-heure-ts="1797864600"><a class="l" href="/catalogue/psyren/saison1/vostfr/"><img src="https://img/psyren.webp"></a><div class="as-carte-info"><svg><path d="M6"/></svg><span>Saison 1 · Épisode 9</span><span class="as-carte-temps">15h50</span></div><button>Actions</button></div>
+<div class="as-carte as-carte-scan planning-card Scan VF" data-nom="Un scan" data-lien="/catalogue/scan/scan/vf/"><a href="/x">x</a></div>
+<div id="1" class="selectedRow pl-aujourdhui"><h2 class="t"> Mardi </h2> <p class="x">22/12</p>
+<div class="as-carte as-carte-anime planning-card Anime VF" data-nom="Psyren &amp; Co" data-release-ts="" data-lien="/catalogue/psyren/saison1/vf/" data-debut="1797872400" data-etat-db="" data-heure-ts=""><a href="/catalogue/psyren/saison1/vf/"></a></div>
+<div class="as-carte as-carte-anime planning-card Anime VF" data-nom="Autre" data-lien="/catalogue/autre/saison2/vf/" data-debut="1797872400" data-etat-db="Reporté"><a href="/a"></a></div>
+"#;
+
+    #[test]
+    fn the_week_is_read_without_the_scans() {
+        let mut cards = parse_schedule(PAGE, "https://site");
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0].title, "Psyren & Co");
+        assert_eq!(cards[0].url, "https://site/catalogue/psyren/");
+        assert_eq!(cards[0].image, "https://img/psyren.webp");
+        assert_eq!(cards[0].episode, "Saison 1 · Épisode 9");
+        assert_eq!((cards[0].release_ts, cards[0].released), (1797864600, true));
+        assert_eq!((cards[1].language.as_str(), cards[1].day.as_str()), ("VF", "Mardi"));
+        assert_eq!((cards[1].release_ts, cards[1].released), (0, false));
+
+        // Last week's upload does not count; a postponed one never does.
+        let table = |time: i64| {
+            format!(r#"{{"/catalogue/psyren/saison1/vf/":{time},"/catalogue/autre/saison2/vf/":{time}}}"#)
+        };
+        apply_uploads(&mut cards, &table(1797000000));
+        assert!(!cards[1].released);
+        apply_uploads(&mut cards, &table(1797880000));
+        assert!(cards[1].released && !cards[2].released);
+        assert_eq!(cards[2].state, "Reporté");
+    }
+
+    #[test]
+    fn a_series_is_listed_once_with_its_languages() {
+        let entries = parse_planning(PAGE, "https://site");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].languages, ["VOSTFR", "VF"]);
+    }
 }

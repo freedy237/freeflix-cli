@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.2.1">
-    <img src="https://img.shields.io/badge/App-0.2.1%20preview-E8B44A?style=flat-square" alt="FreeFlix App 0.2.1 preview">
+  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0">
+    <img src="https://img.shields.io/badge/App-0.9.0%20preview-E8B44A?style=flat-square" alt="FreeFlix App 0.9.0 preview">
   </a>
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/v3.1.5">
     <img src="https://img.shields.io/badge/CLI-3.1.5-E8B44A?style=flat-square" alt="FreeFlix CLI 3.1.5">
@@ -28,7 +28,7 @@
 FreeFlix est né dans le terminal et n’a jamais quitté l’idée de départ :
 regarder des films, des séries et des animes sans compte, sans publicité et
 sans abonnement. Le client terminal **FreeFlix CLI 3.1.5** reste le client de
-référence ; l’application Flutter **0.2.0** apporte la même expérience dans une
+référence ; l’application Flutter **0.9.0** apporte la même expérience dans une
 vraie fenêtre de bureau.
 
 Les deux clients partagent la même mémoire : historique, reprises, suivis,
@@ -37,25 +37,38 @@ le même fichier local.
 
 ## Deux façons de regarder
 
-| Application desktop — **0.2.1 preview** | Terminal — **CLI 3.1.5** |
+| Application desktop — **0.9.0 preview** | Terminal — **CLI 3.1.5** |
 | --- | --- |
-| Dix sources en parallèle | Les mêmes dix sources |
+| Six sources sélectionnables et mémorisées | Les dix sources du terminal |
 | Fiches : synopsis, genres, année, casting, saisons, langues | Menu TUI complet, VF/VOSTFR/VO |
 | Recherche, filtres, affiches | Posters sixel, iTerm2 ou chafa |
 | Lecture HLS/MP4, qualité, sous-titres, reprise | mpv/VLC, qualité, sous-titres, reprise |
 | AniList : continuer, tendances, progression | AniList : continuer, progression |
 | Statistiques et nouveaux épisodes | Statistiques et notifications quotidiennes |
-| Ma liste, suivis, téléchargements | Téléchargements, torrents Nyaa, Live TV |
+| Programme des animes, matchs, téléchargements par saison | Téléchargements, torrents Nyaa, Live TV |
 
 ### L’application, en images
 
-![Accueil de FreeFlix App 0.2.1](docs/screenshots/home.webp)
+![Accueil de FreeFlix App 0.9.0](docs/screenshots/home.webp)
 
 ![Recherche multi-sources avec filtres et affiches](docs/screenshots/search_results.webp)
 
-L’application **0.2.1** ajoute notamment le rail « Continuer depuis AniList »,
-la synchronisation de progression, les statistiques partagées, la page
-« Nouveaux épisodes » et un correctif de rendu matériel Linux pour la vidéo.
+![Programme : animes de la semaine et matchs](docs/screenshots/schedule.webp)
+
+L’application **0.9.0** est une refonte complète :
+
+- **Interface** : l’affiche éclaire la page, menu étroit, rangées pleine
+  largeur, notes sur les affiches, changement d’onglet immédiat.
+- **Programme** : les animes de la semaine, jour par jour, et les matchs en
+  direct avec leurs chaînes.
+- **Lecteur** : qualités de tous les lecteurs réunies, relève silencieuse,
+  passer l’intro et le générique, liste des épisodes, miniature, gestes sur
+  téléphone.
+- **Téléchargements** : saison entière, qualité au choix ou la plus proche,
+  reprise après une coupure ou une fermeture, fichiers rangés par série.
+- **Langues** : interface et contenus en français ou en anglais, choisis
+  séparément.
+- **Suivi** : prévenu quand un épisode ou une saison sort vraiment.
 
 ### Le terminal, en image
 
@@ -67,8 +80,8 @@ notifications de nouveaux épisodes.
 
 ## Télécharger
 
-- **Application 0.2.1 (préversion)** :
-  [release app-v0.2.1](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.2.1).
+- **Application 0.9.0 (préversion)** :
+  [release app-v0.9.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0).
   Linux `.deb` et `.rpm` (amd64), Windows `.exe` (x86_64), macOS `.dmg` (Apple
   Silicon) et Android `.apk` (préversion). Le RPM dépend de `gtk3`,
   `mpv-libs`, `ffmpeg` et `yt-dlp` (RPM Fusion pour `mpv-libs`/`ffmpeg`).

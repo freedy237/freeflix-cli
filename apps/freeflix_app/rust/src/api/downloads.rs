@@ -6,33 +6,44 @@
 //! a command. Platform-specific bundled binaries can replace the PATH lookup
 //! later without changing this API.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
-use super::media::Header;
+use crate::{android, native_download};
+
+use super::media::{
+    episode_players_inner, nominal_height, probe_stream_inner, resolve_play_inner, EpisodeOption, Header, PlayOption,
+};
 
 #[derive(Clone, Debug)]
 pub struct DownloadJob {
     pub id: String,
     pub title: String,
-    /// running | pausing | paused | cancelled | completed | error
+    /// Series and season folder, empty for a film.
+    pub folder: String,
+    /// queued | running | pausing | paused | cancelled | completed | error
     pub status: String,
     pub percent: f64,
     pub speed: String,
     pub eta: String,
+    /// Bytes; `total` may be an estimate, 0 while it is unknown.
+    pub received: f64,
+    pub total: f64,
     pub path: String,
     pub error: String,
     pub quality: String,
+    /// Address of the poster.
+    pub image: String,
     pub created_at: i64,
 }
 
@@ -46,6 +57,15 @@ pub struct DownloadSpec {
     out_dir: PathBuf,
     temp_dir: PathBuf,
     stem: String,
+    source: String,
+    /// Players able to serve this title, the current one first. Stream links
+    /// are signed and expire: the player is what survives a pause.
+    players: Vec<PlayOption>,
+    /// Page of the episode, to look its players up when its turn comes.
+    episode_url: String,
+    /// Wanted video height, 0 for the best available.
+    height: u32,
+    resolved_at: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -67,15 +87,24 @@ impl LoadedState {
 
 static JOBS: OnceLock<Mutex<Vec<DownloadJob>>> = OnceLock::new();
 static SPECS: OnceLock<Mutex<HashMap<String, DownloadSpec>>> = OnceLock::new();
-static PROCESSES: OnceLock<Mutex<HashMap<String, Arc<Mutex<Child>>>>> = OnceLock::new();
 static INITIAL_STATE: OnceLock<LoadedState> = OnceLock::new();
 static PERSIST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+/// Jobs owned by a worker thread, including one that is still stopping.
+static ACTIVE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "webm", "mov", "m4v", "avi", "ts"];
+/// Hosts reset the connection when too many episodes are fetched at once.
+const MAX_ACTIVE_DOWNLOADS: usize = 2;
+const ATTEMPTS_PER_PLAYER: u32 = 3;
+/// Signed links usually live a few hours; renew them well before that.
+const LINK_LIFETIME_SECONDS: i64 = 20 * 60;
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(40);
 const DOWNLOAD_STATE_VERSION: u64 = 1;
-const INTERRUPTED_MESSAGE: &str =
-    "Téléchargement interrompu au redémarrage. Reprends-le pour continuer.";
+/// Shown in place of the speed while there is no connection at all.
+/// Everything is there; the file is being put together.
+const JOINING_MESSAGE: &str = "Assemblage de la vidéo…";
+const OFFLINE_MESSAGE: &str = "En attente de la connexion…";
 
 fn jobs() -> &'static Mutex<Vec<DownloadJob>> {
     JOBS.get_or_init(|| Mutex::new(initial_state().jobs.clone()))
@@ -89,8 +118,8 @@ fn persist_lock() -> &'static Mutex<()> {
     PERSIST_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn processes() -> &'static Mutex<HashMap<String, Arc<Mutex<Child>>>> {
-    PROCESSES.get_or_init(|| Mutex::new(HashMap::new()))
+fn active() -> &'static Mutex<HashSet<String>> {
+    ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 fn now_unix() -> i64 {
@@ -109,13 +138,21 @@ fn new_id() -> String {
     format!("dl-{stamp:x}-{counter:x}")
 }
 
+/// Windows sets USERPROFILE instead of HOME.
+fn home_dir() -> Option<String> {
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.trim().is_empty())
+}
+
 fn downloads_root() -> PathBuf {
     if let Ok(directory) = std::env::var("FREEFLIX_DOWNLOAD_DIR") {
         if !directory.trim().is_empty() {
             return PathBuf::from(directory);
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let home = home_dir().unwrap_or_else(|| ".".to_string());
     Path::new(&home).join("Downloads").join("FreeFlix")
 }
 
@@ -141,7 +178,7 @@ fn resolve_state_path(
 fn download_state_path() -> Option<PathBuf> {
     let explicit = std::env::var("FREEFLIX_DOWNLOAD_STATE").ok();
     let state_dir = std::env::var("FREEFLIX_STATE_DIR").ok();
-    let home = std::env::var("HOME").ok();
+    let home = home_dir();
     resolve_state_path(explicit.as_deref(), state_dir.as_deref(), home.as_deref())
 }
 
@@ -157,13 +194,17 @@ fn job_to_json(job: &DownloadJob) -> Value {
     json!({
         "id": &job.id,
         "title": &job.title,
+        "folder": &job.folder,
         "status": &job.status,
         "percent": job.percent,
         "speed": &job.speed,
         "eta": &job.eta,
+        "received": job.received,
+        "total": job.total,
         "path": &job.path,
         "error": &job.error,
         "quality": &job.quality,
+        "image": &job.image,
         "created_at": job.created_at,
     })
 }
@@ -185,6 +226,40 @@ fn spec_to_json(spec: &DownloadSpec) -> Value {
         "out_dir": out_dir,
         "temp_dir": temp_dir,
         "stem": &spec.stem,
+        "source": &spec.source,
+        "players": spec.players.iter().map(player_to_json).collect::<Vec<_>>(),
+        "episode_url": &spec.episode_url,
+        "height": spec.height,
+        "resolved_at": spec.resolved_at,
+    })
+}
+
+fn player_to_json(player: &PlayOption) -> Value {
+    let headers: Vec<Value> = player
+        .headers
+        .iter()
+        .map(|header| json!([header.name, header.value]))
+        .collect();
+    json!({
+        "name": &player.name,
+        "url": &player.url,
+        "headers": headers,
+        "language": &player.language,
+        "slot": &player.slot_json,
+    })
+}
+
+fn player_from_value(value: &Value) -> Option<PlayOption> {
+    let object = value.as_object()?;
+    Some(PlayOption {
+        name: text_field(object, "name"),
+        url: text_field(object, "url"),
+        headers: headers_field(object)
+            .into_iter()
+            .map(|(name, value)| Header { name, value })
+            .collect(),
+        language: text_field(object, "language"),
+        slot_json: text_field(object, "slot"),
     })
 }
 
@@ -199,6 +274,7 @@ fn job_from_value(value: &Value) -> Option<DownloadJob> {
     Some(DownloadJob {
         id,
         title: text_field(object, "title"),
+        folder: text_field(object, "folder"),
         status,
         percent: if percent.is_finite() {
             percent.clamp(0.0, 100.0)
@@ -207,9 +283,12 @@ fn job_from_value(value: &Value) -> Option<DownloadJob> {
         },
         speed: text_field(object, "speed"),
         eta: text_field(object, "eta"),
+        received: object.get("received").and_then(Value::as_f64).unwrap_or(0.0),
+        total: object.get("total").and_then(Value::as_f64).unwrap_or(0.0),
         path: text_field(object, "path"),
         error: text_field(object, "error"),
         quality: text_field(object, "quality"),
+        image: text_field(object, "image"),
         created_at: object
             .get("created_at")
             .and_then(Value::as_i64)
@@ -217,22 +296,8 @@ fn job_from_value(value: &Value) -> Option<DownloadJob> {
     })
 }
 
-fn spec_from_value(value: &Value) -> Option<DownloadSpec> {
-    let object = value.as_object()?;
-    let id = text_field(object, "id");
-    let url = text_field(object, "url");
-    let out_dir = text_field(object, "out_dir");
-    let temp_dir = text_field(object, "temp_dir");
-    let stem = text_field(object, "stem");
-    if id.is_empty()
-        || url.trim().is_empty()
-        || out_dir.is_empty()
-        || temp_dir.is_empty()
-        || stem.is_empty()
-    {
-        return None;
-    }
-    let headers = object
+fn headers_field(object: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    object
         .get("headers")
         .and_then(Value::as_array)
         .map(|entries| {
@@ -252,11 +317,47 @@ fn spec_from_value(value: &Value) -> Option<DownloadSpec> {
                 })
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn spec_from_value(value: &Value) -> Option<DownloadSpec> {
+    let object = value.as_object()?;
+    let id = text_field(object, "id");
+    let url = text_field(object, "url");
+    let out_dir = text_field(object, "out_dir");
+    let temp_dir = text_field(object, "temp_dir");
+    let stem = text_field(object, "stem");
+    if id.is_empty()
+        || out_dir.is_empty()
+        || temp_dir.is_empty()
+        || stem.is_empty()
+    {
+        return None;
+    }
+    let episode_url = text_field(object, "episode_url");
+    let has_players = object
+        .get("players")
+        .and_then(Value::as_array)
+        .is_some_and(|players| !players.is_empty());
+    if url.trim().is_empty() && episode_url.is_empty() && !has_players {
+        return None;
+    }
     Some(DownloadSpec {
         id,
         url,
-        headers,
+        episode_url,
+        headers: headers_field(object),
+        source: text_field(object, "source"),
+        players: object
+            .get("players")
+            .and_then(Value::as_array)
+            .map(|players| players.iter().filter_map(player_from_value).collect())
+            .unwrap_or_default(),
+        height: object.get("height").and_then(Value::as_u64).unwrap_or(0) as u32,
+        resolved_at: object
+            .get("resolved_at")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
         title: text_field(object, "title"),
         quality: text_field(object, "quality"),
         out_dir: PathBuf::from(out_dir),
@@ -337,13 +438,19 @@ fn normalize_loaded_state(
 ) -> bool {
     let mut changed = false;
     for job in jobs.iter_mut() {
-        if job.status == "running" || job.status == "pausing" {
-            job.status = "paused".to_string();
-            job.speed.clear();
-            job.eta.clear();
-            job.error = INTERRUPTED_MESSAGE.to_string();
-            changed = true;
+        if job.status == "completed" && job.total <= 0.0 {
+            job.total = fs::metadata(&job.path).map_or(0.0, |file| file.len() as f64);
         }
+        // Closing the app is not asking to stop: what was going on goes on.
+        let status = match job.status.as_str() {
+            "queued" | "running" => "queued",
+            "pausing" => "paused",
+            _ => continue,
+        };
+        job.status = status.to_string();
+        job.speed.clear();
+        job.eta.clear();
+        changed = true;
     }
     let before = specs.len();
     specs.retain(|id, _| {
@@ -429,6 +536,14 @@ fn remove_temp_dir(path: &Path) {
         return;
     }
     let _ = fs::remove_dir_all(&target);
+    // Leave no empty folder behind. `remove_dir` refuses a non-empty one.
+    if let Some(temp_root) = target.parent() {
+        if fs::remove_dir(temp_root).is_ok() {
+            if let Some(folder) = temp_root.parent().filter(|folder| *folder != root) {
+                let _ = fs::remove_dir(folder);
+            }
+        }
+    }
 }
 
 fn sanitize_file_name(value: &str) -> String {
@@ -446,24 +561,54 @@ fn sanitize_file_name(value: &str) -> String {
     } else {
         trimmed
     };
-    trimmed.chars().take(160).collect()
+    // File systems limit a name to 255 bytes, and yt-dlp appends suffixes such
+    // as ".mp4.part-Frag1234.part". Accents take several bytes.
+    let mut end = trimmed.len().min(160);
+    while !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    trimmed[..end].trim_end().to_string()
 }
 
-fn find_tool(name: &str) -> String {
-    let mut candidates = vec![
-        PathBuf::from(format!("/usr/bin/{name}")),
-        PathBuf::from(format!("/usr/local/bin/{name}")),
-        PathBuf::from(format!("/snap/bin/{name}")),
-    ];
-    if let Ok(home) = std::env::var("HOME") {
-        candidates.push(Path::new(&home).join(".local/bin").join(name));
+/// "Série/Saison 1": every part is a folder of its own.
+fn folder_name(subfolder: &str) -> String {
+    subfolder
+        .split('/')
+        .filter(|part| !part.trim().is_empty())
+        .map(sanitize_file_name)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// An application opened from a menu does not know the folders of the
+/// terminal, where Homebrew and others install their tools.
+pub(crate) fn find_tool(name: &str) -> String {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|path| Some(path.parent()?.to_path_buf()));
+    let mut folders: Vec<PathBuf> = beside.into_iter().collect();
+    if cfg!(unix) {
+        folders.extend(
+            [
+                "/usr/bin",
+                "/usr/local/bin",
+                "/opt/homebrew/bin",
+                "/opt/local/bin",
+                "/snap/bin",
+            ]
+            .map(PathBuf::from),
+        );
     }
-    for candidate in candidates {
-        if candidate.is_file() {
-            return candidate.to_string_lossy().to_string();
-        }
+    if let Some(home) = home_dir() {
+        folders.push(Path::new(&home).join(".local/bin"));
     }
-    name.to_string()
+    folders
+        .into_iter()
+        .map(|folder| folder.join(&file))
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| name.to_string())
 }
 
 fn find_output(out_dir: &Path, stem: &str) -> Option<String> {
@@ -524,150 +669,812 @@ fn current_status(id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// yt-dlp consumes the leading "download:" of the template (it names the kind of
+/// progress): the printed lines start with our own "progress:" marker.
 fn parse_progress(line: &str, id: &str) {
-    let Some(payload) = line.strip_prefix("download:") else {
+    let Some(payload) = line.strip_prefix("progress:") else {
         return;
     };
     let parts: Vec<&str> = payload.split('|').collect();
     if parts.len() < 5 {
         return;
     }
-    let downloaded: f64 = parts[0].trim().parse().unwrap_or(0.0);
-    let total: f64 = parts[1].trim().parse().unwrap_or(0.0);
-    let percent_text = parts[2].trim().trim_end_matches('%');
-    let mut percent: f64 = percent_text.parse().unwrap_or(0.0);
-    if !percent.is_finite() || percent <= 0.0 {
-        if total > 0.0 {
-            percent = (downloaded / total) * 100.0;
-        }
-    }
+    let number = |index: usize| -> f64 {
+        parts
+            .get(index)
+            .and_then(|part| part.trim().trim_end_matches('%').trim().parse().ok())
+            .filter(|value: &f64| value.is_finite())
+            .unwrap_or(0.0)
+    };
+    // The size of an HLS stream is only a guess that jumps around; its number
+    // of fragments is exact.
+    let percent = if number(6) > 0.0 {
+        number(5) / number(6) * 100.0
+    } else if number(2) > 0.0 {
+        number(2)
+    } else if number(1) > 0.0 {
+        number(0) / number(1) * 100.0
+    } else {
+        0.0
+    };
     let percent = percent.clamp(0.0, 100.0);
-    let speed = parts[3].trim().to_string();
-    let eta = parts[4].trim().to_string();
+    let label = |index: usize| {
+        let text = parts[index].trim();
+        if text.contains("Unknown") || text.contains("N/A") {
+            String::new()
+        } else {
+            text.to_string()
+        }
+    };
+    let speed = label(3);
+    let eta = label(4);
     update_job(id, |job| {
         if job.status == "running" {
-            job.percent = percent;
+            // The sound comes after the picture and counts from zero again.
+            job.percent = job.percent.max(percent.min(99.0));
             job.speed = speed;
             job.eta = eta;
+            job.received = number(0);
+            job.total = number(1).max(number(0));
+        }
+    });
+    show_downloads(false);
+}
+
+/// Keep the system informed, every two seconds unless something `changed`.
+fn show_downloads(changed: bool) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    if let Ok(mut last) = LAST.lock() {
+        if !changed && last.is_some_and(|last| last.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let Ok(all) = jobs().lock().map(|all| all.clone()) else {
+        return;
+    };
+    let waiting = all
+        .iter()
+        .filter(|job| matches!(job.status.as_str(), "queued" | "running" | "pausing"))
+        .count();
+    let shown = all.iter().rev().find(|job| job.status == "running");
+    let title = shown.map_or(String::new(), |job| {
+        // "From - S01E03" already says it all.
+        let series = job.folder.split('/').next().unwrap_or("");
+        if job.folder.is_empty() || job.title.starts_with(series) || series == "Films" {
+            job.title.clone()
+        } else {
+            format!("{} · {}", job.folder, job.title)
+        }
+    });
+    android::show_downloads(waiting, &title, shown.map_or(0.0, |job| job.percent));
+}
+
+/// Whether anything can be reached: two well known addresses, then the host
+/// of the video itself for the networks that block them.
+fn online(url: &str) -> bool {
+    use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+    #[cfg(test)]
+    if tests::OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let reach =
+        |address: &SocketAddr| TcpStream::connect_timeout(address, Duration::from_secs(3)).is_ok();
+    if [[1, 1, 1, 1], [8, 8, 8, 8]].iter().any(|ip| reach(&SocketAddr::from((*ip, 443)))) {
+        return true;
+    }
+    url::Url::parse(url)
+        .ok()
+        .and_then(|url| {
+            let port = url.port_or_known_default()?;
+            (url.host_str()?.to_string(), port).to_socket_addrs().ok()?.next()
+        })
+        .is_some_and(|address| reach(&address))
+}
+
+/// Without a connection, wait for it instead of failing. Returns true when
+/// the download had to wait.
+fn wait_for_connection(id: &str, url: &str) -> bool {
+    if online(url) {
+        return false;
+    }
+    while current_status(id) == "running" {
+        update_job(id, |job| {
+            job.speed = OFFLINE_MESSAGE.to_string();
+            job.eta.clear();
+        });
+        wait_while_running(id, Duration::from_secs(5));
+        if online(url) {
+            break;
+        }
+    }
+    update_job(id, |job| job.speed.clear());
+    true
+}
+
+fn job_percent(id: &str) -> f64 {
+    jobs()
+        .lock()
+        .ok()
+        .and_then(|all| all.iter().find(|job| job.id == id).map(|job| job.percent))
+        .unwrap_or(0.0)
+}
+
+/// Two windows of the app must not write the same files.
+fn owns_queue() -> bool {
+    static LOCK: OnceLock<Option<fs::File>> = OnceLock::new();
+    if cfg!(test) {
+        return true;
+    }
+    LOCK.get_or_init(|| {
+        let path = download_state_path()?.with_extension("lock");
+        fs::create_dir_all(path.parent()?).ok()?;
+        let file = fs::File::create(path).ok()?;
+        match file.try_lock() {
+            Err(fs::TryLockError::WouldBlock) => None,
+            // Some file systems have no locks: better to download.
+            _ => Some(file),
+        }
+    })
+    .is_some()
+}
+
+/// Continue what was going on when the app was closed.
+pub fn resume_interrupted_downloads() {
+    pump_queue();
+}
+
+/// Start the oldest queued jobs while a slot is free.
+fn pump_queue() {
+    start_queued();
+    show_downloads(true);
+}
+
+fn start_queued() {
+    let mut started = Vec::new();
+    {
+        // Lock order is always ACTIVE then JOBS.
+        let Ok(mut active) = active().lock() else {
+            return;
+        };
+        let Ok(mut all) = jobs().lock() else {
+            return;
+        };
+        // Jobs are inserted at the front: walk from the oldest.
+        for job in all.iter_mut().rev() {
+            if active.len() >= MAX_ACTIVE_DOWNLOADS {
+                break;
+            }
+            if !owns_queue() {
+                break;
+            }
+            if job.status == "queued" && !active.contains(&job.id) {
+                job.status = "running".to_string();
+                active.insert(job.id.clone());
+                started.push(job.id.clone());
+            }
+        }
+    }
+    if started.is_empty() {
+        return;
+    }
+    persist_state();
+    for id in started {
+        thread::spawn(move || {
+            // A panic must not keep the slot busy forever.
+            let run = std::panic::catch_unwind(|| run_job(&id));
+            if run.is_err() {
+                finish_with_error(&id, "Erreur interne du téléchargement.".to_string());
+            }
+            if let Ok(mut active) = active().lock() {
+                active.remove(&id);
+            }
+            pump_queue();
+        });
+    }
+}
+
+fn finish_with_error(id: &str, error: String) {
+    update_job_and_persist(id, |job| {
+        if job.status == "running" || job.status == "pausing" {
+            job.status = "error".to_string();
+            job.speed.clear();
+            job.eta.clear();
+            job.error = error;
         }
     });
 }
 
-fn spawn_worker(id: String) {
-    let spec = specs().lock().ok().and_then(|all| all.get(&id).cloned());
-    let status = current_status(&id);
-    if status == "pausing" {
-        update_job_and_persist(&id, |job| {
-            if job.status == "pausing" {
-                job.status = "paused".to_string();
-                job.speed.clear();
-                job.eta.clear();
-            }
-        });
-        return;
-    }
-    if status == "cancelled" {
-        if let Some(spec) = spec.as_ref() {
-            remove_temp_dir(&spec.temp_dir);
-        }
-        return;
-    }
-    if status != "running" {
-        return;
-    }
-    let Some(spec) = spec else {
-        update_job_and_persist(&id, |job| {
-            job.status = "error".to_string();
-            job.error = "Tâche de téléchargement introuvable.".to_string();
+/// Settle a job the user paused, cancelled or removed.
+fn settle_stopped(id: &str, temp_dir: &Path) {
+    match current_status(id).as_str() {
+        "pausing" => update_job_and_persist(id, |job| {
+            job.status = "paused".to_string();
             job.speed.clear();
             job.eta.clear();
-        });
+        }),
+        // An empty status is a job removed from the list.
+        "cancelled" | "" => remove_temp_dir(temp_dir),
+        _ => {}
+    }
+}
+
+/// Sleep, but give up as soon as the user stops the job.
+fn wait_while_running(id: &str, duration: Duration) {
+    let end = Instant::now() + duration;
+    while Instant::now() < end && current_status(id) == "running" {
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Players of an episode queued with its season.
+fn find_players(spec: &DownloadSpec) -> Result<Vec<PlayOption>> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let players = runtime.block_on(async {
+        tokio::time::timeout(
+            RESOLVE_TIMEOUT,
+            episode_players_inner(spec.source.clone(), spec.episode_url.clone()),
+        )
+        .await
+        .map_err(|_| anyhow!("La source met trop de temps à répondre."))?
+    })?;
+    if players.is_empty() {
+        return Err(anyhow!("Aucun lecteur disponible pour cet épisode."));
+    }
+    Ok(players)
+}
+
+type Link = (String, Vec<(String, String)>);
+
+/// Link of a player and the heights it offers, empty when it does not say.
+fn resolve_player(source: &str, player: &PlayOption, height: u32) -> Result<(Link, Vec<u32>)> {
+    #[cfg(test)]
+    if tests::OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(anyhow!("hors ligne"));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let (stream, heights) = runtime.block_on(async {
+        tokio::time::timeout(
+            RESOLVE_TIMEOUT,
+            async {
+                let stream = resolve_play_inner(source.to_string(), player.clone()).await?;
+                // A dead link, or a video disguised as pictures, must not
+                // become a broken file.
+                let probe =
+                    probe_stream_inner(&stream.url, &stream.headers, height, "").await?;
+                let heights = probe
+                    .variants
+                    .iter()
+                    .map(|variant| nominal_height(variant.width, variant.height))
+                    .collect::<Vec<u32>>();
+                Ok::<_, anyhow::Error>((stream, heights))
+            },
+        )
+        .await
+        .map_err(|_| anyhow!("le lecteur ne répond pas"))?
+    })?;
+    if stream.url.trim().is_empty() || stream.url.trim_start().starts_with('-') {
+        return Err(anyhow!("lien vidéo invalide"));
+    }
+    let headers = stream
+        .headers
+        .into_iter()
+        .map(|header| (header.name, header.value))
+        .collect();
+    Ok(((stream.url, headers), heights))
+}
+
+fn store_link(spec: &mut DownloadSpec, link: Link) {
+    spec.url = link.0;
+    spec.headers = link.1;
+    spec.resolved_at = now_unix();
+    if let Ok(mut all) = specs().lock() {
+        if let Some(stored) = all.get_mut(&spec.id) {
+            *stored = spec.clone();
+        }
+    }
+    persist_state();
+}
+
+/// Players asked for a quality before taking the closest one.
+const QUALITY_SEARCH: usize = 4;
+
+/// Take the first player that has the wanted quality, else the one that comes
+/// closest. `untried` counts those after the current one; the current one is
+/// asked as well when nothing was downloaded from it yet.
+///
+/// The partial file belongs to the old player, so it is only dropped once a
+/// replacement is known to work.
+fn switch_player(spec: &mut DownloadSpec, untried: &mut usize) -> bool {
+    let first = usize::from(!spec.url.is_empty());
+    let last = (*untried + 1).min(spec.players.len());
+    let mut dead = Vec::new();
+    let mut best: Option<(u64, usize, Link, u32)> = None;
+    let mut answers = 0;
+    for index in first..last {
+        if current_status(&spec.id) != "running" {
+            return false;
+        }
+        let Ok((link, heights)) = resolve_player(&spec.source, &spec.players[index], spec.height)
+        else {
+            dead.push(index);
+            continue;
+        };
+        answers += 1;
+        let height = match spec.height {
+            0 => heights.iter().copied().max().unwrap_or(0),
+            wanted => native_download::closest_height(&heights, wanted).unwrap_or(0),
+        };
+        let distance = native_download::height_distance(height, spec.height);
+        if best.as_ref().is_none_or(|(known, ..)| distance < *known) {
+            best = Some((distance, index, link, height));
+        }
+        if distance == 0 || answers == QUALITY_SEARCH {
+            break;
+        }
+    }
+    let order = |chosen: Option<usize>| {
+        let waiting: Vec<usize> = (first..last)
+            .filter(|index| Some(*index) != chosen && !dead.contains(index))
+            .collect();
+        let rest = (0..first).chain(last..spec.players.len()).chain(dead.iter().copied());
+        let count = waiting.len();
+        let all: Vec<PlayOption> = chosen
+            .into_iter()
+            .chain(waiting)
+            .chain(rest)
+            .map(|index| spec.players[index].clone())
+            .collect();
+        (all, count)
+    };
+    let Some((_, index, link, height)) = best else {
+        *untried = 0;
+        return false;
+    };
+    let (players, count) = order(Some(index));
+    spec.players = players;
+    *untried = count;
+    remove_temp_dir(&spec.temp_dir);
+    let _ = fs::create_dir_all(&spec.temp_dir);
+    if height > 0 {
+        // The name says what the file really is.
+        if spec.height > 0 {
+            spec.quality = format!("{height}p");
+            spec.stem = file_stem(&spec.title, &spec.quality);
+        }
+        update_job(&spec.id, |job| job.quality = format!("{height}p"));
+    }
+    update_job(&spec.id, |job| {
+        job.percent = 0.0;
+        job.received = 0.0;
+        job.total = 0.0;
+    });
+    store_link(spec, link);
+    true
+}
+
+/// Two qualities of a title are two files. "Auto" keeps the plain title.
+fn file_stem(title: &str, quality: &str) -> String {
+    let base = sanitize_file_name(title);
+    if quality.eq_ignore_ascii_case("Auto") {
+        base
+    } else {
+        sanitize_file_name(&format!("{base} - {quality}"))
+    }
+}
+
+/// The episode, in any quality.
+fn already_there(folder: &Path, title: &str) -> bool {
+    let base = sanitize_file_name(title);
+    if find_output(folder, &base).is_some() {
+        return true;
+    }
+    [2160, 1440, 1080, 720, 576, 480, 360, 240]
+        .iter()
+        .any(|height| find_output(folder, &file_stem(title, &format!("{height}p"))).is_some())
+}
+
+enum Outcome {
+    Done,
+    Stopped,
+    Failed(String),
+}
+
+fn run_job(id: &str) {
+    let Some(mut spec) = specs().lock().ok().and_then(|all| all.get(id).cloned()) else {
+        finish_with_error(id, "Tâche de téléchargement introuvable.".to_string());
         return;
     };
-    if spec.url.trim().is_empty() || spec.url.trim_start().starts_with('-') {
-        update_job_and_persist(&id, |job| {
-            job.status = "error".to_string();
-            job.error = "URL de téléchargement invalide.".to_string();
-            job.speed.clear();
-            job.eta.clear();
-        });
+    update_job(id, |job| job.error.clear());
+    if let Err(error) = fs::create_dir_all(&spec.temp_dir) {
+        finish_with_error(id, format!("Dossier de téléchargement inaccessible : {error}"));
         return;
     }
-    update_job(&id, |job| {
-        if job.status == "running" {
-            job.error.clear();
-        }
-    });
-    persist_state();
 
-    let tool = find_tool("yt-dlp");
-    let mut command = Command::new(&tool);
-    command
-        .arg("--no-warnings")
-        .arg("--newline")
-        .arg("--no-playlist")
-        .arg("--continue")
-        .arg("--no-overwrites")
-        .arg("--downloader")
-        .arg("native")
-        .arg("--concurrent-fragments")
-        .arg("8")
-        .arg("--abort-on-unavailable-fragments")
-        .arg("--fragment-retries")
-        .arg("50")
-        .arg("--retries")
-        .arg("20")
-        .arg("--file-access-retries")
-        .arg("10")
-        .arg("--retry-sleep")
-        .arg("2")
-        .arg("--socket-timeout")
-        .arg("30")
-        .arg("--merge-output-format")
-        .arg("mp4")
-        .arg("--no-colors")
-        .arg("--progress-template")
-        .arg("download:%(progress.downloaded_bytes)s|%(progress.total_bytes_estimate)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s")
-        .arg("-P")
-        .arg(format!("home:{}", spec.out_dir.display()))
-        .arg("-P")
-        .arg(format!("temp:{}", spec.temp_dir.display()))
-        .arg("-o")
-        .arg(format!("{}.%(ext)s", spec.stem));
+    if spec.players.is_empty() && !spec.episode_url.is_empty() {
+        let mut tries = 0;
+        spec.players = loop {
+            match find_players(&spec) {
+                Ok(players) => break players,
+                Err(error) => {
+                    if !wait_for_connection(id, "") {
+                        tries += 1;
+                        if tries >= ATTEMPTS_PER_PLAYER && current_status(id) == "running" {
+                            finish_with_error(id, friendly_error(&error.to_string(), false));
+                            return;
+                        }
+                        wait_while_running(id, Duration::from_secs(4 * u64::from(tries)));
+                    }
+                    if current_status(id) != "running" {
+                        settle_stopped(id, &spec.temp_dir);
+                        return;
+                    }
+                }
+            }
+        };
+    }
+    let mut untried = spec.players.len().saturating_sub(1);
+    let mut attempts = 0;
+    let mut second_round = false;
+    let mut stale = now_unix() - spec.resolved_at > LINK_LIFETIME_SECONDS;
+    loop {
+        let before = job_percent(id);
+        let outcome = if spec.url.is_empty() && !spec.players.is_empty() {
+            // Not started yet: look for the wanted quality among the players.
+            if switch_player(&mut spec, &mut untried) {
+                run_download(&spec)
+            } else {
+                Outcome::Failed("aucun lecteur ne répond".to_string())
+            }
+        } else if stale && !spec.players.is_empty() {
+            match resolve_player(&spec.source, &spec.players[0], spec.height) {
+                Ok((link, _)) => {
+                    store_link(&mut spec, link);
+                    run_download(&spec)
+                }
+                Err(error) => Outcome::Failed(error.to_string()),
+            }
+        } else {
+            run_download(&spec)
+        };
+        // A pause pressed at the very end must not hide a finished file.
+        if matches!(outcome, Outcome::Done)
+            && matches!(current_status(id).as_str(), "running" | "pausing")
+        {
+            complete_job(id, &spec);
+            return;
+        }
+        if current_status(id) != "running" {
+            settle_stopped(id, &spec.temp_dir);
+            return;
+        }
+        let error = match outcome {
+            Outcome::Done | Outcome::Stopped => return,
+            Outcome::Failed(error) => error,
+        };
+
+        // Whatever failed, the next try starts from a fresh link.
+        stale = true;
+        if wait_for_connection(id, &spec.url) {
+            if current_status(id) != "running" {
+                settle_stopped(id, &spec.temp_dir);
+                return;
+            }
+            // They only seemed dead.
+            untried = spec.players.len().saturating_sub(1);
+            continue;
+        }
+        if job_percent(id) > before + 1.0 {
+            attempts = 0;
+        }
+        attempts += 1;
+        // The resolver had nothing better than the player page itself.
+        let unresolved = spec
+            .players
+            .first()
+            .is_some_and(|player| player.url == spec.url && !is_media_url(&spec.url));
+        // Never resolved so far (season download): do not insist on a dead one.
+        let unresolved = unresolved || spec.url.is_empty();
+        let full = error.contains("No space left") || error.contains("os error 28");
+        if attempts < ATTEMPTS_PER_PLAYER && !(unresolved && untried > 0) && !full {
+            update_job(id, |job| {
+                job.speed.clear();
+                job.eta.clear();
+            });
+            wait_while_running(id, Duration::from_secs(4 * u64::from(attempts)));
+        } else {
+            let mut switched = !full && switch_player(&mut spec, &mut untried);
+            if !switched && !full && !second_round && current_status(id) == "running" {
+                // A busy host refuses everybody for a moment: once more.
+                second_round = true;
+                untried = spec.players.len();
+                wait_while_running(id, Duration::from_secs(20));
+                switched = switch_player(&mut spec, &mut untried);
+            }
+            if !switched {
+                if current_status(id) == "running" {
+                    finish_with_error(id, friendly_error(&error, spec.players.is_empty()));
+                } else {
+                    settle_stopped(id, &spec.temp_dir);
+                }
+                return;
+            }
+            attempts = 0;
+            stale = false;
+        }
+        if current_status(id) != "running" {
+            settle_stopped(id, &spec.temp_dir);
+            return;
+        }
+    }
+}
+
+fn is_media_url(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    [".m3u8", ".mpd", ".mp4", ".mkv", ".webm", ".m4v", ".mov", ".ts"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+fn friendly_error(error: &str, unknown_player: bool) -> String {
+    let error = error.trim();
+    if error.contains("No space left") {
+        return "Disque plein : libère de la place puis réessaie.".to_string();
+    }
+    if unknown_player && (error.contains("403") || error.contains("404") || error.contains("410")) {
+        return "Le lien a expiré. Supprime cette tâche et relance le téléchargement depuis la fiche."
+            .to_string();
+    }
+    if error.is_empty() {
+        return "Le téléchargement n'a pas pu se terminer.".to_string();
+    }
+    error.chars().take(1200).collect()
+}
+
+fn complete_job(id: &str, spec: &DownloadSpec) {
+    let path = find_output(&spec.out_dir, &spec.stem).filter(|path| {
+        Path::new(path)
+            .metadata()
+            .map(|metadata| metadata.len() > 0)
+            .unwrap_or(false)
+    });
+    let Some(path) = path else {
+        finish_with_error(id, "Le fichier téléchargé est introuvable ou vide.".to_string());
+        return;
+    };
+    remove_temp_dir(&spec.temp_dir);
+    update_job(id, |job| {
+        job.status = "completed".to_string();
+        job.percent = 100.0;
+        job.speed.clear();
+        job.eta.clear();
+        job.total = fs::metadata(&path).map_or(0.0, |file| file.len() as f64);
+        job.received = job.total;
+        job.path = path;
+        job.error.clear();
+    });
+    remove_spec(id);
+    persist_state();
+}
+
+/// Kill yt-dlp and the ffmpeg it may have started.
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{}", child.id())])
+        .stderr(Stdio::null())
+        .status();
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &child.id().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+}
+
+fn ytdlp_arguments(spec: &DownloadSpec) -> Vec<String> {
+    let mut arguments: Vec<String> = [
+        "--ignore-config",
+        "--no-warnings",
+        "--newline",
+        "--no-playlist",
+        "--continue",
+        "--no-overwrites",
+        "--downloader",
+        "native",
+        "--concurrent-fragments",
+        "8",
+        "--abort-on-unavailable-fragments",
+        "--fragment-retries",
+        "10",
+        "--retries",
+        "10",
+        "--file-access-retries",
+        "10",
+        "--retry-sleep",
+        "http:exp=1:10",
+        "--retry-sleep",
+        "fragment:exp=1:10",
+        "--socket-timeout",
+        "30",
+        "--merge-output-format",
+        "mp4",
+        "--no-colors",
+        "--progress-template",
+        "download:progress:%(progress.downloaded_bytes)s|%(progress.total_bytes_estimate)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    if spec.height > 0 {
+        // Select inside the master playlist: a variant link alone would lose
+        // an audio track published separately.
+        let height = spec.height;
+        arguments.push("-f".to_string());
+        arguments.push(format!(
+            "bv*[height={height}]+ba/b[height={height}]/bv*[height<={height}]+ba/b[height<={height}]/bv*+ba/b"
+        ));
+    }
+    // "%" starts a field in a yt-dlp template.
+    let literal = |path: String| path.replace('%', "%%");
+    arguments.extend([
+        "-P".to_string(),
+        format!("home:{}", spec.out_dir.display()),
+        "-P".to_string(),
+        format!("temp:{}", spec.temp_dir.display()),
+        "-o".to_string(),
+        format!("{}.%(ext)s", literal(spec.stem.clone())),
+    ]);
     for (name, value) in &spec.headers {
         let value = value.replace(['\r', '\n'], " ");
         if !value.trim().is_empty() {
-            command.arg("--add-header").arg(format!("{name}: {value}"));
+            arguments.push("--add-header".to_string());
+            arguments.push(format!("{name}: {value}"));
         }
     }
+    arguments.push("--".to_string());
+    arguments.push(spec.url.clone());
+    arguments
+}
+
+/// yt-dlp does not exist on phones.
+fn only_native() -> bool {
+    cfg!(target_os = "android")
+        || std::env::var("FREEFLIX_NATIVE_DOWNLOADS").is_ok_and(|value| value == "1")
+}
+
+/// Pieces left by yt-dlp: only it can continue them.
+fn started_by_ytdlp(temp_dir: &Path) -> bool {
+    fs::read_dir(temp_dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.ends_with(".ytdl") || name.contains(".part-Frag") || name.contains(".mp4.part")
+        })
+    })
+}
+
+/// The built-in downloader asks like a browser and never loses the sound; the
+/// pages and formats it does not know are for yt-dlp.
+fn run_download(spec: &DownloadSpec) -> Outcome {
+    if only_native() {
+        return run_native(spec);
+    }
+    let path = spec.url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    if !is_media_url(&spec.url) || path.ends_with(".mpd") || started_by_ytdlp(&spec.temp_dir) {
+        return match run_ytdlp(spec) {
+            Outcome::Failed(error) if error.contains("403") => match run_native(spec) {
+                Outcome::Failed(_) => Outcome::Failed(error),
+                other => other,
+            },
+            other => other,
+        };
+    }
+    run_native(spec)
+}
+
+fn run_native(spec: &DownloadSpec) -> Outcome {
+    let id = spec.id.as_str();
+    let saved = Mutex::new(Instant::now());
+    let request = native_download::Request {
+        url: &spec.url,
+        headers: &spec.headers,
+        height: spec.height,
+        temp_dir: &spec.temp_dir,
+        out_dir: &spec.out_dir,
+        stem: &spec.stem,
+    };
+    let result = native_download::download(
+        &request,
+        &|| current_status(id) == "running",
+        &|report| {
+            update_job(id, |job| {
+                if job.status == "running" {
+                    job.percent = report.percent.clamp(0.0, 99.0);
+                    job.received = report.received as f64;
+                    job.total = report.total as f64;
+                    let complete = report.percent >= 100.0;
+                    job.speed = if complete {
+                        JOINING_MESSAGE.to_string()
+                    } else {
+                        format_speed(report.speed)
+                    };
+                    let left = report.seconds_left().filter(|_| !complete);
+                    job.eta = left.map(format_seconds).unwrap_or_default();
+                }
+            });
+            show_downloads(false);
+            if let Ok(mut saved) = saved.lock() {
+                if saved.elapsed() > Duration::from_secs(10) {
+                    *saved = Instant::now();
+                    persist_state();
+                }
+            }
+        },
+    );
+    match result {
+        Ok(true) => Outcome::Done,
+        Ok(false) => Outcome::Stopped,
+        Err(error) => Outcome::Failed(error.to_string()),
+    }
+}
+
+fn format_speed(bytes_per_second: f64) -> String {
+    if bytes_per_second <= 0.0 {
+        String::new()
+    } else if bytes_per_second < 1e6 {
+        format!("{:.0} Ko/s", bytes_per_second / 1e3)
+    } else {
+        format!("{:.1} Mo/s", bytes_per_second / 1e6)
+    }
+}
+
+fn format_seconds(seconds: f64) -> String {
+    let seconds = seconds.round() as u64;
+    if seconds >= 3600 {
+        format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    } else {
+        format!("{:02}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+/// One yt-dlp run. A run resumes the fragments left by the previous one.
+fn run_ytdlp(spec: &DownloadSpec) -> Outcome {
+    let id = spec.id.as_str();
+    if spec.url.trim().is_empty() || spec.url.trim_start().starts_with('-') {
+        return Outcome::Failed("URL de téléchargement invalide.".to_string());
+    }
+    let mut command = Command::new(find_tool("yt-dlp"));
     command
-        .arg(&spec.url)
+        .args(ytdlp_arguments(spec))
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no console flashing over the app.
+        command.creation_flags(0x0800_0000);
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) => {
-            update_job_and_persist(&id, |job| {
-                job.status = "error".to_string();
-                job.speed.clear();
-                job.eta.clear();
-                job.error = format!("Impossible de lancer yt-dlp : {error}");
-            });
-            return;
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return run_native(spec),
+        Err(error) => return Outcome::Failed(format!("Impossible de lancer yt-dlp : {error}")),
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let child = Arc::new(Mutex::new(child));
-    if let Ok(mut all) = processes().lock() {
-        all.insert(id.clone(), child.clone());
-    }
-
-    let stdout_id = id.clone();
+    let stdout_id = id.to_string();
     let stdout_thread = thread::spawn(move || {
         if let Some(stdout) = stdout {
-            for line in BufReader::new(stdout).lines().flatten() {
+            for line in BufReader::new(stdout).lines().map_while(|line| line.ok()) {
                 parse_progress(&line, &stdout_id);
             }
         }
@@ -675,7 +1482,7 @@ fn spawn_worker(id: String) {
     let stderr_thread = thread::spawn(move || {
         let mut lines = Vec::new();
         if let Some(stderr) = stderr {
-            for line in BufReader::new(stderr).lines().flatten() {
+            for line in BufReader::new(stderr).lines().map_while(|line| line.ok()) {
                 if !line.trim().is_empty() {
                     lines.push(line);
                     if lines.len() > 20 {
@@ -687,104 +1494,137 @@ fn spawn_worker(id: String) {
         lines
     });
 
-    let mut exit_status = None;
-    loop {
-        let status = child
-            .lock()
-            .ok()
-            .and_then(|mut child| child.try_wait().ok())
-            .flatten();
-        if let Some(status) = status {
-            exit_status = Some(status);
-            break;
+    let mut stopped = false;
+    let mut saved_at = Instant::now();
+    let mut saved_percent = job_percent(id);
+    let success = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) => {}
+            Err(_) => {
+                kill_tree(&mut child);
+                break false;
+            }
+        }
+        // Checked here rather than from the UI: a pause can never slip in
+        // between the launch of the process and its registration.
+        if current_status(id) != "running" {
+            stopped = true;
+            kill_tree(&mut child);
+            let _ = child.wait();
+            break false;
+        }
+        if saved_at.elapsed() > Duration::from_secs(10) {
+            saved_at = Instant::now();
+            let percent = job_percent(id);
+            if percent != saved_percent {
+                saved_percent = percent;
+                persist_state();
+            }
         }
         thread::sleep(Duration::from_millis(200));
-    }
+    };
     let _ = stdout_thread.join();
     let errors = stderr_thread.join().unwrap_or_default();
-    if let Ok(mut all) = processes().lock() {
-        let should_remove = all
-            .get(&id)
-            .map(|current| Arc::ptr_eq(current, &child))
-            .unwrap_or(true);
-        if should_remove {
-            all.remove(&id);
-        }
-    }
-
-    let status_now = current_status(&id);
-    if status_now == "pausing" {
-        update_job_and_persist(&id, |job| {
-            job.status = "paused".to_string();
-            job.speed.clear();
-            job.eta.clear();
-        });
-        return;
-    }
-    if status_now == "cancelled" {
-        remove_temp_dir(&spec.temp_dir);
-        return;
-    }
-    if exit_status.map(|status| status.success()).unwrap_or(false) {
-        let path = find_output(&spec.out_dir, &spec.stem).unwrap_or_default();
-        let valid = !path.is_empty()
-            && Path::new(&path)
-                .metadata()
-                .map(|metadata| metadata.len() > 0)
-                .unwrap_or(false);
-        if valid {
-            remove_temp_dir(&spec.temp_dir);
-            update_job(&id, |job| {
-                job.status = "completed".to_string();
-                job.percent = 100.0;
-                job.speed.clear();
-                job.eta.clear();
-                job.path = path.clone();
-                job.error.clear();
-            });
-            remove_spec(&id);
-            persist_state();
-        } else {
-            update_job_and_persist(&id, |job| {
-                job.status = "error".to_string();
-                job.speed.clear();
-                job.eta.clear();
-                job.error = "Le fichier téléchargé est introuvable ou vide.".to_string();
-            });
-        }
+    if stopped {
+        Outcome::Stopped
+    } else if success {
+        Outcome::Done
     } else {
-        let error = errors.join("\n");
-        let error = if error.trim().is_empty() {
-            "yt-dlp n'a pas pu terminer le téléchargement.".to_string()
-        } else {
-            error.chars().take(1200).collect()
-        };
-        update_job_and_persist(&id, |job| {
-            job.status = "error".to_string();
-            job.speed.clear();
-            job.eta.clear();
-            job.error = error.clone();
-        });
+        Outcome::Failed(errors.join("\n"))
     }
 }
 
-/// Start a download of an already resolved stream (optionally a specific HLS
-/// variant URL). Returns the job id; progress is polled through `download_jobs`.
+/// Queue the download of an already resolved stream. `players` lists the
+/// players able to serve it, the resolved one first: they renew an expired
+/// link and replace a dead host. `height` picks a quality in a master playlist
+/// (0 for the best). Returns the job id; progress is polled through
+/// `download_jobs`.
+#[allow(clippy::too_many_arguments)]
 pub fn start_download(
+    source: String,
+    players: Vec<PlayOption>,
+    height: u32,
     url: String,
     headers: Vec<Header>,
     title: String,
     subfolder: String,
     quality: String,
+    image: String,
 ) -> Result<String> {
     if url.trim().is_empty() {
         return Err(anyhow!("URL de téléchargement vide"));
     }
+    enqueue(source, players, String::new(), height, url, headers, title, subfolder, quality, image)
+}
+
+/// Queue every episode of a season that is neither there nor already queued.
+/// The links are only looked up when their turn comes: they would expire
+/// while waiting. Returns the number of episodes added.
+pub fn download_season(
+    source: String,
+    episodes: Vec<EpisodeOption>,
+    subfolder: String,
+    height: u32,
+    image: String,
+) -> Result<u32> {
+    let quality = if height > 0 {
+        format!("{height}p")
+    } else {
+        "Auto".to_string()
+    };
+    let folder = folder_name(&subfolder);
+    let mut added = 0;
+    for episode in episodes {
+        let known = jobs()
+            .lock()
+            .map(|all| {
+                all.iter().any(|job| {
+                    job.folder == folder
+                        && job.title == episode.title.trim()
+                        && matches!(job.status.as_str(), "queued" | "running" | "pausing" | "completed")
+                        && (job.status != "completed" || Path::new(&job.path).exists())
+                })
+            })
+            .unwrap_or(false);
+        if known || already_there(&downloads_root().join(&folder), &episode.title) {
+            continue;
+        }
+        enqueue(
+            source.clone(),
+            episode.players,
+            episode.url,
+            height,
+            String::new(),
+            Vec::new(),
+            episode.title,
+            subfolder.clone(),
+            quality.clone(),
+            image.clone(),
+        )?;
+        added += 1;
+    }
+    Ok(added)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn enqueue(
+    source: String,
+    players: Vec<PlayOption>,
+    episode_url: String,
+    height: u32,
+    url: String,
+    headers: Vec<Header>,
+    title: String,
+    subfolder: String,
+    quality: String,
+    image: String,
+) -> Result<String> {
     if url.trim_start().starts_with('-') {
         return Err(anyhow!("URL de téléchargement invalide"));
     }
     let id = new_id();
-    let safe_subfolder = sanitize_file_name(&subfolder);
+    let safe_subfolder = folder_name(&subfolder);
     let out_dir = if subfolder.trim().is_empty() {
         downloads_root()
     } else {
@@ -803,14 +1643,45 @@ pub fn start_download(
     };
     // Keep two qualities of the same title distinct instead of silently
     // reusing the first file. "Auto" keeps the clean title filename.
-    let base_stem = sanitize_file_name(&title);
-    let stem = if quality.eq_ignore_ascii_case("Auto") {
-        base_stem
-    } else {
-        sanitize_file_name(&format!("{base_stem} - {quality}"))
-    };
+    let stem = file_stem(&title, &quality);
 
+    // Asking twice for the same file resumes the first job.
+    let duplicate = specs().lock().ok().and_then(|all| {
+        all.values()
+            .find(|spec| spec.out_dir == out_dir && spec.stem == stem)
+            .map(|spec| spec.id.clone())
+    });
+    if let Some(existing) = duplicate {
+        if !current_status(&existing).is_empty() {
+            if let Ok(mut all) = specs().lock() {
+                if let Some(spec) = all.get_mut(&existing) {
+                    // A job from an older version has no player to renew it.
+                    if spec.players.is_empty() {
+                        spec.players = players;
+                        spec.source = source;
+                        spec.height = height;
+                    }
+                }
+            }
+            resume_download(existing.clone());
+            return Ok(existing);
+        }
+    }
+
+    let folder = if subfolder.trim().is_empty() {
+        String::new()
+    } else {
+        safe_subfolder
+    };
     if let Some(existing) = find_output(&out_dir, &stem) {
+        let listed = jobs().lock().ok().and_then(|all| {
+            all.iter()
+                .find(|job| job.status == "completed" && job.path == existing)
+                .map(|job| job.id.clone())
+        });
+        if let Some(id) = listed {
+            return Ok(id);
+        }
         jobs()
             .lock()
             .map_err(|_| anyhow!("état des téléchargements verrouillé"))?
@@ -819,13 +1690,17 @@ pub fn start_download(
                 DownloadJob {
                     id: id.clone(),
                     title,
+                    folder,
                     status: "completed".to_string(),
                     percent: 100.0,
                     speed: String::new(),
                     eta: String::new(),
+                    received: 0.0,
+                    total: 0.0,
                     path: existing,
                     error: String::new(),
                     quality,
+                    image,
                     created_at: now_unix(),
                 },
             );
@@ -835,6 +1710,7 @@ pub fn start_download(
 
     let temp_dir = out_dir.join(".temp").join(&id);
     fs::create_dir_all(&temp_dir)?;
+    let unresolved = url.is_empty();
     let converted_headers = headers
         .into_iter()
         .map(|header| (header.name, header.value))
@@ -853,6 +1729,12 @@ pub fn start_download(
                 out_dir,
                 temp_dir,
                 stem,
+                source,
+                players,
+                episode_url,
+                height,
+                // Without a link yet, the worker starts by asking for one.
+                resolved_at: if unresolved { 0 } else { now_unix() },
             },
         );
     jobs()
@@ -863,19 +1745,22 @@ pub fn start_download(
             DownloadJob {
                 id: id.clone(),
                 title,
-                status: "running".to_string(),
+                folder,
+                status: "queued".to_string(),
                 percent: 0.0,
                 speed: String::new(),
                 eta: String::new(),
+                received: 0.0,
+                total: 0.0,
                 path: String::new(),
                 error: String::new(),
                 quality,
+                image,
                 created_at: now_unix(),
             },
         );
     persist_state();
-    let worker_id = id.clone();
-    thread::spawn(move || spawn_worker(worker_id));
+    pump_queue();
     Ok(id)
 }
 
@@ -886,51 +1771,66 @@ pub fn download_jobs() -> Vec<DownloadJob> {
 }
 
 pub fn pause_download(id: String) {
-    update_job(&id, |job| {
-        if job.status == "running" {
-            job.status = "pausing".to_string();
-            job.speed.clear();
-            job.eta.clear();
+    update_job_and_persist(&id, |job| {
+        // The worker stops yt-dlp, then turns "pausing" into "paused".
+        match job.status.as_str() {
+            "running" => job.status = "pausing".to_string(),
+            "queued" => job.status = "paused".to_string(),
+            _ => return,
         }
+        job.speed.clear();
+        job.eta.clear();
     });
-    persist_state();
-    let child = processes().lock().ok().and_then(|all| all.get(&id).cloned());
-    if let Some(child) = child {
-        if let Ok(mut child) = child.lock() {
-            let _ = child.kill();
-        }
-    }
+    pump_queue();
 }
 
 pub fn resume_download(id: String) {
-    let status = current_status(&id);
-    if status != "paused" && status != "error" && status != "cancelled" {
+    update_job_and_persist(&id, |job| {
+        match job.status.as_str() {
+            "error" | "paused" | "cancelled" => job.error.clear(),
+            _ => return,
+        }
+        job.status = "queued".to_string();
+    });
+    pump_queue();
+}
+
+fn is_active(id: &str) -> bool {
+    active().lock().map(|all| all.contains(id)).unwrap_or(false)
+}
+
+/// Drop the partial files, unless a worker still owns them: it does it itself
+/// once yt-dlp has stopped.
+fn discard_partial(id: &str) {
+    if is_active(id) {
         return;
     }
-    update_job(&id, |job| {
-        job.status = "running".to_string();
-        job.error.clear();
-    });
-    persist_state();
-    let worker_id = id.clone();
-    thread::spawn(move || spawn_worker(worker_id));
+    let temp_dir = specs()
+        .lock()
+        .ok()
+        .and_then(|all| all.get(id).map(|spec| spec.temp_dir.clone()));
+    if let Some(temp_dir) = temp_dir {
+        remove_temp_dir(&temp_dir);
+    }
 }
 
 pub fn cancel_download(id: String) {
-    update_job(&id, |job| {
-        if job.status == "running" || job.status == "pausing" || job.status == "paused" {
+    update_job_and_persist(&id, |job| {
+        if matches!(
+            job.status.as_str(),
+            "queued" | "running" | "pausing" | "paused" | "error"
+        ) {
             job.status = "cancelled".to_string();
+            job.percent = 0.0;
             job.speed.clear();
             job.eta.clear();
+            job.error.clear();
         }
     });
-    persist_state();
-    let child = processes().lock().ok().and_then(|all| all.get(&id).cloned());
-    if let Some(child) = child {
-        if let Ok(mut child) = child.lock() {
-            let _ = child.kill();
-        }
+    if current_status(&id) == "cancelled" {
+        discard_partial(&id);
     }
+    pump_queue();
 }
 
 /// Remove a job, optionally deleting its completed file. Files outside the
@@ -955,9 +1855,18 @@ pub fn remove_download(id: String, delete_file: bool) -> Result<()> {
     cancel_download(id.clone());
     if !path.is_empty() {
         let path = PathBuf::from(&path);
-        if let Some((_, target)) = safe_download_path(&path) {
+        if let Some((root, target)) = safe_download_path(&path) {
             if target.is_file() {
                 fs::remove_file(&target)?;
+                // An empty season folder has no use left.
+                let folders = target.ancestors().skip(1);
+                for folder in folders.take_while(|folder| *folder != root) {
+                    // `.temp` is ours, and only goes when it is empty too.
+                    let _ = fs::remove_dir(folder.join(".temp"));
+                    if fs::remove_dir(folder).is_err() {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -973,6 +1882,8 @@ pub fn remove_download(id: String, delete_file: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    pub(super) static OFFLINE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
     use super::*;
 
     static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1038,13 +1949,17 @@ mod tests {
         DownloadJob {
             id: id.to_string(),
             title: format!("Vidéo {id}"),
+            folder: "Série - Saison 1".to_string(),
             status: status.to_string(),
             percent: 42.5,
             speed: "1.2MiB/s".to_string(),
             eta: "00:30".to_string(),
+            received: 0.0,
+            total: 0.0,
             path: format!("/tmp/out/{id}.mp4"),
             error: String::new(),
             quality: "1080p".to_string(),
+            image: String::new(),
             created_at,
         }
     }
@@ -1059,7 +1974,28 @@ mod tests {
             out_dir: PathBuf::from("/tmp/out"),
             temp_dir: PathBuf::from(format!("/tmp/out/.temp/{id}")),
             stem: "Video".to_string(),
+            source: "Coflix".to_string(),
+            players: vec![PlayOption {
+                name: "Uqload".to_string(),
+                url: "https://uqload.example/e/1".to_string(),
+                headers: vec![Header {
+                    name: "Referer".to_string(),
+                    value: "https://coflix.ac/".to_string(),
+                }],
+                language: "VF".to_string(),
+                slot_json: String::new(),
+            }],
+            episode_url: String::new(),
+            height: 1080,
+            resolved_at: 77,
         }
+    }
+
+    #[test]
+    fn folders_never_leave_the_downloads() {
+        assert_eq!(folder_name("From/Saison 1"), "From/Saison 1");
+        assert_eq!(folder_name("/A: B?//Saison 1 /"), "A_ B_/Saison 1");
+        assert!(!folder_name("../../etc").split('/').any(|part| part == ".."));
     }
 
     #[test]
@@ -1118,6 +2054,11 @@ mod tests {
         assert_eq!(loaded_spec.out_dir, PathBuf::from("/tmp/out"));
         assert_eq!(loaded_spec.temp_dir, PathBuf::from("/tmp/out/.temp/dl-a"));
         assert_eq!(loaded_spec.stem, "Video");
+        assert_eq!(loaded_job.folder, "Série - Saison 1");
+        assert_eq!((loaded_spec.height, loaded_spec.resolved_at), (1080, 77));
+        assert_eq!(loaded_spec.source, "Coflix");
+        assert_eq!(loaded_spec.players[0].url, "https://uqload.example/e/1");
+        assert_eq!(loaded_spec.players[0].headers[0].name, "Referer");
     }
 
     #[test]
@@ -1156,14 +2097,12 @@ mod tests {
 
         let find = |id: &str| loaded.jobs.iter().find(|job| job.id == id).expect("job");
         let running = find("job-running");
-        assert_eq!(running.status, "paused");
-        assert_eq!(running.error, INTERRUPTED_MESSAGE);
+        assert_eq!(running.status, "queued", "continues by itself");
         assert_eq!(running.percent, 25.0);
         assert!(running.speed.is_empty());
         assert!(running.eta.is_empty());
         let pausing = find("job-pausing");
         assert_eq!(pausing.status, "paused");
-        assert_eq!(pausing.error, INTERRUPTED_MESSAGE);
         assert_eq!(pausing.percent, 50.0);
         assert!(pausing.speed.is_empty());
         assert!(pausing.eta.is_empty());
@@ -1186,8 +2125,7 @@ mod tests {
             .iter()
             .find(|job| job.id == "job-running")
             .expect("persisted job");
-        assert_eq!(persisted_running.status, "paused");
-        assert_eq!(persisted_running.error, INTERRUPTED_MESSAGE);
+        assert_eq!(persisted_running.status, "queued");
         assert!(!persisted.specs.contains_key("job-completed"));
         assert!(persisted.specs.contains_key("job-running"));
     }
@@ -1276,22 +2214,436 @@ mod tests {
     }
 
     #[test]
+    fn names_and_arguments_are_safe_for_ytdlp() {
+        let long = "é".repeat(200);
+        assert!(sanitize_file_name(&long).len() <= 160);
+        let mut spec = test_spec("dl-percent");
+        spec.stem = "100% loup".to_string();
+        let arguments = ytdlp_arguments(&spec);
+        assert!(arguments.contains(&"100%% loup.%(ext)s".to_string()));
+        assert!(arguments.iter().any(|value| value.contains("[height=1080]")));
+        assert_eq!(arguments[arguments.len() - 2], "--");
+        assert!(is_media_url("https://cdn/x/master.m3u8?t=1"));
+        assert!(!is_media_url("https://host/e/sx12ojslvg2p"));
+    }
+
+    /// Full queue against a local server: needs yt-dlp, no network.
+    #[test]
+    #[ignore = "runs yt-dlp"]
+    fn queue_pause_resume_and_player_fallback() {
+        use std::io::{Read, Write};
+        let _lock = lock_env();
+        let dir = temp_dir("queue");
+        let mut env = EnvGuard::new();
+        env.set("FREEFLIX_DOWNLOAD_STATE", dir.0.join("state.json").as_os_str());
+        env.set("FREEFLIX_DOWNLOAD_DIR", dir.0.join("out").as_os_str());
+
+        // Slow 3 MB file on /good.mp4, 403 anywhere else.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in server.incoming().flatten() {
+                thread::spawn(move || {
+                    let mut stream = stream;
+                    let mut request = [0u8; 4096];
+                    let read = stream.read(&mut request).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..read]).to_string();
+                    if !request.contains("/good.mp4") {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        return;
+                    }
+                    let size = 3_000_000usize;
+                    let start: usize = request
+                        .to_ascii_lowercase()
+                        .split("range: bytes=")
+                        .nth(1)
+                        .and_then(|rest| rest.split('-').next()?.trim().parse().ok())
+                        .unwrap_or(0);
+                    let head = format!(
+                        "HTTP/1.1 {}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{size}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        if start > 0 { "206 Partial Content" } else { "200 OK" },
+                        size - 1,
+                        size - start
+                    );
+                    if stream.write_all(head.as_bytes()).is_err() || request.starts_with("HEAD") {
+                        return;
+                    }
+                    for _ in 0..(size - start).div_ceil(50_000) {
+                        if stream.write_all(&[7u8; 50_000]).is_err() {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                });
+            }
+        });
+        let player = |path: &str| PlayOption {
+            name: path.to_string(),
+            url: format!("{base}/{path}"),
+            headers: Vec::new(),
+            language: String::new(),
+            slot_json: String::new(),
+        };
+        let start = |title: &str, players: Vec<PlayOption>| {
+            start_download(
+                "GoldenMS".to_string(),
+                players.clone(),
+                0,
+                players[0].url.clone(),
+                Vec::new(),
+                title.to_string(),
+                "Série - Saison 1".to_string(),
+                "Auto".to_string(),
+                String::new(),
+            )
+            .unwrap()
+        };
+        let wait = |id: &str, wanted: &str| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while current_status(id) != wanted {
+                assert!(
+                    Instant::now() < end,
+                    "{id}: {} instead of {wanted}: {:?}",
+                    current_status(id),
+                    download_jobs()
+                );
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+
+        let first = start("Un", vec![player("good.mp4")]);
+        let second = start("Deux", vec![player("good.mp4")]);
+        let third = start("Trois", vec![player("bad.mp4"), player("good.mp4")]);
+        assert_eq!(current_status(&third), "queued", "two downloads at a time");
+        assert_eq!(start("Trois", vec![player("bad.mp4")]), third, "no duplicate");
+
+        // Pausing frees a slot; the partial file is kept and resumed.
+        while job_percent(&first) < 10.0 {
+            assert_eq!(current_status(&first), "running");
+            thread::sleep(Duration::from_millis(50));
+        }
+        pause_download(first.clone());
+        wait(&first, "paused");
+        wait(&third, "running");
+        resume_download(first.clone());
+        for id in [&first, &second, &third] {
+            wait(id, "completed");
+        }
+        let out = dir.0.join("out").join("Série - Saison 1");
+        for name in ["Un", "Deux", "Trois"] {
+            let size = fs::metadata(out.join(format!("{name}.mp4"))).unwrap().len();
+            assert_eq!(size, 3_000_000, "{name}");
+        }
+
+        // Cancelling leaves nothing behind.
+        let cancelled = start("Quatre", vec![player("good.mp4")]);
+        thread::sleep(Duration::from_secs(2));
+        cancel_download(cancelled.clone());
+        let end = Instant::now() + Duration::from_secs(10);
+        while is_active(&cancelled) || out.join(".temp").exists() {
+            assert!(Instant::now() < end, "partial files left behind");
+            thread::sleep(Duration::from_millis(50));
+        }
+        for job in download_jobs() {
+            remove_download(job.id, false).unwrap();
+        }
+    }
+
+    /// Every failure a host can cause, against a local server:
+    /// FAILURE_SERVER=http://127.0.0.1:18801, run once for each engine.
+    #[test]
+    #[ignore = "needs the failing server"]
+    fn downloads_survive_failures() {
+        let Ok(base) = std::env::var("FAILURE_SERVER") else {
+            return;
+        };
+        let _lock = lock_env();
+        let dir = temp_dir("failures");
+        let mut env = EnvGuard::new();
+        env.set("FREEFLIX_DOWNLOAD_STATE", dir.0.join("state.json").as_os_str());
+        env.set("FREEFLIX_DOWNLOAD_DIR", dir.0.join("out").as_os_str());
+        let player = |path: &str| PlayOption {
+            name: path.to_string(),
+            url: format!("{base}/{path}"),
+            headers: Vec::new(),
+            language: String::new(),
+            slot_json: String::new(),
+        };
+        let cases: &[(&str, &[&str])] = &[
+            ("normal", &["ok/ts/p.m3u8"]),
+            ("son separe", &["ok/sep/master.m3u8"]),
+            ("fmp4", &["ok/fmp4/p.m3u8"]),
+            ("chiffre", &["ok/aes/p.m3u8"]),
+            ("coupures", &["flaky/ts/p.m3u8"]),
+            ("premier mort", &["gone/ts/p.m3u8", "refused/ts/p.m3u8", "ok/ts/p.m3u8"]),
+            ("page web", &["html/ts/p.m3u8", "ok/ts/p.m3u8"]),
+            ("images", &["png/ts/p.m3u8", "ok/ts/p.m3u8"]),
+            ("meurt a la moitie", &["half/ts/p.m3u8", "ok/sep/master.m3u8"]),
+            ("fichier", &["ok/film.mp4"]),
+            ("fichier coupe", &["cut/film.mp4"]),
+            ("fichier sans reprise", &["norange/film.mp4"]),
+        ];
+        let episodes = cases
+            .iter()
+            .map(|(title, paths)| EpisodeOption {
+                title: title.to_string(),
+                url: format!("{base}/{title}"),
+                players: paths.iter().map(|path| player(path)).collect(),
+            })
+            .collect::<Vec<_>>();
+        let season = |episodes: Vec<EpisodeOption>| {
+            download_season("Test".into(), episodes, "Pannes/Saison 1".into(), 0, String::new()).unwrap()
+        };
+        let started = Instant::now();
+        let elapsed = || started.elapsed().as_secs();
+        assert_eq!(season(episodes.clone()) as usize, cases.len());
+        assert_eq!(season(episodes.clone()), 0, "nothing twice");
+        let settle = |titles: &[&str], limit: u64| {
+            while download_jobs().iter().any(|job| {
+                titles.contains(&job.title.as_str())
+                    && !matches!(job.status.as_str(), "completed" | "error" | "paused")
+            }) && elapsed() < limit
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
+        };
+        let titles: Vec<&str> = cases.iter().map(|(title, _)| *title).collect();
+        settle(&titles, 150);
+        let probe = |path: &str| {
+            let output = Command::new("ffprobe")
+                .args(["-v", "error", "-show_entries", "stream=codec_type:format=duration"])
+                .args(["-of", "csv=p=0", path])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stdout).replace('\n', " ");
+            let whole = text.contains("video")
+                && text.contains("audio")
+                && text
+                    .split_whitespace()
+                    .filter_map(|part| part.parse::<f64>().ok())
+                    .any(|time| (39.0..42.0).contains(&time));
+            (whole, text)
+        };
+        let mut wrong = Vec::new();
+        let mut check = |title: &str| {
+            let job = download_jobs().into_iter().find(|job| job.title == title).unwrap();
+            let (whole, text) = probe(&job.path);
+            println!("CASE {title}: {} {} {text} {}", job.status, job.path.rsplit('.').next().unwrap(), job.error);
+            if job.status != "completed" || !whole {
+                wrong.push(title.to_string());
+            }
+        };
+        titles.iter().for_each(|title| check(title));
+        println!("CASE time {}s", elapsed());
+
+        // Network lost in the middle, then back; pause, then resume.
+        let one = |title: &str| EpisodeOption {
+            title: title.into(),
+            url: format!("{base}/{title}"),
+            players: vec![player("slow/ts/p.m3u8")],
+        };
+        let state = |title: &str| {
+            download_jobs().into_iter().find(|job| job.title == title).unwrap()
+        };
+        season(vec![one("pause"), one("reseau")]);
+        while state("pause").percent < 15.0 && elapsed() < 200 {
+            thread::sleep(Duration::from_millis(20));
+        }
+        pause_download(state("pause").id);
+        settle(&["pause"], 200);
+        let paused = state("pause");
+        println!("CASE paused at {:.0} {}", paused.percent, paused.status);
+        assert_eq!(paused.status, "paused");
+        assert!(paused.percent > 0.0);
+        OFFLINE.store(true, std::sync::atomic::Ordering::Relaxed);
+        season(vec![EpisodeOption {
+            players: vec![player("gone/ts/p.m3u8"), player("ok/ts/p.m3u8")],
+            ..one("hors ligne")
+        }]);
+        thread::sleep(Duration::from_secs(2));
+        let waiting = state("hors ligne");
+        println!("CASE offline: {} {}", waiting.status, waiting.speed);
+        assert_eq!((waiting.status.as_str(), waiting.speed.as_str()), ("running", OFFLINE_MESSAGE));
+        OFFLINE.store(false, std::sync::atomic::Ordering::Relaxed);
+        resume_download(paused.id);
+        settle(&["pause", "reseau", "hors ligne"], 260);
+        ["pause", "reseau", "hors ligne"].iter().for_each(|title| check(title));
+        println!("CASE time {}s", elapsed());
+
+        // Deleting leaves nothing.
+        for job in download_jobs() {
+            remove_download(job.id, true).unwrap();
+        }
+        let left = fs::read_dir(dir.0.join("out")).map_or(0, |entries| entries.count());
+        println!("CASE left {left}");
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(left, 0);
+    }
+
+    /// The quality of each episode, against the local test season:
+    /// FAKE_SERVER=http://127.0.0.1:18800
+    #[test]
+    #[ignore = "needs the test season"]
+    fn the_wanted_quality_is_found_or_approached() {
+        let Ok(base) = std::env::var("FAKE_SERVER") else {
+            return;
+        };
+        let _lock = lock_env();
+        let dir = temp_dir("qualities");
+        let mut env = EnvGuard::new();
+        env.set("FREEFLIX_DOWNLOAD_STATE", dir.0.join("state.json").as_os_str());
+        env.set("FREEFLIX_DOWNLOAD_DIR", dir.0.join("out").as_os_str());
+        // a: 1080 720 360, b: 1080 480, c: 2160, x: dead.
+        let run = |title: &str, players: &str, height: u32| {
+            let players = players
+                .chars()
+                .map(|name| PlayOption {
+                    name: name.to_string(),
+                    url: format!("{base}/e1/{name}/master.m3u8"),
+                    headers: Vec::new(),
+                    language: String::new(),
+                    slot_json: String::new(),
+                })
+                .collect();
+            let episode = EpisodeOption {
+                title: title.into(),
+                url: title.into(),
+                players,
+            };
+            download_season("Test".into(), vec![episode], "Série/Saison 1".into(), height, String::new()).unwrap();
+            let find = || download_jobs().into_iter().find(|job| job.title == title).unwrap();
+            let started = Instant::now();
+            while !matches!(find().status.as_str(), "completed" | "error")
+                && started.elapsed().as_secs() < 25
+            {
+                thread::sleep(Duration::from_millis(50));
+            }
+            let job = find();
+            let name = Path::new(&job.path).file_name().unwrap().to_string_lossy().into_owned();
+            println!("QUALITY {title} {players_height}: {} {name}", job.quality, players_height = height);
+            (job.quality, name)
+        };
+        // Exactly the quality, even from the second or third player.
+        assert_eq!(run("E1", "xab", 480), ("480p".into(), "E1 - 480p.mp4".into()));
+        assert_eq!(run("E2", "bca", 720).0, "720p");
+        // Missing everywhere: high stays high, low stays low.
+        assert_eq!(run("E3", "cb", 720), ("1080p".into(), "E3 - 1080p.mp4".into()));
+        assert_eq!(run("E4", "cb", 360).0, "480p");
+        // Nothing twice, whatever the quality.
+        let again = EpisodeOption {
+            title: "E4".into(),
+            url: "E4".into(),
+            players: Vec::new(),
+        };
+        let folder = "Série/Saison 1".to_string();
+        assert_eq!(download_season("Test".into(), vec![again], folder, 1080, String::new()).unwrap(), 0);
+    }
+
+    /// Real HLS episode: progress, pause, then resume with a dead link.
+    #[test]
+    #[ignore = "network"]
+    fn live_episode_survives_an_expired_link() {
+        use crate::api::media::{episode_players, open_season};
+        let _lock = lock_env();
+        let dir = temp_dir("live");
+        let mut env = EnvGuard::new();
+        env.set("FREEFLIX_DOWNLOAD_STATE", dir.0.join("state.json").as_os_str());
+        env.set("FREEFLIX_DOWNLOAD_DIR", dir.0.join("out").as_os_str());
+        let source = "French-Stream".to_string();
+        let url = "https://french-stream.net/15110779-from-saison-1.html".to_string();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let season = runtime.block_on(open_season(source.clone(), url)).unwrap();
+        let episode = season.groups[0].episodes[0].clone();
+        let mut players = episode.players;
+        if players.is_empty() {
+            players = runtime
+                .block_on(episode_players(source.clone(), episode.url))
+                .unwrap();
+        }
+        eprintln!("{} players", players.len());
+        let (index, link) = players
+            .iter()
+            .enumerate()
+            .find_map(|(index, player)| match resolve_player(&source, player, 0) {
+                Ok((link, _)) => Some((index, link)),
+                Err(error) => {
+                    eprintln!("{}: {error}", player.name);
+                    None
+                }
+            })
+            .expect("a working player");
+        players.rotate_left(index);
+        eprintln!("{} -> {}", players[0].name, link.0);
+        let headers = link
+            .1
+            .into_iter()
+            .map(|(name, value)| Header { name, value })
+            .collect();
+        let id = start_download(
+            source,
+            players,
+            0,
+            link.0,
+            headers,
+            "Episode 1".to_string(),
+            "From - Saison 1".to_string(),
+            "Auto".to_string(),
+            String::new(),
+        )
+        .unwrap();
+        let reach = |percent: f64| {
+            let end = Instant::now() + Duration::from_secs(75);
+            loop {
+                let job = download_jobs().remove(0);
+                if job.percent >= percent {
+                    eprintln!("{:.1}% {} {}", job.percent, job.speed, job.eta);
+                    return job.percent;
+                }
+                assert!(Instant::now() < end && job.status != "error", "{job:?}");
+                thread::sleep(Duration::from_millis(300));
+            }
+        };
+        let before = reach(1.0);
+        pause_download(id.clone());
+        while current_status(&id) != "paused" || is_active(&id) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        if let Some(spec) = specs().lock().unwrap().get_mut(&id) {
+            spec.url = "https://127.0.0.1:9/expired.m3u8".to_string();
+            spec.resolved_at = 0;
+        }
+        resume_download(id.clone());
+        reach(before + 1.0);
+        cancel_download(id.clone());
+        while is_active(&id) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!dir.0.join("out/From - Saison 1").exists());
+    }
+
+    #[test]
     #[ignore]
     fn download_smoke() {
         std::env::set_var("FREEFLIX_DOWNLOAD_DIR", "/tmp/freeflix-download-test");
         let id = start_download(
+            String::new(),
+            Vec::new(),
+            0,
             "https://www.w3schools.com/html/mov_bbb.mp4".to_string(),
             Vec::new(),
             "FreeFlix download test".to_string(),
             String::new(),
             "Auto".to_string(),
+            String::new(),
         )
         .expect("start");
         loop {
             let all = download_jobs();
             if let Some(job) = all.iter().find(|job| job.id == id) {
                 eprintln!("{} {:.1}% {}", job.status, job.percent, job.speed);
-                if job.status != "running" && job.status != "pausing" {
+                if !matches!(job.status.as_str(), "queued" | "running" | "pausing") {
                     assert_eq!(job.status, "completed", "error: {}", job.error);
                     assert!(Path::new(&job.path).is_file(), "missing {}", job.path);
                     break;

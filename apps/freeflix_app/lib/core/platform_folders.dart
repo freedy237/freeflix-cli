@@ -1,0 +1,25 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+import '../src/rust/api/simple.dart';
+
+const _channel = MethodChannel('app.freeflix/platform');
+
+/// Android has no home directory: tell the Rust core where to keep the history
+/// and the downloads. Does nothing on the other systems.
+Future<void> preparePlatformFolders() async {
+  if (!Platform.isAndroid) return;
+  final folders = await _channel.invokeMapMethod<String, String>('folders');
+  final state = folders?['state'];
+  final downloads = folders?['downloads'];
+  if (state == null || downloads == null) return;
+  setPlatformFolders(state: state, downloads: downloads);
+}
+
+/// Ask for the right to write in the Download folder, on the Android versions
+/// that need it.
+Future<bool> ensureDownloadAccess() async {
+  if (!Platform.isAndroid) return true;
+  return await _channel.invokeMethod<bool>('requestStorage') ?? false;
+}

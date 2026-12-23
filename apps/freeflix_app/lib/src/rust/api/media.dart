@@ -7,13 +7,25 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `anilist_url`, `base_url`, `cinemeta_info`, `client`, `core_headers`, `decode_base64_url`, `encode_url_field`, `enrich_media_info`, `episode_players_inner`, `episode_title`, `episode_url`, `find_bare_episode`, `find_ep_marker`, `find_marked_number`, `find_sxxexx`, `goldenms_episode_url`, `goldenms_media_url`, `goldenms_season_url`, `goldenms_seasons`, `grouped_cinemeta_videos`, `guess_show`, `header_list`, `home_feed_inner`, `infer_player_language`, `is_bad_title_word`, `is_movie`, `is_word_byte`, `last_number`, `leading_episode_number`, `legacy_goldenms_ids`, `media_card`, `media_info`, `next_episode_inner`, `normalize_language`, `nyaa_url`, `open_media_inner`, `open_season_inner`, `papy_cinemeta`, `papy_seasons`, `papystreaming_url`, `parse_goldenms_url`, `parse_hls_variants`, `parse_nyaa_url`, `parse_papystreaming_url`, `parse_yts_url`, `play_option_with_language`, `play_option`, `remove_delimited`, `remove_title_word`, `remove_title_words`, `resolve_play_inner`, `resume_episode_inner`, `resume_goldenms_legacy`, `season_url`, `yts_url`
+// These functions are ignored because they are not marked as `pub`: `anilist_url`, `anime_origin`, `base_url`, `cached_page`, `cinemeta_info`, `client`, `core_headers`, `decode_base64_url`, `encode_url_field`, `enrich_media_info`, `episode_players_inner`, `episode_title`, `episode_url`, `find_bare_episode`, `find_ep_marker`, `find_marked_number`, `find_sxxexx`, `first_piece`, `goldenms_episode_url`, `goldenms_media_url`, `goldenms_season_url`, `goldenms_seasons`, `grouped_cinemeta_videos`, `guess_show`, `header_list`, `hls_audio_groups`, `home_cache_path`, `home_catalogue`, `home_from_json`, `home_part_inner`, `home_source`, `home_to_json`, `infer_player_language`, `is_bad_title_word`, `is_disguised`, `is_movie`, `is_word_byte`, `last_number`, `leading_episode_number`, `legacy_goldenms_ids`, `media_card`, `media_info`, `next_episode_inner`, `nominal_height`, `normalize_language`, `nyaa_url`, `open_media_inner`, `open_season_inner`, `papy_cinemeta`, `papy_seasons`, `papystreaming_url`, `parse_goldenms_url`, `parse_hls_variants`, `parse_nyaa_url`, `parse_papystreaming_url`, `parse_yts_url`, `play_option_with_language`, `play_option`, `playlist`, `probe_stream_inner`, `remove_delimited`, `remove_title_word`, `remove_title_words`, `resolve_play_inner`, `resume_episode_inner`, `resume_goldenms_legacy`, `season_url`, `store_home_feed`, `store_page`, `yts_url`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `GoldenMsUrl`, `NyaaUrl`, `PapyUrl`, `YtsUrl`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
-/// Home rails: films and series from the Coflix catalogue, live matches from
-/// YacineTV. A source that fails simply leaves its rail empty.
-Future<HomeFeed> homeFeed() => RustLib.instance.api.crateApiMediaHomeFeed();
+/// Home rails of the previous session, shown while the fresh ones load.
+Future<HomeFeed> cachedHomeFeed({required String language}) =>
+    RustLib.instance.api.crateApiMediaCachedHomeFeed(language: language);
+
+/// One part of the home page. The app loads them side by side and shows each
+/// as soon as it is ready; a source that fails leaves its part empty.
+Future<HomeFeed> homePart({required String name, required String language}) =>
+    RustLib.instance.api.crateApiMediaHomePart(name: name, language: language);
+
+/// Keep the rails for the next launch.
+Future<void> saveHomeFeed({required HomeFeed feed, required String language}) =>
+    RustLib.instance.api.crateApiMediaSaveHomeFeed(
+      feed: feed,
+      language: language,
+    );
 
 /// Load one movie/series/live event. Movie players are inline; series seasons
 /// are loaded lazily with `open_season`.
@@ -98,6 +110,22 @@ Future<List<StreamVariant>> streamVariants({
 }) => RustLib.instance.api.crateApiMediaStreamVariants(
   url: url,
   headers: headers,
+);
+
+/// Check that a stream delivers video, down to its first piece. mpv takes up
+/// to half a minute to find out that a link is dead, one player at a time;
+/// this runs on several players at once. `max_height` is the quality that
+/// will be opened (0 for the best), unless `quality_url` names one.
+Future<StreamProbe> probeStream({
+  required String url,
+  required List<Header> headers,
+  required int maxHeight,
+  required String qualityUrl,
+}) => RustLib.instance.api.crateApiMediaProbeStream(
+  url: url,
+  headers: headers,
+  maxHeight: maxHeight,
+  qualityUrl: qualityUrl,
 );
 
 class EpisodeOption {
@@ -500,6 +528,37 @@ class SeasonRef {
           url == other.url;
 }
 
+/// What a player really delivers.
+class StreamProbe {
+  /// Qualities of the playlist, best first; empty for a single file.
+  final List<StreamVariant> variants;
+
+  /// Address of the quality that was checked, empty for a single file.
+  final String checked;
+
+  /// What to give the player for it: a local copy of its playlist when
+  /// possible, else the same address.
+  final String playUrl;
+
+  const StreamProbe({
+    required this.variants,
+    required this.checked,
+    required this.playUrl,
+  });
+
+  @override
+  int get hashCode => variants.hashCode ^ checked.hashCode ^ playUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StreamProbe &&
+          runtimeType == other.runtimeType &&
+          variants == other.variants &&
+          checked == other.checked &&
+          playUrl == other.playUrl;
+}
+
 class StreamResult {
   final String url;
   final List<Header> headers;
@@ -525,12 +584,16 @@ class StreamVariant {
   final BigInt bandwidth;
   final String url;
 
+  /// Sound of this quality when the playlist keeps it apart, else empty.
+  final String audioUrl;
+
   const StreamVariant({
     required this.label,
     required this.width,
     required this.height,
     required this.bandwidth,
     required this.url,
+    required this.audioUrl,
   });
 
   @override
@@ -539,7 +602,8 @@ class StreamVariant {
       width.hashCode ^
       height.hashCode ^
       bandwidth.hashCode ^
-      url.hashCode;
+      url.hashCode ^
+      audioUrl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -550,5 +614,6 @@ class StreamVariant {
           width == other.width &&
           height == other.height &&
           bandwidth == other.bandwidth &&
-          url == other.url;
+          url == other.url &&
+          audioUrl == other.audioUrl;
 }

@@ -17,12 +17,8 @@ const SUPPORTED_SOURCES: &[&str] = &[
     "French-Stream",
     "Coflix",
     "HiAnime",
-    "GoldenAnime",
     "French-Manga",
     "GoldenMS",
-    "Papystreaming",
-    "YTS",
-    "Nyaa",
 ];
 
 #[derive(Clone, Debug)]
@@ -83,23 +79,46 @@ pub struct PlaybackProgress {
     pub duration: f64,
 }
 
-fn state_dir() -> Result<PathBuf> {
-    if let Ok(directory) = std::env::var("FREEFLIX_STATE_DIR") {
-        if !directory.trim().is_empty() {
-            return Ok(PathBuf::from(directory));
-        }
+pub(crate) fn state_dir() -> Result<PathBuf> {
+    let directory = resolve_state_dir(std::env::consts::OS, |name| {
+        std::env::var(name).ok().filter(|value| !value.trim().is_empty())
+    })
+    .ok_or_else(|| anyhow!("dossier personnel introuvable"))?;
+    // Several small files are written there on their own.
+    let _ = fs::create_dir_all(&directory);
+    Ok(directory)
+}
+
+/// The folder of the terminal version, which differs on each system.
+fn resolve_state_dir(system: &str, get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if let Some(directory) = get("FREEFLIX_STATE_DIR") {
+        return Some(PathBuf::from(directory));
     }
-    if let Ok(directory) = std::env::var("XDG_DATA_HOME") {
-        if !directory.trim().is_empty() {
-            return Ok(Path::new(&directory).join("AutoFlixCLI"));
+    match system {
+        // There is no HOME on Windows.
+        "windows" => {
+            let local = get("LOCALAPPDATA").map(PathBuf::from).or_else(|| {
+                Some(Path::new(&get("USERPROFILE")?).join("AppData").join("Local"))
+            })?;
+            Some(local.join("PaulExplorer").join("AutoFlixCLI"))
         }
+        "macos" => Some(Path::new(&get("HOME")?).join("Library/Application Support/AutoFlixCLI")),
+        _ => match get("XDG_DATA_HOME") {
+            Some(directory) => Some(Path::new(&directory).join("AutoFlixCLI")),
+            None => Some(Path::new(&get("HOME")?).join(".local/share/AutoFlixCLI")),
+        },
     }
-    let home = std::env::var("HOME").map_err(|_| anyhow!("HOME non défini"))?;
-    Ok(Path::new(&home).join(".local/share/AutoFlixCLI"))
 }
 
 fn progress_path() -> Result<PathBuf> {
     Ok(state_dir()?.join("progress.json"))
+}
+
+/// Held around every read-modify-write of `progress.json`: the player saves the
+/// position and the statistics at the same moment, and one would erase the other.
+pub(crate) fn progress_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 pub(crate) fn load_progress() -> Value {
@@ -145,13 +164,39 @@ fn origin(source: &str) -> Option<&'static str> {
 
 fn absolute_url(source: &str, value: &str) -> String {
     let value = value.trim();
+    // Some entries hold two addresses in a row: the last one is right.
+    let value = &value[value.rfind("http").filter(|start| *start > 0).unwrap_or(0)..];
     if value.is_empty() || value.starts_with("http://") || value.starts_with("https://") {
-        return value.to_string();
+        return current_address(source, value);
     }
     match origin(source) {
         Some(base) => format!("{}/{}", base.trim_end_matches('/'), value.trim_start_matches('/')),
         None => value.to_string(),
     }
+}
+
+/// These sites move from one address to the next, and the old one only shows
+/// a notice. The path stays the same.
+pub(crate) fn current_address(source: &str, value: &str) -> String {
+    let brand = match source {
+        "Anime-Sama" => "anime-sama.",
+        "HiAnime" => "hianime.",
+        "Coflix" => "coflix.",
+        // French-Stream looks for a working mirror by itself.
+        _ => return value.to_string(),
+    };
+    let base = match source {
+        "Anime-Sama" => super::media::anime_origin(),
+        _ => origin(source).unwrap_or_default().to_string(),
+    };
+    let (Ok(old), Ok(new)) = (url::Url::parse(value), url::Url::parse(&base)) else {
+        return value.to_string();
+    };
+    let host = old.host_str().unwrap_or("").trim_start_matches("www.").replace("animes-", "anime-");
+    if !host.starts_with(brand) || old.host_str() == new.host_str() {
+        return value.to_string();
+    }
+    format!("{}{}", base.trim_end_matches('/'), relative_url(value))
 }
 
 fn relative_url(value: &str) -> String {
@@ -339,6 +384,7 @@ pub fn set_followed(
     if provider.trim().is_empty() || series_title.trim().is_empty() {
         return Ok(());
     }
+    let _guard = progress_lock();
     let mut progress = load_progress();
     let object = progress
         .as_object_mut()
@@ -422,6 +468,7 @@ pub fn remember_search(query: String) -> Result<()> {
     if query.is_empty() || query.eq_ignore_ascii_case("exit") {
         return Ok(());
     }
+    let _guard = progress_lock();
     let mut progress = load_progress();
     let object = progress
         .as_object_mut()
@@ -436,6 +483,7 @@ pub fn remember_search(query: String) -> Result<()> {
 
 /// Remove one history row and clear last_watched_global if it points to it.
 pub fn remove_history_entry(provider: String, series_title: String) -> Result<()> {
+    let _guard = progress_lock();
     let mut progress = load_progress();
     let object = progress
         .as_object_mut()
@@ -500,6 +548,7 @@ pub fn save_app_settings(settings: AppSettings) -> Result<()> {
     } else {
         "auto".to_string()
     };
+    let _guard = progress_lock();
     let mut progress = load_progress();
     let object = progress
         .as_object_mut()
@@ -524,6 +573,27 @@ pub fn episode_resume(
     }
 }
 
+/// Resume points of a whole season, in the order of `episode_titles`.
+pub fn season_progress(
+    series_title: String,
+    season_title: String,
+    episode_titles: Vec<String>,
+) -> Vec<ResumeInfo> {
+    let progress = load_progress();
+    let watched = watched_set(&progress);
+    episode_titles
+        .iter()
+        .map(|episode| {
+            let key = resume_key(&series_title, &season_title, episode);
+            ResumeInfo {
+                position: number(progress.get("episode_positions"), &key),
+                duration: number(progress.get("episode_durations"), &key),
+                watched: watched.contains(&key),
+            }
+        })
+        .collect()
+}
+
 /// Persist one playback position/history row, preserving every other key of
 /// the terminal's progress file.
 pub fn save_playback(state: PlaybackProgress) -> Result<()> {
@@ -535,6 +605,7 @@ pub fn save_playback(state: PlaybackProgress) -> Result<()> {
         &state.season_title,
         &state.episode_title,
     );
+    let _guard = progress_lock();
     let mut progress = load_progress();
     let object = progress
         .as_object_mut()
@@ -632,6 +703,45 @@ pub fn save_playback(state: PlaybackProgress) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_addresses_lead_to_the_new_site() {
+        let anime = |value: &str| absolute_url("Anime-Sama", value);
+        let base = "https://anime-sama.tv/catalogue/psyren/";
+        assert_eq!(anime("https://anime-sama.to/catalogue/psyren/"), base);
+        assert_eq!(anime("https://animes-sama.fr/catalogue/psyren/"), base);
+        assert_eq!(anime("/catalogue/psyren/"), base);
+        assert_eq!(anime(base), base);
+        // Somebody else's site is left alone.
+        assert_eq!(anime("https://example.org/anime-sama.to"), "https://example.org/anime-sama.to");
+        assert_eq!(
+            absolute_url("French-Stream", "https://french-stream.onehttps://french-stream.one/1.html"),
+            "https://french-stream.one/1.html"
+        );
+    }
+
+    #[test]
+    fn the_data_folder_of_each_system() {
+        let folder = |system: &str, known: &[(&str, &str)]| {
+            resolve_state_dir(system, |name| {
+                known
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+        };
+        let home = [("HOME", "/h")];
+        assert_eq!(folder("linux", &home), Some("/h/.local/share/AutoFlixCLI".into()));
+        assert_eq!(
+            folder("macos", &home),
+            Some("/h/Library/Application Support/AutoFlixCLI".into())
+        );
+        // Neither HOME nor a panic on Windows.
+        let windows = folder("windows", &[("USERPROFILE", "/u")]).unwrap();
+        assert!(windows.starts_with("/u/AppData/Local") && windows.ends_with("AutoFlixCLI"));
+        assert!(folder("windows", &[]).is_none());
+        assert_eq!(folder("windows", &[("FREEFLIX_STATE_DIR", "/x")]), Some("/x".into()));
+    }
 
     #[test]
     #[ignore]

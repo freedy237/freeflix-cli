@@ -1,18 +1,66 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show FrameTiming;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'app/freeflix_app.dart';
+import 'core/i18n.dart';
+import 'core/platform_folders.dart';
+import 'core/poster_provider.dart';
+import 'core/releases.dart';
 import 'core/rust_bootstrap.dart';
+import 'src/rust/api/downloads.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await initRust();
+    await preparePlatformFolders();
+    loadLanguages();
   } catch (error) {
     // The home and the player do not need Rust; the search page reports a
     // bridge failure itself instead of blocking the whole app.
     debugPrint('Rust bridge unavailable: $error');
   }
   MediaKit.ensureInitialized();
+  if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
+    try {
+      await windowManager.ensureInitialized();
+      if (Platform.isLinux) {
+        await windowManager.setIcon('assets/app_icon.png');
+      }
+    } catch (error) {
+      debugPrint('Window manager unavailable: $error');
+    }
+  }
+  if (const bool.fromEnvironment('PLAYER_TRACE')) _reportSlowFrames();
   runApp(const FreeFlixApp());
+  unawaited(PosterProvider.prune());
+  // After the first page: opening the app comes first.
+  Timer(const Duration(seconds: 4), () {
+    unawaited(resumeInterruptedDownloads().catchError((_) {}));
+  });
+  Timer(const Duration(seconds: 10), watchReleases);
+}
+
+/// One line per batch of frames: how many took longer than a 60 Hz screen
+/// allows, and the worst one.
+void _reportSlowFrames() {
+  WidgetsBinding.instance.addTimingsCallback((frames) {
+    int worst(Duration Function(FrameTiming) part) => frames
+        .map((frame) => part(frame).inMicroseconds)
+        .reduce((a, b) => a > b ? a : b);
+    bool slow(FrameTiming frame) =>
+        frame.buildDuration.inMilliseconds >= 16 ||
+        frame.rasterDuration.inMilliseconds >= 16;
+    stderr.writeln(
+      '[frames] ${DateTime.now()} ${frames.length} '
+      'slow ${frames.where(slow).length} '
+      'build ${worst((frame) => frame.buildDuration) / 1000} '
+      'raster ${worst((frame) => frame.rasterDuration) / 1000}',
+    );
+  });
 }

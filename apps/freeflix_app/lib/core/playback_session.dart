@@ -1,5 +1,19 @@
 import '../src/rust/api/media.dart';
 
+/// One episode of the season playlist carried from the detail page to the
+/// player. [players] may be empty for sources that resolve them lazily.
+class PlaylistEntry {
+  const PlaylistEntry({
+    required this.title,
+    required this.url,
+    this.players = const [],
+  });
+
+  final String title;
+  final String url;
+  final List<PlayOption> players;
+}
+
 /// Series/season/episode identity used for the shared TUI history and resume
 /// keys. Empty fields mean the playback is not a resumable catalogue item
 /// (live TV, a local file, etc.).
@@ -13,6 +27,7 @@ class PlaybackMetadata {
     this.episodeUrl = '',
     this.image = '',
     this.genres = const [],
+    this.playlist = const [],
   });
 
   final String seriesTitle;
@@ -23,8 +38,33 @@ class PlaybackMetadata {
   final String episodeUrl;
   final String image;
   final List<String> genres;
+  final List<PlaylistEntry> playlist;
 
   bool get resumable => seriesTitle.isNotEmpty;
+
+  PlaybackMetadata copyWith({
+    String? seriesTitle,
+    String? seasonTitle,
+    String? episodeTitle,
+    String? seriesUrl,
+    String? seasonUrl,
+    String? episodeUrl,
+    String? image,
+    List<String>? genres,
+    List<PlaylistEntry>? playlist,
+  }) {
+    return PlaybackMetadata(
+      seriesTitle: seriesTitle ?? this.seriesTitle,
+      seasonTitle: seasonTitle ?? this.seasonTitle,
+      episodeTitle: episodeTitle ?? this.episodeTitle,
+      seriesUrl: seriesUrl ?? this.seriesUrl,
+      seasonUrl: seasonUrl ?? this.seasonUrl,
+      episodeUrl: episodeUrl ?? this.episodeUrl,
+      image: image ?? this.image,
+      genres: genres ?? this.genres,
+      playlist: playlist ?? this.playlist,
+    );
+  }
 }
 
 const emptyPlaybackMetadata = PlaybackMetadata();
@@ -49,6 +89,70 @@ class PlaybackSession {
   final PlaybackMetadata metadata;
 }
 
+/// Height a player announces in its name: "1080p", "FHD", "SD"… 0 if none.
+int heightInName(String name) {
+  final number = RegExp(r'(?<!\d)(2160|1440|1080|720|576|480|360)p?(?!\d)')
+      .firstMatch(name)
+      ?.group(1);
+  if (number != null) return int.parse(number);
+  final words = name.toUpperCase().split(RegExp(r'[^A-Z0-9]+'));
+  for (final (word, height) in const [
+    ('4K', 2160),
+    ('UHD', 2160),
+    ('2K', 1440),
+    ('FHD', 1080),
+    ('HD', 1080),
+    ('SD', 720),
+    ('LOW', 480),
+  ]) {
+    if (words.contains(word)) return height;
+  }
+  return 0;
+}
+
+bool isHighQuality(int height) => height >= 720;
+
+/// Place in [heights] of the quality to use when [wanted] may be missing. Low
+/// stays low (a slow connection), high stays high; then the nearest one.
+int closestQuality(List<int> heights, int wanted) {
+  double distance(int height) {
+    if (height <= 0) return double.infinity;
+    final ratio = height > wanted ? height / wanted : wanted / height;
+    return isHighQuality(height) == isHighQuality(wanted) ? ratio : 100 + ratio;
+  }
+
+  var best = 0;
+  for (var index = 1; index < heights.length; index++) {
+    if (distance(heights[index]) < distance(heights[best])) best = index;
+  }
+  return best;
+}
+
+/// Players that worked during this session, tried first the next time: most
+/// of the wait before a video comes from dead players.
+class PlayerMemory {
+  static final Map<String, String> _working = {};
+
+  static void remember(String source, PlayOption player) {
+    _working['$source|${player.language}'] = player.name;
+  }
+
+  static List<PlayOption> sort(String source, List<PlayOption> players) {
+    if (players.length < 2) return players;
+    final language = players.first.language;
+    final name = _working['$source|$language'];
+    final index = players.indexWhere(
+      (player) => player.name == name && player.language == language,
+    );
+    if (index <= 0) return players;
+    return [
+      players[index],
+      for (final (other, player) in players.indexed)
+        if (other != index) player,
+    ];
+  }
+}
+
 class PlaybackSessionStore {
   static int _nextId = 0;
   static final Map<String, PlaybackSession> _sessions = {};
@@ -64,7 +168,9 @@ class PlaybackSessionStore {
     _sessions[id] = PlaybackSession(
       source: source,
       title: title,
-      players: List<PlayOption>.unmodifiable(players),
+      players: List<PlayOption>.unmodifiable(
+        startIndex == 0 ? PlayerMemory.sort(source, players) : players,
+      ),
       startIndex: players.isEmpty ? 0 : startIndex.clamp(0, players.length - 1),
       metadata: metadata,
     );

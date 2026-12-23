@@ -1,57 +1,35 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n.dart';
+import '../../core/releases.dart';
 import '../../design/brand_mark.dart';
 import '../../design/tokens.dart';
 
 class _Destination {
-  const _Destination(this.label, this.icon, this.route);
+  const _Destination(this.label, this.icon);
 
   final String label;
   final IconData icon;
-  final String route;
 }
 
 const _destinations = [
-  _Destination('Accueil', Icons.home_rounded, '/'),
-  _Destination('Recherche', Icons.search_rounded, '/search'),
-  _Destination('Ma liste', Icons.bookmark_rounded, '/library'),
-  _Destination('Téléch.', Icons.download_rounded, '/downloads'),
-  _Destination('Réglages', Icons.tune_rounded, '/settings'),
+  _Destination('Accueil', Icons.home_rounded),
+  _Destination('Recherche', Icons.search_rounded),
+  _Destination('Programme', Icons.calendar_month_rounded),
+  _Destination('Ma liste', Icons.bookmark_rounded),
+  _Destination('Téléchargements', Icons.download_rounded),
+  _Destination('Réglages', Icons.tune_rounded),
 ];
 
 class AppShell extends StatelessWidget {
-  const AppShell({super.key, required this.location, required this.child});
+  const AppShell({super.key, required this.shell});
 
-  final String location;
-  final Widget child;
+  final StatefulNavigationShell shell;
 
-  int get _selectedIndex {
-    // Statistics is reached from "Ma liste"; keep that destination highlighted
-    // instead of showing Accueil while the page is open.
-    if (location == '/stats' || location.startsWith('/stats/')) {
-      final libraryIndex = _destinations.indexWhere(
-        (destination) => destination.route == '/library',
-      );
-      if (libraryIndex >= 0) return libraryIndex;
-    }
-    if (location == '/notifications' ||
-        location.startsWith('/notifications/')) {
-      final settingsIndex = _destinations.indexWhere(
-        (destination) => destination.route == '/settings',
-      );
-      if (settingsIndex >= 0) return settingsIndex;
-    }
-    for (var index = 0; index < _destinations.length; index++) {
-      final route = _destinations[index].route;
-      if (route == '/') {
-        if (location == '/') return index;
-      } else if (location == route || location.startsWith('$route/')) {
-        return index;
-      }
-    }
-    return 0;
-  }
+  /// Back to a page as it was left; its own entry goes to its beginning.
+  void _open(int index) =>
+      shell.goBranch(index, initialLocation: index == shell.currentIndex);
 
   @override
   Widget build(BuildContext context) {
@@ -59,12 +37,16 @@ class AppShell extends StatelessWidget {
       builder: (context, constraints) {
         if (constraints.maxWidth >= 980) {
           return _DesktopShell(
-            location: location,
-            selectedIndex: _selectedIndex,
-            child: child,
+            selectedIndex: shell.currentIndex,
+            onSelected: _open,
+            child: shell,
           );
         }
-        return _MobileShell(selectedIndex: _selectedIndex, child: child);
+        return _MobileShell(
+          selectedIndex: shell.currentIndex,
+          onSelected: _open,
+          child: shell,
+        );
       },
     );
   }
@@ -99,80 +81,44 @@ class _Brand extends StatelessWidget {
 
 class _DesktopShell extends StatelessWidget {
   const _DesktopShell({
-    required this.location,
     required this.selectedIndex,
+    required this.onSelected,
     required this.child,
   });
 
-  final String location;
   final int selectedIndex;
+  final ValueChanged<int> onSelected;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    // A narrow menu: the width goes to the pictures.
     return Scaffold(
       body: Row(
         children: [
-          Container(
-            width: 252,
-            color: AppColors.surface,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 28, 20, 8),
-                  child: _Brand(),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(26, 4, 24, 24),
-                  child: Text(
-                    'Le cinéma, sans abonnement.',
-                    style: Theme.of(context).textTheme.labelMedium
-                        ?.copyWith(height: 1.5),
+          SizedBox(
+            width: 104,
+            child: SafeArea(
+              child: Column(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(0, 24, 0, 28),
+                    child: BrandMark(size: 38),
                   ),
-                ),
-                Expanded(
-                  child: NavigationRail(
-                    selectedIndex: selectedIndex,
-                    extended: true,
-                    minExtendedWidth: 252,
-                    labelType: NavigationRailLabelType.none,
-                    onDestinationSelected: (index) {
-                      context.go(_destinations[index].route);
-                    },
-                    destinations: [
-                      for (final destination in _destinations)
-                        NavigationRailDestination(
-                          icon: Icon(destination.icon),
-                          selectedIcon: Icon(destination.icon),
-                          label: Text(destination.label),
-                        ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.terminal_rounded,
-                        color: AppColors.muted,
-                        size: 15,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'TUI FreeFlix CLI conservé',
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                  for (final (index, destination) in _destinations.indexed) ...[
+                    // The settings stay apart, at the bottom.
+                    if (index == _destinations.length - 1) const Spacer(),
+                    _MenuItem(
+                      destination: destination,
+                      selected: index == selectedIndex,
+                      onTap: () => onSelected(index),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                ],
+              ),
             ),
           ),
-          const VerticalDivider(width: 1),
           Expanded(child: child),
         ],
       ),
@@ -180,35 +126,144 @@ class _DesktopShell extends StatelessWidget {
   }
 }
 
+/// The icon of the list carries the number of new releases.
+class _MenuIcon extends StatelessWidget {
+  const _MenuIcon(this.icon, {this.size, this.color});
+
+  final IconData icon;
+  final double? size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Icon(icon, size: size, color: color);
+    if (icon != Icons.bookmark_rounded) return child;
+    return ValueListenableBuilder(
+      valueListenable: unseenReleases,
+      builder: (context, count, _) => Badge.count(
+        count: count,
+        isLabelVisible: count > 0,
+        backgroundColor: AppColors.error,
+        textColor: Colors.white,
+        child: child,
+      ),
+    );
+  }
+}
+
+class _MenuItem extends StatelessWidget {
+  const _MenuItem({
+    required this.destination,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _Destination destination;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(14),
+      // A ripple redraws the whole window for half a second.
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      hoverDuration: Duration.zero,
+      onTap: onTap,
+      child: SizedBox(
+        width: 100,
+        height: 62,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _MenuIcon(
+              destination.icon,
+              size: 24,
+              color: selected ? AppColors.accent : AppColors.muted,
+            ),
+            const SizedBox(height: 5),
+            Text(
+              tr(destination.label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? AppColors.text : AppColors.muted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class _MobileShell extends StatelessWidget {
-  const _MobileShell({required this.selectedIndex, required this.child});
+  const _MobileShell({
+    required this.selectedIndex,
+    required this.onSelected,
+    required this.child,
+  });
 
   final int selectedIndex;
+  final ValueChanged<int> onSelected;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    // Five places at most at the bottom of a phone: the settings, seldom
+    // opened, are at the top.
+    final settings = _destinations.length - 1;
+    final inSettings = selectedIndex == settings;
     return Scaffold(
       appBar: AppBar(
+        actions: [
+          IconButton(
+            tooltip: tr('Réglages'),
+            isSelected: inSettings,
+            color: inSettings ? AppColors.accent : AppColors.muted,
+            onPressed: () => onSelected(settings),
+            icon: const Icon(Icons.tune_rounded),
+          ),
+          const SizedBox(width: 8),
+        ],
         title: const _Brand(compact: true),
         centerTitle: false,
         backgroundColor: AppColors.bg,
       ),
       body: child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIndex,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        onDestinationSelected: (index) {
-          context.go(_destinations[index].route);
-        },
-        destinations: [
-          for (final destination in _destinations)
-            NavigationDestination(
-              icon: Icon(destination.icon),
-              selectedIcon: Icon(destination.icon),
-              label: destination.label,
-            ),
-        ],
+      bottomNavigationBar: NavigationBarTheme(
+        data: inSettings
+            ? const NavigationBarThemeData(
+                iconTheme: WidgetStatePropertyAll(
+                  IconThemeData(color: AppColors.muted),
+                ),
+                labelTextStyle: WidgetStatePropertyAll(
+                  TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+              )
+            : NavigationBarTheme.of(context),
+        child: NavigationBar(
+          animationDuration: const Duration(milliseconds: 150),
+          selectedIndex: inSettings ? 0 : selectedIndex,
+          indicatorColor: inSettings ? Colors.transparent : null,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          onDestinationSelected: onSelected,
+          destinations: [
+            for (final destination in _destinations.take(settings))
+              NavigationDestination(
+                icon: _MenuIcon(destination.icon),
+                selectedIcon: _MenuIcon(destination.icon),
+                label: destination.icon == Icons.download_rounded
+                    ? tr('Hors ligne')
+                    : tr(destination.label),
+              ),
+          ],
+        ),
       ),
     );
   }

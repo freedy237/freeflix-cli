@@ -31,10 +31,6 @@ abstract final class AppGradients {
   static const hero = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [
-      Color(0xFF13151E),
-      Color(0xFF16141A),
-      Color(0xFF0E0E13),
-    ],
+    colors: [Color(0xFF13151E), Color(0xFF16141A), Color(0xFF0E0E13)],
   );
 }

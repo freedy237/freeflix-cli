@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `absolute_url`, `clean_episode_title`, `clean_season_title`, `load_progress`, `number`, `origin`, `progress_path`, `relative_url`, `resume_key`, `save_progress`, `state_dir`, `watched_set`
+// These functions are ignored because they are not marked as `pub`: `absolute_url`, `clean_episode_title`, `clean_season_title`, `load_progress`, `number`, `origin`, `progress_lock`, `progress_path`, `relative_url`, `resolve_state_dir`, `resume_key`, `save_progress`, `state_dir`, `watched_set`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// History entries readable by the app, newest first. Only sources the app
@@ -76,6 +76,17 @@ Future<ResumeInfo> episodeResume({
   seriesTitle: seriesTitle,
   seasonTitle: seasonTitle,
   episodeTitle: episodeTitle,
+);
+
+/// Resume points of a whole season, in the order of `episode_titles`.
+Future<List<ResumeInfo>> seasonProgress({
+  required String seriesTitle,
+  required String seasonTitle,
+  required List<String> episodeTitles,
+}) => RustLib.instance.api.crateApiStateSeasonProgress(
+  seriesTitle: seriesTitle,
+  seasonTitle: seasonTitle,
+  episodeTitles: episodeTitles,
 );
 
 /// Persist one playback position/history row, preserving every other key of

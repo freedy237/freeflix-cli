@@ -36,8 +36,9 @@ ThemeData buildAppTheme() {
     headlineSmall: const TextStyle(
       fontFamily: 'Fraunces',
       fontVariations: [FontVariation('wght', 600)],
-      fontSize: 28,
-      height: 1.15,
+      fontSize: 34,
+      height: 1.1,
+      letterSpacing: -0.5,
       color: AppColors.text,
     ),
     titleLarge: const TextStyle(
@@ -70,6 +71,13 @@ ThemeData buildAppTheme() {
       fontWeight: FontWeight.w600,
       letterSpacing: 0.1,
     ),
+    titleSmall: const TextStyle(
+      fontFamily: 'Inter',
+      fontSize: 13.5,
+      height: 1.3,
+      fontWeight: FontWeight.w600,
+      color: AppColors.text,
+    ),
     labelMedium: const TextStyle(
       fontFamily: 'Inter',
       fontSize: 12,
@@ -79,6 +87,13 @@ ThemeData buildAppTheme() {
   );
 
   return ThemeData(
+    // A plain fade: zooming a whole window is heavy and catches the eye.
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        for (final platform in TargetPlatform.values)
+          platform: const _FadePageTransitionsBuilder(),
+      },
+    ),
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: scheme,
@@ -124,9 +139,7 @@ ThemeData buildAppTheme() {
         backgroundColor: AppColors.accent,
         foregroundColor: AppColors.bg,
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(
           fontFamily: 'Inter',
           fontSize: 14,
@@ -139,9 +152,7 @@ ThemeData buildAppTheme() {
         foregroundColor: AppColors.text,
         side: const BorderSide(color: AppColors.border),
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(
           fontFamily: 'Inter',
           fontSize: 14,
@@ -209,5 +220,24 @@ ThemeData buildAppTheme() {
         );
       }),
     ),
+  );
+}
+
+class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
+  const _FadePageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 180);
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => FadeTransition(
+    opacity: CurveTween(curve: Curves.easeOut).animate(animation),
+    child: child,
   );
 }

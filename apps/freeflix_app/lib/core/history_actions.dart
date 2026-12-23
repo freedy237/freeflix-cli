@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import 'i18n.dart';
 import '../src/rust/api/media.dart';
 import '../src/rust/api/state.dart';
 import 'playback_session.dart';
@@ -17,7 +18,9 @@ Future<void> resumeHistoryEntry(
     ..showSnackBar(
       SnackBar(
         content: Text(
-          'Ouverture de ${entry.episodeTitle.isEmpty ? entry.seriesTitle : entry.episodeTitle}…',
+          tr('Ouverture de {0}…', [
+            entry.episodeTitle.isEmpty ? entry.seriesTitle : entry.episodeTitle,
+          ]),
         ),
       ),
     );
@@ -35,7 +38,9 @@ Future<void> resumeHistoryEntry(
     if (!context.mounted) return;
     final sessionId = PlaybackSessionStore.create(
       source: entry.source,
-      title: entry.episodeTitle.isEmpty ? entry.seriesTitle : entry.episodeTitle,
+      title: entry.episodeTitle.isEmpty
+          ? entry.seriesTitle
+          : entry.episodeTitle,
       players: resumed.players,
       metadata: PlaybackMetadata(
         seriesTitle: entry.seriesTitle,
@@ -49,10 +54,7 @@ Future<void> resumeHistoryEntry(
       ),
     );
     await context.push(
-      Uri(
-        path: '/player',
-        queryParameters: {'session': sessionId},
-      ).toString(),
+      Uri(path: '/player', queryParameters: {'session': sessionId}).toString(),
     );
   } catch (_) {
     if (!context.mounted) return;
@@ -65,6 +67,7 @@ Future<void> resumeHistoryEntry(
           'kind': '',
           'title': entry.seriesTitle,
           'image': entry.image,
+          'keep': '1',
         },
       ).toString(),
     );
@@ -84,6 +87,7 @@ Future<void> openFollowedSeries(
         'kind': '',
         'title': entry.title,
         'image': entry.image,
+        'keep': '1',
       },
     ).toString(),
   );

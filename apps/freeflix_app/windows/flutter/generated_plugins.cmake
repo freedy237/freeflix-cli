@@ -4,10 +4,13 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   media_kit_libs_windows_video
+  screen_retriever_windows
   media_kit_video
+  window_manager
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
+  jni
   rust_lib_freeflix_app
 )
 

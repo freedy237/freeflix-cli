@@ -7,8 +7,34 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `search_all_inner`
+// These functions are ignored because they are not marked as `pub`: `coflix`, `fetch_posters_inner`, `french_stream`, `new_http_client`, `search_all_inner`, `search_anime_sama`, `search_coflix`, `search_french_manga`, `search_french_stream`, `search_goldenms`, `search_hianime`, `search_source_inner`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
+
+/// Search one source. The Flutter layer calls this once per selected provider
+/// so results can be displayed progressively and each source has its own
+/// deadline. Posters may be missing: see `fetch_posters`. `full` also reads
+/// the following result pages of the sources that paginate (HiAnime).
+Future<List<SearchHit>> searchSource({
+  required String query,
+  required String source,
+  required bool full,
+}) => RustLib.instance.api.crateApiSearchSearchSource(
+  query: query,
+  source: source,
+  full: full,
+);
+
+/// Posters of a small batch of content pages, in the order of `urls`. A page
+/// that fails or is too slow yields an empty string, the others are kept.
+Future<List<String>> fetchPosters({
+  required String source,
+  required List<String> urls,
+}) =>
+    RustLib.instance.api.crateApiSearchFetchPosters(source: source, urls: urls);
+
+/// Preload the French-Stream catalogue so the first search is not a cold one.
+Future<void> prewarmSearch() =>
+    RustLib.instance.api.crateApiSearchPrewarmSearch();
 
 /// Search the supported sources in parallel. A source that fails is ignored
 /// so one broken mirror never hides the results of the others.

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import 'tokens.dart';
 
 class PageHeader extends StatelessWidget {
@@ -26,29 +27,44 @@ class PageHeader extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // A long title shrinks rather than break in the middle.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    style: textTheme.headlineSmall,
+                  ),
+                ),
                 if (subtitle != null) ...[
+                  const SizedBox(height: 6),
                   Text(
-                    subtitle!.toUpperCase(),
-                    style: textTheme.labelMedium?.copyWith(
-                      color: AppColors.accent,
-                      letterSpacing: 2.2,
-                      fontWeight: FontWeight.w700,
+                    subtitle!,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: AppColors.muted,
                     ),
                   ),
-                  const SizedBox(height: 8),
                 ],
-                Text(title, style: textTheme.headlineSmall),
               ],
             ),
           ),
-          if (trailing != null) ...[
-            const SizedBox(width: 16),
-            trailing!,
-          ],
+          if (trailing != null) ...[const SizedBox(width: 16), trailing!],
         ],
       ),
     );
   }
+}
+
+/// Page margins, tighter on a phone.
+EdgeInsets pagePadding(BuildContext context, {double top = 34}) {
+  final phone = MediaQuery.sizeOf(context).width < 600;
+  return EdgeInsets.fromLTRB(
+    phone ? 16 : 32,
+    phone ? 14 : top,
+    phone ? 16 : 32,
+    48,
+  );
 }
 
 class SectionHeader extends StatelessWidget {
@@ -56,10 +72,14 @@ class SectionHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.onMore,
   });
 
   final String title;
   final String? subtitle;
+
+  /// Opens the whole list; replaces the subtitle.
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +90,9 @@ class SectionHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(child: Text(title, style: textTheme.titleLarge)),
-          if (subtitle != null)
+          if (onMore != null)
+            TextButton(onPressed: onMore, child: Text(tr('Voir tout')))
+          else if (subtitle != null)
             Text(subtitle!, style: textTheme.labelMedium),
         ],
       ),
@@ -120,8 +142,7 @@ class SourceCard extends StatelessWidget {
             children: [
               Expanded(child: Text(title, style: textTheme.titleMedium)),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppColors.accentSoft.withValues(alpha: 0.35),
                   borderRadius: BorderRadius.circular(99),
@@ -193,7 +214,11 @@ class EmptyState extends StatelessWidget {
             child: Icon(icon, color: AppColors.muted, size: 26),
           ),
           const SizedBox(height: 18),
-          Text(title, style: textTheme.titleMedium, textAlign: TextAlign.center),
+          Text(
+            title,
+            style: textTheme.titleMedium,
+            textAlign: TextAlign.center,
+          ),
           const SizedBox(height: 8),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
@@ -203,10 +228,7 @@ class EmptyState extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
           ),
-          if (action != null) ...[
-            const SizedBox(height: 22),
-            action!,
-          ],
+          if (action != null) ...[const SizedBox(height: 22), action!],
         ],
       ),
     );

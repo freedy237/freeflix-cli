@@ -8,24 +8,56 @@ import 'media.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `current_status`, `default`, `download_state_path`, `downloads_root`, `find_output`, `find_tool`, `initial_state`, `job_from_value`, `job_to_json`, `jobs`, `load_state_file`, `new_id`, `non_empty`, `normalize_loaded_state`, `now_unix`, `parse_progress`, `persist_lock`, `persist_state`, `processes`, `remove_spec`, `remove_temp_dir`, `resolve_state_path`, `safe_download_path`, `sanitize_file_name`, `snapshot_state`, `spawn_worker`, `spec_from_value`, `spec_to_json`, `specs`, `startup_state`, `state_to_json`, `text_field`, `update_job_and_persist`, `update_job`, `write_state_file`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DownloadSpec`, `LoadedState`
+// These functions are ignored because they are not marked as `pub`: `active`, `already_there`, `complete_job`, `current_status`, `default`, `discard_partial`, `download_state_path`, `downloads_root`, `enqueue`, `file_stem`, `find_output`, `find_players`, `find_tool`, `finish_with_error`, `folder_name`, `format_seconds`, `format_speed`, `friendly_error`, `headers_field`, `home_dir`, `initial_state`, `is_active`, `is_media_url`, `job_from_value`, `job_percent`, `job_to_json`, `jobs`, `kill_tree`, `load_state_file`, `new_id`, `non_empty`, `normalize_loaded_state`, `now_unix`, `online`, `only_native`, `owns_queue`, `parse_progress`, `persist_lock`, `persist_state`, `player_from_value`, `player_to_json`, `pump_queue`, `remove_spec`, `remove_temp_dir`, `resolve_player`, `resolve_state_path`, `run_download`, `run_job`, `run_native`, `run_ytdlp`, `safe_download_path`, `sanitize_file_name`, `settle_stopped`, `show_downloads`, `snapshot_state`, `spec_from_value`, `spec_to_json`, `specs`, `start_queued`, `started_by_ytdlp`, `startup_state`, `state_to_json`, `store_link`, `switch_player`, `text_field`, `update_job_and_persist`, `update_job`, `wait_for_connection`, `wait_while_running`, `write_state_file`, `ytdlp_arguments`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DownloadSpec`, `LoadedState`, `Outcome`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
-/// Start a download of an already resolved stream (optionally a specific HLS
-/// variant URL). Returns the job id; progress is polled through `download_jobs`.
+/// Continue what was going on when the app was closed.
+Future<void> resumeInterruptedDownloads() =>
+    RustLib.instance.api.crateApiDownloadsResumeInterruptedDownloads();
+
+/// Queue the download of an already resolved stream. `players` lists the
+/// players able to serve it, the resolved one first: they renew an expired
+/// link and replace a dead host. `height` picks a quality in a master playlist
+/// (0 for the best). Returns the job id; progress is polled through
+/// `download_jobs`.
 Future<String> startDownload({
+  required String source,
+  required List<PlayOption> players,
+  required int height,
   required String url,
   required List<Header> headers,
   required String title,
   required String subfolder,
   required String quality,
+  required String image,
 }) => RustLib.instance.api.crateApiDownloadsStartDownload(
+  source: source,
+  players: players,
+  height: height,
   url: url,
   headers: headers,
   title: title,
   subfolder: subfolder,
   quality: quality,
+  image: image,
+);
+
+/// Queue every episode of a season that is neither there nor already queued.
+/// The links are only looked up when their turn comes: they would expire
+/// while waiting. Returns the number of episodes added.
+Future<int> downloadSeason({
+  required String source,
+  required List<EpisodeOption> episodes,
+  required String subfolder,
+  required int height,
+  required String image,
+}) => RustLib.instance.api.crateApiDownloadsDownloadSeason(
+  source: source,
+  episodes: episodes,
+  subfolder: subfolder,
+  height: height,
+  image: image,
 );
 
 Future<List<DownloadJob>> downloadJobs() =>
@@ -52,26 +84,40 @@ class DownloadJob {
   final String id;
   final String title;
 
-  /// running | pausing | paused | cancelled | completed | error
+  /// Series and season folder, empty for a film.
+  final String folder;
+
+  /// queued | running | pausing | paused | cancelled | completed | error
   final String status;
   final double percent;
   final String speed;
   final String eta;
+
+  /// Bytes; `total` may be an estimate, 0 while it is unknown.
+  final double received;
+  final double total;
   final String path;
   final String error;
   final String quality;
+
+  /// Address of the poster.
+  final String image;
   final PlatformInt64 createdAt;
 
   const DownloadJob({
     required this.id,
     required this.title,
+    required this.folder,
     required this.status,
     required this.percent,
     required this.speed,
     required this.eta,
+    required this.received,
+    required this.total,
     required this.path,
     required this.error,
     required this.quality,
+    required this.image,
     required this.createdAt,
   });
 
@@ -79,13 +125,17 @@ class DownloadJob {
   int get hashCode =>
       id.hashCode ^
       title.hashCode ^
+      folder.hashCode ^
       status.hashCode ^
       percent.hashCode ^
       speed.hashCode ^
       eta.hashCode ^
+      received.hashCode ^
+      total.hashCode ^
       path.hashCode ^
       error.hashCode ^
       quality.hashCode ^
+      image.hashCode ^
       createdAt.hashCode;
 
   @override
@@ -95,12 +145,16 @@ class DownloadJob {
           runtimeType == other.runtimeType &&
           id == other.id &&
           title == other.title &&
+          folder == other.folder &&
           status == other.status &&
           percent == other.percent &&
           speed == other.speed &&
           eta == other.eta &&
+          received == other.received &&
+          total == other.total &&
           path == other.path &&
           error == other.error &&
           quality == other.quality &&
+          image == other.image &&
           createdAt == other.createdAt;
 }

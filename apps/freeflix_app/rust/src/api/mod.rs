@@ -1,10 +1,15 @@
 pub mod anilist;
 pub mod cinemeta;
 pub mod downloads;
+pub mod language;
 pub mod media;
 pub mod notifications;
+pub mod ratings;
+pub mod releases;
+pub mod schedule;
 pub mod search;
 pub mod simple;
+pub mod skip;
 pub mod state;
 pub mod stats;
 pub mod subtitles;

@@ -6,6 +6,9 @@
 //! cookies). `wreq` does not follow redirects by default — we enable them.
 
 use async_trait::async_trait;
+use futures_util::{Stream, StreamExt};
+use std::pin::Pin;
+use std::sync::OnceLock;
 use std::time::Duration;
 use thiserror::Error;
 use wreq::Client;
@@ -49,14 +52,90 @@ pub trait HttpClient: Send + Sync {
     ) -> Result<HttpResponse, HttpError>;
 }
 
-/// Real client backed by wreq.
+/// Runtime driving every connection. Callers run on short-lived runtimes; a
+/// pooled connection must outlive them to be reused by the next call.
+fn io_runtime() -> Result<&'static tokio::runtime::Runtime, HttpError> {
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("freeflix-http")
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| HttpError::Init(error.clone()))
+}
+
+/// Run a future on the runtime that owns the connections, for transfers that
+/// read a response piece by piece.
+pub fn block_on_io<F: std::future::Future>(future: F) -> Result<F::Output, HttpError> {
+    Ok(io_runtime()?.block_on(future))
+}
+
+/// Response read piece by piece, never held in memory as a whole.
+pub struct StreamResponse {
+    pub status: u16,
+    pub content_type: String,
+    headers: Vec<(String, String)>,
+    /// Announced size of this body.
+    pub length: Option<u64>,
+    body: Pin<Box<dyn Stream<Item = wreq::Result<bytes::Bytes>> + Send>>,
+}
+
+impl StreamResponse {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The whole body, for a small text.
+    pub async fn text(mut self) -> Result<String, HttpError> {
+        let mut body = Vec::new();
+        while let Some(piece) = self.chunk().await? {
+            body.extend(piece);
+        }
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// Next piece, `None` at the end.
+    pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, HttpError> {
+        match self.body.next().await {
+            Some(Ok(chunk)) => Ok(Some(chunk.to_vec())),
+            Some(Err(error)) => Err(HttpError::Body(error.to_string())),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Cancels the request when the caller gives up (timeout, closed page).
+struct RequestTask(tokio::task::JoinHandle<Result<HttpResponse, HttpError>>);
+
+impl Drop for RequestTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Real client backed by wreq. Every instance shares one connection pool, so
+/// a TLS handshake is only paid once per site.
 pub struct WreqHttpClient {
     client: Client,
 }
 
 impl WreqHttpClient {
     pub fn new() -> Result<Self, HttpError> {
-        let client = Client::builder()
+        static CLIENT: OnceLock<Result<Client, HttpError>> = OnceLock::new();
+        let client = CLIENT.get_or_init(Self::build).clone()?;
+        Ok(Self { client })
+    }
+
+    fn build() -> Result<Client, HttpError> {
+        Client::builder()
             .emulation(Emulation::Chrome149)
             .cookie_store(true)
             // wreq defaults to Policy::none() (reqwest follows by default).
@@ -66,8 +145,67 @@ impl WreqHttpClient {
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| HttpError::Init(e.to_string()))?;
-        Ok(Self { client })
+            .map_err(|e| HttpError::Init(e.to_string()))
+    }
+
+    /// Start a transfer without a global time limit. To be called from
+    /// [`block_on_io`]; the caller watches for stalls.
+    pub async fn open(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<StreamResponse, HttpError> {
+        let mut request = self
+            .client
+            .get(url)
+            .timeout(Duration::from_secs(12 * 60 * 60));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| HttpError::Request(e.to_string()))?;
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        };
+        // The size of a compressed body says nothing about the decoded one.
+        let encoded = !matches!(header("content-encoding").as_str(), "" | "identity");
+        Ok(StreamResponse {
+            status: response.status().as_u16(),
+            content_type: header("content-type"),
+            headers: response
+                .headers()
+                .iter()
+                .filter_map(|(name, value)| {
+                    Some((name.to_string(), value.to_str().ok()?.to_string()))
+                })
+                .collect(),
+            length: if encoded {
+                None
+            } else {
+                header("content-length").parse().ok()
+            },
+            body: Box::pin(response.bytes_stream()),
+        })
+    }
+
+    async fn send(request: wreq::RequestBuilder) -> Result<HttpResponse, HttpError> {
+        let mut task = RequestTask(io_runtime()?.spawn(async move {
+            let response = request
+                .send()
+                .await
+                .map_err(|e| HttpError::Request(e.to_string()))?;
+            Self::collect(response).await
+        }));
+        (&mut task.0)
+            .await
+            .map_err(|e| HttpError::Request(e.to_string()))?
     }
 
     async fn collect(resp: wreq::Response) -> Result<HttpResponse, HttpError> {
@@ -100,11 +238,7 @@ impl HttpClient for WreqHttpClient {
         for (name, value) in headers {
             req = req.header(*name, *value);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| HttpError::Request(e.to_string()))?;
-        Self::collect(resp).await
+        Self::send(req).await
     }
 
     async fn post_json(
@@ -123,11 +257,6 @@ impl HttpClient for WreqHttpClient {
         for (name, value) in headers {
             req = req.header(*name, *value);
         }
-        let resp = req
-            .body(body.to_owned())
-            .send()
-            .await
-            .map_err(|e| HttpError::Request(e.to_string()))?;
-        Self::collect(resp).await
+        Self::send(req.body(body.to_owned())).await
     }
 }

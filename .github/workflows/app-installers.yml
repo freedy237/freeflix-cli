@@ -8,6 +8,7 @@ on:
     paths:
       - 'apps/freeflix_app/**'
       - 'packaging/**'
+      - 'rust/**'
       - 'scripts/flutter-env.sh'
       - '.github/workflows/app-installers.yml'
 
@@ -15,6 +16,28 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    name: App tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Flutter tests
+        working-directory: apps/freeflix_app
+        run: flutter test
+      - name: Source tests
+        working-directory: rust
+        run: cargo test -p freeflix-sources --lib
+      - name: Engine tests
+        working-directory: apps/freeflix_app/rust
+        run: cargo test --lib
+
   linux:
     name: Linux .deb + .rpm
     runs-on: ubuntu-24.04
@@ -84,6 +107,23 @@ jobs:
           "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Signing key
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::no signing key: this APK cannot update another one"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/freeflix.jks"
+          {
+            echo "FREEFLIX_KEYSTORE=$RUNNER_TEMP/freeflix.jks"
+            echo "FREEFLIX_KEYSTORE_PASSWORD=$PASSWORD"
+            echo "FREEFLIX_KEY_ALIAS=$ALIAS"
+          } >> "$GITHUB_ENV"
       - name: Build release APK
         working-directory: apps/freeflix_app
         shell: bash
@@ -167,7 +207,7 @@ jobs:
   release:
     name: Attach installers to GitHub Release
     if: startsWith(github.ref, 'refs/tags/app-v')
-    needs: [linux, android, windows, macos]
+    needs: [tests, linux, android, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - name: Extract app version
