@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::anilist::read_token;
-use super::language::without_season;
+use super::language::{listed_names, same_title, without_season};
 use super::media::open_media_inner;
 use super::skip::{anime_season, episode_number, is_anime, is_later_part, pick_anime, season_number};
 use super::state::{load_progress, progress_lock, save_progress, state_dir};
@@ -280,9 +280,9 @@ async fn find_media(
     if id.is_none() && !watched.url.is_empty() {
         // The page of the source often holds the original title.
         if let Ok(page) = open_media_inner(watched.source.clone(), watched.url.clone()).await {
-            let original = without_season(&page.info.original_title);
-            for name in original.split([',', '/', '|']).map(str::trim).take(3) {
-                if id.is_none() && !name.is_empty() && name != title {
+            let names = listed_names(&page.title, &page.info.original_title);
+            for name in names.iter().filter(|name| !same_title(name, &title)).take(4) {
+                if id.is_none() {
                     id = look_for(http, token, name, season).await?;
                 }
             }
@@ -358,7 +358,7 @@ fn says_nothing(season: &str) -> bool {
 
 /// Seasons with a name instead of a number ("Stone Wars", "New World"): go
 /// from one to the next. Specials and second parts are passed through.
-async fn season_after(
+pub(crate) async fn season_after(
     http: &Arc<dyn HttpClient>,
     token: &str,
     first: i64,

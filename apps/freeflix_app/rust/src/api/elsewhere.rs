@@ -8,7 +8,7 @@ use freeflix_http::{HttpClient, WreqHttpClient};
 use freeflix_sources::anilist;
 
 
-use super::language::{anime_names, distinct, same_title, without_season};
+use super::language::{anime_names, distinct, same_anime, same_title, without_season};
 use super::media::{
     episode_players_inner, open_media_inner, open_season_inner, Header, LanguageEpisodes,
     PlayOption, SeasonDetail,
@@ -112,10 +112,19 @@ impl Wanted<'_> {
         for name in names {
             let hits =
                 search_source_inner(name.clone(), source.to_string(), false).await.unwrap_or_default();
-            let mut pages: Vec<_> = hits
+            let hits: Vec<_> = hits
                 .into_iter()
                 .filter(|hit| (hit.kind == "movie" || hit.kind == "film") == self.film)
-                .filter(|hit| same_title(&without_season(&hit.title), name))
+                .collect();
+            let hits = if !self.film && super::skip::is_anime(source) {
+                same_anime(hits, std::slice::from_ref(name), self.season).await
+            } else {
+                let mut hits = hits;
+                hits.retain(|hit| same_title(&without_season(&hit.title), name));
+                hits
+            };
+            let mut pages: Vec<_> = hits
+                .into_iter()
                 // A page per season on some sources.
                 .filter(|hit| season_number(&hit.title).is_none_or(|number| number == self.season))
                 .collect();

@@ -8,11 +8,15 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use freeflix_http::{HttpClient, WreqHttpClient};
 use freeflix_sources::anilist::{self, AniListMedia};
+use freeflix_sources::anime_sama::AnimeSama;
+use freeflix_sources::french_manga::FrenchManga;
 use futures::StreamExt;
 use serde_json::{json, Value};
 
+use super::anilist_sync::season_after;
 use super::media::{goldenms_media_url, open_media_inner, MediaCard};
 use super::search::{search_source_inner, SearchHit};
+use super::skip::{anime_season, is_later_part, season_number};
 use super::state::{load_progress, progress_lock, save_progress};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(25);
@@ -115,7 +119,7 @@ pub(crate) fn without_labels(title: &str) -> String {
     let [bracketed, ending] = LABELS.get_or_init(|| {
         [
             r"(?i)\s*[(\[]\s*(tv|ona|dub(bed)?|sub(bed)?|vf|vo|vostfr|uncensored|uncut|non censuré)\s*[)\]]\s*",
-            r"(?i)[\s:–-]+(\d+(st|nd|rd|th)\s+season|(part|partie|cour)\s+\d+|vostfr|vf)\s*$",
+            r"(?i)[\s:,–-]+(\d+(st|nd|rd|th)\s+season|(part|partie|cour)\s+\d+|(the\s+)?final\s+season|vostfr|vf)\s*$",
         ]
         .map(|pattern| regex::Regex::new(pattern).expect("static pattern"))
     });
@@ -464,29 +468,139 @@ pub(crate) fn anime_names(media: &AniListMedia) -> Vec<String> {
     ])
 }
 
-/// AniList entry of an anime, whatever the language of its title.
-async fn anilist_match(http: &Arc<dyn HttpClient>, title: &str) -> Option<AniListMedia> {
-    let title = without_season(title);
-    let results = anilist::search(http, &title).await;
-    let exact = results.iter().position(|media| {
-        anime_names(media).iter().any(|name| same_title(name, &title))
-    });
-    // The AniList search is by relevance: its first answer also covers
-    // spelling variants, as long as one title contains the other.
-    let close = || {
-        let wanted = plain_title(&title);
-        results.iter().position(|media| {
-            anime_names(media).iter().any(|name| {
-                let name = plain_title(name);
-                wanted.len() >= 4 && (name.contains(&wanted) || wanted.contains(&name))
-            })
-        })
+/// Every name written on the page of a source: its title, then the others,
+/// which come as one text separated by commas.
+pub(crate) fn listed_names(title: &str, others: &str) -> Vec<String> {
+    let parts: Vec<&str> = others
+        .split([',', '|', '、'])
+        .flat_map(|part| part.split(" / "))
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let mut names = vec![without_season(title), without_season(others)];
+    // Some titles have a comma of their own.
+    names.extend(parts.windows(2).map(|pair| without_season(&pair.join(", "))));
+    // Half a title of that kind is too short to mean anything.
+    let whole = parts.iter().filter(|part| plain_title(part).chars().count() >= 4);
+    names.extend(whole.map(|part| without_season(part)));
+    distinct(names)
+}
+
+/// What comes before the second title: "Frieren: Beyond Journey's End".
+fn main_part(title: &str) -> Option<String> {
+    let cut = [": ", " : ", " - ", " – ", " -"].iter().filter_map(|mark| title.find(mark)).min()?;
+    let short = title[..cut].trim();
+    (plain_title(short).chars().count() >= 4).then(|| short.to_string())
+}
+
+/// Names on the page of an anime, without the rest: the score, the pictures
+/// and the synopsis cost several requests more.
+async fn page_names(source: &str, url: &str) -> Vec<String> {
+    let read = async {
+        let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().ok()?);
+        let url = &super::state::current_address(source, url);
+        let (title, metadata) = match source {
+            "Anime-Sama" => {
+                let origin = super::media::anime_origin();
+                let anime = AnimeSama::new(http, origin).series(url).await.ok()?;
+                (anime.title, anime.metadata)
+            }
+            "French-Manga" => {
+                let origin = super::remote::address(source);
+                let show = FrenchManga::new(http, origin).show(url).await.ok()?;
+                (show.title, show.metadata)
+            }
+            _ => return None,
+        };
+        Some(listed_names(&title, &metadata.original_title))
     };
-    exact.or_else(close).map(|index| results[index].clone())
+    // One slow page must not use up the time of the whole search.
+    tokio::time::timeout(Duration::from_secs(8), read).await.ok().flatten().unwrap_or_default()
+}
+
+/// The results that are the wanted anime. The page of a result tells its other
+/// names when the titles differ. A source with a page per season gives the
+/// wanted one first.
+pub(crate) async fn same_anime(
+    hits: Vec<SearchHit>,
+    names: &[String],
+    season: u32,
+) -> Vec<SearchHit> {
+    let wanted = |title: &str| {
+        let title = without_season(title);
+        names.iter().any(|name| same_title(name, &title))
+    };
+    let (mut found, others): (Vec<_>, Vec<_>) =
+        hits.into_iter().partition(|hit| wanted(&hit.title));
+    if found.is_empty() {
+        let pages = others.into_iter().take(4).map(|hit| async {
+            page_names(&hit.source, &hit.url).await.iter().any(|name| wanted(name)).then_some(hit)
+        });
+        found = futures::future::join_all(pages).await.into_iter().flatten().collect();
+    }
+    found.sort_by_key(|hit| match season_number(&hit.title) {
+        Some(number) if number == season => 0,
+        None => 1,
+        Some(number) => 1 + number,
+    });
+    found
+}
+
+fn exact_match<'a>(results: &'a [AniListMedia], title: &str) -> Option<&'a AniListMedia> {
+    let named = |media: &&AniListMedia| {
+        anime_names(media).iter().any(|name| same_title(name, title))
+    };
+    // "Title Season 2" also carries the name: the first season is the entry.
+    results
+        .iter()
+        .filter(named)
+        .min_by_key(|media| (anime_season(&media.title_romaji), is_later_part(&media.title_romaji)))
+}
+
+/// The AniList search is by relevance: a longer or shorter form of the same
+/// title is accepted, but not a few words lost in another one.
+fn close_match<'a>(results: &'a [AniListMedia], title: &str) -> Option<&'a AniListMedia> {
+    let wanted = plain_title(title);
+    results.iter().find(|media| {
+        anime_names(media).iter().any(|name| {
+            let name = plain_title(name);
+            let most_of_it = name.len() * 10 >= wanted.len() * 6;
+            wanted.len() >= 4
+                && (name.contains(&wanted) || (most_of_it && wanted.contains(&name)))
+        })
+    })
+}
+
+/// AniList entry of an anime, whatever the language of its title. The page of
+/// the source knows other names when that one says nothing to AniList.
+async fn anilist_match(http: &Arc<dyn HttpClient>, card: &MediaCard) -> Option<AniListMedia> {
+    let title = without_season(&card.title);
+    let results = anilist::search(http, &title).await;
+    if let Some(media) = exact_match(&results, &title) {
+        return Some(media.clone());
+    }
+    let names = page_names(&card.source, &card.url).await;
+    for name in names.iter().filter(|name| !same_title(name, &title)).take(5) {
+        let results = anilist::search(http, name).await;
+        if let Some(media) = exact_match(&results, name) {
+            return Some(media.clone());
+        }
+    }
+    close_match(&results, &title).cloned()
 }
 
 async fn anime_to_english(http: &Arc<dyn HttpClient>, card: &MediaCard) -> Option<MediaCard> {
-    let media = anilist_match(http, &card.title).await?;
+    let season = season_number(&card.title).unwrap_or(1);
+    let media = tokio::time::timeout(Duration::from_secs(10), anilist_match(http, card)).await;
+    let Some(mut media) = media.ok().flatten() else {
+        return on_hianime(card, season).await;
+    };
+    if season > 1 && anime_season(&media.title_romaji) != season {
+        // AniList has an entry per season.
+        if let Ok(Some(id)) = season_after(http, "", media.id, season).await {
+            media = anilist::media(http, id).await.unwrap_or(media);
+        }
+    }
     Some(MediaCard {
         source: "GoldenAnime".to_string(),
         title: media.title.clone(),
@@ -501,21 +615,100 @@ async fn anime_to_english(http: &Arc<dyn HttpClient>, card: &MediaCard) -> Optio
     })
 }
 
+/// AniList does not know it, or does not answer now.
+async fn on_hianime(card: &MediaCard, season: u32) -> Option<MediaCard> {
+    let mut names = vec![without_season(&card.title)];
+    names.extend(page_names(&card.source, &card.url).await);
+    let names = distinct(names);
+    let queries = &names[..names.len().min(4)];
+    let hits = search_all("HiAnime", queries).await;
+    let mut found: Vec<_> = hits
+        .into_iter()
+        .filter(|hit| names.iter().any(|name| same_title(name, &without_season(&hit.title))))
+        .collect();
+    // A page per season there.
+    found.sort_by_key(|hit| (anime_season(&hit.title).abs_diff(season), is_later_part(&hit.title)));
+    found.into_iter().next().map(|hit| card_from_hit(hit, &card.image))
+}
+
 async fn anime_to_french(http: &Arc<dyn HttpClient>, card: &MediaCard) -> Option<MediaCard> {
+    let title = without_season(&card.title);
+    let season = season_number(&card.title).unwrap_or_else(|| anime_season(&card.title));
+    // The French pages know most names of an anime: AniList, which only
+    // answers so many times a minute, is asked when they do not.
+    let own = [title.clone()];
+    if let (Some(hit), _) = french_anime(&["Anime-Sama"], &own, season).await {
+        return Some(card_from_hit(hit, &card.image));
+    }
     let id = card
         .url
         .strip_prefix("anilist:")
         .and_then(|rest| rest.split(':').next()?.parse::<i64>().ok());
-    let media = match id {
-        Some(id) => anilist::media(http, id).await,
-        None => anilist_match(http, &card.title).await,
+    let media = async {
+        match id {
+            Some(id) => anilist::media(http, id).await,
+            None => anilist_match(http, card).await,
+        }
     };
-    let mut names = vec![without_season(&card.title)];
+    let media = tokio::time::timeout(Duration::from_secs(8), media).await.ok().flatten();
+    let mut names = vec![title];
     if let Some(media) = &media {
-        names.extend(anime_names(media));
+        names.extend(anime_names(media).iter().map(|name| without_season(name)));
     }
     let names = distinct(names);
-    find_on_sources(&["Anime-Sama", "French-Manga"], &names, "anime", None, &card.image).await
+    let (found, others) = french_anime(&["Anime-Sama", "French-Manga"], &names, season).await;
+    if let Some(hit) = found {
+        return Some(card_from_hit(hit, &card.image));
+    }
+    // Last, the short title alone, unless it is the name of another work:
+    // "Naruto" is not "Naruto: Road to Ninja".
+    for name in names.iter().filter_map(|name| main_part(name)) {
+        let hit = others.iter().find(|hit| same_title(&without_season(&hit.title), &name));
+        if let Some(hit) = hit {
+            let known = anilist::search(http, &name).await;
+            if !known.is_empty() && exact_match(&known, &name).is_none() {
+                return Some(card_from_hit(hit.clone(), &card.image));
+            }
+        }
+    }
+    None
+}
+
+/// The anime on the first source that has it, else all that was found.
+async fn french_anime(
+    sources: &[&str],
+    names: &[String],
+    season: u32,
+) -> (Option<SearchHit>, Vec<SearchHit>) {
+    // The short name finds what a search for the whole title misses.
+    let short = names.iter().filter_map(|name| main_part(name));
+    let queries = distinct(names.iter().cloned().chain(short).collect());
+    let queries = &queries[..queries.len().min(5)];
+    let mut others = Vec::new();
+    for source in sources {
+        let hits = search_all(source, queries).await;
+        if let Some(hit) = same_anime(hits.clone(), names, season).await.into_iter().next() {
+            return (Some(hit), others);
+        }
+        others.extend(hits);
+    }
+    (None, others)
+}
+
+/// Anime found by any of the names, each once.
+async fn search_all(source: &str, names: &[String]) -> Vec<SearchHit> {
+    let searches: Vec<_> = names
+        .iter()
+        .map(|name| search_source_inner(name.clone(), source.to_string(), false))
+        .collect();
+    let answers: Vec<_> = futures::stream::iter(searches).buffered(3).collect().await;
+    let mut hits: Vec<SearchHit> = Vec::new();
+    for hit in answers.into_iter().flat_map(|answer| answer.unwrap_or_default()) {
+        if hit.kind == "anime" && !hits.iter().any(|known| known.url == hit.url) {
+            hits.push(hit);
+        }
+    }
+    hits
 }
 
 /// English version of the French novelties: same titles, with their English
@@ -581,6 +774,7 @@ mod tests {
             "Jujutsu Kaisen 2nd Season",
             "Jujutsu Kaisen Season 2 Part 2",
             "Jujutsu Kaisen VOSTFR",
+            "Jujutsu Kaisen: Final Season, Part 1",
         ] {
             assert!(same_title(title, "Jujutsu Kaisen"), "{title}");
             assert_eq!(without_season(title).to_lowercase(), "jujutsu kaisen", "{title}");
@@ -589,6 +783,30 @@ mod tests {
         assert!(!same_title("Jujutsu Kaisen 0", "Jujutsu Kaisen"));
         assert_eq!(without_season("Dune: Part 2"), "Dune");
         assert_eq!(without_season("(TV)"), "(TV)");
+    }
+
+    #[test]
+    fn the_other_names_of_a_page_are_read() {
+        let names = listed_names(
+            "Frieren",
+            "Sousou no Frieren, Frieren: Beyond Journey's End, Moi, quand je me réincarne, Title 2nd Season",
+        );
+        let has = |title: &str| names.iter().any(|name| same_title(name, title));
+        for title in [
+            "Frieren",
+            "Sousou no Frieren",
+            "Frieren - Beyond Journey’s End",
+            "Moi, quand je me réincarne",
+            "Title",
+        ] {
+            assert!(has(title), "{title}: {names:?}");
+        }
+        assert!(!has("Moi"));
+        assert_eq!(main_part("Frieren: Beyond Journey's End").as_deref(), Some("Frieren"));
+        assert_eq!(main_part("Re:ZERO -Starting Life-").as_deref(), Some("Re:ZERO"));
+        assert_eq!(main_part("Spy x Family"), None);
+        assert!(same_title("Attack on Titan Final Season Part 2", "Attack on Titan"));
+        assert!(!same_title("Fullmetal Alchemist: Brotherhood", "Fullmetal Alchemist"));
     }
 
     fn title(id: &str, name: &str, is_movie: bool, year: i32) -> ImdbTitle {
@@ -677,6 +895,129 @@ mod tests {
             let found = find_in_language(card, language.into()).await;
             let found = found.map(|card| format!("{} | {} | {}", card.source, card.title, card.url));
             println!("ANIME {title} -> {language}: {found:?}");
+        }
+    }
+
+    /// Names as the sources really write them, with their second title.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live"]
+    async fn live_long_names_cross_languages() {
+        let to_french = [
+            "Frieren: Beyond Journey's End",
+            "Frieren: Beyond Journey's End Season 2",
+            "Demon Slayer: Kimetsu no Yaiba",
+            "Demon Slayer: Kimetsu no Yaiba Entertainment District Arc",
+            "Attack on Titan Final Season Part 2",
+            "Bleach: Thousand-Year Blood War",
+            "Re:ZERO -Starting Life in Another World- Season 3",
+            "That Time I Got Reincarnated as a Slime",
+            "KonoSuba: God's Blessing on This Wonderful World!",
+            "My Hero Academia",
+            "[Oshi No Ko]",
+            "Mushoku Tensei: Jobless Reincarnation",
+            "Kaguya-sama: Love is War",
+            "Fullmetal Alchemist: Brotherhood",
+            "Naruto: Shippuden",
+            "Dr. STONE: SCIENCE FUTURE",
+            "Code Geass: Lelouch of the Rebellion",
+            "The Apothecary Diaries",
+            "SPY x FAMILY",
+            "Dan Da Dan",
+        ]
+        .map(|title| ("HiAnime", title, "fr"));
+        let to_english = [
+            "Frieren",
+            "Kimetsu no Yaiba",
+            "L'Attaque des Titans",
+            "Les Carnets de l'apothicaire",
+            "Moi, quand je me réincarne en Slime",
+            "Fullmetal Alchemist Brotherhood",
+            "Naruto Shippuden",
+            "Oshi no Ko",
+            "Kaguya-sama : Love is War",
+            "Bleach",
+            "Frieren - Saison 2",
+        ]
+        .map(|title| ("Anime-Sama", title, "en"));
+        let only = std::env::var("ONLY").unwrap_or_default();
+        let part = std::env::var("PART").ok().and_then(|part| part.parse::<usize>().ok());
+        let cases = to_french.into_iter().chain(to_english).enumerate();
+        for (_, (source, title, language)) in
+            cases.filter(|(index, case)| part.is_none_or(|part| index % 3 == part) && case.1.contains(&only))
+        {
+            let card = MediaCard {
+                source: source.into(),
+                title: title.into(),
+                url: format!("test-{title}"),
+                image: String::new(),
+                kind: "anime".into(),
+                subtitle: String::new(),
+            };
+            let mut card = card;
+            if language == "en" {
+                let hits = search_source_inner(without_season(title), source.into(), false).await;
+                if let Some(hit) = hits.unwrap_or_default().into_iter().next() {
+                    card.url = hit.url;
+                }
+            }
+            let started = std::time::Instant::now();
+            let found = find_in_language(card, language.into()).await;
+            let found = found.map(|card| format!("{} | {} | {}", card.source, card.title, card.url));
+            println!("NOM {title} -> {language}: {} ({:.0?})", found.unwrap_or("RIEN".into()), started.elapsed());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live"]
+    async fn live_what_sources_answer() {
+        for query in std::env::var("NAMES").unwrap_or_default().split('|') {
+            for source in ["Anime-Sama", "French-Manga"] {
+                let hits = search_source_inner(query.into(), source.into(), false).await.unwrap_or_default();
+                let names: Vec<_> = hits.iter().take(6).map(|hit| hit.title.clone()).collect();
+                println!("REP {query} @ {source}: {names:?}");
+                if let Some(hit) = hits.first() {
+                    let page = open_media_inner(hit.source.clone(), hit.url.clone()).await;
+                    println!("REP    autre nom: {:?}", page.map(|page| page.info.original_title));
+                }
+            }
+        }
+    }
+
+    /// Titles nobody chose: the most popular ones of the moment.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live"]
+    async fn live_popular_anime_exist_in_french() {
+        let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().unwrap());
+        let hianime = freeflix_sources::hianime::HiAnime::new(http, crate::api::remote::address("HiAnime"));
+        let half = std::env::var("PART").ok().and_then(|part| part.parse::<usize>().ok()).unwrap_or(0);
+        let popular = hianime.popular(60).await.unwrap();
+        println!("POP {} titres", popular.len());
+        for show in popular.into_iter().skip(half * 10).take(10) {
+            let card = MediaCard {
+                source: "HiAnime".into(),
+                title: show.title.clone(),
+                url: show.url,
+                image: String::new(),
+                kind: "anime".into(),
+                subtitle: String::new(),
+            };
+            let started = std::time::Instant::now();
+            let found = find_in_language(card, "fr".into()).await;
+            let found = found.map(|card| format!("{} | {}", card.source, card.title));
+            println!("POP {} -> {} ({:.0?})", show.title, found.unwrap_or("RIEN".into()), started.elapsed());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live"]
+    async fn live_english_without_anilist() {
+        for title in ["Naruto Shippuden", "Frieren", "Frieren - Saison 2", "Shingeki no Kyojin", "Les Carnets de l'apothicaire"] {
+            let hits = search_source_inner(without_season(title), "Anime-Sama".into(), false).await.unwrap();
+            let mut card = card_from_hit(hits[0].clone(), "");
+            card.title = title.into();
+            let started = std::time::Instant::now();
+            let found = on_hianime(&card, season_number(title).unwrap_or(1)).await;
+            println!("HI {title} -> {:?} ({:.0?})", found.map(|card| card.title), started.elapsed());
         }
     }
 }
