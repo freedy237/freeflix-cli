@@ -2,8 +2,6 @@ package app.freeflix.freeflix_app
 
 import android.net.Uri
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -20,7 +18,6 @@ import android.os.Environment
 import android.provider.Settings
 import android.util.Rational
 import androidx.annotation.RequiresApi
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -36,6 +33,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         NativeBridge.start(this)
+        ReleaseJob.plan(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -46,7 +44,7 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "notify" -> {
-                        announce(call.argument("title") ?: "", call.argument("text") ?: "")
+                        Notices.show(this, call.argument("title") ?: "", call.argument("text") ?: "")
                         result.success(null)
                     }
                     "freeSpace" -> result.success(cacheDir.usableSpace.toDouble())
@@ -213,36 +211,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** A new season or episode of a followed series. */
-    private fun announce(title: String, text: String) {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    RELEASES,
-                    "FreeFlix",
-                    NotificationManager.IMPORTANCE_DEFAULT,
-                ),
-            )
-        }
-        val open = PendingIntent.getActivity(
-            this,
-            2,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        manager.notify(
-            title.hashCode(),
-            NotificationCompat.Builder(this, RELEASES)
-                .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setAutoCancel(true)
-                .setContentIntent(open)
-                .build(),
-        )
-    }
-
     private fun requestStorage(result: MethodChannel.Result) {
         allowNotifications()
         val permission = Manifest.permission.WRITE_EXTERNAL_STORAGE
@@ -273,7 +241,6 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val CHANNEL = "app.freeflix/platform"
-        private const val RELEASES = "releases"
         const val PIP_CHANNEL = "app.freeflix/picture_in_picture"
         const val TOGGLE = "app.freeflix.TOGGLE_PLAYBACK"
         const val STORAGE_REQUEST = 41

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/i18n.dart';
 import '../../core/download_names.dart';
+import '../../core/source_pace.dart';
 import '../../core/titles.dart';
 import '../../core/error_text.dart';
 import '../../core/prefs.dart';
@@ -308,12 +309,20 @@ class _SearchPageState extends State<SearchPage> {
       _typeFilter == 'anime' ||
       looksLikeAnimeSearch(_query, _hits, complete: !_loading);
 
-  List<String> get _recommendedSources {
-    if (_animeMode) {
-      return _language == 'fr' ? _frAnimeSources : _enAnimeSources;
-    }
-    return _language == 'fr' ? _frCinemaSources : _enCinemaSources;
-  }
+  List<String> get _recommendedSources => _paceOfSearch.order(
+    _animeMode
+        ? (_language == 'fr' ? _frAnimeSources : _enAnimeSources)
+        : (_language == 'fr' ? _frCinemaSources : _enCinemaSources),
+  );
+
+  late final SourcePace _pace = SourcePace.read(prefs.sourcePace);
+
+  /// As it was when the search started: results do not change places under
+  /// the finger.
+  late SourcePace _paceOfSearch = SourcePace.read(prefs.sourcePace);
+
+  void _keepPace() =>
+      unawaited(prefs.set('search.pace', _pace.write()).catchError((_) {}));
 
   int _sourceRank(String source) {
     final index = _recommendedSources.indexOf(source);
@@ -459,6 +468,7 @@ class _SearchPageState extends State<SearchPage> {
       _query = query;
       _runs.clear();
     });
+    _paceOfSearch = SourcePace.read(_pace.write());
     _runMissingSources();
     if (!remember) return;
     final recent = [
@@ -499,6 +509,8 @@ class _SearchPageState extends State<SearchPage> {
           source: source,
           full: full,
         );
+        _pace.answered(source, watch.elapsed);
+        _keepPace();
         // Keep the posters already loaded for the previous pages.
         final posters = {
           for (final hit in run.hits)
@@ -522,6 +534,8 @@ class _SearchPageState extends State<SearchPage> {
           }
           return;
         }
+        _pace.failed(source);
+        _keepPace();
         setState(() {
           run.loading = false;
           run.full = previous?.full ?? false;

@@ -9,7 +9,7 @@ use anyhow::Result;
 mod bridge {
     use std::sync::OnceLock;
 
-    use jni::objects::{GlobalRef, JClass, JValue};
+    use jni::objects::{GlobalRef, JClass, JString, JValue};
     use jni::{JNIEnv, JavaVM};
 
     use super::*;
@@ -26,6 +26,38 @@ mod bridge {
         if let (Ok(vm), Ok(class)) = (env.get_java_vm(), env.new_global_ref(class)) {
             let _ = BRIDGE.set((vm, class));
         }
+    }
+
+    /// The followed series, looked at while the application is closed.
+    #[no_mangle]
+    pub extern "system" fn Java_app_freeflix_freeflix_1app_NativeBridge_releases<'a>(
+        mut env: JNIEnv<'a>,
+        _class: JClass<'a>,
+        state: JString<'a>,
+    ) -> JString<'a> {
+        let state: String = env.get_string(&state).map(Into::into).unwrap_or_default();
+        // Nothing else runs yet when the interface has not set it.
+        if std::env::var_os("FREEFLIX_STATE_DIR").is_none() && !state.is_empty() {
+            std::env::set_var("FREEFLIX_STATE_DIR", state);
+        }
+        let news = std::panic::catch_unwind(crate::api::releases::news_in_background)
+            .unwrap_or_default();
+        env.new_string(news).unwrap_or_default()
+    }
+
+    /// A video can be watched.
+    pub(crate) fn tell_finished(title: &str, text: &str) {
+        let _ = call(|env, class| {
+            let title = env.new_string(title)?;
+            let text = env.new_string(text)?;
+            env.call_static_method(
+                class,
+                "finished",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(&title), JValue::Object(&text)],
+            )?;
+            Ok(())
+        });
     }
 
     fn call<T>(work: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Result<T> {
@@ -89,6 +121,8 @@ mod bridge {
 
     pub(crate) fn show_downloads(_waiting: usize, _title: &str, _percent: f64) {}
 
+    pub(crate) fn tell_finished(_title: &str, _text: &str) {}
+
     /// With ffmpeg, on the systems where yt-dlp is missing.
     pub(crate) fn join(video: &Path, sound: Option<&Path>, output: &Path) -> Result<Option<f64>> {
         let mut command =
@@ -112,7 +146,7 @@ mod bridge {
 }
 
 /// Tell the system what is going on. Nothing waiting: it may rest.
-pub(crate) use bridge::show_downloads;
+pub(crate) use bridge::{show_downloads, tell_finished};
 
 /// Copy both into one MP4, without converting anything. Returns the duration
 /// written, in seconds, when it is known.

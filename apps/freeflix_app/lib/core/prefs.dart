@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../src/rust/api/downloads.dart';
+import '../src/rust/api/sidecar.dart';
+import 'i18n.dart';
 import 'network.dart';
 
 /// Choices of the viewer that only concern this device.
@@ -21,8 +23,14 @@ class Prefs extends ChangeNotifier {
   /// Empty for the usual folder.
   String get folder => _store?.getString(_key('download.folder')) ?? '';
 
+  /// Keep subtitles beside the downloaded videos.
+  bool get subtitles => _bool('download.subtitles');
+
   /// Same loudness from one episode to the next.
   bool get evenVolume => _bool('play.even');
+
+  /// Answer times of the sources, see [SourcePace].
+  String get sourcePace => _store?.getString(_key('search.pace')) ?? '';
 
   double get subtitleScale => _store?.getDouble(_key('subtitle.scale')) ?? 1;
 
@@ -61,6 +69,9 @@ bool get savingData => prefs.dataSaver || meteredNetwork.value;
 /// Tell the engine; false when the chosen folder cannot be used.
 bool applyDownloadChoices() {
   try {
+    setDownloadSubtitles(
+      language: prefs.subtitles ? interfaceLanguage.value : '',
+    );
     return setDownloadOptions(
       parallel: prefs.parallel,
       kilobytesPerSecond: prefs.speedLimit,

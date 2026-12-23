@@ -30,6 +30,7 @@ import '../../core/series_memory.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/media.dart';
+import '../../src/rust/api/sidecar.dart';
 import '../../src/rust/api/subtitles.dart';
 import '../../src/rust/api/state.dart';
 import '../../src/rust/api/stats.dart';
@@ -1431,13 +1432,24 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     }
   }
 
-  Future<List<SubtitleOption>> _searchSubtitles() => findSubtitles(
-    seriesTitle: _metadata.seriesTitle,
-    seasonTitle: _metadata.seasonTitle,
-    episodeTitle: _metadata.episodeTitle,
-    isMovie: _isMovieMetadata,
-    language: contentLanguage.value,
-  ).timeout(const Duration(seconds: 45));
+  bool get _isFile =>
+      widget.sessionId.isEmpty && !widget.url.startsWith('http');
+
+  Future<List<SubtitleOption>> _searchSubtitles() async {
+    final beside = _isFile
+        ? localSubtitles(path: widget.url)
+        : const <SubtitleOption>[];
+    final about = widget.local ?? _metadata;
+    // Those of the disk do not need the connection.
+    if (beside.isNotEmpty || about.seriesTitle.isEmpty) return beside;
+    return findSubtitles(
+      seriesTitle: about.seriesTitle,
+      seasonTitle: about.seasonTitle,
+      episodeTitle: about.episodeTitle,
+      isMovie: widget.local == null && _isMovieMetadata,
+      language: contentLanguage.value,
+    ).timeout(const Duration(seconds: 45));
+  }
 
   final _guard = QualityGuard();
   StreamSubscription<bool>? _bufferingSub;
@@ -2214,7 +2226,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   Future<void> _chooseSubtitle({BuildContext? host}) async {
-    if (!_metadata.resumable) {
+    if (!_metadata.resumable && !_isFile) {
       _message(tr('Sous-titres indisponibles pour cette lecture.'), host: host);
       return;
     }

@@ -15,6 +15,7 @@ import 'api/releases.dart';
 import 'api/remote.dart';
 import 'api/schedule.dart';
 import 'api/search.dart';
+import 'api/sidecar.dart';
 import 'api/simple.dart';
 import 'api/skip.dart';
 import 'api/state.dart';

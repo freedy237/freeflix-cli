@@ -36,6 +36,7 @@ Future<void> main() async {
   await (prefs.load(), SeriesMemory.load()).wait;
   applyDownloadChoices();
   prefs.addListener(applyDownloadChoices);
+  interfaceLanguage.addListener(applyDownloadChoices);
   meteredNetwork.addListener(applyDownloadChoices);
   watchNetwork();
   // Pictures kept decoded: less on a phone, which closes greedy applications.
