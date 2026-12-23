@@ -275,7 +275,10 @@ class PlaybackMonitor:
                 if now >= next_poll:
                     self._pending[client.send_command("get_property", "time-pos")] = "time-pos"
                     self._pending[client.send_command("get_property", "duration")] = "duration"
-                    next_poll = now + self.poll
+                    # The opening starts at once: its place cannot wait for
+                    # the second round.
+                    waiting = self.find_segments and not self.last_dur
+                    next_poll = now + (0.5 if waiting else self.poll)
                 while not self._outbox.empty():
                     client.send_command(*self._outbox.get_nowait())
                 msg = client._next_line(timeout=0.5)

@@ -13,6 +13,7 @@ from freeflix_cli.handlers import playback
 def _clean(monkeypatch):
     monkeypatch.setattr(pm, "_LAST_PLAYBACK", {"finished": False})
     monkeypatch.setattr(pm, "_NEXT_PLAYBACK", {})
+    monkeypatch.setattr(playback, "_LAST_SERVER", {})
 
 
 def _anime(mal, romaji, english=None, year=2020, episodes=12):
@@ -84,7 +85,8 @@ def test_next_asked_in_the_credits_leaves_nothing_to_resume(monkeypatch):
     monkeypatch.setattr(pm.tracker, "clear_episode_position", cleared.append)
     monitor = mpv_ipc.PlaybackMonitor("unused")
     monitor._handle({"event": "client-message", "args": ["freeflix-next"]})
-    monitor.last_pos, monitor.last_dur = 1250.0, 1430.0
+    monkeypatch.setattr(pm.tracker, "get_episode_position", lambda key: 1250.0)
+    monitor.last_pos, monitor.last_dur = 600.0, 1430.0
     pm._after_mpv(monitor, "key")
     assert pm.next_episode_asked() and cleared == ["key"]
 
@@ -139,3 +141,10 @@ def test_next_episode_opens_on_the_same_server(monkeypatch):
     results = {f"https://{n}.example/e": True for n in "abc"}
     ok, opened, menus = _flow(monkeypatch, results, asked=True)
     assert ok and opened == ["b"] and not menus
+
+
+def test_next_episode_avoids_the_server_found_dead(monkeypatch):
+    playback._LAST_SERVER["T"] = "C"  # B is the usual one, C took over
+    results = {f"https://{n}.example/e": True for n in "abc"}
+    ok, opened, _ = _flow(monkeypatch, results, asked=True)
+    assert ok and opened == ["c"]
