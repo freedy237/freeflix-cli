@@ -2,38 +2,67 @@
   <img src="assets/logo.png" alt="FreeFlix" width="200">
 </p>
 
-<h1 align="center">FreeFlix 🍿</h1>
+<h1 align="center">FreeFlix</h1>
 
 <p align="center">
-  <em>Le streaming, sans abonnement — dans une application de bureau<br>et dans le terminal.</em>
+  <strong>Films, séries, animes et matchs. Sans compte, sans pub, sans abonnement.</strong><br>
+  Une application pour Linux, Windows, macOS et Android, et un client terminal.
+</p>
+
+<p align="center">
+  <em>Movies, series, anime and live matches. No account, no ads, no subscription.<br>
+  French and English, on Linux, Windows, macOS, Android and in your terminal.</em>
 </p>
 
 <p align="center">
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0">
-    <img src="https://img.shields.io/badge/App-0.9.0%20preview-E8B44A?style=flat-square" alt="FreeFlix App 0.9.0 preview">
+    <img src="https://img.shields.io/badge/Application-0.9.0%20preview-E8B44A?style=for-the-badge" alt="FreeFlix App 0.9.0 preview">
   </a>
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/v3.1.5">
-    <img src="https://img.shields.io/badge/CLI-3.1.5-E8B44A?style=flat-square" alt="FreeFlix CLI 3.1.5">
+    <img src="https://img.shields.io/badge/Terminal-3.1.5-E8B44A?style=for-the-badge" alt="FreeFlix CLI 3.1.5">
   </a>
+</p>
+
+<p align="center">
   <a href="https://github.com/freedy237/freeflix-cli/actions/workflows/ci.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/freedy237/freeflix-cli/ci.yml?style=flat-square" alt="CI">
+  </a>
+  <a href="https://github.com/freedy237/freeflix-cli/stargazers">
+    <img src="https://img.shields.io/github/stars/freedy237/freeflix-cli?style=flat-square&color=E8B44A" alt="Étoiles">
+  </a>
+  <a href="https://github.com/freedy237/freeflix-cli/releases">
+    <img src="https://img.shields.io/github/downloads/freedy237/freeflix-cli/total?style=flat-square" alt="Téléchargements">
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Licence-GPLv3-blue?style=flat-square" alt="Licence GPL v3">
   </a>
 </p>
 
----
+<p align="center">
+  <a href="docs/demo.mp4"><img src="docs/demo.webp" alt="FreeFlix en action : accueil, recherche, lecteur, téléchargements et programme" width="800"></a>
+</p>
 
-FreeFlix est né dans le terminal et n’a jamais quitté l’idée de départ :
-regarder des films, des séries et des animes sans compte, sans publicité et
-sans abonnement. Le client terminal **FreeFlix CLI 3.1.5** reste le client de
-référence ; l’application Flutter **0.9.0** apporte la même expérience dans une
-vraie fenêtre de bureau.
+<p align="center">
+  <a href="docs/demo.mp4">Voir la vidéo en haute qualité</a>
+</p>
 
-Les deux clients partagent la même mémoire : historique, reprises, suivis,
-langues, qualité de téléchargement, jeton AniList et statistiques vivent dans
-le même fichier local.
+## Installer
+
+| Système | Fichier à prendre dans la [version 0.9.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0) |
+| --- | --- |
+| Android 7 ou plus récent | `app-release.apk` |
+| Windows | `freeflix-app-0.9.0-windows-x86_64-setup.exe` |
+| macOS (Apple Silicon) | `freeflix-app-0.9.0-macos-arm64.dmg` |
+| Debian, Ubuntu | `freeflix-app_0.9.0-1_amd64.deb` |
+| Fedora | `freeflix-app-0.9.0-1.x86_64.rpm` |
+| Terminal | `uv tool install --upgrade freeflix-cli` |
+
+## Sur téléphone
+
+![Accueil, fiche, programme et téléchargements sur téléphone](docs/screenshots/phone.webp)
+
+Gestes pour le son, la luminosité et l’avance, image dans l’image, et des
+téléchargements qui continuent écran éteint.
 
 ## Deux façons de regarder
 
@@ -78,7 +107,7 @@ Le CLI **3.1.5** est le client historique : TUI complète, téléchargements
 (torrents inclus), Live TV, Anime4K, diagnostic `freeflix --doctor` et
 notifications de nouveaux épisodes.
 
-## Télécharger
+## Les versions en détail
 
 - **Application 0.9.0 (préversion)** :
   [release app-v0.9.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v0.9.0).
@@ -172,3 +201,13 @@ des fins éducatives.
 ## Licence
 
 GNU General Public License v3.0 — voir [LICENSE](./LICENSE).
+
+## Participer
+
+Une idée, une source en panne, un bug ? Ouvre une
+[issue](https://github.com/freedy237/freeflix-cli/issues). Si FreeFlix te sert,
+une étoile aide les autres à le trouver.
+
+<sub>Film montré dans la démonstration : *Sintel*, © Blender Foundation,
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/),
+[durian.blender.org](https://durian.blender.org).</sub>
