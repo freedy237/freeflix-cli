@@ -73,7 +73,16 @@ Future<UpdateStep> installUpdate(AppUpdate update) async {
   }
   // The system asks for the password itself.
   final done = await Process.run('pkexec', [
-    if (file.endsWith('.rpm')) ...['rpm', '-U'] else ...['dpkg', '-i'],
+    // Recent Fedora refuses packages without a signature of their own. The
+    // fingerprint published with this one was just checked.
+    if (file.endsWith('.rpm')) ...[
+      'rpm',
+      '-U',
+      '--nosignature',
+    ] else ...[
+      'dpkg',
+      '-i',
+    ],
     file,
   ]);
   return done.exitCode == 0 ? UpdateStep.installed : UpdateStep.refused;
