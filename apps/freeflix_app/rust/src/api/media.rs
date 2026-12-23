@@ -293,6 +293,11 @@ fn play_option(player: Player) -> PlayOption {
     play_option_with_language(player, None)
 }
 
+/// These sources have a page per season, whose number is in the title.
+fn season_of_page(title: &str) -> String {
+    format!("Saison {}", super::skip::anime_season(title))
+}
+
 fn anilist_url(url: &str) -> Option<(i64, Option<u32>)> {
     let mut parts = url.strip_prefix("anilist:")?.split(':');
     let id = parts.next()?.parse::<i64>().ok()?;
@@ -1514,6 +1519,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
         "HiAnime" => {
             let hianime = HiAnime::new(http.clone(), super::remote::address("HiAnime"));
             let show = hianime.show(&url).await?;
+            let detail_title = show.title.clone();
             let info = media_info(&show.metadata);
             let mut detail = MediaDetail {
                 source,
@@ -1527,7 +1533,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                     Vec::new()
                 } else {
                     vec![SeasonRef {
-                        title: "Saison 1".to_string(),
+                        title: season_of_page(&detail_title),
                         url,
                     }]
                 },
@@ -1538,6 +1544,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
         "French-Manga" => {
             let source_client = FrenchManga::new(http.clone(), super::remote::address("French-Manga"));
             let show = source_client.show(&url).await?;
+            let detail_title = show.title.clone();
             let info = media_info(&show.metadata);
             let episodes = show.languages.values().map(Vec::len).sum::<usize>();
             let mut detail = MediaDetail {
@@ -1552,7 +1559,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                     Vec::new()
                 } else {
                     vec![SeasonRef {
-                        title: "Saison 1".to_string(),
+                        title: season_of_page(&detail_title),
                         url,
                     }]
                 },
@@ -2262,7 +2269,7 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
                 })
                 .collect();
             Ok(SeasonDetail {
-                title: "Saison 1".to_string(),
+                title: season_of_page(&show.title),
                 url,
                 groups: vec![LanguageEpisodes {
                     language: "SUB / DUB".to_string(),
@@ -2289,7 +2296,7 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
                 })
                 .collect();
             Ok(SeasonDetail {
-                title: "Saison 1".to_string(),
+                title: season_of_page(&show.title),
                 url,
                 groups,
             })
@@ -2664,7 +2671,7 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
         });
     }
     let http = client()?;
-    if source == "Anime-Sama" && !option.slot_json.trim().is_empty() {
+    if !option.slot_json.trim().is_empty() {
         let slot: Slot = serde_json::from_str(&option.slot_json)
             .map_err(|error| anyhow!("slot Anime-Sama invalide: {error}"))?;
         let anime = AnimeSama::new(http.clone(), anime_origin());

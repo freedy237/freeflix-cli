@@ -6,6 +6,7 @@ import '../../core/i18n.dart';
 import '../../core/error_text.dart';
 import '../../core/demo.dart';
 import '../../core/anilist_link.dart';
+import '../../core/updates.dart';
 import '../../design/columns.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets.dart';
@@ -35,11 +36,17 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    newVersion.addListener(_onVersion);
     _load();
   }
 
+  bool get _updating => newVersion.value != null;
+
+  void _onVersion() => setState(() {});
+
   @override
   void dispose() {
+    newVersion.removeListener(_onVersion);
     _tokenController.dispose();
     super.dispose();
   }
@@ -235,6 +242,12 @@ class _SettingsPageState extends State<SettingsPage> {
                     spacing: 16,
                     runSpacing: 16,
                     children: [
+                      // The badge of the menu leads here: first thing seen.
+                      if (_updating)
+                        _SettingsPanel(
+                          title: tr('Mise à jour'),
+                          child: const VersionPanel(),
+                        ),
                       _SettingsPanel(
                         title: tr('Langues'),
                         child: Column(
@@ -536,8 +549,10 @@ class _SettingsPageState extends State<SettingsPage> {
                               ],
                             ),
                             const SizedBox(height: 14),
-                            const VersionPanel(),
-                            const SizedBox(height: 14),
+                            if (!_updating) ...[
+                              const VersionPanel(),
+                              const SizedBox(height: 14),
+                            ],
                             Text(
                               tr(
                                 'L’historique et les réglages sont partagés avec la version terminal.',

@@ -939,6 +939,40 @@ fn find_players(spec: &DownloadSpec) -> Result<Vec<PlayOption>> {
     Ok(players)
 }
 
+/// The same episode on another source, from the names this job was given.
+fn players_elsewhere(spec: &DownloadSpec) -> Vec<PlayOption> {
+    let folder = jobs()
+        .lock()
+        .ok()
+        .and_then(|all| Some(all.iter().find(|job| job.id == spec.id)?.folder.clone()))
+        .unwrap_or_default();
+    let (series, season, episode) = names_of(&folder, &spec.title);
+    let language = spec.players.first().map(|player| player.language.clone()).unwrap_or_default();
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return Vec::new();
+    };
+    runtime.block_on(super::elsewhere::look_elsewhere(
+        &spec.source,
+        &series,
+        &season,
+        &episode,
+        &language,
+    ))
+}
+
+/// "Frieren/Saison 2 (VOSTFR)" and "Frieren - S02E05 - Title", or a film.
+fn names_of(folder: &str, title: &str) -> (String, String, String) {
+    let Some((series, season)) = folder.split_once('/') else {
+        return (title.to_string(), "Movie".to_string(), String::new());
+    };
+    let number = title
+        .strip_prefix(series)
+        .and_then(|rest| rest.split_once('E'))
+        .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect::<String>())
+        .unwrap_or_default();
+    (series.to_string(), season.to_string(), format!("Episode {number}"))
+}
+
 type Link = (String, Vec<(String, String)>);
 
 /// Link of a player and the heights it offers, empty when it does not say.
@@ -1133,6 +1167,7 @@ fn run_job(id: &str) {
     let mut untried = spec.players.len().saturating_sub(1);
     let mut attempts = 0;
     let mut second_round = false;
+    let mut looked_elsewhere = false;
     let mut stale = now_unix() - spec.resolved_at > LINK_LIFETIME_SECONDS;
     loop {
         let before = job_percent(id);
@@ -1209,6 +1244,17 @@ fn run_job(id: &str) {
                 untried = spec.players.len();
                 wait_while_running(id, Duration::from_secs(20));
                 switched = switch_player(&mut spec, &mut untried);
+            }
+            if !switched && !full && !looked_elsewhere && current_status(id) == "running" {
+                looked_elsewhere = true;
+                let found = players_elsewhere(&spec);
+                if !found.is_empty() {
+                    // The first place is the one of the player that just failed.
+                    spec.players.truncate(1);
+                    untried = found.len();
+                    spec.players.extend(found);
+                    switched = switch_player(&mut spec, &mut untried);
+                }
             }
             if !switched {
                 if current_status(id) == "running" {
@@ -2300,6 +2346,19 @@ mod tests {
             height: 1080,
             resolved_at: 77,
         }
+    }
+
+    #[test]
+    fn a_job_tells_which_episode_it_is() {
+        let names = |folder: &str, title: &str| {
+            let (series, season, episode) = names_of(folder, title);
+            [series, season, episode].join("|")
+        };
+        assert_eq!(
+            names("Frieren/Saison 2 (VOSTFR)", "Frieren - S02E05 - Elle"),
+            "Frieren|Saison 2 (VOSTFR)|Episode 05"
+        );
+        assert_eq!(names("", "Dune (2021)"), "Dune (2021)|Movie|");
     }
 
     #[test]

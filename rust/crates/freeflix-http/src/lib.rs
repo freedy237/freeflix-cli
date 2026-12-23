@@ -144,7 +144,7 @@ impl WreqHttpClient {
             // No call in the clients may hang a screen forever. Downloads run
             // through yt-dlp and have their own retry policy.
             .timeout(Duration::from_secs(30))
-            .connect_timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(7))
             .build()
             .map_err(|e| HttpError::Init(e.to_string()))
     }

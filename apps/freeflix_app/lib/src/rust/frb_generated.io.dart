@@ -6,6 +6,7 @@
 import 'api/anilist.dart';
 import 'api/anilist_sync.dart';
 import 'api/downloads.dart';
+import 'api/elsewhere.dart';
 import 'api/for_you.dart';
 import 'api/known_pages.dart';
 import 'api/language.dart';
