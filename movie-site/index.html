@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08080b">
+<title>Matinee</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,600..800&family=Manrope:wght@400..800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="bar">
+    <a class="brand" href="#/" aria-label="Matinee home"><span class="mark">M</span><span class="word">Matinee</span></a>
+    <nav class="links" aria-label="Main">
+      <a href="#/" data-page="">Home</a>
+      <a href="#/movies" data-page="movies">Movies</a>
+      <a href="#/tv" data-page="tv">TV</a>
+    </nav>
+    <form id="search" role="search">
+      <input id="query" type="search" aria-label="Movie title or IMDb link"
+             placeholder="Title or IMDb link" autocomplete="off" spellcheck="false">
+      <button aria-label="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button>
+    </form>
+  </div>
+</header>
+<main id="view"></main>
+<footer class="wrap">
+  <div class="glass">
+    <div>
+      <a class="brand" href="#/" aria-label="Matinee home"><span class="mark">M</span><span class="word">Matinee</span></a>
+      <p>Search by name, or paste an IMDb link.</p>
+    </div>
+    <nav aria-label="Browse">
+      <h2>Browse</h2>
+      <a href="#/">Home</a><a href="#/movies">Movies</a><a href="#/tv">TV</a>
+    </nav>
+  </div>
+</footer>
+<nav class="dock glass" aria-label="Mobile">
+  <a href="#/" data-page=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-8 9 8v10h-6v-7H9v7H3z"/></svg>Home</a>
+  <a href="#/movies" data-page="movies"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16M3 12h18"/></svg>Movies</a>
+  <a href="#/tv" data-page="tv"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="m8 2 4 5 4-5"/></svg>TV</a>
+</nav>
+<script src="embed.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
