@@ -93,7 +93,7 @@ class _Brand extends StatelessWidget {
   }
 }
 
-class _DesktopShell extends StatelessWidget {
+class _DesktopShell extends StatefulWidget {
   const _DesktopShell({
     required this.selectedIndex,
     required this.onSelected,
@@ -105,6 +105,27 @@ class _DesktopShell extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_DesktopShell> createState() => _DesktopShellState();
+}
+
+class _DesktopShellState extends State<_DesktopShell> {
+  final _places = [for (final _ in _destinations) FocusNode()];
+
+  @override
+  void dispose() {
+    for (final place in _places) {
+      place.dispose();
+    }
+    super.dispose();
+  }
+
+  /// A remote enters the menu on the page being shown, not on the entry that
+  /// happens to be at the same height.
+  void _entered(bool inside) {
+    if (inside && isTv) _places[widget.selectedIndex].requestFocus();
+  }
+
+  @override
   Widget build(BuildContext context) {
     // A narrow menu: the width goes to the pictures.
     return Scaffold(
@@ -114,27 +135,34 @@ class _DesktopShell extends StatelessWidget {
             right: false,
             child: SizedBox(
               width: 104,
-              child: Column(
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(0, 24, 0, 28),
-                    child: BrandMark(size: 38),
-                  ),
-                  for (final (index, destination) in _destinations.indexed) ...[
-                    // The settings stay apart, at the bottom.
-                    if (index == _destinations.length - 1) const Spacer(),
-                    _MenuItem(
-                      destination: destination,
-                      selected: index == selectedIndex,
-                      onTap: () => onSelected(index),
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onFocusChange: _entered,
+                child: Column(
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(0, 24, 0, 28),
+                      child: BrandMark(size: 38),
                     ),
+                    for (final (index, destination)
+                        in _destinations.indexed) ...[
+                      // The settings stay apart, at the bottom.
+                      if (index == _destinations.length - 1) const Spacer(),
+                      _MenuItem(
+                        destination: destination,
+                        focusNode: _places[index],
+                        selected: index == widget.selectedIndex,
+                        onTap: () => widget.onSelected(index),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
                   ],
-                  const SizedBox(height: 14),
-                ],
+                ),
               ),
             ),
           ),
-          Expanded(child: child),
+          Expanded(child: widget.child),
         ],
       ),
     );
@@ -178,7 +206,10 @@ class _MenuItem extends StatelessWidget {
     required this.destination,
     required this.selected,
     required this.onTap,
+    required this.focusNode,
   });
+
+  final FocusNode focusNode;
 
   final _Destination destination;
   final bool selected;
@@ -189,6 +220,7 @@ class _MenuItem extends StatelessWidget {
     button: true,
     selected: selected,
     child: InkWell(
+      focusNode: focusNode,
       borderRadius: BorderRadius.circular(14),
       // A ripple redraws the whole window for half a second.
       splashFactory: NoSplash.splashFactory,
