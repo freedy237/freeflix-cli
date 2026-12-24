@@ -39,6 +39,7 @@ import '../../core/watching.dart';
 import '../../core/quality_guard.dart';
 import '../../core/segments.dart';
 import '../../core/series_memory.dart';
+import '../../core/stream_errors.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/media.dart';
@@ -793,6 +794,11 @@ class _PlayerPageState extends State<PlayerPage>
     // Screenshot failures are reported by the capture button and must never
     // tear down a healthy playback.
     if (!_trying && _isNonFatalPlayerError(message)) return;
+    // Whether the video starts is judged on its picture, not on one lost piece.
+    if (isSkippedPiece(message)) {
+      if (!_trying && !_switching) _troubled = true;
+      return;
+    }
     _attemptError = message;
     if (_switching) {
       final waiting = _attemptWatcher;
