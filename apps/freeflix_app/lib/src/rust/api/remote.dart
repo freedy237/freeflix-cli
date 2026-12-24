@@ -16,6 +16,7 @@ Future<void> refreshAddresses() =>
 
 /// A version newer than `current`, with the file for `system` ("linux",
 /// "windows", "macos" or "android").
+/// Fails when nobody can tell, which is not the same as having the last one.
 Future<AppUpdate?> appUpdate({
   required String current,
   required String system,
@@ -40,14 +41,19 @@ class AppUpdate {
   final String url;
   final String page;
 
+  /// Bytes of the file, 0 when unknown.
+  final double size;
+
   const AppUpdate({
     required this.version,
     required this.url,
     required this.page,
+    required this.size,
   });
 
   @override
-  int get hashCode => version.hashCode ^ url.hashCode ^ page.hashCode;
+  int get hashCode =>
+      version.hashCode ^ url.hashCode ^ page.hashCode ^ size.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -56,5 +62,6 @@ class AppUpdate {
           runtimeType == other.runtimeType &&
           version == other.version &&
           url == other.url &&
-          page == other.page;
+          page == other.page &&
+          size == other.size;
 }

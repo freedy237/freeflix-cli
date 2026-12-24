@@ -24,6 +24,7 @@ class PosterCard extends StatefulWidget {
     this.rating = '',
     this.card,
     this.onTitle,
+    this.onMenu,
   });
 
   /// Room for one line of title and one of subtitle.
@@ -38,6 +39,9 @@ class PosterCard extends StatefulWidget {
 
   /// What the name opens, when it is not what the picture does.
   final VoidCallback? onTitle;
+
+  /// What can be done with it, on a button and by holding the picture.
+  final VoidCallback? onMenu;
 
   /// From 0 to 1; 0 shows nothing.
   final double progress;
@@ -54,6 +58,15 @@ class PosterCard extends StatefulWidget {
 class _PosterCardState extends State<PosterCard> {
   bool _active = false;
   Timer? _rest;
+  DateTime _tapped = DateTime(0);
+
+  /// A double click opens the page once.
+  void _tap() {
+    final now = DateTime.now();
+    if (now.difference(_tapped).inMilliseconds.abs() < 700) return;
+    _tapped = now;
+    widget.onTap();
+  }
 
   @override
   void dispose() {
@@ -101,7 +114,8 @@ class _PosterCardState extends State<PosterCard> {
       label: onTitle == null ? widget.title : tr('Lire {0}', [widget.title]),
       excludeSemantics: true,
       child: InkWell(
-        onTap: widget.onTap,
+        onTap: _tap,
+        onLongPress: widget.onMenu,
         onHover: _hover,
         onFocusChange: (active) => setState(() => _active = active),
         splashFactory: NoSplash.splashFactory,
@@ -135,10 +149,12 @@ class _PosterCardState extends State<PosterCard> {
                         else if (widget.rating.isNotEmpty)
                           RatingBadge(widget.rating),
                         if (widget.watched)
-                          const Positioned(
-                            right: 8,
+                          Positioned(
+                            // The other corner holds the menu.
+                            right: widget.onMenu == null ? 8 : null,
+                            left: widget.onMenu == null ? null : 8,
                             top: 8,
-                            child: Icon(
+                            child: const Icon(
                               Icons.check_circle_rounded,
                               color: AppColors.success,
                               size: 20,
@@ -167,22 +183,48 @@ class _PosterCardState extends State<PosterCard> {
         ),
       ),
     );
-    if (onTitle == null) return picture;
+    final onMenu = widget.onMenu;
+    if (onTitle == null && onMenu == null) return picture;
+    final under = onTitle == null
+        ? const SizedBox()
+        : Tooltip(
+            message: tr('Voir la fiche'),
+            child: InkWell(
+              onTap: onTitle,
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SizedBox(width: double.infinity, child: name),
+              ),
+            ),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        picture,
-        Tooltip(
-          message: tr('Voir la fiche'),
-          child: InkWell(
-            onTap: onTitle,
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: SizedBox(width: double.infinity, child: name),
-            ),
+        if (onMenu == null)
+          picture
+        else
+          Stack(
+            children: [
+              picture,
+              Positioned(
+                right: 2,
+                top: 2,
+                child: IconButton(
+                  tooltip: tr('Options'),
+                  onPressed: onMenu,
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xB30B0B0F),
+                    foregroundColor: AppColors.text,
+                  ),
+                  icon: const Icon(Icons.more_vert_rounded),
+                ),
+              ),
+            ],
           ),
-        ),
+        under,
       ],
     );
   }
@@ -224,19 +266,45 @@ class RatingBadge extends StatelessWidget {
   );
 }
 
-class CardRatingBadge extends StatelessWidget {
+class CardRatingBadge extends StatefulWidget {
   const CardRatingBadge({super.key, required this.card});
 
   final MediaCard card;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Ratings.instance,
-    builder: (context, _) {
-      final rating = Ratings.instance.of(card);
-      return rating.isEmpty ? const SizedBox() : RatingBadge(rating);
-    },
-  );
+  State<CardRatingBadge> createState() => _CardRatingBadgeState();
+}
+
+class _CardRatingBadgeState extends State<CardRatingBadge> {
+  late String _rating = Ratings.instance.of(widget.card);
+
+  @override
+  void initState() {
+    super.initState();
+    Ratings.instance.addListener(_look);
+  }
+
+  @override
+  void didUpdateWidget(CardRatingBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _rating = Ratings.instance.of(widget.card);
+  }
+
+  @override
+  void dispose() {
+    Ratings.instance.removeListener(_look);
+    super.dispose();
+  }
+
+  /// Answers come for every poster at once: only this one matters here.
+  void _look() {
+    final rating = Ratings.instance.of(widget.card);
+    if (rating != _rating) setState(() => _rating = rating);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _rating.isEmpty ? const SizedBox() : RatingBadge(_rating);
 }
 
 /// A row that runs from one edge of the window to the other. With a mouse,
@@ -356,7 +424,7 @@ class _RailState extends State<Rail> {
                     clipBehavior: Clip.none,
                     padding: EdgeInsets.only(
                       left: widget.gutter,
-                      right: widget.gutter - _gap,
+                      right: widget.gutter > _gap ? widget.gutter - _gap : 0,
                     ),
                     itemExtent: width + _gap,
                     itemCount: widget.itemCount,

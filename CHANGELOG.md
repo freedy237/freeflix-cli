@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.3.0 — les directs tiennent, les téléchargements se rattrapent seuls
+
+- **Direct** : une coupure de connexion ne ferme plus le lecteur. Le flux est relancé tout seul, la fenêtre reste ouverte.
+- **Matchs** : la taille affichée est mesurée sur l'image réelle. Sous Windows, les sources qui répondent ne sont plus déclarées mortes.
+- **Téléchargements** : quand un lecteur ne donne pas le fichier, les autres sont essayés. Une vidéo à laquelle il manque un passage est refusée, même sans reprise.
+- **Erreurs** : une page qui casse ramène à l'accueil au lieu de fermer FreeFlix. Les détails vont dans le journal, plus à l'écran.
+- **Installateur Windows** : le mauvais fichier pour le processeur (Intel/AMD ou ARM) est expliqué, et la page de téléchargement proposée.
+
 ## 3.2.2 — les matchs tiennent quand le service change d'adresse
 
 - **Matchs** : quand toutes les adresses connues échouent, l'adresse du moment est redemandée au service avant d'abandonner, pour la liste comme pour les flux.

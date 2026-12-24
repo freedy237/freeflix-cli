@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../core/error_text.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
@@ -14,6 +15,7 @@ import '../../design/tokens.dart';
 import '../../src/rust/api/media.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/schedule.dart';
+import '../live_tv/live_tabs.dart';
 
 /// One list of the page: shown at once from the disk, then refreshed.
 class _Feed<T> {
@@ -82,16 +84,18 @@ final _matches = _Feed<SportMatch>(
 );
 
 class SchedulePage extends StatefulWidget {
-  const SchedulePage({super.key, this.showMatches = false});
+  const SchedulePage({super.key, this.matches = false});
 
-  final bool showMatches;
+  /// The matches of the day, in the live section; otherwise the anime of the
+  /// week.
+  final bool matches;
 
   @override
   State<SchedulePage> createState() => _SchedulePageState();
 }
 
 class _SchedulePageState extends State<SchedulePage> with ShownAware {
-  late bool _showMatches = widget.showMatches;
+  bool get _showMatches => widget.matches;
   int? _day;
   String _language = '';
   String _championship = '';
@@ -116,12 +120,6 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
   }
 
   @override
-  void didUpdateWidget(SchedulePage old) {
-    super.didUpdateWidget(old);
-    if (old.showMatches != widget.showMatches) _select(widget.showMatches);
-  }
-
-  @override
   void dispose() {
     _clock?.cancel();
     super.dispose();
@@ -135,11 +133,6 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
       ? _matches.refresh(_changed, force: force)
       : _animes.refresh(_changed, force: force);
 
-  void _select(bool matches) {
-    setState(() => _showMatches = matches);
-    unawaited(_refresh());
-  }
-
   @override
   Widget build(BuildContext context) {
     final feed = _showMatches ? _matches : _animes;
@@ -149,20 +142,23 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
         color: AppColors.accent,
         backgroundColor: AppColors.surface,
         onRefresh: () => _refresh(force: true),
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverPadding(
-              padding: padding.copyWith(bottom: 0),
-              sliver: SliverToBoxAdapter(child: _buildHeader(feed)),
-            ),
-            SliverPadding(
-              padding: padding.copyWith(top: 0),
-              sliver: SliverMainAxisGroup(
-                slivers: _showMatches ? _buildMatches() : _buildAnimes(),
+        child: SmoothScroll(
+          builder: (context, controller) => CustomScrollView(
+            controller: controller,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: padding.copyWith(bottom: 0),
+                sliver: SliverToBoxAdapter(child: _buildHeader(feed)),
               ),
-            ),
-          ],
+              SliverPadding(
+                padding: padding.copyWith(top: 0),
+                sliver: SliverMainAxisGroup(
+                  slivers: _showMatches ? _buildMatches() : _buildAnimes(),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -171,47 +167,30 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
   Widget _buildHeader(_Feed<Object?> feed) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      PageHeader(
-        title: tr('Programme'),
-        subtitle: _showMatches
-            ? tr('Le sport en direct')
-            : tr('Les sorties de la semaine'),
-        trailing: feed.loading
-            ? const Padding(
-                padding: EdgeInsets.all(14),
-                child: SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+      if (_showMatches)
+        LiveHeader(
+          matches: true,
+          busy: feed.loading,
+          onRefresh: () => unawaited(_refresh(force: true)),
+        )
+      else
+        PageHeader(
+          title: tr('Programme'),
+          subtitle: tr('Les sorties de la semaine'),
+          trailing: feed.loading
+              ? const Padding(
+                  padding: EdgeInsets.all(14),
+                  child: SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : IconButton(
+                  tooltip: tr('Actualiser'),
+                  onPressed: () => unawaited(_refresh(force: true)),
+                  icon: const Icon(Icons.refresh_rounded),
                 ),
-              )
-            : IconButton(
-                tooltip: tr('Actualiser'),
-                onPressed: () => unawaited(_refresh(force: true)),
-                icon: const Icon(Icons.refresh_rounded),
-              ),
-      ),
-      SegmentedButton<bool>(
-        showSelectedIcon: false,
-        style: SegmentedButton.styleFrom(
-          selectedBackgroundColor: AppColors.accentSoft,
-          selectedForegroundColor: AppColors.text,
         ),
-        segments: [
-          ButtonSegment(
-            value: false,
-            icon: const Icon(Icons.calendar_month_rounded),
-            label: Text(tr('Animes')),
-          ),
-          ButtonSegment(
-            value: true,
-            icon: const Icon(Icons.sports_soccer_rounded),
-            label: Text(tr('Matchs')),
-          ),
-        ],
-        selected: {_showMatches},
-        onSelectionChanged: (selection) => _select(selection.first),
-      ),
-      const SizedBox(height: 18),
       if (feed.error != null && feed.items.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
@@ -275,9 +254,9 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
       'Rien n’est annoncé pour l’instant. Les matchs s’afficheront ici dès leur publication.',
     ),
     action: OutlinedButton.icon(
-      onPressed: () => _select(false),
-      icon: const Icon(Icons.calendar_month_rounded),
-      label: Text(tr('Voir les animes de la semaine')),
+      onPressed: () => context.go('/live'),
+      icon: const Icon(Icons.live_tv_rounded),
+      label: Text(tr('Voir les chaînes')),
     ),
   );
 
@@ -692,6 +671,7 @@ class _ReleaseCard extends StatelessWidget {
                               trName(release.episode),
                             ]),
                             at: release.time,
+                            page: '/schedule',
                           ),
                         ),
                       _Tag(status, color),
@@ -804,6 +784,7 @@ class _MatchCard extends StatelessWidget {
                       title: '${match.home} - ${match.away}',
                       text: tr('Le match commence à {0}.', [hourLabel(start)]),
                       at: match.start - _early,
+                      page: '/live?tab=matches',
                     ),
                   ),
               ],

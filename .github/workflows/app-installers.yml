@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'One job to run alone: tests, linux, android, windows or macos'
+        description: 'One job to run alone: tests, linux, android, windows, macos, ios, linux-arm or windows-arm'
         default: ''
   push:
     branches: [main, feat/app-rust-flutter]
@@ -230,15 +230,119 @@ jobs:
             dist/app-macos/freeflix-app-*.dmg
             dist/app-macos/freeflix-app-*.dmg.sha256
 
+  ios:
+    name: iPhone IPA
+    if: ${{ !inputs.only || inputs.only == 'ios' }}
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Build IPA
+        run: packaging/app-ios/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freeflix-ios-ipa
+          path: |
+            dist/app-ios/freeflix-app-*.ipa
+            dist/app-ios/freeflix-app-*.ipa.sha256
+
+  # Flutter publishes no archive for these two processors: its repository is
+  # taken instead, and it fetches the right tools by itself.
+  linux-arm:
+    name: Linux ARM .deb + .rpm
+    if: ${{ !inputs.only || inputs.only == 'linux-arm' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libmpv-dev rpm ruby
+          sudo gem install --no-document fpm
+      - name: Install Flutter
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
+      - name: Build the deb
+        run: packaging/build-app-linux.sh
+      - name: Build the rpm
+        run: packaging/build-app-rpm.sh
+      - name: Made for ARM
+        run: file apps/freeflix_app/build/linux/arm64/release/bundle/freeflix_app | grep aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm-linux-packages
+          path: |
+            dist/app-linux/freeflix-app_*_arm64.deb
+            dist/app-linux/freeflix-app_*_arm64.deb.sha256
+            dist/app-linux/freeflix-app-*.aarch64.rpm
+            dist/app-linux/freeflix-app-*.aarch64.rpm.sha256
+          if-no-files-found: error
+
+  windows-arm:
+    name: Windows ARM installer
+    if: ${{ !inputs.only || inputs.only == 'windows-arm' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Install Inno Setup
+        shell: powershell
+        run: choco install innosetup -y --no-progress
+      - name: Install Flutter
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git /c/flutter
+          echo 'C:\flutter\bin' >> "$GITHUB_PATH"
+          echo 'FLUTTER_ROOT=C:\flutter' >> "$GITHUB_ENV"
+      - name: Packages of the application
+        shell: powershell
+        working-directory: apps/freeflix_app
+        run: |
+          flutter --version
+          flutter pub get
+      - name: Video libraries for ARM
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./packaging/app-windows/arm64-libraries.ps1
+      - name: Build installer
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File packaging\build-app-windows.ps1 -Arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm-windows-setup
+          path: |
+            dist/app-windows/freeflix-app-*-windows-arm64-setup.exe
+            dist/app-windows/freeflix-app-*-windows-arm64-setup.exe.sha256
+          if-no-files-found: error
+
   release:
     name: Attach installers to GitHub Release
-    # A late macOS runner must not hold the others back: run the failed jobs
+    # A late Mac must not hold the others back: run the failed jobs
     # again and its file joins the release.
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/app-v') &&
       needs.tests.result == 'success' && needs.linux.result == 'success' &&
       needs.android.result == 'success' && needs.windows.result == 'success'
-    needs: [tests, linux, android, windows, macos]
+    needs: [tests, linux, android, windows, macos, ios]
     runs-on: ubuntu-latest
     steps:
       - name: Extract app version
@@ -247,6 +351,7 @@ jobs:
         run: echo "value=${GITHUB_REF_NAME#app-v}" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
+          pattern: freeflix-*
           path: artifacts
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
@@ -258,3 +363,42 @@ jobs:
           make_latest: 'false'
           files: artifacts/*
           generate_release_notes: true
+
+  # A release of their own: versions up to 1.0.2 take the first file that ends
+  # well, whatever the processor.
+  release-arm:
+    name: Attach ARM installers to their release
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/app-v') &&
+      needs.release.result == 'success' &&
+      (needs.linux-arm.result == 'success' || needs.windows-arm.result == 'success')
+    needs: [release, linux-arm, windows-arm]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract app version
+        id: version
+        shell: bash
+        run: echo "value=${GITHUB_REF_NAME#app-v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: arm-*
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "arm-v${{ steps.version.outputs.value }}"
+          target_commitish: ${{ github.sha }}
+          name: "FreeFlix App ${{ steps.version.outputs.value }} — ARM"
+          body: |
+            FreeFlix ${{ steps.version.outputs.value }} pour les ordinateurs à processeur **ARM**.
+
+            | Système | Fichier |
+            | --- | --- |
+            | Windows 11 ARM (Snapdragon) | `freeflix-app-${{ steps.version.outputs.value }}-windows-arm64-setup.exe` |
+            | Debian, Ubuntu, Raspberry Pi OS 64 bits | `freeflix-app_${{ steps.version.outputs.value }}-1_arm64.deb` |
+            | Fedora ARM | `freeflix-app-${{ steps.version.outputs.value }}-1.aarch64.rpm` |
+
+            Android, iPhone, Mac et PC Intel ou AMD : [version ${{ steps.version.outputs.value }}](https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}).
+          prerelease: ${{ startsWith(steps.version.outputs.value, '0.') || contains(steps.version.outputs.value, '-') }}
+          make_latest: 'false'
+          files: artifacts/*

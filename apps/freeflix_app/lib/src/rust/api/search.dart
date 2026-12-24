@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `coflix`, `fetch_posters_inner`, `french_stream`, `new_http_client`, `search_all_inner`, `search_anime_sama`, `search_coflix`, `search_french_manga`, `search_french_stream`, `search_goldenms`, `search_hianime`, `search_source_inner`
+// These functions are ignored because they are not marked as `pub`: `coflix`, `fetch_posters_inner`, `french_stream`, `new_http_client`, `search_all_inner`, `search_anime_sama`, `search_coflix`, `search_french_manga`, `search_french_stream`, `search_goldenms`, `search_hianime`, `search_source_inner`, `year_of`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 /// Search one source. The Flutter layer calls this once per selected provider
@@ -54,12 +54,18 @@ class SearchHit {
   /// film | series | anime
   final String kind;
 
+  /// "2021", empty when the source does not say it.
+  final String year;
+  final List<String> genres;
+
   const SearchHit({
     required this.source,
     required this.title,
     required this.url,
     required this.image,
     required this.kind,
+    required this.year,
+    required this.genres,
   });
 
   @override
@@ -68,7 +74,9 @@ class SearchHit {
       title.hashCode ^
       url.hashCode ^
       image.hashCode ^
-      kind.hashCode;
+      kind.hashCode ^
+      year.hashCode ^
+      genres.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -79,5 +87,7 @@ class SearchHit {
           title == other.title &&
           url == other.url &&
           image == other.image &&
-          kind == other.kind;
+          kind == other.kind &&
+          year == other.year &&
+          genres == other.genres;
 }

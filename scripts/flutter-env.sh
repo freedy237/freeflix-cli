@@ -30,4 +30,4 @@ if [ -d "$HOME/opt/libmpv/usr/lib/x86_64-linux-gnu" ]; then
   export PKG_CONFIG_PATH="$HOME/opt/libmpv/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
 # BoringSSL/bindgen headers (clang wrapper also sets its resource dir).
-export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:--I$(gcc -print-file-name=include) -I/usr/include/x86_64-linux-gnu -I/usr/include}"
+export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:--I$(gcc -print-file-name=include) -I/usr/include/$(uname -m)-linux-gnu -I/usr/include}"

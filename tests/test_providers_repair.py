@@ -605,3 +605,70 @@ def test_mivalyo_is_hidden_and_lplaygo_is_supported():
     assert player_mod.is_known_offline("https://mivalyo.com/embed/x") is True
     assert player_mod.is_supported("https://lplaygo.com/e/35r09mdc4nz7") is True
     assert player_mod.players["lplaygo"]["type"] == "default"
+
+
+def test_vixsrc_gives_the_signed_playlist(monkeypatch):
+    from types import SimpleNamespace
+
+    from freeflix_cli.scraping import goldenms
+
+    html = ("params: { 'token': 'ab12', 'expires': '1803', },"
+            " url: 'https://vixsrc.to/playlist/7', canPlayFHD = true")
+    asked = []
+
+    def fake_get(url, **kw):
+        asked.append(url)
+        if "/api/" in url:
+            return SimpleNamespace(json=lambda: {"src": "/embed/7?t=1"})
+        return SimpleNamespace(text=html)
+
+    monkeypatch.setattr(goldenms, "_get", fake_get)
+    found = goldenms.MediaExtractor().search_vixsrc("1396", 1, 2)
+    assert asked == ["https://vixsrc.to/api/tv/1396/1/2",
+                     "https://vixsrc.to/embed/7?t=1"]
+    assert found[0]["url"] == ("https://vixsrc.to/playlist/7"
+                               "?token=ab12&expires=1803&h=1&lang=en&format=.m3u8")
+    html = "<html>404</html>"
+    assert goldenms.MediaExtractor().search_vixsrc("1") == []
+
+
+def test_a_page_that_breaks_goes_home_without_showing_code(monkeypatch, capsys):
+    from freeflix_cli import main as m
+
+    runs = []
+
+    def broken():
+        runs.append(1)
+        if len(runs) == 1:
+            raise RuntimeError("secret detail")
+        return "home"
+
+    monkeypatch.setattr(m, "_main", broken)
+    monkeypatch.setattr(m, "pause", lambda *a, **k: None)
+    monkeypatch.setattr(m.sys.stdin, "isatty", lambda: True, raising=False)
+    assert m.main() == "home"
+    shown = capsys.readouterr()
+    assert "secret detail" not in shown.out + shown.err
+    assert "Traceback" not in shown.out + shown.err
+
+
+def test_a_failed_download_asks_the_other_players_once():
+    from freeflix_cli import player_manager as pm
+
+    pm._LAST_DOWNLOAD.update(failed=True, interrupted=False)
+    assert pm.download_needs_relay() is True
+    assert pm.download_needs_relay() is False
+    pm._LAST_DOWNLOAD.update(failed=True, interrupted=True)
+    assert pm.download_needs_relay() is False
+
+
+def test_dead_services_are_not_asked(monkeypatch):
+    from freeflix_cli.scraping import goldenms
+
+    x = goldenms.MediaExtractor()
+    asked = []
+    for name in ("vidlink", "xpass", "vixsrc", "hexa", "mapple", "videasy"):
+        monkeypatch.setattr(x, f"search_{name}",
+                            lambda *a, _n=name, **k: asked.append(_n) or [])
+    assert x.extract(title="T", tmdb_id="1") == []
+    assert sorted(asked) == ["vidlink", "vixsrc", "xpass"]

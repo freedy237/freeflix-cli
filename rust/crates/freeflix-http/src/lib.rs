@@ -94,12 +94,17 @@ impl StreamResponse {
     }
 
     /// The whole body, for a small text.
-    pub async fn text(mut self) -> Result<String, HttpError> {
+    pub async fn text(self) -> Result<String, HttpError> {
+        Ok(String::from_utf8_lossy(&self.bytes().await?).into_owned())
+    }
+
+    /// The whole body as it is, for a file of a few kilobytes.
+    pub async fn bytes(mut self) -> Result<Vec<u8>, HttpError> {
         let mut body = Vec::new();
         while let Some(piece) = self.chunk().await? {
             body.extend(piece);
         }
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        Ok(body)
     }
 
     /// Next piece, `None` at the end.

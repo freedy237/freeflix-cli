@@ -235,6 +235,58 @@ async fn same_genres(
     chosen
 }
 
+/// Titles of the same genres, the most watched first. The page of each finds
+/// it in the language of the viewer.
+pub async fn similar_titles(title: String, genres: Vec<String>, is_movie: bool) -> Vec<MediaCard> {
+    let mut wanted: Vec<&'static str> = Vec::new();
+    for genre in genres.iter().flat_map(|genre| public_genres(genre)) {
+        if !wanted.contains(&genre) {
+            wanted.push(genre);
+        }
+    }
+    let Ok(client) = freeflix_http::WreqHttpClient::new() else {
+        return Vec::new();
+    };
+    let http: Arc<dyn HttpClient> = Arc::new(client);
+    let lists = futures::future::join_all(
+        wanted.iter().take(2).map(|genre| cinemeta::top(&http, genre, is_movie)),
+    )
+    .await;
+    let kind = if is_movie { "movie" } else { "series" };
+    let common = in_every_list(&lists, &plain_title(&without_season(&title)));
+    common
+        .into_iter()
+        .take(SHOWN)
+        .map(|item| MediaCard {
+            source: "GoldenMS".to_string(),
+            title: item.name.clone(),
+            url: goldenms_media_url(kind, &item.id),
+            image: item.poster.clone(),
+            kind: kind.to_string(),
+            subtitle: String::new(),
+        })
+        .collect()
+}
+
+/// Those of both genres first, then one of each in turn.
+fn in_every_list<'a>(
+    lists: &'a [Vec<cinemeta::CinemetaItem>],
+    but: &str,
+) -> Vec<&'a cinemeta::CinemetaItem> {
+    let everywhere = |id: &str| lists.iter().all(|list| list.iter().any(|item| item.id == id));
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    let mut turns: Vec<&cinemeta::CinemetaItem> =
+        (0..longest).flat_map(|place| lists.iter().filter_map(move |list| list.get(place))).collect();
+    let mut known = std::collections::HashSet::new();
+    turns.retain(|item| {
+        !item.poster.is_empty()
+            && plain_title(&item.name) != but
+            && known.insert(item.id.clone())
+    });
+    turns.sort_by_key(|item| !everywhere(&item.id));
+    turns
+}
+
 fn noted_genres(progress: &Value, title: &str) -> Vec<&'static str> {
     let events = progress["watch_events"].as_array().into_iter().flatten().rev();
     let genres = events

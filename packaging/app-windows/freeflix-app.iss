@@ -47,8 +47,14 @@ WizardStyle=modern
 PrivilegesRequired=lowest
 CloseApplications=force
 RestartApplications=no
-ArchitecturesAllowed=x64compatible
+; The processor is checked by right-pc.iss, which explains what to do.
+#if MyArch == "arm64"
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
+
+#include "..\right-pc.iss"
 
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"

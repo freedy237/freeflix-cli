@@ -7,24 +7,29 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `finding_for`, `first_number`, `max_available_episodes`
+// These functions are ignored because they are not marked as `pub`: `finding_for`, `first_number`, `look_at`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`
 
-/// Scan the Anime-Sama entries of the shared history for new episodes.
+/// Look for what came out in the series of the history.
 ///
-/// The scan is best effort, exactly like the TUI: a failed series or season is
-/// skipped and the remaining entries are still returned. No history means no
-/// network request.
+/// Best effort, like the terminal: a series that fails is skipped. No history
+/// means no network request.
 Future<List<NewEpisode>> scanNewEpisodes() =>
     RustLib.instance.api.crateApiNotificationsScanNewEpisodes();
 
 class NewEpisode {
+  final String source;
+  final String url;
+  final String image;
   final String series;
   final String season;
   final int current;
   final int available;
 
   const NewEpisode({
+    required this.source,
+    required this.url,
+    required this.image,
     required this.series,
     required this.season,
     required this.current,
@@ -33,13 +38,22 @@ class NewEpisode {
 
   @override
   int get hashCode =>
-      series.hashCode ^ season.hashCode ^ current.hashCode ^ available.hashCode;
+      source.hashCode ^
+      url.hashCode ^
+      image.hashCode ^
+      series.hashCode ^
+      season.hashCode ^
+      current.hashCode ^
+      available.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is NewEpisode &&
           runtimeType == other.runtimeType &&
+          source == other.source &&
+          url == other.url &&
+          image == other.image &&
           series == other.series &&
           season == other.season &&
           current == other.current &&

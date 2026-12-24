@@ -24,6 +24,22 @@ def _get(url, **kw):
 _XPASS_KEY_PREFIX = "spv3-data-response|spv3-build-1787821613-50e5fc97c9dce367|"
 
 
+def _vixsrc_playlist(html: str):
+    """Address of the playlist in a VixSrc page, with its English sound."""
+    found = [re.search(pattern, html or "") for pattern in (
+        r"\burl\s*:\s*'(https://[^']+)'",
+        r"'token'\s*:\s*'([^']+)'",
+        r"'expires'\s*:\s*'(\d+)'")]
+    if not all(found):
+        return None
+    url, token, expires = (match[1] for match in found)
+    # 1080p has to be asked for, and only when there is one. The last word is
+    # for the players, which know a playlist by its name.
+    full = "&h=1" if re.search(r"canPlayFHD\s*=\s*true", html) else ""
+    return (f"{url}{'&' if '?' in url else '?'}token={token}"
+            f"&expires={expires}{full}&lang=en&format=.m3u8")
+
+
 def _xpass_decrypt_data(body: str, path: str, token: str):
     """Decrypt an Xpass /data/* response body → parsed JSON (or None)."""
     import base64 as _b64
@@ -49,8 +65,13 @@ def _xpass_decrypt_data(body: str, path: str, token: str):
     except Exception:
         return None
 
+#: Services that no longer give anything (checked on 2026-12-24): the servers
+#: of Videasy and Hexa are gone, Mapple refuses its keys. Asking them only made
+#: everybody wait. Take a name out of here to plug it back.
+_UNPLUGGED = {"videasy", "hexa", "mapple"}
+
 #: Seconds left to the players of Xpass to answer, all together.
-_XPASS_PATIENCE = 7
+_XPASS_PATIENCE = 3
 
 
 class MediaExtractor:
@@ -69,6 +90,7 @@ class MediaExtractor:
         self.hexa_api = portals.get("hexa", "https://themoviedb.hexa.su")
         self.mapple_api = portals.get("mapple", "https://mapple.uk")
         self.xpass_api = portals.get("xpass", "https://play.xpass.top")
+        self.vixsrc_api = portals.get("vixsrc", "https://vixsrc.to")
 
         # --- Referers ---
         self.videasy_referer = portals.get("videasy-referer", "https://cineby.gd")
@@ -557,6 +579,28 @@ class MediaExtractor:
         except Exception:
             return []
 
+    def search_vixsrc(self, tmdb_id, season=None, episode=None):
+        """Extraction via VixSrc: English sound, subtitles in many languages.
+
+        The API gives the address of a page, which holds the signed playlist.
+        """
+        base = self.vixsrc_api
+        path = f"movie/{tmdb_id}" if season is None else (
+            f"tv/{tmdb_id}/{season}/{episode or 1}")
+        headers = {"Referer": f"{base}/"}
+        try:
+            # A title it does not have answers with a page instead of JSON.
+            page = _get(f"{base}/api/{path}", headers=headers, timeout=14)
+            html = _get(base + page.json()["src"], headers=headers,
+                        timeout=14).text
+        except Exception:
+            return []
+        url = _vixsrc_playlist(html)
+        if not url:
+            return []
+        return [{"source": "VixSrc", "quality": "Auto", "url": url,
+                 "type": "M3U8", "headers": dict(headers)}]
+
     def extract(
         self,
         title=None,
@@ -583,6 +627,7 @@ class MediaExtractor:
                 ("vidlink", lambda: self.search_vidlink(tmdb_id, season, episode)),
                 ("hexa", lambda: self.search_hexa(tmdb_id, season, episode)),
                 ("xpass", lambda: self.search_xpass(tmdb_id, season, episode)),
+                ("vixsrc", lambda: self.search_vixsrc(tmdb_id, season, episode)),
                 ("mapple", lambda: self.search_mapple(tmdb_id, season, episode)),
             ]
         if title:
@@ -593,13 +638,20 @@ class MediaExtractor:
                 ),
             ))
 
+        jobs = [job for job in jobs if job[0] not in _UNPLUGGED]
+        if not jobs:
+            return []
+
         # Wait for the FAST sources, then a bounded grace period for the rest:
         # the menu opens with everything that answered quickly, and no single
         # hanging provider can stall it for a full cap.
         hard_cap = 18 if len(jobs) > 1 else 25
-        grace = 2.5
+        # One quick source alone is fragile: the others get a real chance to
+        # stand behind it. Xpass alone brings most of the players: once it is
+        # there, only the stragglers are awaited.
+        alone, second, grace = 7, 4, 2.5
 
-        def _run(fn):
+        def _run(name, fn):
             try:
                 got = fn() or []
             except Exception:
@@ -607,22 +659,23 @@ class MediaExtractor:
             with lock:
                 box["results"].extend(got)
                 box["done"] = box.get("done", 0) + 1
+                if got:
+                    box["found"] += 1
+                    wait = (grace if name == "xpass"
+                            else alone if box["found"] == 1 else second)
+                    box["end"] = min(box["end"], time.monotonic() + wait)
 
         box["done"] = 0
+        box["found"] = 0
+        box["end"] = time.monotonic() + hard_cap
         threads = []
-        for _name, fn in jobs:
-            th = threading.Thread(target=_run, args=(fn,), daemon=True)
+        for name, fn in jobs:
+            th = threading.Thread(target=_run, args=(name, fn), daemon=True)
             th.start()
             threads.append(th)
 
-        deadline = time.monotonic() + hard_cap
-        fast_deadline = None
-        while time.monotonic() < deadline:
+        while time.monotonic() < box["end"]:
             done = box.get("done", 0)
-            if fast_deadline is None and done >= max(1, len(threads) // 2):
-                fast_deadline = time.monotonic() + grace
-            if fast_deadline is not None and time.monotonic() >= fast_deadline:
-                break
             if done >= len(threads):
                 break
             time.sleep(0.05)

@@ -2,12 +2,18 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/cache.dart';
 import '../../core/data_usage.dart';
+import '../../core/folders.dart';
+import '../../core/platform_folders.dart';
+import '../../core/shown.dart';
+import '../../design/folder_picker.dart';
 import '../../core/i18n.dart';
 import '../../core/prefs.dart';
 import '../../core/sizes.dart';
 import '../../design/tokens.dart';
 import '../../src/rust/api/downloads.dart';
+import '../../core/device.dart';
 
 /// What the application may use of the connection and of the disk.
 class ConnectionPanel extends StatefulWidget {
@@ -17,22 +23,52 @@ class ConnectionPanel extends StatefulWidget {
   State<ConnectionPanel> createState() => _ConnectionPanelState();
 }
 
-class _ConnectionPanelState extends State<ConnectionPanel> {
-  final _folder = TextEditingController(text: prefs.folder);
-  final _usage = DataUsage.thisMonth();
+class _ConnectionPanelState extends State<ConnectionPanel> with ShownAware {
+  var _usage = DataUsage.thisMonth();
+  var _cache = cacheSize();
   String _notice = '';
 
+  /// Counted again each time the page is opened.
   @override
-  void dispose() {
-    _folder.dispose();
-    super.dispose();
+  void onShown() => setState(() {
+    _usage = DataUsage.thisMonth();
+    _cache = cacheSize();
+  });
+
+  Future<void> _emptyCache() async {
+    await clearCache();
+    if (!mounted) return;
+    setState(() {
+      _cache = cacheSize();
+      _notice = tr('Cache vidé. Tes vidéos et ton historique sont intacts.');
+    });
   }
 
-  Future<void> _useFolder() async {
-    final chosen = _folder.text.trim();
+  Future<void> _chooseFolder() async {
+    // Without it, an Android phone refuses to show its folders.
+    if (!await ensureDownloadAccess()) {
+      if (mounted) {
+        setState(
+          () => _notice = tr(
+            'Autorise l’accès au stockage pour enregistrer dans Download.',
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    final chosen = await pickFolder(context, start: downloadFolder());
+    if (chosen != null) await _useFolder(chosen);
+  }
+
+  Future<void> _useFolder(String chosen) async {
+    final before = prefs.folder;
     await prefs.set('download.folder', chosen);
     final usable = applyDownloadChoices();
-    if (!usable) await prefs.set('download.folder', '');
+    if (!usable) {
+      await prefs.set('download.folder', before);
+      applyDownloadChoices();
+    }
     if (!mounted) return;
     setState(() {
       _notice = usable
@@ -112,7 +148,7 @@ class _ConnectionPanelState extends State<ConnectionPanel> {
           tr('Télécharger aussi les sous-titres'),
           tr('Rangés à côté de la vidéo, dans la langue de l’application.'),
         ),
-        if (Platform.isAndroid)
+        if (isPhone)
           _switch(
             'download.wifi',
             prefs.wifiOnly,
@@ -131,12 +167,23 @@ class _ConnectionPanelState extends State<ConnectionPanel> {
             (speed, tr('{0} Ko/s', [speed])),
         ]),
         const SizedBox(height: 18),
-        TextField(
-          controller: _folder,
-          onSubmitted: (_) => _useFolder(),
-          decoration: InputDecoration(
-            labelText: tr('Dossier des vidéos'),
-            hintText: downloadFolder(),
+        Material(
+          color: AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            leading: const Icon(Icons.folder_rounded, color: AppColors.accent),
+            title: Text(tr('Dossier des vidéos')),
+            subtitle: Text(
+              Platform.isIOS
+                  ? tr('Application Fichiers, dossier FreeFlix')
+                  : downloadFolder(),
+            ),
+            // An application of the iPhone only writes in its own folder.
+            trailing: Platform.isIOS
+                ? null
+                : const Icon(Icons.chevron_right_rounded),
+            onTap: Platform.isIOS ? null : _chooseFolder,
           ),
         ),
         const SizedBox(height: 10),
@@ -144,9 +191,27 @@ class _ConnectionPanelState extends State<ConnectionPanel> {
           spacing: 10,
           runSpacing: 10,
           children: [
+            if (!Platform.isIOS)
+              FilledButton.icon(
+                onPressed: _chooseFolder,
+                icon: const Icon(Icons.drive_folder_upload_rounded, size: 18),
+                label: Text(tr('Choisir le dossier')),
+              ),
+            if (prefs.folder.isNotEmpty)
+              OutlinedButton(
+                onPressed: () => _useFolder(''),
+                child: Text(tr('Dossier habituel')),
+              ),
             OutlinedButton(
-              onPressed: _useFolder,
-              child: Text(tr('Utiliser ce dossier')),
+              onPressed: () async {
+                if (await openFolder(downloadFolder()) || !mounted) return;
+                setState(
+                  () => _notice = tr(
+                    'Aucune application pour ouvrir ce dossier.',
+                  ),
+                );
+              },
+              child: Text(tr('Ouvrir')),
             ),
             OutlinedButton(
               onPressed: _findForgotten,
@@ -166,6 +231,29 @@ class _ConnectionPanelState extends State<ConnectionPanel> {
                 [sizeLabel(video), sizeLabel(files)],
               ),
               style: const TextStyle(color: AppColors.muted),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+        FutureBuilder(
+          future: _cache,
+          builder: (context, snapshot) {
+            final size = (snapshot.data ?? 0).toDouble();
+            return Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr('Affiches et morceaux gardés pour aller vite : {0}.', [
+                      sizeLabel(size),
+                    ]),
+                    style: const TextStyle(color: AppColors.muted),
+                  ),
+                ),
+                TextButton(
+                  onPressed: size == 0 ? null : _emptyCache,
+                  child: Text(tr('Vider le cache')),
+                ),
+              ],
             );
           },
         ),

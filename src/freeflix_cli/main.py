@@ -19,7 +19,7 @@ from .cli_utils import (
 from .i18n import t
 from .icons import icon
 from .update_checker import prompt_and_update, report_last_update
-from . import setup_assistant
+from . import logsetup, setup_assistant
 from .tracker import tracker
 from .providers_registry import registry
 from .languages import get_language_display, get_all_languages
@@ -28,7 +28,9 @@ from .languages import get_language_display, get_all_languages
 from . import history_ui
 # NB: proxy is imported lazily (on first playback) so Flask stays out of
 # FreeFlix startup — see player_manager.play_video / _stop_proxy_if_running.
+import logging
 import sys
+import traceback
 import os
 import time
 
@@ -76,7 +78,6 @@ def _source_error_panel(source_name: str, exc: Exception) -> None:
     from .themes import color
 
     try:
-        from . import logsetup
         logsetup._logger.error("Source '%s' failed", source_name, exc_info=exc)
     except Exception:
         pass
@@ -1396,7 +1397,7 @@ def _main():
     # ── Diagnostics : always log to a rotating file ; --verbose also to stderr.
     _verbose = "--verbose" in sys.argv or "-v" in sys.argv
     try:
-        from . import logsetup
+
         if _verbose:
             os.environ["FREEFLIX_VERBOSE"] = "1"
         logsetup.setup(verbose=_verbose)
@@ -1795,15 +1796,29 @@ def main():
     dumped a Python traceback and left the alternate screen / mouse tracking
     enabled for the shell (another "weird thing when I close it").
     """
-    try:
-        return _main()
-    except (KeyboardInterrupt, EOFError):
+    for left in (2, 1, 0):
         try:
-            leave_alt_screen()
-            print_success(t("Goodbye!"))
-        except Exception:
-            pass
-        _clean_exit(0)
+            return _main()
+        except (KeyboardInterrupt, EOFError):
+            try:
+                leave_alt_screen()
+                print_success(t("Goodbye!"))
+            except Exception:
+                pass
+            _clean_exit(0)
+        except Exception as exc:
+            # One page that breaks must not close everything, nor show code.
+            logsetup.log("".join(traceback.format_exception(
+                type(exc), exc, exc.__traceback__)), logging.ERROR)
+            if not left or not sys.stdin.isatty():
+                raise
+            try:
+                leave_alt_screen()
+                print_warning(t("Something went wrong on this page. "
+                                "FreeFlix goes back to the start."))
+                pause()
+            except (KeyboardInterrupt, EOFError):
+                _clean_exit(0)
 
 
 if __name__ == "__main__":

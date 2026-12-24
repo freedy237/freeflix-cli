@@ -5,8 +5,10 @@ import '../core/demo.dart';
 import '../core/i18n.dart';
 import '../core/playback_session.dart';
 import '../features/downloads/downloads_page.dart';
+import '../features/home/collection_page.dart';
 import '../features/home/home_page.dart';
 import '../features/library/library_page.dart';
+import '../features/live_tv/live_tv_page.dart';
 import '../features/notifications/notifications_page.dart';
 import '../features/detail/media_detail_page.dart';
 import '../core/test_session.dart';
@@ -17,6 +19,7 @@ import '../features/settings/settings_page.dart';
 import '../features/shell/app_shell.dart';
 import '../features/shell/tab_stack.dart';
 import '../features/stats/stats_page.dart';
+import '../src/rust/api/media.dart' show HomeSection;
 
 /// Optional dev entry point, e.g. `--dart-define=START_ROUTE=/player` to
 /// exercise the built-in demo stream without going through the catalogue.
@@ -37,11 +40,12 @@ final appRouter = GoRouter(
         _tab('/', (state) => _perLanguage(() => const HomePage())),
         _tab('/search', (state) => _perLanguage(() => const SearchPage())),
         _tab(
-          '/schedule',
-          (state) => SchedulePage(
-            showMatches: state.uri.queryParameters['tab'] == 'matches',
-          ),
+          '/live',
+          (state) => state.uri.queryParameters['tab'] == 'matches'
+              ? const SchedulePage(matches: true)
+              : const LiveTvPage(),
         ),
+        _tab('/schedule', (state) => const SchedulePage()),
         _tab(
           '/library',
           (state) => const LibraryPage(),
@@ -54,6 +58,14 @@ final appRouter = GoRouter(
           other: ('/notifications', const NotificationsPage()),
         ),
       ],
+    ),
+    GoRoute(
+      path: '/collection',
+      builder: (context, state) => CollectionPage(
+        section: state.extra is HomeSection
+            ? state.extra! as HomeSection
+            : const HomeSection(title: '', items: []),
+      ),
     ),
     GoRoute(
       path: '/detail',

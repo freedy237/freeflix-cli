@@ -1042,3 +1042,34 @@ def test_master_collapse_rewrites_segments_against_the_media_playlist(monkeypatc
     assert "https://cdn.example/hls/seg1.ts" not in registered
     assert proxy.master_url == "https://cdn.example/hls/sd/index.m3u8"
     assert ".ts" in text
+
+
+def test_a_measured_height_wins_over_the_name():
+    """"HD" is only a name: what the picture holds is what counts."""
+    from freeflix_cli.handlers import match as mh
+    from freeflix_cli.scraping import yacine_match as ym_mod
+
+    assert mh._picture_height(
+        "Stream #0:0: Video: h264 (High), yuv420p, 640x360 [SAR 1:1]") == 360
+    assert mh._picture_height("Video: h264, yuv420p, 1920x800, 25 fps") == 1080
+    assert mh._picture_height("Stream #0:1: Audio: aac, 48000 Hz") is None
+    small = {"name": "HD", "url": "a", "height": 360}
+    good = {"name": "SD", "url": "b", "height": 720}
+    assert mh._quality_metrics(small)[0] == 360
+    assert "(360p)" in mh._quality_label(small)
+    assert "1080" not in mh._quality_label({"name": "HD", "url": "a"})
+    assert ym_mod.pick_auto([small, good]) is good
+
+
+def test_the_live_proxy_does_not_grow_during_a_match():
+    from freeflix_cli.yacine_live_proxy import _LiveProxy
+
+    proxy = _LiveProxy("http://cdn/live.m3u8", {})
+    first = proxy._register(proxy.playlist_url, "playlist")
+    again = [proxy._register("http://cdn/1.ts", "segment") for _ in range(3)]
+    assert len(set(again)) == 1
+    for number in range(5000):
+        proxy._register(f"http://cdn/{number}.ts", "segment")
+    assert len(proxy.items) == proxy.MAX_ITEMS
+    assert len(proxy._names) == proxy.MAX_ITEMS
+    assert proxy.items[first][0] == proxy.playlist_url

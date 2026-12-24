@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the update that was just downloaded is shown to the installer. -->
+<!-- The update shown to the installer, and the videos the viewer shares. -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <external-path name="videos" path="." />
 </paths>

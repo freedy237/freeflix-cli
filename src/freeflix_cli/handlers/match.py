@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-import time
+import threading
 
 from datetime import datetime, timedelta, timezone
 
@@ -208,7 +208,9 @@ def _quality_metrics(stream: dict) -> tuple[int | None, float, float]:
     name = str(stream.get("name") or "?")
     low = name.lower()
     m = re.search(r"(\d{3,4})p", low)
-    if m:
+    if stream.get("height"):  # measured on the picture itself
+        height = int(stream["height"])
+    elif m:
         height = int(m.group(1))
     elif any(k in low for k in ("4k", "uhd", "2160")):
         height = 2160
@@ -222,14 +224,18 @@ def _quality_metrics(stream: dict) -> tuple[int | None, float, float]:
         height = 480
     else:
         height = None
-    mbps = _MIN_MBPS.get(height, 2.0)
+    # Another height, like 576: the nearest step that is not above it.
+    steps = [step for step in _MIN_MBPS if height and step <= height]
+    mbps = _MIN_MBPS[max(steps)] if steps else 2.0 if not height else 0.5
     return height, mbps, mbps * 3600 / 8 / 1000
 
 
 def _quality_label(stream: dict) -> str:
     name = str(stream.get("name") or "?")
     height, mbps, gb = _quality_metrics(stream)
-    res = f" ({height}p)" if height else ""
+    # "HD" is only a name: a size is written when it was measured.
+    known = stream.get("height") or name.lower() not in ("hd", "fhd", "sd", "low")
+    res = f" ({height}p)" if height and known else ""
     return (f"{icon('play')} {name}{res}  ·  ≥ {mbps:.1f} Mbps  ·  "
             f"~{gb:.2f} {t('GB/h')}")
 
@@ -250,7 +256,7 @@ def _probe_stream(stream: dict, timeout: float = 18.0) -> dict | None:
     live timestamps), so this predicts the player instead of guessing from an
     HTTP status: a manifest can answer 200 and still yield no packets.
     """
-    from ..player_manager import _resolve_tool
+    from ..player_manager import _no_console_window, _resolve_tool
 
     ffmpeg = _resolve_tool("ffmpeg")
     if not ffmpeg:
@@ -259,32 +265,47 @@ def _probe_stream(stream: dict, timeout: float = 18.0) -> dict | None:
     hdr = "".join(
         f"{k}: {str(v).replace(chr(13), ' ').replace(chr(10), ' ')}\r\n"
         for k, v in headers.items() if v)
-    cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+    cmd = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "info",
            "-headers", hdr, "-allowed_segment_extensions", "ALL",
            "-extension_picky", "0", "-fflags", "+genpts+discardcorrupt",
            "-i", stream["url"], "-c", "copy", "-f", "mpegts", "pipe:1"]
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL)
+                                stderr=subprocess.PIPE,
+                                **_no_console_window())
     except Exception:
         return stream
-    got = 0
-    deadline = time.monotonic() + timeout
-    try:
-        while time.monotonic() < deadline and got < 262144:
-            import select
-            ready, _, _ = select.select([proc.stdout], [], [], 0.5)
-            if ready:
-                # read1() returns what is available; read(n) would block
-                # until n bytes or EOF and could hang past the deadline when
-                # a source sends a burst then stalls.
+    # Threads, not select(): on Windows it only knows sockets, and every
+    # source looked dead there.
+    got = [0]
+    enough = threading.Event()
+
+    def count():
+        try:
+            while got[0] < 262144:
                 chunk = proc.stdout.read1(65536)
                 if not chunk:
                     break
-                got += len(chunk)
-    except Exception:
-        pass
+                got[0] += len(chunk)
+        except Exception:  # noqa: BLE001 - pipe closed under us
+            pass
+        enough.set()
+
+    def measure():
+        try:
+            for raw in proc.stderr:
+                height = _picture_height(raw.decode("utf-8", "replace"))
+                if height and not stream.get("height"):
+                    stream["height"] = height
+        except Exception:  # noqa: BLE001 - pipe closed under us
+            pass
+
+    reader = threading.Thread(target=measure, daemon=True)
+    reader.start()
+    threading.Thread(target=count, daemon=True).start()
+    try:
+        enough.wait(timeout)
     finally:
         try:
             proc.terminate()
@@ -294,7 +315,21 @@ def _probe_stream(stream: dict, timeout: float = 18.0) -> dict | None:
                 proc.kill()
             except Exception:
                 pass
-    return stream if got >= 262144 else None
+    reader.join(timeout=1)
+    return stream if got[0] >= 262144 else None
+
+
+def _picture_height(line: str) -> int | None:
+    """Usual name of the picture size in a line of ffmpeg, 1080 for 1920x800."""
+    found = re.search(r"Video:.*?\b(\d{3,4})x(\d{3,4})\b", line)
+    if not found:
+        return None
+    width, height = int(found[1]), int(found[2])
+    wanted = max(height, width * 9 // 16)
+    for step in (2160, 1440, 1080, 720, 576, 480, 360, 240):
+        if wanted + step // 20 >= step:
+            return step
+    return wanted
 
 
 def _filter_playable(streams: list) -> list:

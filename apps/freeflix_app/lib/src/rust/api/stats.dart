@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `compute_stats`, `parse_event_date`, `sorted_entries`
+// These functions are ignored because they are not marked as `pub`: `compute_stats`, `minutes_watched`, `parse_event_date`, `sorted_entries`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 /// Aggregate the shared `watch_events` journal exactly like the TUI dashboard.
@@ -69,6 +69,9 @@ class WatchStats {
   final int thisWeek;
   final int thisMonth;
   final int streak;
+
+  /// Time spent watching, from what is known of each video.
+  final int minutes;
   final List<StatEntry> byProvider;
   final List<StatEntry> byGenre;
   final List<DayStat> byDay;
@@ -80,6 +83,7 @@ class WatchStats {
     required this.thisWeek,
     required this.thisMonth,
     required this.streak,
+    required this.minutes,
     required this.byProvider,
     required this.byGenre,
     required this.byDay,
@@ -93,6 +97,7 @@ class WatchStats {
       thisWeek.hashCode ^
       thisMonth.hashCode ^
       streak.hashCode ^
+      minutes.hashCode ^
       byProvider.hashCode ^
       byGenre.hashCode ^
       byDay.hashCode ^
@@ -108,6 +113,7 @@ class WatchStats {
           thisWeek == other.thisWeek &&
           thisMonth == other.thisMonth &&
           streak == other.streak &&
+          minutes == other.minutes &&
           byProvider == other.byProvider &&
           byGenre == other.byGenre &&
           byDay == other.byDay &&

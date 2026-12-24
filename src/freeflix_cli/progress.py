@@ -744,11 +744,7 @@ def _run_download_quiet(cmd: list, env, cancel_check=None) -> int:
             env=env, **_popen_group_kwargs(),
         )
     except Exception:
-        try:
-            return subprocess.run(cmd, env=env,
-                                  timeout=_DOWNLOAD_MAX_SECONDS).returncode
-        except subprocess.TimeoutExpired:
-            return 1
+        return 1
     started = time.monotonic()
     while True:
         if cancel_check is not None and cancel_check():
@@ -794,13 +790,8 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
 
     if (not console.is_terminal and not suppressed and batch_callback is None
             and cancel_check is None):
-        # Hard ceiling: a frozen child (dead CDN, stuck DNS) must not hang the
-        # whole batch forever. 6 h is far above any legitimate episode.
-        try:
-            return subprocess.run(cmd, env=env,
-                                  timeout=_DOWNLOAD_MAX_SECONDS).returncode
-        except subprocess.TimeoutExpired:
-            return 1
+        # Never the raw text of the tool: nobody can read it.
+        return _run_download_quiet(cmd, env)
 
     # A batch worker or any suppressed thread must NEVER own the terminal.
     if batch_callback is None and (suppressed or not console.is_terminal):
@@ -837,7 +828,7 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
             bufsize=0, env=env, **_popen_group_kwargs(),
         )
     except Exception:
-        return subprocess.run(cmd, env=env).returncode
+        return _run_download_quiet(cmd, env, cancel_check)
 
     reader = threading.Thread(target=_reader, args=(proc,), daemon=True)
     reader.start()

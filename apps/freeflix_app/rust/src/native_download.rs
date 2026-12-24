@@ -16,14 +16,21 @@ use futures::StreamExt;
 
 use freeflix_http::{block_on_io, StreamResponse, WreqHttpClient};
 
+use crate::clock::{self, Clock};
 use crate::{android, disguise, limits};
 use crate::api::media::nominal_height;
 
 const CONCURRENT_SEGMENTS: usize = 6;
 const SEGMENT_ATTEMPTS: u32 = 5;
+const LIST_ATTEMPTS: u32 = 4;
+/// A live stream only lists its last minutes: longer than this is a film whose
+/// host forgot to write the end.
+const SURELY_WHOLE: f64 = 600.0;
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct Request<'a> {
+    /// Every player was tried: accept the pieces that nobody has any more.
+    pub forgiving: bool,
     pub(crate) url: &'a str,
     pub(crate) headers: &'a [(String, String)],
     /// Wanted video height, 0 for the best available.
@@ -104,7 +111,8 @@ pub(crate) fn download(
     block_on_io(async {
         let http = WreqHttpClient::new()?;
         let job = async {
-            if request.url.to_ascii_lowercase().contains(".m3u8") {
+            let address = request.url.to_ascii_lowercase();
+            if address.contains(".m3u8") || address.contains("/master.txt") {
                 let body = text(&http, request.url, request.headers).await?;
                 return hls(&http, request, body, progress).await;
             }
@@ -192,8 +200,26 @@ async fn bytes(
 }
 
 async fn text(http: &WreqHttpClient, url: &str, headers: &[(String, String)]) -> Result<String> {
-    let data = bytes(http, url, headers, None, &AtomicU64::new(0)).await?;
+    let data = insist(http, url, headers).await?;
     Ok(String::from_utf8_lossy(&data).into_owned())
+}
+
+/// A list or a key: small, and nothing works without it.
+async fn insist(
+    http: &WreqHttpClient,
+    url: &str,
+    headers: &[(String, String)],
+) -> Result<Vec<u8>> {
+    let mut attempt = 1;
+    loop {
+        match bytes(http, url, headers, None, &AtomicU64::new(0)).await {
+            Err(error) if attempt < LIST_ATTEMPTS && !refused(&error) => {
+                tokio::time::sleep(Duration::from_secs(attempt.into())).await;
+                attempt += 1;
+            }
+            answer => return answer,
+        }
+    }
 }
 
 // --- HLS ---------------------------------------------------------------------
@@ -311,6 +337,8 @@ struct Segment {
     url: String,
     range: Option<(u64, u64)>,
     key: Option<Key>,
+    /// In seconds, 0 for a header.
+    length: f64,
 }
 
 struct Playlist {
@@ -330,13 +358,11 @@ fn parse_playlist(playlist_url: &str, body: &str) -> Result<Playlist> {
     if !body.contains("#EXTM3U") {
         bail!("le lien ne mène pas à une vidéo");
     }
-    if !body.contains("#EXT-X-ENDLIST") {
-        bail!("ce flux est en direct : il ne peut pas être téléchargé");
-    }
     let base = url::Url::parse(playlist_url)?;
     let mut segments = Vec::new();
     let mut mp4 = false;
     let mut duration = 0.0;
+    let mut length = 0.0;
     let mut sequence: u64 = 0;
     let mut key: Option<(String, Option<[u8; 16]>)> = None;
     let mut range: Option<(u64, u64)> = None;
@@ -353,7 +379,8 @@ fn parse_playlist(playlist_url: &str, body: &str) -> Result<Playlist> {
             sequence = value.trim().parse().unwrap_or(0);
         } else if let Some(value) = line.strip_prefix("#EXTINF:") {
             let seconds = value.split(',').next().and_then(|value| value.trim().parse().ok());
-            duration += seconds.filter(|value: &f64| value.is_finite()).unwrap_or(0.0);
+            length = seconds.filter(|value: &f64| value.is_finite()).unwrap_or(0.0);
+            duration += length;
         } else if let Some(value) = line.strip_prefix("#EXT-X-KEY:") {
             let info = attributes(value);
             key = match attribute(&info, "METHOD") {
@@ -375,6 +402,7 @@ fn parse_playlist(playlist_url: &str, body: &str) -> Result<Playlist> {
                 url: base.join(link)?.to_string(),
                 range: attribute(&info, "BYTERANGE").and_then(|value| parse_range(value, 0)),
                 key: None,
+                length: 0.0,
             });
         } else if let Some(value) = line.strip_prefix("#EXT-X-BYTERANGE:") {
             range = parse_range(value.trim(), range_end);
@@ -389,6 +417,7 @@ fn parse_playlist(playlist_url: &str, body: &str) -> Result<Playlist> {
                     url,
                     iv: iv.unwrap_or_else(|| u128::from(sequence).to_be_bytes()),
                 }),
+                length: std::mem::take(&mut length),
             });
             sequence += 1;
         }
@@ -396,10 +425,16 @@ fn parse_playlist(playlist_url: &str, body: &str) -> Result<Playlist> {
     if segments.is_empty() {
         bail!("cette vidéo est vide");
     }
+    if !body.contains("#EXT-X-ENDLIST")
+        && !body.contains("PLAYLIST-TYPE:VOD")
+        && duration < SURELY_WHOLE
+    {
+        bail!("ce flux est en direct : il ne peut pas être téléchargé");
+    }
     Ok(Playlist { segments, mp4, duration })
 }
 
-fn decrypt(mut data: Vec<u8>, key: &[u8], iv: [u8; 16]) -> Result<Vec<u8>> {
+pub(crate) fn decrypt(mut data: Vec<u8>, key: &[u8], iv: [u8; 16]) -> Result<Vec<u8>> {
     let cipher = aes::Aes128::new_from_slice(key).map_err(|_| anyhow!("clé vidéo invalide"))?;
     if data.is_empty() || data.len() % 16 != 0 {
         bail!("morceau chiffré incomplet");
@@ -431,6 +466,7 @@ fn undisguised(mut data: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 const ONLY_PICTURES: &str = "ce lecteur envoie des images";
+const ONLY_TEXT: &str = "ce lecteur envoie du texte à la place de la vidéo";
 
 fn segment_path(directory: &Path, index: usize) -> PathBuf {
     directory.join(format!("segment-{index:06}"))
@@ -481,7 +517,7 @@ async fn hls(
     let mut keys: Vec<(String, Vec<u8>)> = Vec::new();
     for key in playlist.segments.iter().filter_map(|segment| segment.key.as_ref()) {
         if !keys.iter().any(|(url, _)| *url == key.url) {
-            let data = bytes(http, &key.url, request.headers, None, &AtomicU64::new(0)).await?;
+            let data = insist(http, &key.url, request.headers).await?;
             keys.push((key.url.clone(), data));
         }
     }
@@ -499,6 +535,8 @@ async fn hls(
     );
     let received = AtomicU64::new(0);
     let finished = AtomicU64::new(0);
+    let lost = AtomicUsize::new(0);
+    let most_lost = (total / 100).clamp(1, 6);
     let started = Instant::now();
     let speed = std::sync::Mutex::new(Speed::default());
     let report = || {
@@ -518,15 +556,32 @@ async fn hls(
     let mut space_checked = false;
     let mut work = futures::stream::iter(missing.into_iter().map(|index| {
         let segment = &playlist.segments[index];
-        let (keys, received, kept, finished) = (&keys, &received, &kept, &finished);
+        let (keys, received, kept, finished, lost) =
+            (&keys, &received, &kept, &finished, &lost);
         async move {
             let mut attempt = 1;
             let data = loop {
-                match bytes(http, &segment.url, request.headers, segment.range, received).await {
+                let answer = bytes(http, &segment.url, request.headers, segment.range, received)
+                    .await
+                    .and_then(|data| match segment.key {
+                        // Often a host that is too busy: it is asked again.
+                        None if disguise::is_text(&data) => bail!("{ONLY_TEXT}"),
+                        _ => Ok(data),
+                    });
+                match answer {
                     Ok(data) => {
                         finished.fetch_add(data.len() as u64, Ordering::Relaxed);
                         kept.fetch_add(data.len() as u64, Ordering::Relaxed);
                         break data;
+                    }
+                    // Gone for good, for every player: a few seconds less are
+                    // better than no episode at all.
+                    Err(error)
+                        if request.forgiving
+                            && is_gone(&error)
+                            && lost.fetch_add(1, Ordering::Relaxed) < most_lost =>
+                    {
+                        break Vec::new();
                     }
                     // A refused link stays refused: let the caller renew it.
                     Err(error) if attempt >= SEGMENT_ATTEMPTS || refused(&error) => {
@@ -536,6 +591,10 @@ async fn hls(
                 }
                 attempt += 1;
             };
+            if data.is_empty() && request.forgiving {
+                return write_whole(&segment_path(request.temp_dir, index), &data)
+                    .map_err(Into::into);
+            }
             let data = match &segment.key {
                 Some(key) => {
                     let secret = keys.iter().find(|(url, _)| *url == key.url);
@@ -573,10 +632,10 @@ async fn hls(
     report();
 
     let video = request.temp_dir.join("video.part");
-    join_pieces(request.temp_dir, 0..pictures, &video)?;
+    join_pieces(request.temp_dir, &playlist.segments, 0..pictures, &video)?;
     let sound = if sound.is_some() {
         let path = request.temp_dir.join("sound.part");
-        join_pieces(request.temp_dir, pictures..total, &path)?;
+        join_pieces(request.temp_dir, &playlist.segments, pictures..total, &path)?;
         Some(path)
     } else {
         None
@@ -588,25 +647,55 @@ async fn hls(
             let _ = fs::remove_file(&video);
             return finish(&whole, request, "mp4");
         }
-        Err(error) if sound.is_some() => return Err(error),
-        _ if sound.is_some() => bail!("assemblage de la vidéo incomplet"),
-        _ => {}
+        outcome => {
+            if let Some(sound) = &sound {
+                // No ffmpeg on this computer, or a phone that does not know
+                // this kind of video: put both in one stream ourselves.
+                let _ = fs::remove_file(&whole);
+                if clock::merge(&video, sound, &whole).is_err() {
+                    return match outcome {
+                        Err(error) => Err(error),
+                        _ => bail!("assemblage de la vidéo incomplet"),
+                    };
+                }
+                let _ = fs::remove_file(&video);
+                let _ = fs::remove_file(sound);
+                return finish(&whole, request, "ts");
+            }
+        }
     }
     // The pieces put end to end already make a file that plays.
     let _ = fs::remove_file(&whole);
     finish(&video, request, if playlist.mp4 { "mp4" } else { "ts" })
 }
 
-fn join_pieces(directory: &Path, pieces: std::ops::Range<usize>, target: &Path) -> Result<()> {
+fn join_pieces(
+    directory: &Path,
+    segments: &[Segment],
+    pieces: std::ops::Range<usize>,
+    target: &Path,
+) -> Result<()> {
     let mut output = File::create(target)?;
+    let mut clock = Clock::default();
+    let mut due = 0.0;
     for index in pieces {
         let path = segment_path(directory, index);
-        io::copy(&mut File::open(&path)?, &mut output)?;
+        let mut data = fs::read(&path)?;
+        if clock::is_packets(&data) {
+            clock.set(&mut data, Some(due));
+        }
+        due += segments[index].length;
+        output.write_all(&data)?;
         // Frees the space as we go: a phone rarely has room for two copies.
         fs::remove_file(&path)?;
     }
     output.flush()?;
     Ok(())
+}
+
+fn is_gone(error: &anyhow::Error) -> bool {
+    let text = error.to_string();
+    [ONLY_TEXT, "HTTP 404", "HTTP 410"].iter().any(|code| text.contains(code))
 }
 
 fn refused(error: &anyhow::Error) -> bool {
@@ -644,6 +733,12 @@ async fn file(
         return Box::pin(hls(http, request, body, progress)).await;
     }
     if response.content_type.contains("text/") || response.content_type.contains("json") {
+        // Some hosts call their lists "master.txt".
+        drop(response);
+        let body = text(http, request.url, request.headers).await?;
+        if body.contains("#EXTM3U") {
+            return Box::pin(hls(http, request, body, progress)).await;
+        }
         bail!("le lien ne mène pas à une vidéo");
     }
     if response.status != 206 {
@@ -700,6 +795,85 @@ fn extension(url: &str, content_type: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FREEFLIX_GIVEN="address folder yes|no": the last says to forgive.
+    #[test]
+    #[ignore = "needs a server"]
+    fn download_a_given_address() {
+        let given = std::env::var("FREEFLIX_GIVEN").unwrap();
+        let given: Vec<&str> = given.split(' ').collect();
+        let folder = Path::new(given[1]);
+        fs::create_dir_all(folder.join("t")).unwrap();
+        let request = Request {
+            forgiving: given[2] == "yes",
+            url: given[0],
+            headers: &[],
+            height: 360,
+            temp_dir: &folder.join("t"),
+            out_dir: folder,
+            stem: "film",
+        };
+        let started = Instant::now();
+        let result = download(&request, &|| true, &|_| {});
+        println!("GIVEN {result:?} in {:.1?}", started.elapsed());
+    }
+
+    /// A host that sends a web page in place of the second piece: twice, then
+    /// always. No file may contain it.
+    #[test]
+    fn a_page_never_ends_up_in_the_video() {
+        use std::io::{Read, Write};
+        for (wrong, saved) in [(2, true), (99, false)] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/list.m3u8", server.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let mut asked = 0;
+                for mut stream in server.incoming().flatten() {
+                    let mut request = [0u8; 4096];
+                    let read = stream.read(&mut request).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..read]).to_string();
+                    let mut body = vec![0u8; 188 * 40];
+                    body.iter_mut().step_by(188).for_each(|byte| *byte = 0x47);
+                    if request.contains("/list.m3u8") {
+                        body = b"#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST\n".to_vec();
+                    } else if request.contains("/b.ts") {
+                        asked += 1;
+                        if asked <= wrong {
+                            body = b"<!DOCTYPE html><html><script>var a = 1;</script></html>".repeat(20);
+                        }
+                    }
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(&body);
+                }
+            });
+            let folder = std::env::temp_dir()
+                .join(format!("freeflix-page-{}-{wrong}", std::process::id()));
+            fs::create_dir_all(folder.join("t")).unwrap();
+            let request = Request {
+                forgiving: false,
+                url: &url,
+                headers: &[],
+                height: 360,
+                temp_dir: &folder.join("t"),
+                out_dir: &folder,
+                stem: "film",
+            };
+            let result = download(&request, &|| true, &|_| {});
+            let files: Vec<_> = fs::read_dir(&folder)
+                .unwrap()
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .map(|entry| fs::read(entry.path()).unwrap())
+                .collect();
+            fs::remove_dir_all(&folder).unwrap();
+            assert_eq!((result.is_ok(), files.len()), (saved, usize::from(saved)), "{result:?}");
+            assert!(files.iter().all(|file| !file.windows(5).any(|part| part == b"<html")));
+        }
+    }
 
     const MASTER: &str = "#EXTM3U\n\
         #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"fr\",URI=\"audio.m3u8\"\n\

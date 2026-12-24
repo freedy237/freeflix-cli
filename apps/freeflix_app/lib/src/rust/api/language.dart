@@ -8,7 +8,7 @@ import 'media.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `anilist_match`, `anime_names`, `anime_to_english`, `anime_to_french`, `card_from_hit`, `code`, `distinct`, `english_cards`, `film_to_english`, `film_to_french`, `find_by_original_title`, `find_on_sources`, `fits_year`, `golden_card`, `imdb_search`, `parse_imdb`, `pick_imdb`, `plain_title`, `same_title`, `split_year`, `without_labels`, `without_season`
+// These functions are ignored because they are not marked as `pub`: `anilist_match`, `anime_names`, `anime_to_english`, `anime_to_french`, `card_from_hit`, `close_match`, `code`, `distinct`, `english_cards`, `exact_match`, `film_to_english`, `film_to_french`, `find_by_original_title`, `find_on_sources`, `fits_year`, `french_anime`, `golden_card`, `imdb_search`, `listed_names`, `main_part`, `on_hianime`, `page_names`, `parse_imdb`, `pick_imdb`, `plain_title`, `same_anime`, `same_title`, `search_all`, `split_year`, `without_labels`, `without_season`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ImdbTitle`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`
 

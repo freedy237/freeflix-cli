@@ -38,7 +38,7 @@ object NativeBridge {
     @Keep
     @JvmStatic
     fun finished(title: String, text: String) {
-        app?.let { Notices.show(it, title, text) }
+        app?.let { Notices.show(it, title, text, "/downloads") }
     }
 
     /** [waiting] counts the downloads left; zero lets the phone rest. */

@@ -242,3 +242,25 @@ def test_a_hole_is_seen_even_when_the_duration_looks_right(tmp_path):
     assert pm._verify_download(holed, 6.0, None, 0.5)[0]  # fooled by the clock
     assert pm._has_hole(holed)
     assert not pm._has_hole(whole)
+
+
+@pytest.mark.parametrize("answer", [
+    b"<!DOCTYPE html><html><script>var a = 1;</script></html>" * 50,
+    b'{"error": "expired"}',
+])
+def test_a_piece_made_of_code_is_never_published(tmp_path, monkeypatch, answer):
+    """A host may answer one piece with a web page: the length stays right."""
+    _make_hls(tmp_path)
+    (tmp_path / "source" / "seg3.ts").write_bytes(answer)
+    out = tmp_path / "out"
+    monkeypatch.setattr(pm, "_download_out_dir", lambda sub=None: str(out))
+    handler, _state = _handler_for(tmp_path)
+    server = _serve(handler)
+    try:
+        assert not pm._download_stream(
+            f"http://127.0.0.1:{server.server_port}/media.m3u8", "", "Mozilla/5.0",
+            "Essai", _with_ui=False)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert not [f for f in out.rglob("*.mp4") if ".incomplete" not in f.name]

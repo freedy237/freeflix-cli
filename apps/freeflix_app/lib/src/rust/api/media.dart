@@ -116,6 +116,10 @@ Future<List<StreamVariant>> streamVariants({
   headers: headers,
 );
 
+/// Whether the service refused the link of the live stream being watched.
+bool liveLinkRefused({required String address}) =>
+    RustLib.instance.api.crateApiMediaLiveLinkRefused(address: address);
+
 /// Check that a stream delivers video, down to its first piece. mpv takes up
 /// to half a minute to find out that a link is dead, one player at a time;
 /// this runs on several players at once. `max_height` is the quality that
@@ -341,6 +345,9 @@ class MediaInfo {
     required this.languages,
   });
 
+  static Future<MediaInfo> default_() =>
+      RustLib.instance.api.crateApiMediaMediaInfoDefault();
+
   @override
   int get hashCode =>
       synopsis.hashCode ^
@@ -411,12 +418,16 @@ class PlayOption {
   /// Serialized Anime-Sama signed slot, if this player needs one.
   final String slotJson;
 
+  /// Verified ClearKey hex key for a CENC DASH stream, empty otherwise.
+  final String decryptionKey;
+
   const PlayOption({
     required this.name,
     required this.url,
     required this.headers,
     required this.language,
     required this.slotJson,
+    required this.decryptionKey,
   });
 
   @override
@@ -425,7 +436,8 @@ class PlayOption {
       url.hashCode ^
       headers.hashCode ^
       language.hashCode ^
-      slotJson.hashCode;
+      slotJson.hashCode ^
+      decryptionKey.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -436,7 +448,8 @@ class PlayOption {
           url == other.url &&
           headers == other.headers &&
           language == other.language &&
-          slotJson == other.slotJson;
+          slotJson == other.slotJson &&
+          decryptionKey == other.decryptionKey;
 }
 
 class ResumedEpisode {
@@ -567,10 +580,17 @@ class StreamResult {
   final String url;
   final List<Header> headers;
 
-  const StreamResult({required this.url, required this.headers});
+  /// Verified ClearKey hex key when the stream is encrypted CENC DASH.
+  final String decryptionKey;
+
+  const StreamResult({
+    required this.url,
+    required this.headers,
+    required this.decryptionKey,
+  });
 
   @override
-  int get hashCode => url.hashCode ^ headers.hashCode;
+  int get hashCode => url.hashCode ^ headers.hashCode ^ decryptionKey.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -578,7 +598,8 @@ class StreamResult {
       other is StreamResult &&
           runtimeType == other.runtimeType &&
           url == other.url &&
-          headers == other.headers;
+          headers == other.headers &&
+          decryptionKey == other.decryptionKey;
 }
 
 class StreamVariant {

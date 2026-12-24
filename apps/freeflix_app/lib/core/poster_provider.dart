@@ -22,6 +22,10 @@ class PosterProvider extends ImageProvider<PosterProvider> {
   /// Folder of everything the app keeps only to be faster.
   static String get cacheRoot => _directory.parent.path;
   static const _maxAge = Duration(days: 21);
+  static const _maxBytes = 150 << 20;
+
+  /// A host that accepts the connection and then says nothing.
+  static const _patience = Duration(seconds: 12);
 
   static Directory _resolveDirectory() {
     final env = Platform.environment;
@@ -29,6 +33,10 @@ class PosterProvider extends ImageProvider<PosterProvider> {
     if (Platform.isLinux) {
       final home = env['HOME'] ?? '';
       root = env['XDG_CACHE_HOME'] ?? (home.isEmpty ? null : '$home/.cache');
+    } else if (Platform.isIOS) {
+      // The temporary folder is emptied whenever the system likes.
+      final home = env['HOME'] ?? '';
+      root = home.isEmpty ? null : '$home/Library/Caches';
     } else if (Platform.isWindows) {
       root = env['LOCALAPPDATA'];
     }
@@ -36,15 +44,28 @@ class PosterProvider extends ImageProvider<PosterProvider> {
     return Directory('$root/freeflix-app/posters');
   }
 
-  /// Drop the posters that have not been downloaded again for a while.
+  /// Drop the posters that have not been downloaded again for a while, then
+  /// the oldest ones when they still take too much room.
   static Future<void> prune() async {
     try {
       if (!await _directory.exists()) return;
       final limit = DateTime.now().subtract(_maxAge);
+      final kept = <(DateTime, int, File)>[];
       await for (final entry in _directory.list()) {
-        if (entry is File && (await entry.lastModified()).isBefore(limit)) {
+        if (entry is! File) continue;
+        final about = await entry.stat();
+        if (about.modified.isBefore(limit)) {
           await entry.delete();
+        } else {
+          kept.add((about.modified, about.size, entry));
         }
+      }
+      var total = kept.fold(0, (sum, entry) => sum + entry.$2);
+      kept.sort((a, b) => a.$1.compareTo(b.$1));
+      for (final (_, size, file) in kept) {
+        if (total <= _maxBytes) break;
+        await file.delete();
+        total -= size;
       }
     } catch (_) {
       // The cache is only an optimisation.
@@ -52,7 +73,6 @@ class PosterProvider extends ImageProvider<PosterProvider> {
   }
 
   /// Two FNV-1a passes: a stable name whatever the length of the URL.
-  @visibleForTesting
   static String fileName(String url) {
     int hash(int seed) {
       var value = seed;
@@ -146,8 +166,14 @@ class PosterProvider extends ImageProvider<PosterProvider> {
   }
 
   static Future<Uint8List> _fetch(String url) async {
-    final request = await _client.getUrl(Uri.parse(url));
-    final response = await request.close();
+    final request = await _client.getUrl(Uri.parse(url)).timeout(_patience);
+    final response = await request.close().timeout(
+      _patience,
+      onTimeout: () {
+        request.abort();
+        throw TimeoutException(url);
+      },
+    );
     if (response.statusCode != HttpStatus.ok) {
       await response.drain<void>();
       throw NetworkImageLoadException(

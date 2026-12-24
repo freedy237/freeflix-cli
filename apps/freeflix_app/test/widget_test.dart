@@ -9,6 +9,8 @@ void main() {
     // The home rails are loaded from the Rust engine; this smoke test only
     // checks that the shell and header render before the network answer.
     expect(find.text('Accueil'), findsOneWidget);
-    expect(find.text('Programme'), findsOneWidget);
+    // What is live has its own place; the calendar is at the top of a phone.
+    expect(find.text('Direct'), findsOneWidget);
+    expect(find.byTooltip('Programme'), findsOneWidget);
   });
 }

@@ -11,6 +11,16 @@ pub(crate) fn is_disguised(piece: &[u8]) -> bool {
     PICTURES.iter().any(|start| piece.starts_with(start))
 }
 
+/// A web page or an error message sent in place of a piece of video. Video is
+/// never made of plain characters only.
+pub(crate) fn is_text(piece: &[u8]) -> bool {
+    let start = &piece[..piece.len().min(64)];
+    !start.is_empty()
+        && start.iter().all(|byte| matches!(byte, b' '..=b'~' | b'\t' | b'\r' | b'\n' | 0x80..))
+        && start.iter().filter(|byte| byte.is_ascii()).count() * 2 > start.len()
+        && video_start(piece).is_none()
+}
+
 /// Where the video starts behind the picture. Four packets in a row: one byte
 /// proves nothing.
 pub(crate) fn video_start(piece: &[u8]) -> Option<usize> {
@@ -76,6 +86,8 @@ mod tests {
         let picture = piece.len();
         piece.extend(&video);
         assert!(is_disguised(&piece) && !is_disguised(&video));
+        assert!(!is_text(&piece) && !is_text(&video) && !is_text(b"\0\0\0\x20ftypisom"));
+        assert!(is_text(b"<html>") && is_text(b"{\"error\":\"expired\"}") && !is_text(b""));
         assert_eq!(video_start(&piece), Some(picture));
         assert_eq!(video_start(&video), Some(0));
         assert_eq!(video_start(b"\x89PNG only a picture"), None);

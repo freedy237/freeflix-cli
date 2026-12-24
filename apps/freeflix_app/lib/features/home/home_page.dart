@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../core/anilist_link.dart';
 import '../../core/i18n.dart';
 import '../../core/prefs.dart';
@@ -78,6 +79,10 @@ class _HomePageState extends State<HomePage> with ShownAware {
   List<anilist.AniListMediaItem> _anilistTrending = const [];
   bool _loading = true;
   String? _error;
+
+  /// What is shown comes from another time: the sources did not answer.
+  bool _old = false;
+  Future<void>? _running;
 
   int _anilistSeen = anilistChanges.value;
   Timer? _renewal;
@@ -193,7 +198,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
 
   Future<List<HistoryEntry>> _loadHistory() async {
     try {
-      return await continueWatching(limit: 12)
+      return await continueWatching(limit: 20)
           .timeout(const Duration(seconds: 8));
     } catch (_) {
       return const [];
@@ -247,7 +252,11 @@ class _HomePageState extends State<HomePage> with ShownAware {
     });
   }
 
-  Future<void> _load() async {
+  /// One at a time: a second request waits for the first.
+  Future<void> _load() =>
+      _running ??= _loadAll().whenComplete(() => _running = null);
+
+  Future<void> _loadAll() async {
     _asked = DateTime.now();
     if (mounted) {
       setState(() {
@@ -258,32 +267,57 @@ class _HomePageState extends State<HomePage> with ShownAware {
     // Local data and optional rails never wait for the catalogue.
     unawaited(_refreshHistory());
     unawaited(_loadAniList());
-    unawaited(_showCachedFeed());
+    final cached = _showCachedFeed();
+    Object? failure;
+    var answered = 0;
     try {
-      // Every part shows up as soon as its source answers.
+      // Every part shows up as soon as its source answers. One that fails
+      // leaves the others, and what was known of it.
       await Future.wait([
         for (final part in _homeParts)
-          homePart(
-            name: part,
-            language: _language,
-          ).timeout(const Duration(seconds: 40)).then((feed) {
-            // Matches taken back by the service must leave the page too.
-            if (part == 'live' && feed.sections.isEmpty) _dropMatches();
-            _addPart(feed);
-          }),
+          homePart(name: part, language: _language)
+              .timeout(const Duration(seconds: 40))
+              .then((feed) {
+                // Matches taken back by the service must leave the page too.
+                if (part == 'live' && feed.sections.isEmpty) _dropMatches();
+                if (feed.sections.isNotEmpty) answered++;
+                _addPart(feed);
+              })
+              .catchError((Object error) {
+                failure ??= error;
+              }),
         // Computed once a day; the page does without when it fails.
         forYou(language: _language)
             .timeout(const Duration(seconds: 40))
             .then(_addPart, onError: (_) {}),
       ]);
       final feed = _feed;
+      if (answered == 0) {
+        final error = failure;
+        // A refusal can come faster than the disk.
+        await cached;
+        if (!mounted) return;
+        final feed = _feed;
+        setState(() {
+          _loading = false;
+          _old = feed != null;
+          // An older catalogue is better than an error page.
+          if (feed == null && error != null) _error = errorText(error);
+        });
+        return;
+      }
       if (feed != null && feed.sections.isNotEmpty) {
         _sessionFeed = feed;
         _sessionFeedLanguage = _language;
         _sessionFeedAt = DateTime.now();
         unawaited(saveHomeFeed(feed: feed, language: _language));
       }
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _old = false;
+        });
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -306,7 +340,9 @@ class _HomePageState extends State<HomePage> with ShownAware {
 
     final (continueEntries, trending) = await (
       optional(anilist.anilistContinue),
-      optional(() => anilist.anilistTrending(limit: 12)),
+      savingData
+          ? Future.value(const <anilist.AniListMediaItem>[])
+          : optional(() => anilist.anilistTrending(limit: 12)),
     ).wait;
     if (!mounted) return;
     setState(() {
@@ -369,6 +405,19 @@ class _HomePageState extends State<HomePage> with ShownAware {
     ];
   }
 
+  /// Only those of the rails of new titles.
+  bool _isNew(MediaCard card) => (_feed?.sections ?? const <HomeSection>[]).any(
+    (section) =>
+        const {'Nouveaux films', 'Nouvelles séries'}.contains(section.title) &&
+        section.items.any((item) => item.url == card.url),
+  );
+
+  void _historyMenu(HistoryEntry entry) => unawaited(
+    showHistoryMenu(context, entry, () {
+      if (mounted) unawaited(_refreshHistory());
+    }),
+  );
+
   @override
   Widget build(BuildContext context) {
     final feed = _feed;
@@ -377,101 +426,144 @@ class _HomePageState extends State<HomePage> with ShownAware {
       color: AppColors.accent,
       backgroundColor: AppColors.surface,
       onRefresh: _load,
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          if (_loading)
-            const SliverToBoxAdapter(child: _HomeLoading())
-          else if (_error != null)
-            SliverPadding(
-              padding: pagePadding(context),
-              sliver: SliverToBoxAdapter(
-                child: EmptyState(
-                  icon: Icons.cloud_off_rounded,
-                  title: tr('Le catalogue n’a pas répondu'),
-                  message: _error!,
-                  action: FilledButton.icon(
-                    onPressed: _load,
-                    icon: const Icon(Icons.refresh_rounded, size: 18),
-                    label: Text(tr('Réessayer')),
+      child: SmoothScroll(
+        builder: (context, controller) => CustomScrollView(
+          controller: controller,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            if (_loading)
+              const SliverToBoxAdapter(child: _HomeLoading())
+            else if (_error != null)
+              SliverPadding(
+                padding: pagePadding(context),
+                sliver: SliverToBoxAdapter(
+                  child: EmptyState(
+                    icon: Icons.cloud_off_rounded,
+                    title: tr('Le catalogue n’a pas répondu'),
+                    message: _error!,
+                    action: FilledButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(tr('Réessayer')),
+                    ),
+                  ),
+                ),
+              )
+            else if (feed == null || feed.sections.isEmpty)
+              SliverPadding(
+                padding: pagePadding(context),
+                sliver: SliverToBoxAdapter(
+                  child: EmptyState(
+                    icon: Icons.movie_filter_rounded,
+                    title: tr('Rien à afficher pour le moment'),
+                    message: tr(
+                      'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
+                    ),
+                    action: FilledButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(tr('Réessayer')),
+                    ),
+                  ),
+                ),
+              )
+            else ...[
+              if (_old)
+                SliverToBoxAdapter(
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 4),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.cloud_off_rounded,
+                            size: 18,
+                            color: AppColors.warning,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              tr(
+                                'Pas de connexion : voici le dernier catalogue connu.',
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _load,
+                            child: Text(tr('Réessayer')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: RepaintBoundary(
+                  child: _HeroCarousel(
+                    cards: _heroCards(),
+                    isNew: _isNew,
+                    onPlay: (card) =>
+                        _openDetail(context, card, autoplay: true),
+                    onDetails: (card) => _openDetail(context, card),
+                    onSearch: () => context.go('/search'),
                   ),
                 ),
               ),
-            )
-          else if (feed == null || feed.sections.isEmpty)
-            SliverPadding(
-              padding: pagePadding(context),
-              sliver: SliverToBoxAdapter(
-                child: EmptyState(
-                  icon: Icons.movie_filter_rounded,
-                  title: tr('Rien à afficher pour le moment'),
-                  message: tr(
-                    'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
-                  ),
-                ),
+              const SliverToBoxAdapter(child: SizedBox(height: 26)),
+              // Built as they come into view.
+              SliverList.list(
+                children: [
+                  if (_history.isNotEmpty)
+                    _HistoryRail(
+                      history: _history,
+                      onTap: _resumeHistory,
+                      onTitle: _openHistory,
+                      onMenu: _historyMenu,
+                      gutter: gutter,
+                    ),
+                  if (_anilistContinue.isNotEmpty)
+                    _AniListRail(
+                      title: tr('Continuer depuis AniList'),
+                      gutter: gutter,
+                      items: [
+                        for (final entry in _anilistContinue)
+                          _AniListItem(
+                            id: entry.mediaId.toString(),
+                            title: entry.title,
+                            image: entry.image,
+                            subtitle: _anilistProgress(entry),
+                          ),
+                      ],
+                      onTap: _openAniList,
+                    ),
+                  for (final section in feed.sections)
+                    _Rail(
+                      section: section,
+                      gutter: gutter,
+                      matchDetails: _matchDetails,
+                    ),
+                  if (_anilistTrending.isNotEmpty)
+                    _AniListRail(
+                      title: tr('Tendances AniList'),
+                      gutter: gutter,
+                      items: [
+                        for (final media in _anilistTrending)
+                          _AniListItem(
+                            id: media.id.toString(),
+                            title: media.title,
+                            image: media.image,
+                            subtitle: media.year,
+                            rating: media.rating,
+                          ),
+                      ],
+                      onTap: _openAniList,
+                    ),
+                ],
               ),
-            )
-          else ...[
-            SliverToBoxAdapter(
-              child: _HeroCarousel(
-                cards: _heroCards(),
-                onPlay: (card) => _openDetail(context, card, autoplay: true),
-                onDetails: (card) => _openDetail(context, card),
-                onSearch: () => context.go('/search'),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 26)),
-            // Built as they come into view.
-            SliverList.list(
-              children: [
-                if (_history.isNotEmpty)
-                  _HistoryRail(
-                    history: _history,
-                    onTap: _resumeHistory,
-                    onTitle: _openHistory,
-                    gutter: gutter,
-                  ),
-                if (_anilistContinue.isNotEmpty)
-                  _AniListRail(
-                    title: tr('Continuer depuis AniList'),
-                    gutter: gutter,
-                    items: [
-                      for (final entry in _anilistContinue)
-                        _AniListItem(
-                          id: entry.mediaId.toString(),
-                          title: entry.title,
-                          image: entry.image,
-                          subtitle: _anilistProgress(entry),
-                        ),
-                    ],
-                    onTap: _openAniList,
-                  ),
-                for (final section in feed.sections)
-                  _Rail(
-                    section: section,
-                    gutter: gutter,
-                    matchDetails: _matchDetails,
-                  ),
-                if (_anilistTrending.isNotEmpty)
-                  _AniListRail(
-                    title: tr('Tendances AniList'),
-                    gutter: gutter,
-                    items: [
-                      for (final media in _anilistTrending)
-                        _AniListItem(
-                          id: media.id.toString(),
-                          title: media.title,
-                          image: media.image,
-                          subtitle: media.year,
-                          rating: media.rating,
-                        ),
-                    ],
-                    onTap: _openAniList,
-                  ),
-              ],
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -515,12 +607,14 @@ class _HistoryRail extends StatelessWidget {
     required this.history,
     required this.onTap,
     required this.onTitle,
+    required this.onMenu,
     required this.gutter,
   });
 
   final List<HistoryEntry> history;
   final Future<void> Function(HistoryEntry entry) onTap;
   final Future<void> Function(HistoryEntry entry) onTitle;
+  final void Function(HistoryEntry entry) onMenu;
   final double gutter;
 
   static String _where(HistoryEntry entry) {
@@ -539,6 +633,7 @@ class _HistoryRail extends StatelessWidget {
   Widget build(BuildContext context) => Rail(
     title: tr('Continuer à regarder'),
     gutter: gutter,
+    onMore: () => context.go('/library'),
     itemCount: history.length,
     itemBuilder: (context, index) {
       final entry = history[index];
@@ -553,6 +648,7 @@ class _HistoryRail extends StatelessWidget {
             : 0,
         onTap: () => onTap(entry),
         onTitle: () => onTitle(entry),
+        onMenu: () => onMenu(entry),
       );
     },
   );
@@ -631,12 +727,14 @@ double _heroHeight(BuildContext context) {
 class _HeroCarousel extends StatefulWidget {
   const _HeroCarousel({
     required this.cards,
+    required this.isNew,
     required this.onPlay,
     required this.onDetails,
     required this.onSearch,
   });
 
   final List<MediaCard> cards;
+  final bool Function(MediaCard card) isNew;
   final void Function(MediaCard card) onPlay;
   final void Function(MediaCard card) onDetails;
   final VoidCallback onSearch;
@@ -674,7 +772,9 @@ class _HeroCarouselState extends State<_HeroCarousel> {
       if (!mounted) return;
       // Stay put under the mouse and while another page covers this one.
       final shown = TickerMode.getNotifier(context).value;
-      if (_hovered || !shown) {
+      // Nothing moves by itself for those who asked for less movement.
+      final still = MediaQuery.disableAnimationsOf(context);
+      if (_hovered || !shown || still) {
         _schedule();
       } else {
         _go(1);
@@ -718,7 +818,9 @@ class _HeroCarouselState extends State<_HeroCarousel> {
             if (wide)
               Positioned.fill(child: AmbientLight(image: card?.image ?? '')),
             AnimatedSwitcher(
-              duration: const Duration(milliseconds: 520),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 520),
               // One leaves before the other comes: two titles over each other
               // cannot be read.
               switchOutCurve: const Interval(0.6, 1),
@@ -726,6 +828,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
               child: _Hero(
                 key: ValueKey(card?.url),
                 card: card,
+                isNew: card != null && widget.isNew(card),
                 onPlay: () => widget.onPlay(card!),
                 onDetails: () => widget.onDetails(card!),
                 onSearch: widget.onSearch,
@@ -745,16 +848,16 @@ class _HeroCarouselState extends State<_HeroCarousel> {
                         behavior: HitTestBehavior.opaque,
                         onTap: () => _go(index - _index),
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(0, 10, 6, 10),
+                          padding: const EdgeInsets.fromLTRB(4, 16, 4, 16),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 250),
-                            width: index == _index ? 22 : 10,
-                            height: 4,
+                            width: index == _index ? 26 : 12,
+                            height: 6,
                             decoration: BoxDecoration(
                               color: index == _index
                                   ? AppColors.accent
                                   : Colors.white30,
-                              borderRadius: BorderRadius.circular(2),
+                              borderRadius: BorderRadius.circular(3),
                             ),
                           ),
                         ),
@@ -762,7 +865,8 @@ class _HeroCarouselState extends State<_HeroCarousel> {
                   ],
                 ),
               ),
-            if (several && _hovered)
+            // A phone is swiped; elsewhere the arrows are always there.
+            if (several && (wide || _hovered))
               for (final step in const [-1, 1])
                 Positioned(
                   left: step < 0 ? 8 : null,
@@ -822,12 +926,14 @@ class _Hero extends StatelessWidget {
   const _Hero({
     super.key,
     required this.card,
+    required this.isNew,
     required this.onPlay,
     required this.onDetails,
     required this.onSearch,
   });
 
   final MediaCard? card;
+  final bool isNew;
   final VoidCallback onPlay;
   final VoidCallback onDetails;
   final VoidCallback onSearch;
@@ -862,8 +968,8 @@ class _Hero extends StatelessWidget {
                   'Films, séries et live TV réunis dans une interface lisible.',
                 )
               : card.kind == 'series'
-              ? tr('Nouvelle série')
-              : tr('Nouveau film'),
+              ? (isNew ? tr('Nouvelle série') : tr('Série'))
+              : (isNew ? tr('Nouveau film') : tr('Film')),
           style: textTheme.bodyLarge?.copyWith(
             color: AppColors.text.withValues(alpha: 0.75),
           ),
@@ -973,9 +1079,13 @@ class _Rail extends StatelessWidget {
       itemWidth: live ? 270 : null,
       height: live ? 190 : null,
       onMore: switch (section.title) {
-        'Live TV' => () => context.go('/schedule?tab=matches'),
+        'Live TV' => () => context.go('/live?tab=matches'),
         'Animes' => () => context.go('/schedule'),
-        _ => null,
+        // Every rail that does not fit on the screen opens on a whole page.
+        _ =>
+          section.items.length < 7
+              ? null
+              : () => context.push('/collection', extra: section),
       },
       itemCount: section.items.length,
       itemBuilder: (context, index) {
@@ -1009,7 +1119,7 @@ class _LiveCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final isLive = card.subtitle.startsWith(tr('EN DIRECT'));
+    final isLive = card.subtitle.startsWith('EN DIRECT');
     final detail = match;
     return SizedBox(
       width: 270,
@@ -1109,7 +1219,7 @@ class _LiveCard extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                card.subtitle,
+                card.subtitle.replaceFirst('EN DIRECT', tr('EN DIRECT')),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textTheme.labelMedium,

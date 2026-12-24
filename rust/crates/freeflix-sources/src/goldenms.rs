@@ -31,7 +31,17 @@ const XPASS_KEY_PREFIX: &str =
     "spv3-data-response|spv3-build-1787821613-50e5fc97c9dce367|";
 const HEXA_FINGERPRINT: &str = "e9136c41504646444";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(14);
+const XPASS_PATIENCE: Duration = Duration::from_secs(3);
 const VIDEASY_DEADLINE: Duration = Duration::from_secs(20);
+
+/// Services that no longer give anything (checked on 2026-12-24): the servers
+/// of Videasy and Hexa are gone, Mapple refuses its keys. Asking them only made
+/// everybody wait. Take a name out of here to plug it back.
+const UNPLUGGED: &[&str] = &["videasy", "hexa", "mapple"];
+
+fn plugged(name: &str) -> bool {
+    !UNPLUGGED.contains(&name)
+}
 
 const VIDEASY_SERVERS: &[&str] = &[
     "myflixerzupcloud",
@@ -56,6 +66,7 @@ pub struct GoldenMs {
     hexa_api: String,
     mapple_api: String,
     xpass_api: String,
+    vixsrc_api: String,
     videasy_referer: String,
     hexa_referer: String,
 }
@@ -70,6 +81,7 @@ impl GoldenMs {
             hexa_api: "https://themoviedb.hexa.su".to_string(),
             mapple_api: "https://mapple.uk".to_string(),
             xpass_api: "https://play.xpass.top".to_string(),
+            vixsrc_api: "https://vixsrc.to".to_string(),
             videasy_referer: "https://cineby.gd".to_string(),
             hexa_referer: "https://hexa.su".to_string(),
         }
@@ -662,8 +674,11 @@ impl GoldenMs {
 
         // The terminal fans out at most 6 playlist fetches at a time and
         // keeps the input order (ThreadPoolExecutor.map).
-        let futures = entries.iter().map(|entry| self.xpass_entry(entry));
-        let chunks: Vec<Vec<Player>> = futures::stream::iter(futures).buffered(6).collect().await;
+        // A dead host must not hold back those that answered.
+        let futures = entries.iter().map(|entry| async move {
+            with_timeout(XPASS_PATIENCE, self.xpass_entry(entry)).await.unwrap_or_default()
+        });
+        let chunks: Vec<Vec<Player>> = futures::stream::iter(futures).buffered(8).collect().await;
         chunks.into_iter().flatten().collect()
     }
 
@@ -733,6 +748,50 @@ impl GoldenMs {
         players
     }
 
+    // ── VixSrc ─────────────────────────────────────────────────────────
+    /// Films and series in English, with subtitles in many languages.
+    async fn search_vixsrc(
+        &self,
+        tmdb_id: Option<&str>,
+        season: Option<u32>,
+        episode: Option<u32>,
+        is_movie: bool,
+    ) -> Vec<Player> {
+        let Some(tmdb_id) = tmdb_id.filter(|value| !value.is_empty()) else {
+            return Vec::new();
+        };
+        let base = &self.vixsrc_api;
+        let title = if is_movie || season.is_none() {
+            format!("{base}/api/movie/{tmdb_id}")
+        } else {
+            let (season, episode) = season_episode(season, episode);
+            format!("{base}/api/tv/{tmdb_id}/{season}/{episode}")
+        };
+        let headers = vec![("Referer".to_string(), format!("{base}/"))];
+        // A title it does not have answers with a page instead.
+        let page = self
+            .get(&title, &headers, REQUEST_TIMEOUT)
+            .await
+            .and_then(|answer| serde_json::from_str::<Value>(&answer.body).ok())
+            .and_then(|answer| Some(format!("{base}{}", answer.get("src")?.as_str()?)));
+        let Some(page) = page else {
+            return Vec::new();
+        };
+        let Some(answer) = self.get(&page, &headers, REQUEST_TIMEOUT).await else {
+            return Vec::new();
+        };
+        vixsrc_playlist(&answer.body)
+            .map(|url| Player {
+                name: "VixSrc".to_string(),
+                url,
+                language: String::new(),
+                headers,
+                slot: None,
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// Parallel extraction mirroring `MediaExtractor.extract`.
     pub async fn extract(
         &self,
@@ -754,17 +813,24 @@ impl GoldenMs {
             jobs.push(Box::pin(self.search_vidlink(
                 tmdb_id, season, episode, is_movie,
             )));
-            jobs.push(Box::pin(self.search_hexa(
-                tmdb_id, season, episode, is_movie,
-            )));
+            if plugged("hexa") {
+                jobs.push(Box::pin(self.search_hexa(
+                    tmdb_id, season, episode, is_movie,
+                )));
+            }
             jobs.push(Box::pin(self.search_xpass(
                 tmdb_id, season, episode, is_movie,
             )));
-            jobs.push(Box::pin(self.search_mapple(
+            jobs.push(Box::pin(self.search_vixsrc(
                 tmdb_id, season, episode, is_movie,
             )));
+            if plugged("mapple") {
+                jobs.push(Box::pin(self.search_mapple(
+                    tmdb_id, season, episode, is_movie,
+                )));
+            }
         }
-        if !title.is_empty() {
+        if !title.is_empty() && plugged("videasy") {
             jobs.push(Box::pin(self.search_videasy(
                 title, tmdb_id, imdb_id, year, season, episode, is_movie,
             )));
@@ -788,7 +854,11 @@ impl GoldenMs {
         } else {
             Duration::from_secs(25)
         };
-        let grace = Duration::from_secs_f64(2.5);
+        // One quick source alone is fragile: the others get a real chance to
+        // stand behind it. With two, only the stragglers are awaited.
+        let alone = Duration::from_secs(7);
+        let grace = Duration::from_secs(4);
+        let mut found_by = 0usize;
         let hard_deadline = Instant::now() + hard_cap;
         let mut fast_deadline: Option<Instant> = None;
         let mut done = 0usize;
@@ -821,8 +891,10 @@ impl GoldenMs {
                     let found = !players.is_empty();
                     slots[index] = players;
                     done += 1;
-                    if found && fast_deadline.is_none() {
-                        fast_deadline = Some(Instant::now() + grace);
+                    if found {
+                        found_by += 1;
+                        let end = Instant::now() + if found_by == 1 { alone } else { grace };
+                        fast_deadline = Some(fast_deadline.map_or(end, |known| known.min(end)));
                     }
                 }
                 Some(None) => break,
@@ -989,6 +1061,22 @@ fn find_data_url(html: &str) -> Option<String> {
         .map(|matched| matched.as_str().to_string())
 }
 
+/// Address of the playlist in a VixSrc page, with its English sound.
+fn vixsrc_playlist(html: &str) -> Option<String> {
+    let value = |pattern: &str| {
+        let found = Regex::new(pattern).ok()?.captures(html)?;
+        Some(found[1].to_string())
+    };
+    let token = value(r"'token'\s*:\s*'([^']+)'")?;
+    let expires = value(r"'expires'\s*:\s*'(\d+)'")?;
+    let url = value(r"\burl\s*:\s*'(https://[^']+)'")?;
+    let sep = if url.contains('?') { '&' } else { '?' };
+    // 1080p has to be asked for, and only when there is one. The last word is
+    // for the players, which know a playlist by its name.
+    let full = value(r"canPlayFHD\s*=\s*(true)").map_or("", |_| "&h=1");
+    Some(format!("{url}{sep}token={token}&expires={expires}{full}&lang=en&format=.m3u8"))
+}
+
 fn find_embedded_token(html: &str) -> Option<String> {
     let regex = Regex::new(r#"window\.__REQUEST_TOKEN__\s*=\s*["']([^"']+)["']"#).ok()?;
     regex
@@ -1151,6 +1239,25 @@ mod tests {
     }
 
     #[test]
+    fn vixsrc_page_gives_a_signed_playlist() {
+        let page = |full: &str| {
+            format!(
+                "window.masterPlaylist = {{ params: {{ 'token': 'ab12', 'expires': '1803', }}, \
+                 url: 'https://vixsrc.to/playlist/7', }}; window.canPlayFHD = {full}"
+            )
+        };
+        assert_eq!(
+            vixsrc_playlist(&page("false")).as_deref(),
+            Some("https://vixsrc.to/playlist/7?token=ab12&expires=1803&lang=en&format=.m3u8")
+        );
+        assert_eq!(
+            vixsrc_playlist(&page("true")).as_deref(),
+            Some("https://vixsrc.to/playlist/7?token=ab12&expires=1803&h=1&lang=en&format=.m3u8")
+        );
+        assert!(vixsrc_playlist("<html></html>").is_none());
+    }
+
+    #[test]
     fn random_key_is_32_bytes_of_hex() {
         let first = random_key_hex();
         let second = random_key_hex();
@@ -1257,13 +1364,14 @@ mod tests {
         let source = GoldenMs::new(http);
         for (id, season, episode, movie) in [("350", None, None, true), ("124364", Some(1), Some(1), false)] {
             let id = Some(id);
-            let (a, b, c, d) = futures::join!(
+            let (a, b, c, d, e) = futures::join!(
                 source.search_vidlink(id, season, episode, movie),
                 source.search_xpass(id, season, episode, movie),
                 source.search_mapple(id, season, episode, movie),
                 source.search_videasy("From", id, None, None, season, episode, movie),
+                source.search_vixsrc(id, season, episode, movie),
             );
-            for (name, players) in [("vidlink", a), ("xpass", b), ("mapple", c), ("videasy", d)] {
+            for (name, players) in [("vidlink", a), ("xpass", b), ("mapple", c), ("videasy", d), ("vixsrc", e)] {
                 println!("BACK movie={movie} {name}: {}", players.len());
                 for player in players.iter().take(4) {
                     println!("BACK    {} {}", player.name, player.url.chars().take(140).collect::<String>());

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../src/rust/api/releases.dart';
 import 'i18n.dart';
 import 'watching.dart';
+import 'device.dart';
 
 /// Releases of the followed series the viewer has not looked at yet.
 final unseenReleases = ValueNotifier<int>(0);
@@ -41,7 +42,11 @@ Future<void> checkForReleases() async {
     final found = await checkReleases();
     _count();
     for (final release in found) {
-      await notifySystem(release.title, releaseLabel(release));
+      await notifySystem(
+        release.title,
+        releaseLabel(release),
+        page: releasePage(release),
+      );
     }
   } catch (_) {
     // Tried again later.
@@ -76,12 +81,29 @@ String _shortSeason(String title) {
   return trName(match?.group(0) ?? title);
 }
 
-/// Through the notifications of the system.
-Future<void> notifySystem(String title, String text) async {
+/// The page of the series, as an address of the application.
+String releasePage(Release release) => Uri(
+  path: '/detail',
+  queryParameters: {
+    'source': release.source,
+    'url': release.url,
+    // The page finds out by itself.
+    'kind': '',
+    'title': release.title,
+    'image': release.image,
+    'keep': '1',
+  },
+).toString();
+
+/// Through the notifications of the system. A phone opens [page] when it is
+/// touched.
+Future<void> notifySystem(String title, String text, {String page = ''}) async {
   try {
-    if (Platform.isAndroid) {
-      await const MethodChannel('app.freeflix/platform')
-          .invokeMethod<void>('notify', {'title': title, 'text': text});
+    if (isPhone) {
+      await const MethodChannel('app.freeflix/platform').invokeMethod<void>(
+        'notify',
+        {'title': title, 'text': text, 'page': page},
+      );
     } else if (Platform.isLinux) {
       await Process.run('notify-send', [
         '--app-name=FreeFlix',
@@ -106,7 +128,11 @@ Future<void> notifySystem(String title, String text) async {
       await Process.start(
         'powershell',
         ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', _windowsScript],
-        environment: {'FREEFLIX_TITLE': title, 'FREEFLIX_TEXT': text},
+        environment: {
+          'FREEFLIX_TITLE': title,
+          'FREEFLIX_TEXT': text,
+          'FREEFLIX_APP': Platform.resolvedExecutable,
+        },
         mode: ProcessStartMode.detached,
       );
     }
@@ -118,17 +144,18 @@ Future<void> notifySystem(String title, String text) async {
 const _windowsScript = r'''
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $icon = New-Object System.Windows.Forms.NotifyIcon
-$icon.Icon = [System.Drawing.SystemIcons]::Information
+try { $icon.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:FREEFLIX_APP) }
+catch { $icon.Icon = [System.Drawing.SystemIcons]::Information }
 $icon.Visible = $true
 $icon.ShowBalloonTip(8000, $env:FREEFLIX_TITLE, $env:FREEFLIX_TEXT, 'None')
 Start-Sleep -Seconds 9
 $icon.Dispose()
 ''';
 
-/// Android asks before the first notification: do it when a series is
+/// A phone asks before the first notification: do it when a series is
 /// followed, when the reason is obvious.
 Future<void> allowNotifications() async {
-  if (!Platform.isAndroid) return;
+  if (!isPhone) return;
   try {
     await const MethodChannel('app.freeflix/platform')
         .invokeMethod<void>('allowNotifications');

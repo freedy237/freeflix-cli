@@ -1,16 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'reminders_computer.dart';
 import 'releases.dart';
+import 'device.dart';
 
 /// Something to be told about at a given time.
 class Reminder {
-  const Reminder({required this.title, required this.text, required this.at});
+  const Reminder({
+    required this.title,
+    required this.text,
+    required this.at,
+    this.page = '',
+  });
 
   final String title;
   final String text;
@@ -18,9 +24,17 @@ class Reminder {
   /// Unix time.
   final int at;
 
+  /// What the notification opens, on a phone.
+  final String page;
+
   String get id => '$title|$at';
 
-  Map<String, Object> toJson() => {'title': title, 'text': text, 'at': at};
+  Map<String, Object> toJson() => {
+    'title': title,
+    'text': text,
+    'at': at,
+    if (page.isNotEmpty) 'page': page,
+  };
 
   static Reminder? read(Object? value) => switch (value) {
     {
@@ -28,18 +42,26 @@ class Reminder {
       'text': final String text,
       'at': final int at,
     } =>
-      Reminder(title: title, text: text, at: at),
+      Reminder(
+        title: title,
+        text: text,
+        at: at,
+        page: value['page'] is String ? value['page'] as String : '',
+      ),
     _ => null,
   };
 }
 
-/// Android wakes up by itself, the application closed. A computer only tells
-/// while the application is open.
+/// A phone wakes up by itself, the application closed. So do Linux and Windows,
+/// through [planOnComputer]; a Mac only tells while the application is open.
 class Reminders extends ChangeNotifier {
   static const _key = 'freeflix.reminders';
 
   List<Reminder> _all = [];
   Timer? _timer;
+
+  /// Told by the system itself.
+  Set<String> _given = const {};
 
   bool has(Reminder reminder) => _all.any((known) => known.id == reminder.id);
 
@@ -80,7 +102,7 @@ class Reminders extends ChangeNotifier {
   static int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   Future<void> _plan() async {
-    if (Platform.isAndroid) {
+    if (isPhone) {
       try {
         await const MethodChannel('app.freeflix/platform')
             .invokeMethod<void>('reminders', jsonEncode(_all));
@@ -90,6 +112,8 @@ class Reminders extends ChangeNotifier {
       return;
     }
     _timer?.cancel();
+    // Given to the system, they come even with the application closed.
+    _given = await planOnComputer(_all);
     if (_all.isEmpty) return;
     final next = _all.map((one) => one.at).reduce((a, b) => a < b ? a : b);
     // A long timer drifts when the computer sleeps: look again regularly.
@@ -106,7 +130,9 @@ class Reminders extends ChangeNotifier {
       await _save();
       for (final one in due) {
         // Not after a night of sleep.
-        if (now - one.at < 3600) await notifySystem(one.title, one.text);
+        if (now - one.at < 3600 && !_given.contains(one.id)) {
+          await notifySystem(one.title, one.text, page: one.page);
+        }
       }
     }
     await _plan();

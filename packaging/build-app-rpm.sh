@@ -7,7 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/flutter-env.sh"
 APP="$ROOT/apps/freeflix_app"
 OUT="${1:-$ROOT/dist/app-linux}"
-BUNDLE="$APP/build/linux/x64/release/bundle"
+case "$(uname -m)" in aarch64) BUILT_FOR=arm64 ;; *) BUILT_FOR=x64 ;; esac
+BUNDLE="$APP/build/linux/$BUILT_FOR/release/bundle"
 mkdir -p "$OUT"
 command -v fpm >/dev/null 2>&1 || {
   echo "fpm is required to build the app RPM (gem install fpm)" >&2

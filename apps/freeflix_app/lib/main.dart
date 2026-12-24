@@ -8,10 +8,14 @@ import 'package:window_manager/window_manager.dart';
 import 'app/freeflix_app.dart';
 import 'core/anilist_link.dart';
 import 'core/device.dart';
+import 'core/downloads_awake.dart';
 import 'core/i18n.dart';
 import 'core/network.dart';
+import 'core/open_page.dart';
 import 'core/prefs.dart';
 import 'core/series_memory.dart';
+import 'core/single_instance.dart';
+import 'core/window_place.dart';
 import 'src/rust/api/anilist_sync.dart';
 import 'core/memory.dart';
 import 'core/platform_folders.dart';
@@ -27,6 +31,10 @@ import 'src/rust/api/state.dart';
 Future<void> main() async {
   final clock = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
+  if (!const bool.fromEnvironment('PLAYER_TRACE') &&
+      !await isOnlyInstance(PosterProvider.cacheRoot)) {
+    exit(0);
+  }
   try {
     await (initRust(), readDevice()).wait;
     await preparePlatformFolders();
@@ -41,16 +49,18 @@ Future<void> main() async {
   prefs.addListener(applyDownloadChoices);
   interfaceLanguage.addListener(applyDownloadChoices);
   meteredNetwork.addListener(applyDownloadChoices);
-  watchNetwork();
+  unawaited(watchNetwork());
+  keepAwakeForDownloads();
   // Pictures kept decoded: less on a phone, which closes greedy applications.
   PaintingBinding.instance.imageCache.maximumSizeBytes =
-      pictureMemory(await deviceMemory(), phone: Platform.isAndroid) << 20;
+      pictureMemory(await deviceMemory(), phone: isPhone) << 20;
   if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
     try {
       await windowManager.ensureInitialized();
       if (Platform.isLinux) {
         await windowManager.setIcon('assets/app_icon.png');
       }
+      await WindowPlace.restore();
     } catch (error) {
       debugPrint('Window manager unavailable: $error');
     }
@@ -65,6 +75,7 @@ Future<void> main() async {
   }
   runApp(const FreeFlixApp());
   unawaited(reminders.load());
+  unawaited(followNotifications());
   unawaited(PosterProvider.prune());
   // After the first page: opening the app comes first.
   Timer(const Duration(seconds: 4), () {
@@ -73,7 +84,7 @@ Future<void> main() async {
   Timer(const Duration(seconds: 7), () {
     unawaited(backUpHistory().catchError((_) {}));
     unawaited(refreshAddresses().catchError((_) {}));
-    unawaited(lookForUpdate());
+    unawaited(watchUpdates());
   });
   Timer(const Duration(seconds: 10), () {
     watchReleases();

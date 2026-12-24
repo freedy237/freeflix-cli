@@ -9,19 +9,24 @@ import '../../design/brand_mark.dart';
 import '../../design/tokens.dart';
 
 class _Destination {
-  const _Destination(this.label, this.icon);
+  const _Destination(this.label, this.icon, {this.top = false});
 
   final String label;
   final IconData icon;
+
+  /// On a telephone only five places fit under the thumb: those opened now
+  /// and then are at the top.
+  final bool top;
 }
 
 const _destinations = [
   _Destination('Accueil', Icons.home_rounded),
   _Destination('Recherche', Icons.search_rounded),
-  _Destination('Programme', Icons.calendar_month_rounded),
+  _Destination('Direct', Icons.live_tv_rounded),
+  _Destination('Programme', Icons.calendar_month_rounded, top: true),
   _Destination('Ma liste', Icons.bookmark_rounded),
   _Destination('Téléchargements', Icons.download_rounded),
-  _Destination('Réglages', Icons.tune_rounded),
+  _Destination('Réglages', Icons.tune_rounded, top: true),
 ];
 
 class AppShell extends StatelessWidget {
@@ -232,20 +237,25 @@ class _MobileShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Five places at most at the bottom of a phone: the settings, seldom
-    // opened, are at the top.
-    final settings = _destinations.length - 1;
-    final inSettings = selectedIndex == settings;
+    final below = [
+      for (final (index, destination) in _destinations.indexed)
+        if (!destination.top) index,
+    ];
+    final above = _destinations[selectedIndex].top;
     return Scaffold(
       appBar: AppBar(
         actions: [
-          IconButton(
-            tooltip: tr('Réglages'),
-            isSelected: inSettings,
-            color: inSettings ? AppColors.accent : AppColors.muted,
-            onPressed: () => onSelected(settings),
-            icon: const _MenuIcon(Icons.tune_rounded),
-          ),
+          for (final (index, destination) in _destinations.indexed)
+            if (destination.top)
+              IconButton(
+                tooltip: tr(destination.label),
+                isSelected: index == selectedIndex,
+                color: index == selectedIndex
+                    ? AppColors.accent
+                    : AppColors.muted,
+                onPressed: () => onSelected(index),
+                icon: _MenuIcon(destination.icon),
+              ),
           const SizedBox(width: 8),
         ],
         title: const _Brand(compact: true),
@@ -254,7 +264,7 @@ class _MobileShell extends StatelessWidget {
       ),
       body: child,
       bottomNavigationBar: NavigationBarTheme(
-        data: inSettings
+        data: above
             ? const NavigationBarThemeData(
                 iconTheme: WidgetStatePropertyAll(
                   IconThemeData(color: AppColors.muted),
@@ -266,12 +276,12 @@ class _MobileShell extends StatelessWidget {
             : NavigationBarTheme.of(context),
         child: NavigationBar(
           animationDuration: const Duration(milliseconds: 150),
-          selectedIndex: inSettings ? 0 : selectedIndex,
-          indicatorColor: inSettings ? Colors.transparent : null,
+          selectedIndex: above ? 0 : below.indexOf(selectedIndex),
+          indicatorColor: above ? Colors.transparent : null,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: onSelected,
+          onDestinationSelected: (place) => onSelected(below[place]),
           destinations: [
-            for (final destination in _destinations.take(settings))
+            for (final destination in _destinations.where((one) => !one.top))
               NavigationDestination(
                 icon: _MenuIcon(destination.icon),
                 selectedIcon: _MenuIcon(destination.icon),

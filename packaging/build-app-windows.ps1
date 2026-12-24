@@ -1,5 +1,6 @@
 # Build the FreeFlix Windows installer. Run on a Windows runner.
-# Usage: powershell -ExecutionPolicy Bypass -File packaging\build-app-windows.ps1
+# Usage: powershell -ExecutionPolicy Bypass -File packaging\build-app-windows.ps1 [-Arch arm64]
+param([ValidateSet("x86_64", "arm64")][string]$Arch = "x86_64")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $App = Join-Path $Root "apps\freeflix_app"
@@ -16,7 +17,8 @@ try {
   Pop-Location
 }
 
-$Source = Join-Path $App "build\windows\x64\runner\Release"
+$Folder = if ($Arch -eq "arm64") { "arm64" } else { "x64" }
+$Source = Join-Path $App "build\windows\$Folder\runner\Release"
 $Icon = Join-Path $Root "packaging\icons\freeflix.ico"
 $Iss = Join-Path $Root "packaging\app-windows\freeflix-app.iss"
 $Iscc = Get-Command iscc -ErrorAction SilentlyContinue
@@ -29,9 +31,9 @@ else {
   $IsccPath = $Candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
 if (-not $IsccPath) { throw "Inno Setup (ISCC.exe) not found. Install Inno Setup first." }
-& $IsccPath "/DMyVersion=$Version" "/DMyArch=x86_64" "/DSourceDir=$Source" "/DOutputDir=$Out" "/DIconFile=$Icon" $Iss
+& $IsccPath "/DMyVersion=$Version" "/DMyArch=$Arch" "/DSourceDir=$Source" "/DOutputDir=$Out" "/DIconFile=$Icon" $Iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-$Installer = Join-Path $Out "freeflix-app-$Version-windows-x86_64-setup.exe"
+$Installer = Join-Path $Out "freeflix-app-$Version-windows-$Arch-setup.exe"
 if (-not (Test-Path $Installer)) { throw "installer missing: $Installer" }
 (Get-FileHash $Installer -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $Installer -Leaf) | Set-Content "$Installer.sha256"
 Write-Host "built: $Installer"

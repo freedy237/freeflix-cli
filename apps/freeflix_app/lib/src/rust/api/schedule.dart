@@ -14,7 +14,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 Future<List<AnimeRelease>> animeSchedule({required bool cached}) =>
     RustLib.instance.api.crateApiScheduleAnimeSchedule(cached: cached);
 
-/// Matches of the day and of the next ones; the finished ones are left out.
+/// Every match announced; the page sorts those on air, to come and finished.
 Future<List<SportMatch>> sportMatches({required bool cached}) =>
     RustLib.instance.api.crateApiScheduleSportMatches(cached: cached);
 

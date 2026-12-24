@@ -225,6 +225,7 @@ mod tests {
             headers: Vec::new(),
             language: language.to_string(),
             slot_json: String::new(),
+            decryption_key: String::new(),
         }
     }
 
