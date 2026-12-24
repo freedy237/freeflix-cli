@@ -10,6 +10,10 @@ if (-not $Version) { throw "version not found in pubspec.yaml" }
 $Out = Join-Path $Root "dist\app-windows"
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
+if ($Arch -eq "arm64") {
+  $env:CMAKE_TOOLCHAIN_FILE_aarch64_pc_windows_msvc =
+    (Join-Path $Root "packaging\app-windows\arm64-toolchain.cmake").Replace("\", "/")
+}
 Push-Location $App
 try {
   flutter build windows --release
