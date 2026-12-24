@@ -43,6 +43,15 @@ $Mpv = Get-Asset "shinchiro/mpv-winbuild-cmake" '^mpv-dev-aarch64-.*\.7z$'
 # Later versions build libEGL and libGLESv2 inside the program.
 $Electron = Get-Asset "electron/electron" '^electron-v[0-9.]+-win32-arm64\.zip$' "tags/v43.10.1"
 
+# The build unpacks it with CMake, which cannot read the ARM filter of this
+# archive: pack it again without.
+$Unpacked = Join-Path $Work "mpv"
+& 7z x $Mpv "-o$Unpacked" -y | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "7z failed for $Mpv" }
+$Mpv = Join-Path $Work "mpv-plain.7z"
+Push-Location $Unpacked; cmake -E tar cf $Mpv --format=7zip .; $Code = $LASTEXITCODE; Pop-Location
+if ($Code -ne 0) { throw "mpv could not be packed again" }
+
 # Same shape as the archive of media_kit, whose headers are kept.
 $Angle = Join-Path $Work "ANGLE"
 $Old = Join-Path $Work "ANGLE-x64.7z"
