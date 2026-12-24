@@ -102,8 +102,7 @@ pub fn mark_releases_seen() -> Result<()> {
     update(|book| book.releases.iter_mut().for_each(|release| release.seen = true))
 }
 
-/// Look at the followed series that were not checked lately, one after the
-/// other to leave the connection to the video. Returns the new releases.
+/// Look at the followed series that were not checked lately. Returns the new releases.
 pub async fn check_releases() -> Vec<Release> {
     tokio::task::spawn_blocking(look_for_releases)
         .await
@@ -111,13 +110,20 @@ pub async fn check_releases() -> Vec<Release> {
 }
 
 /// Without the interface: Android asks for it with the application closed.
-/// One release per line, its title and its text separated by a tab.
+/// One release per line: title, text, source, address and picture, separated
+/// by tabs.
 #[cfg(target_os = "android")]
 pub(crate) fn news_in_background() -> String {
     let french = super::language::language_prefs().interface != "en";
     look_for_releases()
         .iter()
-        .map(|release| format!("{}\t{}\n", release.title, announcement(release, french)))
+        .map(|release| {
+            let text = announcement(release, french);
+            format!(
+                "{}\t{text}\t{}\t{}\t{}\n",
+                release.title, release.source, release.url, release.image
+            )
+        })
         .collect()
 }
 
@@ -137,50 +143,70 @@ fn announcement(release: &Release, french: bool) -> String {
     }
 }
 
+/// Series asked for at the same time: a few, to leave the connection to the
+/// video.
+const TOGETHER: usize = 4;
+
 fn look_for_releases() -> Vec<Release> {
-        let mut found = Vec::new();
-        for series in followed_series() {
-            let key = format!("{}|{}", series.source, series.title);
-            let now = unix_now() as i64;
-            let known = load().known.get(&key).cloned();
-            if known.as_ref().is_some_and(|known| now - known.checked < PAUSE) {
-                continue;
-            }
-            // The timer is made inside: there is no runtime here when Android asks.
-            let work = async { tokio::time::timeout(Duration::from_secs(45), look(&series)).await };
-            // No answer: nothing is concluded, and it is asked again next time.
-            let Ok(Ok(Some((seasons, current, episodes)))) = freeflix_http::block_on_io(work)
-            else {
-                continue;
-            };
-            let (next, news) = compare(known, &seasons, &current, episodes, now);
-            let news = news
-                .filter(|(season, episode)| !already_watched(&series, season, *episode))
-                .map(|(season, episode)| Release {
-                    source: series.source.clone(),
-                    title: series.title.clone(),
-                    url: series.series_url.clone(),
-                    image: series.image.clone(),
-                    season,
-                    episode,
-                    found_at: now,
-                    seen: false,
-                });
-            let _ = update(|book| {
-                book.known.insert(key, next);
-                if let Some(news) = &news {
-                    // One line per series: the latest.
-                    book.releases.retain(|old| old.title != news.title || old.source != news.source);
-                    book.releases.push(news.clone());
-                }
-            });
-            found.extend(news);
+    let now = unix_now() as i64;
+    let book = load();
+    let due: Vec<FollowedSeries> = followed_series()
+        .into_iter()
+        // A film has no next episode.
+        .filter(|series| series.kind != "movie")
+        .filter(|series| {
+            book.known
+                .get(&format!("{}|{}", series.source, series.title))
+                .is_none_or(|known| now - known.checked >= PAUSE)
+        })
+        .collect();
+    let mut found = Vec::new();
+    for group in due.chunks(TOGETHER) {
+        let news: Vec<Release> = std::thread::scope(|scope| {
+            let threads: Vec<_> =
+                group.iter().map(|series| scope.spawn(move || check(series, now))).collect();
+            threads.into_iter().filter_map(|thread| thread.join().ok().flatten()).collect()
+        });
+        found.extend(news);
+    }
+    found
+}
+
+fn check(series: &FollowedSeries, now: i64) -> Option<Release> {
+    let key = format!("{}|{}", series.source, series.title);
+    // The timer is made inside: there is no runtime here when Android asks.
+    let work = async { tokio::time::timeout(Duration::from_secs(45), look(series)).await };
+    // No answer: nothing is concluded, and it is asked again next time.
+    let Ok(Ok(Some((seasons, current, episodes)))) = freeflix_http::block_on_io(work) else {
+        return None;
+    };
+    let known = load().known.get(&key).cloned();
+    let (next, news) = compare(known, &seasons, &current, episodes, now);
+    let news = news
+        .filter(|(season, episode)| !already_watched(series, season, *episode))
+        .map(|(season, episode)| Release {
+            source: series.source.clone(),
+            title: series.title.clone(),
+            url: series.series_url.clone(),
+            image: series.image.clone(),
+            season,
+            episode,
+            found_at: now,
+            seen: false,
+        });
+    let _ = update(|book| {
+        book.known.insert(key, next);
+        if let Some(news) = &news {
+            // One line per series: the latest.
+            book.releases.retain(|old| old.title != news.title || old.source != news.source);
+            book.releases.push(news.clone());
         }
-        found
+    });
+    news
 }
 
 /// Titles of the seasons, the latest one, and its number of episodes.
-async fn look(series: &FollowedSeries) -> Option<(Vec<String>, String, u32)> {
+pub(crate) async fn look(series: &FollowedSeries) -> Option<(Vec<String>, String, u32)> {
     let detail = open_media_inner(series.source.clone(), series.series_url.clone())
         .await
         .ok()?;

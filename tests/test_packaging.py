@@ -604,7 +604,7 @@ def test_release_version_matches_the_health_marker():
     match = re.search(r'^version = "([^"]+)"', text, re.M)
     assert match, "no version in pyproject.toml"
     version = match.group(1)
-    assert version == "3.2.2"
+    assert version == "3.3.0"
     # the health marker must match, or --doctor lies about the build
     health = (REPO / "src" / "freeflix_cli" / "install_health.py").read_text(
         encoding="utf-8")
@@ -768,6 +768,8 @@ def test_double_click_enters_app_mode_without_a_terminal(monkeypatch):
         return 0
 
     monkeypatch.setattr("freeflix_cli.app_terminal.run_in_app_mode", fake_app)
+    # The tests themselves may be started from WezTerm.
+    monkeypatch.setattr("freeflix_cli.app_terminal.running_in_wezterm", lambda: False)
     monkeypatch.setattr(cli, "_utf8_console", lambda: None)
     cli.main()
     assert seen.get("app"), "double-click must run in app mode"

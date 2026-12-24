@@ -188,7 +188,7 @@ class PlaybackSessionStore {
       title: title,
       players: List<PlayOption>.unmodifiable(
         // The quality of a live stream was just picked by hand.
-        startIndex == 0 && source != 'Live TV'
+        startIndex == 0 && source != 'Live TV' && source != 'Reezn Live'
             ? PlayerMemory.sort(source, metadata.seriesTitle, players)
             : players,
       ),

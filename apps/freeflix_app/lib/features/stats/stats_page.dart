@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
 import '../../core/error_text.dart';
@@ -57,8 +58,7 @@ class _StatsPageState extends State<StatsPage> with ShownAware {
         color: AppColors.accent,
         backgroundColor: AppColors.surface,
         onRefresh: _load,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
+        child: PageScroll(
           padding: pagePadding(context, top: 34),
           child: Center(
             child: ConstrainedBox(
@@ -68,7 +68,7 @@ class _StatsPageState extends State<StatsPage> with ShownAware {
                 children: [
                   PageHeader(
                     title: tr('Statistiques'),
-                    subtitle: tr('Activité partagée avec le terminal'),
+                    subtitle: tr('Ce que tu as regardé'),
                     trailing: IconButton(
                       tooltip: tr('Actualiser'),
                       onPressed: _loading ? null : _load,
@@ -98,7 +98,7 @@ class _StatsPageState extends State<StatsPage> with ShownAware {
                       icon: Icons.insights_rounded,
                       title: tr('Aucune statistique pour le moment'),
                       message: tr(
-                        'Regarde un épisode dans l’application ou dans FreeFlix CLI : les deux clients partagent le même journal de visionnage.',
+                        'Regarde un film ou un épisode : tes chiffres apparaîtront ici.',
                       ),
                     )
                   else ...[
@@ -124,6 +124,13 @@ class _StatGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = [
+      _StatData(
+        label: tr('Temps passé'),
+        text: hoursLabel(stats.minutes),
+        value: stats.minutes,
+        icon: Icons.schedule_rounded,
+        color: AppColors.accent,
+      ),
       _StatData(
         label: tr('Total'),
         value: stats.total,
@@ -158,7 +165,7 @@ class _StatGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.maxWidth >= 930
-            ? 5
+            ? 6
             : constraints.maxWidth >= 610
             ? 3
             : 2;
@@ -181,16 +188,25 @@ class _StatGrid extends StatelessWidget {
   }
 }
 
+/// "45 min", "12 h 30".
+String hoursLabel(int minutes) => minutes < 60
+    ? '$minutes min'
+    : '${minutes ~/ 60} h ${'${minutes % 60}'.padLeft(2, '0')}';
+
 class _StatData {
   const _StatData({
     required this.label,
     required this.value,
     required this.icon,
     required this.color,
+    this.text,
   });
 
   final String label;
   final int value;
+
+  /// Instead of the number.
+  final String? text;
   final IconData icon;
   final Color color;
 }
@@ -204,7 +220,7 @@ class _StatCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Semantics(
-      label: '${data.label}: ${data.value}',
+      label: '${data.label}: ${data.text ?? data.value}',
       child: Container(
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
@@ -230,11 +246,16 @@ class _StatCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            Text(
-              '${data.value}',
-              style: textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: AppColors.text,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                data.text ?? '${data.value}',
+                maxLines: 1,
+                style: textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text,
+                ),
               ),
             ),
           ],

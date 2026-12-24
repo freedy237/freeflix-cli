@@ -3,13 +3,14 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../src/rust/api/simple.dart';
+import 'device.dart';
 
 const _channel = MethodChannel('app.freeflix/platform');
 
-/// Android has no home directory: tell the Rust core where to keep the history
+/// A phone has no home directory of its own: tell the Rust core where to keep the history
 /// and the downloads. Does nothing on the other systems.
 Future<void> preparePlatformFolders() async {
-  if (!Platform.isAndroid) return;
+  if (!isPhone) return;
   final folders = await _channel.invokeMapMethod<String, String>('folders');
   final state = folders?['state'];
   final downloads = folders?['downloads'];

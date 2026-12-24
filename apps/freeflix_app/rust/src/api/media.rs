@@ -103,7 +103,7 @@ pub struct Header {
     pub value: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct MediaInfo {
     pub synopsis: String,
     pub genres: Vec<String>,
@@ -128,6 +128,8 @@ pub struct PlayOption {
     pub language: String,
     /// Serialized Anime-Sama signed slot, if this player needs one.
     pub slot_json: String,
+    /// Verified ClearKey hex key for a CENC DASH stream, empty otherwise.
+    pub decryption_key: String,
 }
 
 #[derive(Clone, Debug)]
@@ -192,6 +194,8 @@ pub struct SeasonDetail {
 pub struct StreamResult {
     pub url: String,
     pub headers: Vec<Header>,
+    /// Verified ClearKey hex key when the stream is encrypted CENC DASH.
+    pub decryption_key: String,
 }
 
 #[derive(Clone, Debug)]
@@ -286,6 +290,7 @@ fn play_option_with_language(player: Player, language: Option<&str>) -> PlayOpti
             .collect(),
         language,
         slot_json,
+        decryption_key: String::new(),
     }
 }
 
@@ -978,7 +983,10 @@ fn store_page<T: Clone>(cache: &PageCache<T>, key: (String, String), page: &T) {
     if let Ok(mut cache) = cache.lock() {
         cache.retain(|_, (at, _)| at.elapsed() < PAGE_CACHE_LIFETIME);
         if cache.len() >= PAGE_CACHE_SIZE {
-            cache.clear();
+            let oldest = cache.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                cache.remove(&oldest);
+            }
         }
         cache.insert(key, (Instant::now(), page.clone()));
     }
@@ -1363,7 +1371,7 @@ pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
     let pages = PAGES.get_or_init(Default::default);
     let key = (source.clone(), url.clone());
     // The links of a match expire within minutes.
-    let live = matches!(source.as_str(), "Live TV" | "live");
+    let live = matches!(source.as_str(), "Live TV" | "live" | "Reezn Live");
     if let Some(page) = cached_page(pages, &key).filter(|_| !live) {
         return Ok(page);
     }
@@ -1386,6 +1394,34 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
     let url = super::state::current_address(&source, &url);
     let http = client()?;
     match source.as_str() {
+        "Reezn Live" => {
+            let channel = crate::reezn_live::find_channel(&url).await?;
+            let players = crate::reezn_live::qualities(&http, &channel)
+                .await
+                .into_iter()
+                .map(|quality| PlayOption {
+                    headers: header_list(crate::reezn_live::source_headers(
+                        &channel,
+                        &quality.source,
+                    )),
+                    name: quality.name,
+                    url: quality.source.url,
+                    language: String::new(),
+                    slot_json: String::new(),
+                    decryption_key: quality.decryption_key,
+                })
+                .collect();
+            Ok(MediaDetail {
+                source,
+                title: channel.name,
+                url,
+                image: channel.logo,
+                kind: "live".to_string(),
+                info: MediaInfo::default(),
+                players,
+                seasons: Vec::new(),
+            })
+        }
         "Anime-Sama" => {
             let anime = AnimeSama::new(http.clone(), anime_origin());
             let mut series = anime.series(&url).await?;
@@ -1921,6 +1957,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                     headers: header_list(stream.headers),
                     language: String::new(),
                     slot_json: String::new(),
+                    decryption_key: String::new(),
                 })
                 .collect();
             Ok(MediaDetail {
@@ -2701,6 +2738,39 @@ pub async fn resolve_play(source: String, option: PlayOption) -> Result<StreamRe
 }
 
 pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Result<StreamResult> {
+    if source == "Reezn Live" {
+        let http = client()?;
+        let base_headers: Vec<(String, String)> = option
+            .headers
+            .iter()
+            .map(|header| (header.name.clone(), header.value.clone()))
+            .collect();
+        let resolved = crate::reezn_live::resolve_stream(&http, &option.url, &base_headers).await?;
+        if resolved.dash {
+            let decryption_key = if option.decryption_key.trim().is_empty() {
+                String::new()
+            } else {
+                crate::reezn_live::verified_dash_key(
+                    &http,
+                    &resolved.url,
+                    &resolved.headers,
+                    &option.decryption_key,
+                )
+                .await?
+            };
+            return Ok(StreamResult {
+                url: resolved.url,
+                headers: header_list(resolved.headers),
+                decryption_key,
+            });
+        }
+        let url = crate::live_proxy::publish(&resolved.url, &resolved.headers)?;
+        return Ok(StreamResult {
+            url,
+            headers: Vec::new(),
+            decryption_key: String::new(),
+        });
+    }
     if source == "Live TV" || source == "live" {
         let headers: Vec<(String, String)> = option
             .headers
@@ -2711,6 +2781,7 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
         return Ok(StreamResult {
             url,
             headers: Vec::new(),
+            decryption_key: String::new(),
         });
     }
     // The generic resolver passes HLS/MP4 links through but does not know
@@ -2727,6 +2798,7 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
         return Ok(StreamResult {
             url: option.url,
             headers: option.headers,
+            decryption_key: String::new(),
         });
     }
     let http = client()?;
@@ -2750,6 +2822,7 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
             return Ok(StreamResult {
                 url: stream.url,
                 headers: header_list(stream.headers),
+                decryption_key: String::new(),
             });
         }
         // The web page of a player is not a video: say so, to try the next one.
@@ -2777,6 +2850,7 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
     Ok(StreamResult {
         url: resolved.url,
         headers: header_list(resolved.headers),
+        decryption_key: String::new(),
     })
 }
 
@@ -2826,6 +2900,12 @@ pub(crate) fn nominal_height(width: u32, height: u32) -> u32 {
 }
 
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(14);
+
+/// Whether the service refused the link of the live stream being watched.
+#[flutter_rust_bridge::frb(sync)]
+pub fn live_link_refused(address: String) -> bool {
+    crate::live_proxy::refused(&address)
+}
 
 /// Check that a stream delivers video, down to its first piece. mpv takes up
 /// to half a minute to find out that a link is dead, one player at a time;
@@ -3098,6 +3178,38 @@ mod tests {
 
     /// Every player of a film, checked down to the first piece of video.
     /// PROBE="source|url|episode" picks another title.
+    #[tokio::test]
+    #[ignore = "live: VixSrc in English, read by mpv"]
+    async fn live_vixsrc_speaks_english() {
+        use super::*;
+        let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().unwrap());
+        let players = GoldenMs::new(http)
+            .extract("Fight Club", Some("550"), Some("tt0137523"), None, None, None, true)
+            .await;
+        println!("VIX all {:?}", players.iter().map(|player| &player.name).collect::<Vec<_>>());
+        let player = players.iter().find(|player| player.name == "VixSrc").expect("VixSrc");
+        let headers: Vec<Header> = player
+            .headers
+            .iter()
+            .map(|(name, value)| Header { name: name.clone(), value: value.clone() })
+            .collect();
+        let probe = probe_stream_inner(&player.url, &headers, 1080, "").await.expect("probe");
+        assert!(!probe.variants.is_empty());
+        for variant in &probe.variants {
+            println!("VIX {} sound {}", variant.label, variant.audio_url);
+            assert!(variant.audio_url.contains("rendition=eng"));
+        }
+        let status = std::process::Command::new("timeout")
+            .args(["40", "mpv", "--no-config", "--vo=null", "--ao=null", "--frames=100", "--really-quiet"])
+            .arg("--http-header-fields=Referer: https://vixsrc.to/")
+            .arg("--demuxer-lavf-o=extension_picky=0,allowed_extensions=ALL")
+            .arg(&probe.play_url)
+            .status()
+            .expect("mpv");
+        println!("VIX played {} : {status}", probe.play_url);
+        assert!(status.success());
+    }
+
     #[tokio::test]
     #[ignore = "network"]
     async fn live_probe_players() {

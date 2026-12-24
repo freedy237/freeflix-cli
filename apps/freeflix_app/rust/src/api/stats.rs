@@ -35,6 +35,8 @@ pub struct WatchStats {
     pub this_week: u32,
     pub this_month: u32,
     pub streak: u32,
+    /// Time spent watching, from what is known of each video.
+    pub minutes: u32,
     pub by_provider: Vec<StatEntry>,
     pub by_genre: Vec<StatEntry>,
     pub by_day: Vec<DayStat>,
@@ -147,6 +149,7 @@ fn compute_stats(events: Option<&Value>, today: NaiveDate) -> WatchStats {
         this_week: week_count,
         this_month: month_count,
         streak,
+        minutes: 0,
         by_provider: sorted_entries(by_provider),
         by_genre: sorted_entries(by_genre),
         by_day: by_day
@@ -160,7 +163,35 @@ fn compute_stats(events: Option<&Value>, today: NaiveDate) -> WatchStats {
 /// Aggregate the shared `watch_events` journal exactly like the TUI dashboard.
 pub fn stats() -> WatchStats {
     let progress = load_progress();
-    compute_stats(progress.get(WATCH_EVENTS_KEY), Local::now().date_naive())
+    WatchStats {
+        minutes: minutes_watched(&progress),
+        ..compute_stats(progress.get(WATCH_EVENTS_KEY), Local::now().date_naive())
+    }
+}
+
+/// Whole videos for those that were finished, the place reached for others.
+fn minutes_watched(progress: &Value) -> u32 {
+    let places = progress["episode_positions"].as_object();
+    let watched: HashSet<&str> = progress["watched_episodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let finished: f64 = progress["episode_durations"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| watched.contains(key.as_str()))
+        .filter_map(|(_, length)| length.as_f64())
+        .sum();
+    let started: f64 = places
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !watched.contains(key.as_str()))
+        .filter_map(|(_, place)| place.as_f64())
+        .sum();
+    ((finished + started) / 60.0).round() as u32
 }
 
 /// Append one viewing event to the journal shared with the terminal.
@@ -207,6 +238,17 @@ mod tests {
     use std::path::Path;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn the_time_spent_counts_each_video_once() {
+        let progress = json!({
+            "watched_episodes": ["a", "without-length"],
+            "episode_durations": {"a": 1200.0, "b": 2400.0},
+            "episode_positions": {"a": 60.0, "b": 600.0}
+        });
+        assert_eq!(minutes_watched(&progress), 30);
+        assert_eq!(minutes_watched(&json!({})), 0);
+    }
 
     #[test]
     fn stats_follow_the_terminal_rules() {

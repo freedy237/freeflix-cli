@@ -513,7 +513,9 @@ def pick_auto(streams: list[dict]) -> dict | None:
     """Best available stream according to its quality name."""
     if not streams:
         return None
-    return max(streams, key=lambda s: _quality_rank(str(s.get("name") or "")))
+    return max(streams, key=lambda s: (
+        # Measured on the picture when it could be; the name otherwise.
+        int(s.get("height") or 0), _quality_rank(str(s.get("name") or ""))))
 
 
 def _translations_path(lang: str) -> Path:

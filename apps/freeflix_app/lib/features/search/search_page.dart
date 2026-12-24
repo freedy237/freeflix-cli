@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:async';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../core/i18n.dart';
 import '../../core/download_names.dart';
 import '../../core/source_pace.dart';
@@ -18,6 +18,7 @@ import '../home/home_page.dart' show suggestedSections;
 import '../../design/widgets.dart';
 import '../../src/rust/api/search.dart';
 import '../../src/rust/api/state.dart';
+import '../../core/device.dart';
 
 const _searchSources = <String>[
   'Anime-Sama',
@@ -196,6 +197,10 @@ class _SearchPageState extends State<SearchPage> {
   Timer? _typing;
   bool _showSources = false;
   String _typeFilter = 'all';
+
+  /// Empty: any.
+  String _yearFilter = '';
+  String _genreFilter = '';
   final Set<String> _selectedSources = _defaultSources();
   List<String> _recent = const [];
   final String _language = contentLanguage.value;
@@ -408,6 +413,78 @@ class _SearchPageState extends State<SearchPage> {
     ]);
   }
 
+  Future<void> _forget(String query) async {
+    setState(
+      () => _recent = query.isEmpty
+          ? const []
+          : _recent.where((item) => item != query).toList(),
+    );
+    try {
+      await forgetSearch(query: query);
+    } catch (_) {
+      // It comes back at the next start.
+    }
+  }
+
+  void _clear() {
+    _controller.clear();
+    _suggesting?.cancel();
+    _suggestions = const [];
+    unawaited(_submit());
+  }
+
+  /// A menu for the values found in the results. Nothing when there is no
+  /// choice to make.
+  Widget? _valueFilter(
+    String label,
+    String current,
+    List<String> values,
+    ValueChanged<String> onChanged,
+  ) {
+    if (values.length < 2 && current.isEmpty) return null;
+    return MenuAnchor(
+      menuChildren: [
+        MenuItemButton(onPressed: () => onChanged(''), child: Text(tr('Tous'))),
+        for (final value in values)
+          MenuItemButton(onPressed: () => onChanged(value), child: Text(value)),
+      ],
+      builder: (context, menu, _) => FilterChip(
+        label: Text(current.isEmpty ? label : current),
+        selected: current.isNotEmpty,
+        showCheckmark: false,
+        deleteIcon: const Icon(Icons.arrow_drop_down_rounded, size: 18),
+        onDeleted: menu.open,
+        onSelected: (_) => menu.isOpen ? menu.close() : menu.open(),
+      ),
+    );
+  }
+
+  List<Widget> _valueFilters() {
+    final years = {
+      for (final hit in _hits)
+        if (hit.year.isNotEmpty) hit.year,
+    }.toList()..sort((a, b) => b.compareTo(a));
+    final genres = {
+      for (final hit in _hits)
+        for (final genre in hit.genres)
+          if (genre.trim().isNotEmpty) genre,
+    }.toList()..sort();
+    return [
+      ?_valueFilter(
+        tr('Année'),
+        _yearFilter,
+        years,
+        (value) => setState(() => _yearFilter = value),
+      ),
+      ?_valueFilter(
+        tr('Genre'),
+        _genreFilter,
+        genres,
+        (value) => setState(() => _genreFilter = value),
+      ),
+    ];
+  }
+
   Widget _titles(Iterable<String> titles) => Wrap(
     spacing: 8,
     runSpacing: 8,
@@ -451,6 +528,7 @@ class _SearchPageState extends State<SearchPage> {
         _query = '';
         _runs.clear();
         _typeFilter = 'all';
+        _yearFilter = _genreFilter = '';
       });
       return;
     }
@@ -464,7 +542,10 @@ class _SearchPageState extends State<SearchPage> {
     }
     setState(() {
       // The type filter survives the same search run again.
-      if (query.toLowerCase() != _query.toLowerCase()) _typeFilter = 'all';
+      if (query.toLowerCase() != _query.toLowerCase()) {
+        _typeFilter = 'all';
+        _yearFilter = _genreFilter = '';
+      }
       _query = query;
       _runs.clear();
     });
@@ -552,7 +633,8 @@ class _SearchPageState extends State<SearchPage> {
       run.full = entry.full;
       run.hits = entry.hits;
     });
-    if (_posterlessSources.contains(source)) {
+    // Each needs a page of its own: too much for a limited connection.
+    if (_posterlessSources.contains(source) && !savingData) {
       await _loadPosters(source, run, entry, isCurrent);
     }
   }
@@ -597,6 +679,8 @@ class _SearchPageState extends State<SearchPage> {
           url: hit.url,
           image: posters[hit.url]!,
           kind: hit.kind,
+          year: hit.year,
+          genres: hit.genres,
         )
       else
         hit,
@@ -605,6 +689,10 @@ class _SearchPageState extends State<SearchPage> {
   List<SearchHit> _visibleResults() {
     final filtered = _hits
         .where((hit) => _typeFilter == 'all' || hit.kind == _typeFilter)
+        .where((hit) => _yearFilter.isEmpty || hit.year == _yearFilter)
+        .where(
+          (hit) => _genreFilter.isEmpty || hit.genres.contains(_genreFilter),
+        )
         .toList();
     const kindOrder = {'movie': 0, 'series': 1, 'anime': 2};
     final indexed = filtered.asMap().entries.toList();
@@ -651,306 +739,350 @@ class _SearchPageState extends State<SearchPage> {
         builder: (context, constraints) {
           final side = constraints.maxWidth < 600 ? 16.0 : 32.0;
           final width = constraints.maxWidth - side * 2;
-          return CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(side, 34, side, 0),
-                sliver: SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      PageHeader(
-                        title: tr('Recherche'),
-                        subtitle: tr('Films, séries et animes'),
-                      ),
-                      RemoteField(
-                        child: TextField(
-                          controller: _controller,
-                          onSubmitted: (_) => _submit(),
-                          onChanged: _onChanged,
-                          autofocus: _lastQuery.isEmpty && !Platform.isAndroid,
-                          textInputAction: TextInputAction.search,
-                          decoration: InputDecoration(
-                            hintText: tr('Un film, une série, un anime…'),
-                            prefixIcon: const Icon(Icons.search_rounded),
-                            suffixIcon: IconButton(
-                              tooltip: tr('Choisir les sources'),
-                              onPressed: () =>
-                                  setState(() => _showSources = !_showSources),
-                              icon: Icon(
-                                Icons.tune_rounded,
-                                color: _showSources ? AppColors.accent : null,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_showSources || _selectedSources.isEmpty) ...[
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 15,
-                              color: AppColors.accent,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                _animeMode
-                                    ? tr('Recommandé pour les animes : {0}', [
-                                        _recommendedSources.first,
-                                      ])
-                                    : _language == 'fr'
-                                    ? tr('Recommandé en français : {0}', [
-                                        _recommendedSources.first,
-                                      ])
-                                    : tr('Recommandé en VO : {0}', [
-                                        _recommendedSources.first,
-                                      ]),
-                                style: Theme.of(context).textTheme.labelMedium
-                                    ?.copyWith(color: AppColors.accent),
-                              ),
-                            ),
-                            TextButton(
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                minimumSize: const Size(0, 32),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              onPressed: () => _setAllSources(
-                                _selectedSources.length !=
-                                    _searchSources.length,
-                              ),
-                              child: Text(
-                                _selectedSources.length == _searchSources.length
-                                    ? tr('Aucun')
-                                    : tr('Tout'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final source in _recommendedSources)
-                              FilterChip(
-                                label: Text(source),
-                                selected: _selectedSources.contains(source),
-                                onSelected: (selected) =>
-                                    _toggleSource(source, selected),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          tr('Seuls les fournisseurs cochés sont interrogés.'),
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(color: AppColors.muted),
-                        ),
-                      ],
-                      if (_suggestions.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        _titles(_suggestions),
-                      ],
-                      if (meant != null) ...[
-                        const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 10,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(tr('Tu voulais peut-être dire')),
-                            _titles([meant]),
-                          ],
-                        ),
-                      ],
-                      if (_query.isEmpty && _recent.isNotEmpty) ...[
-                        const SizedBox(height: 18),
-                        Text(
-                          tr('Recherches récentes'),
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final query in _recent.take(8))
-                              ActionChip(
-                                label: Text(query),
-                                onPressed: () {
-                                  _controller.text = query;
-                                  _submit();
-                                },
-                              ),
-                          ],
-                        ),
-                      ],
-                      if (loading && hasHits)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 14),
-                          child: LinearProgressIndicator(
-                            minHeight: 2,
-                            color: AppColors.accent,
-                            backgroundColor: AppColors.surfaceAlt,
-                          ),
-                        ),
-                      // Technical details only on demand: a source without
-                      // the title, or at rest, is not the viewer's problem.
-                      if (_query.isNotEmpty && _showSources) ...[
-                        const SizedBox(height: 18),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final source in _recommendedSources)
-                              if (_selectedSources.contains(source) &&
-                                  _runs[source] != null)
-                                _ProviderStatus(
-                                  source: source,
-                                  run: _runs[source]!,
-                                  onRetry: () => _runSource(source, _requestId),
-                                ),
-                          ],
-                        ),
-                      ],
-                      const SizedBox(height: 28),
-                      if (_query.isNotEmpty && !hasHits && loading)
-                        _Searching(query: _query)
-                      else if (!hasHits && allFailed)
-                        EmptyState(
-                          icon: Icons.cloud_off_rounded,
-                          title: tr('Le moteur n’a pas répondu'),
-                          message: runs.first.error!,
-                          action: FilledButton.icon(
-                            onPressed: _submit,
-                            icon: const Icon(Icons.refresh_rounded, size: 18),
-                            label: Text(tr('Réessayer')),
-                          ),
-                        )
-                      else if (_query.isEmpty && suggestedSections.isNotEmpty)
-                        for (final section in suggestedSections.take(3))
-                          Rail(
-                            title: tr(section.title),
-                            gutter: 0,
-                            itemCount: section.items.length,
-                            itemBuilder: (context, index) {
-                              final card = section.items[index];
-                              return PosterCard(
-                                card: card,
-                                image: card.image,
-                                title: card.title,
-                                onTap: () => context.push(
-                                  Uri(
-                                    path: '/detail',
-                                    queryParameters: {
-                                      'source': card.source,
-                                      'url': card.url,
-                                      'kind': card.kind,
-                                      'title': card.title,
-                                      'image': card.image,
-                                    },
-                                  ).toString(),
-                                ),
-                              );
-                            },
-                          )
-                      else if (_query.isEmpty)
-                        EmptyState(
-                          icon: Icons.travel_explore_rounded,
-                          title: tr('Que veux-tu regarder ?'),
-                          message: tr(
-                            'Tape un titre : les résultats arrivent pendant que tu écris.',
-                          ),
-                        )
-                      else if (!hasHits && _selectedSources.isNotEmpty)
-                        EmptyState(
-                          icon: Icons.search_off_rounded,
-                          title: tr('Aucun résultat'),
-                          message: tr(
-                            'Rien trouvé pour « {0} ». Vérifie l’orthographe ou essaie un titre plus court.',
-                            [_query],
-                          ),
-                        )
-                      else ...[
-                        Text(
-                          '${trCount(groups.length, '{0} résultat pour « {1} »', '{0} résultats pour « {1} »', [_query])}${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 14),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            for (final option in [
-                              ('all', tr('Tous')),
-                              ('movie', tr('Films')),
-                              ('series', tr('Séries')),
-                              ('anime', tr('Animes')),
-                            ])
-                              ChoiceChip(
-                                label: Text(option.$2),
-                                selected: _typeFilter == option.$1,
-                                onSelected: (_) {
-                                  setState(() => _typeFilter = option.$1);
-                                },
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        if (visible.isEmpty)
-                          EmptyState(
-                            icon: Icons.filter_alt_off_rounded,
-                            title: _selectedSources.isEmpty
-                                ? tr('Aucun fournisseur sélectionné')
-                                : tr('Aucun résultat avec ces filtres'),
-                            message: _selectedSources.isEmpty
-                                ? tr(
-                                    'Sélectionne au moins un fournisseur pour afficher les résultats.',
-                                  )
-                                : tr(
-                                    'Change le type de contenu ou réactive un fournisseur dans la liste ci-dessus.',
-                                  ),
-                          ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              if (hasHits && visible.isNotEmpty)
+          return SmoothScroll(
+            builder: (context, controller) => CustomScrollView(
+              controller: controller,
+              slivers: [
                 SliverPadding(
-                  padding: EdgeInsets.symmetric(horizontal: side),
-                  sliver: _ResultGrid(results: groups, width: width),
-                ),
-              if (hasHits &&
-                  hianime != null &&
-                  _selectedSources.contains('HiAnime') &&
-                  hianime.hits.isNotEmpty &&
-                  !hianime.full &&
-                  (_typeFilter == 'all' || _typeFilter == 'anime'))
-                SliverToBoxAdapter(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 24),
-                      child: OutlinedButton.icon(
-                        onPressed: hianime.loading
-                            ? null
-                            : () =>
-                                  _runSource('HiAnime', _requestId, full: true),
-                        icon: const Icon(Icons.expand_more_rounded, size: 18),
-                        label: Text(tr('Plus de résultats HiAnime')),
-                      ),
+                  padding: EdgeInsets.fromLTRB(side, 34, side, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        PageHeader(
+                          title: tr('Recherche'),
+                          subtitle: tr('Films, séries et animes'),
+                        ),
+                        RemoteField(
+                          child: TextField(
+                            controller: _controller,
+                            onSubmitted: (_) => _submit(),
+                            onChanged: _onChanged,
+                            autofocus: _lastQuery.isEmpty && !isPhone,
+                            textInputAction: TextInputAction.search,
+                            decoration: InputDecoration(
+                              hintText: tr('Un film, une série, un anime…'),
+                              prefixIcon: const Icon(Icons.search_rounded),
+                              suffixIcon: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ListenableBuilder(
+                                    listenable: _controller,
+                                    builder: (context, _) =>
+                                        _controller.text.isEmpty
+                                        ? const SizedBox()
+                                        : IconButton(
+                                            tooltip: tr('Effacer'),
+                                            onPressed: _clear,
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                            ),
+                                          ),
+                                  ),
+                                  IconButton(
+                                    tooltip: tr('Choisir les sources'),
+                                    onPressed: () => setState(
+                                      () => _showSources = !_showSources,
+                                    ),
+                                    icon: Icon(
+                                      Icons.tune_rounded,
+                                      color: _showSources
+                                          ? AppColors.accent
+                                          : null,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (_showSources || _selectedSources.isEmpty) ...[
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 15,
+                                color: AppColors.accent,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _animeMode
+                                      ? tr('Recommandé pour les animes : {0}', [
+                                          _recommendedSources.first,
+                                        ])
+                                      : _language == 'fr'
+                                      ? tr('Recommandé en français : {0}', [
+                                          _recommendedSources.first,
+                                        ])
+                                      : tr('Recommandé en VO : {0}', [
+                                          _recommendedSources.first,
+                                        ]),
+                                  style: Theme.of(context).textTheme.labelMedium
+                                      ?.copyWith(color: AppColors.accent),
+                                ),
+                              ),
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  minimumSize: const Size(0, 32),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () => _setAllSources(
+                                  _selectedSources.length !=
+                                      _searchSources.length,
+                                ),
+                                child: Text(
+                                  _selectedSources.length ==
+                                          _searchSources.length
+                                      ? tr('Aucun')
+                                      : tr('Tout'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final source in _recommendedSources)
+                                FilterChip(
+                                  label: Text(source),
+                                  selected: _selectedSources.contains(source),
+                                  onSelected: (selected) =>
+                                      _toggleSource(source, selected),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            tr(
+                              'Seuls les fournisseurs cochés sont interrogés.',
+                            ),
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(color: AppColors.muted),
+                          ),
+                        ],
+                        if (_suggestions.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          _titles(_suggestions),
+                        ],
+                        if (meant != null) ...[
+                          const SizedBox(height: 16),
+                          Wrap(
+                            spacing: 10,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(tr('Tu voulais peut-être dire')),
+                              _titles([meant]),
+                            ],
+                          ),
+                        ],
+                        if (_query.isEmpty && _recent.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  tr('Recherches récentes'),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelMedium,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => _forget(''),
+                                child: Text(tr('Tout effacer')),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final query in _recent.take(8))
+                                InputChip(
+                                  label: Text(query),
+                                  onPressed: () => _use(query),
+                                  deleteButtonTooltipMessage: tr('Effacer'),
+                                  onDeleted: () => _forget(query),
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (loading && hasHits)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 14),
+                            child: LinearProgressIndicator(
+                              minHeight: 2,
+                              color: AppColors.accent,
+                              backgroundColor: AppColors.surfaceAlt,
+                            ),
+                          ),
+                        // Technical details only on demand: a source without
+                        // the title, or at rest, is not the viewer's problem.
+                        if (_query.isNotEmpty && _showSources) ...[
+                          const SizedBox(height: 18),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final source in _recommendedSources)
+                                if (_selectedSources.contains(source) &&
+                                    _runs[source] != null)
+                                  _ProviderStatus(
+                                    source: source,
+                                    run: _runs[source]!,
+                                    onRetry: () =>
+                                        _runSource(source, _requestId),
+                                  ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 28),
+                        if (_query.isNotEmpty && !hasHits && loading)
+                          _Searching(query: _query)
+                        else if (!hasHits && allFailed)
+                          EmptyState(
+                            icon: Icons.cloud_off_rounded,
+                            title: tr('Le moteur n’a pas répondu'),
+                            message: runs.first.error!,
+                            action: FilledButton.icon(
+                              onPressed: _submit,
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: Text(tr('Réessayer')),
+                            ),
+                          )
+                        else if (_query.isEmpty && suggestedSections.isNotEmpty)
+                          for (final section in suggestedSections.take(3))
+                            Rail(
+                              title: tr(section.title),
+                              gutter: 0,
+                              itemCount: section.items.length,
+                              itemBuilder: (context, index) {
+                                final card = section.items[index];
+                                return PosterCard(
+                                  card: card,
+                                  image: card.image,
+                                  title: card.title,
+                                  onTap: () => context.push(
+                                    Uri(
+                                      path: '/detail',
+                                      queryParameters: {
+                                        'source': card.source,
+                                        'url': card.url,
+                                        'kind': card.kind,
+                                        'title': card.title,
+                                        'image': card.image,
+                                      },
+                                    ).toString(),
+                                  ),
+                                );
+                              },
+                            )
+                        else if (_query.isEmpty)
+                          EmptyState(
+                            icon: Icons.travel_explore_rounded,
+                            title: tr('Que veux-tu regarder ?'),
+                            message: tr(
+                              'Tape un titre : les résultats arrivent pendant que tu écris.',
+                            ),
+                          )
+                        else if (!hasHits && _selectedSources.isNotEmpty)
+                          EmptyState(
+                            icon: Icons.search_off_rounded,
+                            title: tr('Aucun résultat'),
+                            message: tr(
+                              'Rien trouvé pour « {0} ». Vérifie l’orthographe ou essaie un titre plus court.',
+                              [_query],
+                            ),
+                          )
+                        else ...[
+                          Text(
+                            '${trCount(groups.length, '{0} résultat pour « {1} »', '{0} résultats pour « {1} »', [_query])}${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              for (final option in [
+                                ('all', tr('Tous')),
+                                ('movie', tr('Films')),
+                                ('series', tr('Séries')),
+                                ('anime', tr('Animes')),
+                              ])
+                                ChoiceChip(
+                                  label: Text(option.$2),
+                                  selected: _typeFilter == option.$1,
+                                  onSelected: (_) {
+                                    setState(() => _typeFilter = option.$1);
+                                  },
+                                ),
+                              ..._valueFilters(),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          if (visible.isEmpty)
+                            EmptyState(
+                              icon: Icons.filter_alt_off_rounded,
+                              title: _selectedSources.isEmpty
+                                  ? tr('Aucun fournisseur sélectionné')
+                                  : tr('Aucun résultat avec ces filtres'),
+                              message: _selectedSources.isEmpty
+                                  ? tr(
+                                      'Sélectionne au moins un fournisseur pour afficher les résultats.',
+                                    )
+                                  : tr(
+                                      'Change le type, l’année ou le genre choisi au-dessus.',
+                                    ),
+                            ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
-              const SliverToBoxAdapter(child: SizedBox(height: 48)),
-            ],
+                if (hasHits && visible.isNotEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: side),
+                    sliver: _ResultGrid(results: groups, width: width),
+                  ),
+                if (hasHits &&
+                    hianime != null &&
+                    _selectedSources.contains('HiAnime') &&
+                    hianime.hits.isNotEmpty &&
+                    !hianime.full &&
+                    (_typeFilter == 'all' || _typeFilter == 'anime'))
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 24),
+                        child: OutlinedButton.icon(
+                          onPressed: hianime.loading
+                              ? null
+                              : () => _runSource(
+                                  'HiAnime',
+                                  _requestId,
+                                  full: true,
+                                ),
+                          icon: const Icon(Icons.expand_more_rounded, size: 18),
+                          label: Text(tr('Plus de résultats')),
+                        ),
+                      ),
+                    ),
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: 48)),
+              ],
+            ),
           );
         },
       ),
@@ -1139,7 +1271,13 @@ class _SearchResultCard extends StatelessWidget {
     final card = PosterCard(
       image: image,
       title: hit.title,
-      subtitle: '${_kindLabel(hit.kind)}, ${hit.source}',
+      subtitle: [
+        _kindLabel(hit.kind),
+        ...[
+          hit,
+          ...others,
+        ].map((each) => each.year).where((y) => y.isNotEmpty).take(1),
+      ].join(', '),
       icon: _sourceIcon(hit.source),
       onTap: () => _openDetail(context, hit),
     );
@@ -1159,7 +1297,7 @@ class _SearchResultCard extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               minimumSize: const Size(0, 32),
             ),
-            child: Text(tr('{0} sources', [others.length + 1])),
+            child: Text(tr('{0} versions', [others.length + 1])),
           ),
         ),
       ],

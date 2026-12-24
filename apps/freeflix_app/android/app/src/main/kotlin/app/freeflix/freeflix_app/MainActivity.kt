@@ -1,6 +1,10 @@
 package app.freeflix.freeflix_app
 
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.Manifest
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -15,6 +19,7 @@ import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Rational
 import androidx.annotation.RequiresApi
@@ -22,6 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
@@ -30,9 +36,14 @@ class MainActivity : FlutterActivity() {
     private var pictureInPicture: MethodChannel? = null
     private var playing = false
     private var toggleReceiver: BroadcastReceiver? = null
+    private var playback: Playback? = null
+    private var network: ConnectivityManager.NetworkCallback? = null
+    private var pages: MethodChannel? = null
+    private var page = ""
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        askForTheSmoothestScreen()
         NativeBridge.start(this)
         ReleaseJob.plan(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
@@ -45,10 +56,23 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "notify" -> {
-                        Notices.show(this, call.argument("title") ?: "", call.argument("text") ?: "")
+                        Notices.show(
+                            this,
+                            call.argument("title") ?: "",
+                            call.argument("text") ?: "",
+                            call.argument("page") ?: "",
+                        )
                         result.success(null)
                     }
                     "freeSpace" -> result.success(cacheDir.usableSpace.toDouble())
+                    "castNetwork" -> {
+                        holdNetwork(call.arguments == true)
+                        result.success(null)
+                    }
+                    "castScreen" -> result.success(openScreenSharing())
+                    "share" -> result.success(share(call))
+                    "openFolder" -> result.success(openFolder(call.arguments as String))
+                    "storages" -> result.success(storages())
                     "openLink" -> result.success(openLink(call.arguments as String))
                     "memory" -> result.success(memory())
                     "reminders" -> {
@@ -60,7 +84,6 @@ class MainActivity : FlutterActivity() {
                     )
                     "updateFolder" -> result.success(File(cacheDir, "updates").path)
                     "install" -> result.success(install(File(call.arguments as String)))
-                    "metered" -> result.success(metered())
                     "volume" -> result.success(volume())
                     "setVolume" -> {
                         setVolume((call.arguments as Number).toDouble())
@@ -77,6 +100,26 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        page = askedPage(intent)
+        pages = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PAGE_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "asked") {
+                    result.success(page)
+                    page = ""
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NETWORK_CHANNEL).apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "watch") {
+                    result.success(watchNetwork(this))
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         pictureInPicture =
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PIP_CHANNEL).apply {
                 setMethodCallHandler { call, result ->
@@ -84,16 +127,199 @@ class MainActivity : FlutterActivity() {
                         "enter" -> result.success(enterSmallWindow())
                         "update" -> {
                             playing = call.argument<Boolean>("playing") == true &&
-                                call.argument<Boolean>("player") == true
+                                call.argument<Boolean>("player") == true &&
+                                call.argument<Boolean>("elsewhere") != true
                             // The phone must not go to sleep during a film.
                             window.decorView.keepScreenOn = playing
                             if (hasSmallWindow()) setPictureInPictureParams(smallWindow())
+                            if (call.argument<Boolean>("player") == true) {
+                                val playback = playback ?: Playback(applicationContext, ::command)
+                                    .also { playback = it }
+                                playback.update(watching(call))
+                            } else {
+                                playback?.close()
+                                playback = null
+                            }
                             result.success(null)
                         }
                         else -> result.notImplemented()
                     }
                 }
             }
+    }
+
+    /** The page of the notification that was touched, once. */
+    private fun askedPage(from: Intent?): String {
+        val old = (from?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val asked = from?.getStringExtra(Notices.PAGE) ?: ""
+        from?.removeExtra(Notices.PAGE)
+        return if (old) "" else asked
+    }
+
+    /// Many phones keep an application at 60 pictures a second unless it asks.
+    private fun askForTheSmoothestScreen() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val screen = display ?: return
+        val now = screen.mode
+        val best = screen.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        if (best.refreshRate <= now.refreshRate) return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val asked = askedPage(intent)
+        if (asked.isNotEmpty()) pages?.invokeMethod("open", asked)
+    }
+
+    /** A text, or the video at [file]. */
+    private fun share(call: MethodCall): Boolean {
+        val file = call.argument<String>("file") ?: ""
+        val intent = Intent(Intent.ACTION_SEND)
+        try {
+            if (file.isEmpty()) {
+                intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT, call.argument<String>("text"))
+            } else {
+                val address = FileProvider.getUriForFile(this, "$packageName.files", File(file))
+                intent.setType("video/*")
+                    .putExtra(Intent.EXTRA_STREAM, address)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, null))
+            return true
+        } catch (_: IllegalArgumentException) {
+            // On a memory card, which this application may not give away.
+            return false
+        } catch (_: android.content.ActivityNotFoundException) {
+            return false
+        }
+    }
+
+    /** The files of the phone, at [folder] when it is in the main storage. */
+    private fun openFolder(folder: String): Boolean {
+        val root = Environment.getExternalStorageDirectory().path
+        val inside = folder.removePrefix(root).trim('/')
+        val address = android.provider.DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:$inside",
+        )
+        val asked = listOf(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(address, android.provider.DocumentsContract.Document.MIME_TYPE_DIR),
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS),
+        )
+        return asked.any { intent ->
+            try {
+                startActivity(intent)
+                true
+            } catch (_: android.content.ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+    }
+
+    /** Where videos may be kept: the phone, then its memory cards. */
+    private fun storages(): List<String> {
+        val main = Environment.getExternalStorageDirectory().path
+        // The own folder of the application is the only one it may write to on
+        // a card; it leaves with the application.
+        val cards = getExternalFilesDirs(null)
+            .filterNotNull()
+            .map { it.path }
+            .filterNot { it.startsWith(main) }
+        return listOf(main) + cards
+    }
+
+    private fun watching(call: MethodCall) = Watching(
+        playing = call.argument<Boolean>("playing") == true,
+        title = call.argument<String>("title") ?: "",
+        subtitle = call.argument<String>("subtitle") ?: "",
+        position = call.argument<Number>("position")?.toLong() ?: 0,
+        duration = call.argument<Number>("duration")?.toLong() ?: 0,
+        next = call.argument<Boolean>("next") == true,
+        previous = call.argument<Boolean>("previous") == true,
+        elsewhere = call.argument<Boolean>("elsewhere") == true,
+    )
+
+    /** Something outside of the application drives the player. */
+    private fun command(name: String, position: Long) = runOnUiThread {
+        pictureInPicture?.invokeMethod("command", mapOf("name" to name, "position" to position))
+    }
+
+    /** Tell when the connection starts or stops being counted. */
+    private fun watchNetwork(channel: MethodChannel): Boolean {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (network != null) return manager.isActiveNetworkMetered
+        var known = manager.isActiveNetworkMetered
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(on: Network, about: NetworkCapabilities) {
+                val metered = !about.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                runOnUiThread {
+                    if (metered != known) {
+                        known = metered
+                        channel.invokeMethod("metered", metered)
+                    }
+                }
+            }
+        }
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            network = callback
+        } catch (_: RuntimeException) {
+            // Too many already: the first answer has to do.
+        }
+        return known
+    }
+
+    private var multicast: WifiManager.MulticastLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+    private var awake: PowerManager.WakeLock? = null
+
+    /** While a television reads from this phone, neither may fall asleep. */
+    private fun holdNetwork(hold: Boolean) {
+        if (!hold) {
+            multicast?.takeIf { it.isHeld }?.release()
+            wifi?.takeIf { it.isHeld }?.release()
+            awake?.takeIf { it.isHeld }?.release()
+            multicast = null
+            wifi = null
+            awake = null
+            return
+        }
+        if (multicast != null) return
+        val network = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        multicast = network.createMulticastLock("FreeFlix:cast").apply { acquire() }
+        @Suppress("DEPRECATION")
+        wifi = network.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "FreeFlix:cast")
+            .apply { acquire() }
+        awake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FreeFlix:cast")
+            .apply { acquire(6 * 60 * 60 * 1000L) }
+    }
+
+    /** The page of the system that copies the whole screen to a television. */
+    private fun openScreenSharing(): Boolean {
+        val pages = listOf(
+            Settings.ACTION_CAST_SETTINGS,
+            "android.settings.WIFI_DISPLAY_SETTINGS",
+            // Huawei and others keep theirs elsewhere.
+            "com.huawei.android.airsharing.action.ACTION_DEVICE_SELECTOR",
+            Settings.ACTION_WIRELESS_SETTINGS,
+        )
+        return pages.any { page ->
+            try {
+                startActivity(Intent(page))
+                true
+            } catch (_: android.content.ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
     }
 
     private val audio get() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -186,6 +412,14 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         toggleReceiver?.let(::unregisterReceiver)
         toggleReceiver = null
+        playback?.close()
+        playback = null
+        holdNetwork(false)
+        network?.let {
+            (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                .unregisterNetworkCallback(it)
+        }
+        network = null
         super.onDestroy()
     }
 
@@ -216,7 +450,13 @@ class MainActivity : FlutterActivity() {
         startActivity(
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(address, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                .addFlags(
+                    // In a window of its own: Android closes this application to
+                    // replace it, and would close the installer with it.
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                ),
         )
         return true
     }
@@ -228,11 +468,6 @@ class MainActivity : FlutterActivity() {
         manager.getMemoryInfo(info)
         return if (manager.isLowRamDevice) info.totalMem / 2.0 else info.totalMem.toDouble()
     }
-
-    /** Mobile data, or a Wi-Fi shared by another phone. */
-    private fun metered(): Boolean =
-        (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)
-            .isActiveNetworkMetered
 
     private fun openLink(address: String): Boolean = try {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
@@ -282,6 +517,8 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val CHANNEL = "app.freeflix/platform"
+        const val NETWORK_CHANNEL = "app.freeflix/network"
+        const val PAGE_CHANNEL = "app.freeflix/pages"
         const val PIP_CHANNEL = "app.freeflix/picture_in_picture"
         const val TOGGLE = "app.freeflix.TOGGLE_PLAYBACK"
         const val STORAGE_REQUEST = 41

@@ -11,8 +11,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../core/desktop_media.dart';
 import '../../core/device.dart';
 import '../../core/memory.dart';
+import '../../core/next_season.dart';
 import '../../core/i18n.dart';
 import '../../core/download_names.dart';
 import '../../core/local_episodes.dart';
@@ -26,6 +28,10 @@ import '../../core/test_session.dart';
 import '../../src/rust/api/elsewhere.dart';
 import '../../src/rust/api/skip.dart';
 import '../../core/anilist_link.dart';
+import '../../core/bitrate.dart';
+import '../../core/cast/screen.dart';
+import '../../core/cast/session.dart';
+import 'cast_view.dart';
 import '../../core/data_usage.dart';
 import '../../core/prefs.dart';
 import '../../core/preload.dart';
@@ -129,7 +135,8 @@ class _ResolvedPlayer {
   final String? error;
 }
 
-class _PlayerPageState extends State<PlayerPage> with WindowListener {
+class _PlayerPageState extends State<PlayerPage>
+    with WindowListener, WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
   StreamSubscription<String>? _errorSub;
@@ -175,6 +182,9 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   Timer? _countdownTimer;
   String _masterUrl = '';
   String _currentUrl = '';
+
+  /// ClearKey of the current CENC DASH stream, empty for clear/HLS streams.
+  String _decryptionKey = '';
   String _title = '';
   List<PlayOption> _players = const [];
   String _source = '';
@@ -226,14 +236,288 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       if (mounted) setState(() => _mini = active);
     };
     onPictureInPictureToggle = () => unawaited(_player.playOrPause());
-    _playingSub = _player.stream.playing.listen(
-      (playing) => unawaited(updatePictureInPicture(playing: playing)),
+  }
+
+  /// Buttons of the lock screen, of a headset or of a car; and what the phone
+  /// asks: a call begins, the headset is unplugged.
+  void _obeySystem(String command, Duration position) {
+    if (!mounted) return;
+    final screen = _cast?.screen;
+    if (screen != null) {
+      final playing = _cast!.status.value.phase == CastPhase.playing;
+      final order = switch (command) {
+        'play' => screen.play(),
+        'pause' => screen.pause(),
+        'toggle' => playing ? screen.pause() : screen.play(),
+        'seek' when !_isLive => screen.seek(position),
+        _ => null,
+      };
+      if (order != null) {
+        unawaited(order.catchError((Object _) {}));
+        return;
+      }
+    }
+    switch (command) {
+      case 'play':
+        unawaited(_player.play());
+      case 'pause':
+        unawaited(_player.pause());
+      case 'toggle':
+        unawaited(_player.playOrPause());
+      case 'next':
+        unawaited(_playNext());
+      case 'previous':
+        unawaited(_playPrevious());
+      case 'seek' when !_isLive:
+        unawaited(_player.seek(position));
+    }
+  }
+
+  /// The television that plays instead of this device.
+  CastSession? _cast;
+
+  /// Its name while it is being reached, and as long as it plays.
+  String? _castName;
+  CastPhase? _castPhase;
+
+  /// The time of the television is that of this very episode, and not of the
+  /// one before.
+  bool _castHolds = false;
+  DateTime _castSaved = DateTime.now();
+
+  /// Where the viewer is, here or on the television.
+  Duration get _place => _castHolds
+      ? _cast?.status.value.now ?? _player.state.position
+      : _player.state.position;
+  Duration get _length {
+    final elsewhere = _castHolds
+        ? _cast?.status.value.duration ?? Duration.zero
+        : Duration.zero;
+    return elsewhere > Duration.zero ? elsewhere : _player.state.duration;
+  }
+
+  Future<void> _chooseTelevision() async {
+    final choice = await chooseTelevision(context);
+    if (choice == null) {
+      if (_cast == null) await holdCastNetwork(hold: false);
+      return;
+    }
+    if (mounted) await _castTo(choice);
+  }
+
+  Future<void> _castTo(CastChoice choice) async {
+    await _player.pause();
+    if (!mounted) return;
+    setState(
+      () => _castName = choice.device?.name ?? tr('Navigateur de la télé'),
     );
+    CastSession? session;
+    try {
+      session = await CastSession.open(choice.device);
+      // Given up meanwhile.
+      if (!mounted || _castName == null) {
+        await session.close();
+        return;
+      }
+      session.status.addListener(_followCast);
+      setState(() => _cast = session);
+      await _sendToCast(_player.state.position);
+    } catch (error) {
+      _trace('cast: $error');
+      if (_cast == null) {
+        if (!mounted || _castName == null) return;
+        setState(() => _castName = null);
+        await _player.play();
+      } else if (identical(_cast, session)) {
+        await _stopCast();
+      } else {
+        return;
+      }
+      if (mounted) _message(castError(error));
+    }
+  }
+
+  /// The video being watched, or the next episode.
+  Future<void> _sendToCast(Duration start) async {
+    final session = _cast;
+    if (session == null) return;
+    // This device only waits: not a sound.
+    await _player.setVolume(0);
+    await _player.pause();
+    final about = _local ?? _metadata;
+    final series = trName(about.seriesTitle);
+    final loading = session.screen.load(
+      CastVideo(
+        source: _isFile ? _file : _choice?.openUrl ?? _currentUrl,
+        headers: _headers,
+        title: trName(_displayTitle),
+        subtitle: series == _displayTitle ? '' : series,
+        image: about.image,
+        start: _isLive ? Duration.zero : start,
+      ),
+    );
+    _castHolds = true;
+    await loading;
+  }
+
+  void _followCast() {
+    final session = _cast;
+    if (session == null || !mounted) return;
+    final phase = session.status.value.phase;
+    if (DateTime.now().difference(_castSaved) > const Duration(seconds: 30)) {
+      _castSaved = DateTime.now();
+      unawaited(_saveProgress());
+      unawaited(_saveLocalPosition());
+    }
+    if (phase == _castPhase) return;
+    _castPhase = phase;
+    _tellSystem();
+    switch (phase) {
+      case CastPhase.paused:
+        unawaited(_saveProgress());
+        unawaited(_saveLocalPosition());
+      case CastPhase.ended:
+        unawaited(_castEnded());
+      case CastPhase.failed:
+        unawaited(_stopCast());
+        _message(castError(const CastRefusal(CastReason.format)));
+      case CastPhase.lost:
+        unawaited(_stopCast(resume: false));
+        _message(tr('La télé s’est arrêtée. Tu peux continuer ici.'));
+      case _:
+    }
+  }
+
+  Future<void> _castEnded() async {
+    await _saveProgress();
+    unawaited(_syncAniList(completed: true));
+    unawaited(_recordWatchOnce());
+    await _prepareNextEpisode();
+    if (!mounted || _cast == null) return;
+    // The next episode goes to the same television, see [_afterStart].
+    if (!_isLive && await _playNext()) return;
+    await _stopCast(resume: false);
+  }
+
+  /// Back to this device, at the same place.
+  Future<void> _stopCast({bool resume = true}) async {
+    final session = _cast;
+    if (session == null) {
+      setState(() => _castName = null);
+      if (resume) await _player.play();
+      return;
+    }
+    final place = _place;
+    await _saveProgress();
+    await _saveLocalPosition();
+    session.status.removeListener(_followCast);
+    _castPhase = null;
+    _castHolds = false;
+    if (mounted) {
+      setState(() {
+        _cast = null;
+        _castName = null;
+      });
+    }
+    unawaited(session.close());
+    if (!mounted) return;
+    await _player.setVolume(_supportsMiniWindow ? prefs.volume : 100);
+    if (!_isLive && place > Duration.zero) await _player.seek(place);
+    if (resume) await _player.play();
+    _tellSystem();
+  }
+
+  /// A video begins here; with a television, it is for the television.
+  void _afterStart() {
+    if (_cast == null) return;
+    unawaited(
+      _sendToCast(_player.state.position).catchError((Object error) async {
+        await _stopCast();
+        if (mounted) _message(castError(error));
+      }),
+    );
+  }
+
+  DateTime? _pausedAt;
+
+  /// A live stream left aside longer than this is joined again where it is
+  /// now: its link has often expired, and nobody wants to be late.
+  static const _livePause = Duration(seconds: 30);
+
+  void _onPlaying(bool playing) {
+    if (!mounted) return;
+    _tellSystem();
+    if (!playing) {
+      _pausedAt ??= DateTime.now();
+      unawaited(_saveProgress());
+      unawaited(_saveLocalPosition());
+      return;
+    }
+    final since = _pausedAt;
+    _pausedAt = null;
+    if (_isLive &&
+        since != null &&
+        !_trying &&
+        !_switching &&
+        DateTime.now().difference(since) > _livePause) {
+      unawaited(_recover(_player.state.position, rejoin: true));
+    }
+  }
+
+  /// Length and neighbours of the episode told to the system.
+  (Duration, bool, bool, String)? _told;
+
+  void _tellSystem() {
+    final state = _player.state;
+    final playing = _cast == null
+        ? state.playing
+        : _cast!.status.value.phase == CastPhase.playing;
+    if (_supportsMiniWindow) {
+      final about = _local ?? _metadata;
+      final series = trName(about.seriesTitle);
+      unawaited(
+        DesktopMedia.update(
+          NowPlaying(
+            playing: playing,
+            title: trName(_displayTitle),
+            subtitle: _isLive || series == _displayTitle ? '' : series,
+            image: _metadata.image,
+            duration: _isLive ? Duration.zero : _length,
+            next: _hasNextEpisode,
+            previous: _hasPreviousEpisode,
+          ),
+          () => _place,
+        ),
+      );
+      return;
+    }
+    if (!isPhone) return;
+    unawaited(
+      updatePictureInPicture(
+        playing: playing,
+        elsewhere: _cast != null,
+        title: _displayTitle,
+        subtitle: _isLive ? '' : trName(_metadata.seriesTitle),
+        position: _place,
+        duration: _isLive ? Duration.zero : _length,
+        next: _hasNextEpisode,
+        previous: _hasPreviousEpisode,
+      ),
+    );
+  }
+
+  /// Screen off, or another application in front: the video stops, unless it
+  /// went into the small window, which is not a pause for the system.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_supportsMiniWindow || state != AppLifecycleState.paused) return;
+    if (_player.state.playing) unawaited(_player.pause());
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_supportsMiniWindow) {
       try {
         windowManager.addListener(this);
@@ -267,6 +551,9 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _controller = VideoController(_player);
     _cacheReady = _configureCache();
     if (Platform.isAndroid) _followPictureInPicture();
+    onSystemCommand = _obeySystem;
+    _playingSub = _player.stream.playing.listen(_onPlaying);
+    _cacheReady = _cacheReady.then((_) => _restoreLevels());
     if (_traceEnabled) {
       _player.stream.log.listen((log) => _trace('${log.prefix}: ${log.text}'));
     }
@@ -275,7 +562,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _bufferingSub = _player.stream.buffering.listen(_onBuffering);
     _errorSub = _player.stream.error.listen(_handleStreamError);
     _completedSub = _player.stream.completed.listen((completed) {
-      if (completed) {
+      // The connection was cut, or the file is incomplete: not the end.
+      if (completed && !_cutShort) {
         _saveProgress();
         unawaited(_saveLocalPosition());
         unawaited(_syncAniList(completed: true));
@@ -305,12 +593,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     final phone = Platform.isAndroid || Platform.isIOS;
-    // The file is erased when the video closes. A phone that is nearly full
-    // keeps a shorter advance, in memory.
+    // A computer has enough memory for a long advance: writing every film on
+    // its disk would only wear it out. A phone has less: the file is erased
+    // when the video closes, and one that is nearly full does without it.
     // What is read in advance and never watched is lost data.
     final short = savingData;
-    final onDisk = !short && (!phone || (await freeSpace() ?? 0) > 5e9);
-    final inMemory = videoMemory(await deviceMemory());
+    final onDisk = !short && phone && (await freeSpace() ?? 0) > 5e9;
+    final inMemory = videoMemory(await deviceMemory(), phone: phone);
     final properties = <String, String>{
       'cache': 'yes',
       'cache-on-disk': onDisk ? 'yes' : 'no',
@@ -332,7 +621,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       'network-timeout': '20',
       'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
       // Several hosts hide video segments behind .jpg, .html or no extension.
-      'demuxer-lavf-o': 'extension_picky=0,allowed_extensions=ALL',
+      'demuxer-lavf-o': _demuxerOptions(_decryptionKey),
       // Under hardware decoding the default VO screenshot can fail with
       // "Error when converting image."; the software scaler always works.
       'screenshot-sw': 'yes',
@@ -354,6 +643,50 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     }
   }
 
+  /// Loudness and speed picked the last time.
+  Future<void> _restoreLevels() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      // Some films are recorded very low.
+      await platform.setProperty('volume-max', '$loudest');
+      // A phone has its own volume.
+      if (_supportsMiniWindow) await _player.setVolume(prefs.volume);
+      if (!_isLive && prefs.speed != 1) await _player.setRate(prefs.speed);
+    } catch (_) {
+      // The usual levels are fine.
+    }
+  }
+
+  /// FFmpeg/libavformat options for the current stream. A ClearKey key is
+  /// only added for a verified CENC DASH stream.
+  String _demuxerOptions(String key) {
+    final options = StringBuffer('extension_picky=0,allowed_extensions=ALL');
+    if (_isLive) {
+      options.write(',live_start_index=-4,seg_max_retry=3');
+    }
+    if (key.isNotEmpty) {
+      options.write(',cenc_decryption_key=$key');
+    }
+    return options.toString();
+  }
+
+  /// Update mpv's demuxer options before opening a stream. Key changes happen
+  /// when switching between clear, HLS and CENC DASH sources.
+  Future<void> _applyDecryptionKey(String key) async {
+    _decryptionKey = key;
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(
+        'demuxer-lavf-o',
+        _demuxerOptions(_decryptionKey),
+      );
+    } catch (_) {
+      // Best effort: the player reports a clear error if decryption fails.
+    }
+  }
+
   /// A live stream arrives as it is filmed: the only reserve is the distance
   /// kept behind it. After a cut, wait for a few seconds of video instead of
   /// starting and stopping again and again; and give up a dead link quickly.
@@ -364,12 +697,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       for (final MapEntry(:key, :value) in const {
         'cache-pause-wait': '3',
         'network-timeout': '10',
-        'demuxer-lavf-o':
-            'extension_picky=0,allowed_extensions=ALL,live_start_index=-4,'
-            'seg_max_retry=3',
       }.entries) {
         await platform.setProperty(key, value);
       }
+      await platform.setProperty(
+        'demuxer-lavf-o',
+        _demuxerOptions(_decryptionKey),
+      );
     } catch (_) {
       // Best effort, like the cache.
     }
@@ -465,6 +799,18 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   bool _troubled = false;
   Timer? _stallTimer;
 
+  /// Times in a row that nothing could bring the picture back.
+  int _lost = 0;
+
+  /// The video says it ended long before its end.
+  bool get _cutShort {
+    final state = _player.state;
+    // Without a length, nothing was read: the link died while opening.
+    return state.duration > Duration.zero
+        ? state.duration - state.position > const Duration(seconds: 45)
+        : state.position < const Duration(minutes: 1);
+  }
+
   /// Change player without a word when the video really stopped arriving.
   void _watchStalls() {
     _stallTimer?.cancel();
@@ -475,13 +821,19 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _stallTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       final state = _player.state;
       // A live stream that "ends" was cut, or its link has expired.
-      final cut =
-          state.completed &&
-          (_isLive ||
-              state.duration > Duration.zero &&
-                  state.duration - state.position >
-                      const Duration(seconds: 45));
+      final cut = state.completed && (_isLive || _cutShort);
       final moving = state.position != position || state.buffer != buffer;
+      if (state.position > position && !_trying && !_switching) _lost = 0;
+      // The service refuses the link: no need to wait for the picture to stop.
+      if (_isLive &&
+          !_trying &&
+          !_switching &&
+          state.playing &&
+          liveLinkRefused(address: _currentUrl)) {
+        _stallTimer?.cancel();
+        unawaited(_recover(state.position, rejoin: true));
+        return;
+      }
       position = state.position;
       buffer = state.buffer;
       if (_trying || _switching || moving || (!state.playing && !cut)) {
@@ -490,6 +842,27 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         return;
       }
       if (state.completed && !cut) return;
+      if (_isFile) {
+        if (!cut) {
+          // A damaged passage: other players jump over it, so does this one.
+          stuck += 2;
+          if (stuck < 10) return;
+          stuck = 0;
+          _trace('jump over a damaged passage');
+          unawaited(_player.seek(state.position + const Duration(seconds: 6)));
+          return;
+        }
+        // Opening it again would stop at the same place.
+        _stallTimer?.cancel();
+        unawaited(
+          _giveUp(
+            tr(
+              'Ce fichier est incomplet ou abîmé. Supprime-le, puis télécharge-le de nouveau.',
+            ),
+          ),
+        );
+        return;
+      }
       stuck += 2;
       if (stuck == 4 && !_isLive) _askRelay();
       final patience = _isLive ? (cut ? 2 : 10) : (_troubled || cut ? 8 : 24);
@@ -507,6 +880,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     if (known != null && DateTime.now().difference(known.$2).inMinutes < 3) {
       return;
     }
+    if (_players.isEmpty) return;
     final language = _players[math.max(0, _attemptIndex)].language;
     final index = _players.indexed
         .where(
@@ -519,9 +893,35 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     }
   }
 
+  /// Nothing helped: say it, with a button to try again from the same place.
+  Future<void> _giveUp(String message) async {
+    _stallTimer?.cancel();
+    _progressTimer?.cancel();
+    await _player.pause();
+    if (!mounted) return;
+    setState(() {
+      _trying = false;
+      _status = '';
+      _error = message;
+    });
+  }
+
+  bool _recovering = false;
+
+  Future<void> _recover(Duration stoppedAt, {bool rejoin = false}) async {
+    if (_recovering) return;
+    _recovering = true;
+    try {
+      await _bringBack(stoppedAt, rejoin: rejoin);
+    } finally {
+      _recovering = false;
+    }
+  }
+
   /// The picture stays, with its waiting circle, until another player is
-  /// ready. A slow connection must never end on an error page.
-  Future<void> _recover(Duration stoppedAt) async {
+  /// ready. Only a stream that stays silent ends on an error page. With
+  /// [rejoin], the new link replaces the old one even if it still plays.
+  Future<void> _bringBack(Duration stoppedAt, {required bool rejoin}) async {
     final token = _token;
     // A live stream is joined where it is now.
     final position = _isLive ? Duration.zero : stoppedAt;
@@ -541,8 +941,9 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           index,
     ];
     // The player being watched first; for a match, ask them all at once.
-    if (_isLive && others.remove(_attemptIndex))
+    if (_isLive && others.remove(_attemptIndex)) {
       others.insert(0, _attemptIndex);
+    }
     final relay = _relay;
     _relay = null;
     final asked = {
@@ -554,7 +955,9 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     for (final index in others.take(4)) {
       final resolved = await (asked[index] ?? _resolvePlayer(index));
       if (leave()) return;
-      if (_player.state.position != stoppedAt && !_player.state.completed) {
+      if (!rejoin &&
+          _player.state.position != stoppedAt &&
+          !_player.state.completed) {
         // It came back by itself.
         _watchStalls();
         return;
@@ -581,13 +984,42 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           ),
         ];
       }
+      unawaited(_restoreTracks());
       _watchStalls();
       return;
     }
+    _lost++;
+    _trace('nobody answers, $_lost times');
     if (_isLive) {
-      // Nobody answers: keep the last picture, then ask again.
+      // Keep the last picture, and ask again, less and less often.
+      if (_lost > _liveTries) {
+        await _giveUp(
+          tr('Le direct ne répond plus. Réessaie dans quelques minutes.'),
+        );
+        return;
+      }
+      final pause = Duration(seconds: math.min(30, 4 << (_lost - 1)));
+      if (_lost > 1) {
+        _message(
+          tr('Le direct ne répond pas. Nouvel essai dans {0} s.', [
+            pause.inSeconds,
+          ]),
+        );
+      }
+      await Future<void>.delayed(pause);
+    } else if (_lost > 2) {
+      await _saveProgress(
+        positionOverride: stoppedAt.inMilliseconds / 1000,
+        durationOverride: _knownDuration.inMilliseconds / 1000,
+      );
+      if (leave()) return;
+      await _giveUp(
+        tr('La vidéo n’arrive plus. Vérifie ta connexion, puis réessaie.'),
+      );
+      return;
     } else if (original != null) {
-      await _openChoice(original, position);
+      final failure = await _openChoice(original, position);
+      if (failure == null) unawaited(_restoreTracks());
     } else if (_currentUrl.isNotEmpty) {
       await _player.open(
         Media(
@@ -598,6 +1030,18 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       );
     }
     if (!leave()) _watchStalls();
+  }
+
+  static const _liveTries = 7;
+
+  /// Length of the video, still known once its link is dead.
+  Duration _knownDuration = Duration.zero;
+
+  /// Another stream forgets the subtitles and the sound that were chosen.
+  Future<void> _restoreTracks() async {
+    final subtitle = _selectedSubtitle;
+    if (subtitle != null) await _loadSubtitle(subtitle);
+    await _restoreSound();
   }
 
   /// The links of a match are signed for a short time.
@@ -794,6 +1238,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           resolved.probe,
         );
         _currentUrl = choice.url;
+        await _applyDecryptionKey(stream.decryptionKey);
         await _player
             .open(
               Media(
@@ -829,7 +1274,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           unawaited(_exploreQualities(resolved.variants));
           unawaited(_restoreSubtitles());
           unawaited(_restoreSound());
-          _startTracking(resume);
+          await _startTracking(resume);
+          _afterStart();
           _watchStalls();
           unawaited(_loadPlaylist());
           unawaited(_loadSegments());
@@ -1010,7 +1456,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       positionOverride: resume?.position,
       durationOverride: resume?.duration,
     );
-    _progressTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+    _progressTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
       // Look the next episode up before the end: no wait between episodes.
       final duration = _player.state.duration;
       if (duration > Duration.zero &&
@@ -1020,30 +1466,42 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           _resolveAhead();
         }
       }
-      _saveProgress();
+      // Pausing and leaving also save: this is only for a crash.
+      if (timer.tick % 3 == 0 && _player.state.playing) _saveProgress();
     });
   }
+
+  /// What was written last: the whole history is one file, not to be written
+  /// again for nothing.
+  (String, int)? _savedPlace;
 
   Future<void> _saveProgress({
     double? positionOverride,
     double? durationOverride,
   }) async {
-    if (!_metadata.resumable || _savingProgress) return;
+    if (!_metadata.resumable || _isLive || _savingProgress) return;
     // While a stream is opening, the player still reports the previous episode
     // or zero: saving it would destroy the real resume point.
     if (positionOverride == null &&
         (_trying ||
             (_switching &&
                 _player.state.position < const Duration(seconds: 30)) ||
-            _player.state.position < const Duration(seconds: 1))) {
+            _place < const Duration(seconds: 1))) {
       return;
     }
     _savingProgress = true;
     try {
       final positionSeconds =
-          positionOverride ?? _player.state.position.inMilliseconds / 1000.0;
+          positionOverride ?? _place.inMilliseconds / 1000.0;
       final durationSeconds =
-          durationOverride ?? _player.state.duration.inMilliseconds / 1000.0;
+          durationOverride ?? _length.inMilliseconds / 1000.0;
+      final place = (_metadata.episodeUrl, positionSeconds.round());
+      if (place == _savedPlace) return;
+      if (durationSeconds > 0) {
+        _knownDuration = Duration(
+          milliseconds: (durationSeconds * 1000).round(),
+        );
+      }
       await savePlayback(
         state: PlaybackProgress(
           provider: _source,
@@ -1058,10 +1516,37 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           duration: durationSeconds,
         ),
       );
+      _savedPlace = place;
     } catch (_) {
       // Progress persistence must never interrupt playback.
     } finally {
       _savingProgress = false;
+    }
+  }
+
+  /// Episodes downloaded by the first versions may hold a clock that starts
+  /// again in the middle: the picture freezes there. Looked at once per file.
+  Future<void> _repairFile() async {
+    if (!_file.toLowerCase().endsWith('.ts')) return;
+    final known = prefs.checkedFiles;
+    if (known.contains(_file)) return;
+    final slow = Timer(const Duration(seconds: 1), () {
+      if (mounted && _trying) {
+        setState(() => _status = tr('Réparation de la vidéo…'));
+      }
+    });
+    try {
+      final changed = await repairVideo(path: _file);
+      _trace('repaired: $changed');
+      await prefs.set('play.checked', [
+        ...known.skip(math.max(0, known.length - 299)),
+        _file,
+      ], quietly: true);
+    } catch (error) {
+      // Played as it is.
+      _trace('repair failed: $error');
+    } finally {
+      slow.cancel();
     }
   }
 
@@ -1076,6 +1561,9 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     });
     try {
       await _cacheReady;
+      await _applyDecryptionKey('');
+      if (_isFile) await _repairFile();
+      if (!mounted || token != _token) return;
       final start = _isFile ? LocalPositions.of(_file) : null;
       await _player
           .open(
@@ -1096,12 +1584,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         if (failure == null) _hasPlayed = true;
       });
       if (failure == null) {
+        _afterStart();
         _watchStalls();
         unawaited(_exploreQualities());
         if (_isFile) {
           _progressTimer?.cancel();
           _progressTimer = Timer.periodic(
-            const Duration(seconds: 10),
+            const Duration(seconds: 30),
             (_) => unawaited(_saveLocalPosition()),
           );
         }
@@ -1119,8 +1608,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   /// Wait until the stream really plays, fails, or stays silent. Returns the
-  /// failure, or null. A silent stream only fails when [strict], that is when
-  /// another player can be tried.
+  /// failure, or null. When [strict], that is when another player can be tried,
+  /// a slow stream fails too; otherwise only one that sent nothing at all.
   Future<String?> _waitForAttemptOutcome(
     Duration duration, {
     bool strict = false,
@@ -1130,7 +1619,14 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _attemptWatcher = watcher;
     final timer = Timer(duration, () {
       if (!watcher.isCompleted) {
-        watcher.complete(strict ? tr('Le flux ne démarre pas.') : null);
+        final state = _player.state;
+        final arriving =
+            state.buffer > Duration.zero ||
+            state.duration > Duration.zero ||
+            (state.width ?? 0) > 0;
+        watcher.complete(
+          strict || !arriving ? tr('Le flux ne démarre pas.') : null,
+        );
       }
     });
     // Two increasing positions: the first event may be the reset of the
@@ -1292,6 +1788,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
             for (final entry in _headers.entries)
               Header(name: entry.key, value: entry.value),
           ],
+          decryptionKey: _decryptionKey,
         );
     if (stream.url.isEmpty) return;
     _choice ??= _QualityChoice(
@@ -1377,6 +1874,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _masterUrl = choice.stream.url;
     _currentUrl = choice.url;
     try {
+      await _applyDecryptionKey(choice.stream.decryptionKey);
       await _player
           .open(
             Media(
@@ -1506,10 +2004,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           _players[choice.player],
         );
       }
-      unawaited(_rememberHeight(automatic ? 0 : choice.height));
+      // Every quality of a match was picked: none is automatic.
+      unawaited(_rememberHeight(automatic && !_isLive ? 0 : choice.height));
+      if (_isLive && !automatic) _keepQuality = true;
     }
     if (!wasPlaying) await _player.pause();
     if (subtitle != null) await _loadSubtitle(subtitle);
+    await _restoreSound();
     if (!mounted) return;
     final lost = failure != null && _isLive;
     setState(() {
@@ -1540,11 +2041,16 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         ),
       );
 
+  /// Source and series being watched, also for a downloaded file.
+  (String, String) get _series => _local == null
+      ? (_source, _metadata.seriesTitle)
+      : (_localSource, _local!.seriesTitle);
+
   String _remembered(String name) =>
-      SeriesMemory.get(_source, _metadata.seriesTitle, name);
+      SeriesMemory.get(_series.$1, _series.$2, name);
 
   void _rememberChoice(String name, String value) =>
-      unawaited(SeriesMemory.set(_source, _metadata.seriesTitle, name, value));
+      unawaited(SeriesMemory.set(_series.$1, _series.$2, name, value));
 
   /// Sound chosen for the series, and the same loudness when wanted.
   Future<void> _restoreSound() async {
@@ -1573,6 +2079,40 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   double _subtitleDelay = 0;
+  double _soundDelay = 0;
+
+  /// For a sound that is early or late on the picture.
+  Future<void> _delaySound(double seconds) async {
+    _soundDelay = seconds;
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      await platform.setProperty('audio-delay', seconds.toStringAsFixed(2));
+    }
+  }
+
+  Timer? _sleep;
+  DateTime? _sleepAt;
+  bool _sleepAtEnd = false;
+
+  /// Pause in [minutes], at the end of this video with 0, never with null.
+  void _sleepIn(int? minutes) {
+    _sleep?.cancel();
+    _sleep = null;
+    _sleepAtEnd = minutes == 0;
+    _sleepAt = minutes == null || minutes == 0
+        ? null
+        : DateTime.now().add(Duration(minutes: minutes));
+    if (_sleepAt != null) {
+      _sleep = Timer(Duration(minutes: minutes!), () {
+        _sleepAt = null;
+        unawaited(_player.pause());
+        _refresh();
+      });
+    }
+    _refresh();
+  }
+
+  bool get _sleeping => _sleepAtEnd || _sleepAt != null;
 
   void _refresh() {
     if (mounted) setState(() {});
@@ -1586,9 +2126,16 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     }
   }
 
+  /// The files of one series are often late by the same amount.
+  Future<void> _pickDelay(double seconds) async {
+    await _delaySubtitles(seconds);
+    _rememberChoice('delay', seconds == 0 ? '' : seconds.toStringAsFixed(1));
+  }
+
   /// Subtitles chosen for an episode come back with the next one.
   Future<void> _restoreSubtitles() async {
-    if (_subtitleDelay != 0) await _delaySubtitles(0);
+    final delay = double.tryParse(_remembered('delay')) ?? 0;
+    if (delay != _subtitleDelay) await _delaySubtitles(delay);
     final wanted = _subtitleLanguage.isEmpty
         ? _remembered('subtitle')
         : _subtitleLanguage;
@@ -1637,16 +2184,56 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   void _notePosition(Duration position) {
     if ((position - _seen).abs() > const Duration(seconds: 3)) {
       _settled = DateTime.now().add(const Duration(seconds: 10));
+      DesktopMedia.moved(position);
+      _told = null;
+    }
+    // Known a moment after the start, and for an episode found later.
+    final about = (
+      _player.state.duration,
+      _hasNextEpisode,
+      _hasPreviousEpisode,
+      _displayTitle,
+    );
+    if (position.inSeconds != _seen.inSeconds && about != _told) {
+      _told = about;
+      _tellSystem();
     }
     _seen = position;
   }
 
   void _onBuffering(bool buffering) {
     final now = DateTime.now();
-    if (!buffering || _trying || _switching || _isLive || !_hasPlayed) return;
-    if (_preferredHeight != 0 || now.isBefore(_settled)) return;
+    if (!buffering || _trying || _switching || !_hasPlayed) return;
+    if (now.isBefore(_settled)) return;
+    if (_isLive) {
+      if (!_keepQuality && !_recovering && _guard.cut(now)) {
+        unawaited(_lowerLive());
+      }
+      return;
+    }
+    if (_preferredHeight != 0) return;
     if (_player.state.position == Duration.zero) return;
     if (_guard.cut(now)) unawaited(_adapt(lower: true));
+  }
+
+  /// The viewer changed the quality of this match by hand: it stays.
+  bool _keepQuality = false;
+
+  /// The picture of a match keeps stopping: the next quality below.
+  Future<void> _lowerLive() async {
+    final height = _choice?.height ?? 0;
+    if (height == 0) return;
+    await _exploreOthers();
+    if (!mounted || _switching || _trying || _recovering) return;
+    final lower = [
+      for (final choice in _qualities.value)
+        if (choice.height > 0 && choice.height < height) choice,
+    ]..sort((a, b) => b.height.compareTo(a.height));
+    if (lower.isEmpty) return;
+    _message(
+      tr('Connexion trop lente : passage en {0}p.', [lower.first.height]),
+    );
+    await _selectChoice(lower.first, automatic: true);
   }
 
   /// One step down or up with the same player, only in automatic quality.
@@ -1670,7 +2257,14 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   static const _usageStep = Duration(seconds: 3);
   Timer? _usageTimer;
 
+  Duration _countedBuffer = Duration.zero;
+
   Future<void> _countData() async {
+    // Paused with nothing more to read: nothing to count.
+    final buffer = _player.state.buffer;
+    final still = !_player.state.playing && buffer == _countedBuffer;
+    _countedBuffer = buffer;
+    if (still) return;
     final ahead = _player.state.buffer - _player.state.position;
     if (_player.state.playing &&
         !_switching &&
@@ -1753,7 +2347,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 
   void _startCountdown() {
     if (!mounted || _nextEpisode == null || _nextCountdown != null) return;
-    if (!_player.state.completed) return;
+    if (!prefs.autoNext || _sleepAtEnd) return;
+    if (!_player.state.completed || _cutShort) return;
     setState(() => _nextCountdown = 8);
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       final left = (_nextCountdown ?? 1) - 1;
@@ -1777,6 +2372,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 
   @override
   void dispose() {
+    _sleep?.cancel();
     if (_mini) {
       _mini = false;
       unawaited(_restoreWindow());
@@ -1807,13 +2403,23 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     _progressTimer?.cancel();
     _countdownTimer?.cancel();
     _stallTimer?.cancel();
-    if (Platform.isAndroid) {
-      _playingSub?.cancel();
+    if (isPhone) {
       onPictureInPicture = null;
       onPictureInPictureToggle = null;
       unawaited(updatePictureInPicture(playing: false, leave: true));
       unawaited(resetScreenBrightness());
     }
+    final cast = _cast;
+    if (cast != null) {
+      cast.status.removeListener(_followCast);
+      unawaited(cast.close());
+    }
+    _playingSub?.cancel();
+    if (onSystemCommand == _obeySystem) {
+      onSystemCommand = null;
+      unawaited(DesktopMedia.close());
+    }
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_saveLocalPosition());
     if (_metadata.resumable) {
       unawaited(_saveProgress());
@@ -1843,7 +2449,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     try {
       if (_metadata.resumable) {
         await _saveProgress().timeout(const Duration(seconds: 2));
+        if (_player.state.position > const Duration(seconds: 10)) {
+          await _recordWatchOnce().timeout(const Duration(seconds: 1));
+        }
       }
+      await _saveLocalPosition().timeout(const Duration(seconds: 1));
+      await DataUsage.save().timeout(const Duration(seconds: 1));
+      await _cast?.close().timeout(const Duration(seconds: 3));
       await _player.dispose().timeout(const Duration(seconds: 3));
     } catch (_) {
       // Never keep the window open because of the player.
@@ -1867,7 +2479,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   }
 
   /// Sport and channels: no beginning, no end, nothing to resume.
-  bool get _isLive => _source == 'Live TV' || _source == 'live';
+  bool get _isLive =>
+      _source == 'Live TV' || _source == 'live' || _source == 'Reezn Live';
 
   bool get _isSeries {
     if (_local != null) return _files.length > 1;
@@ -1910,6 +2523,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     if (_hasPlayed) unawaited(_player.pause());
     await _saveLocalPosition();
     if (!mounted) return;
+    _castHolds = false;
     setState(() {
       _stopCountdown();
       _file = _masterUrl = _currentUrl = path;
@@ -1927,8 +2541,11 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 
   Future<void> _saveLocalPosition() async {
     if (!_isFile || _trying || !_hasPlayed) return;
-    final state = _player.state;
-    await LocalPositions.save(_file, state.position, state.duration);
+    final (position, duration) = (_place, _length);
+    final place = (_file, position.inSeconds);
+    if (place == _savedPlace) return;
+    _savedPlace = place;
+    await LocalPositions.save(_file, position, duration);
   }
 
   Future<void> _fetchPlaylist() async {
@@ -2020,7 +2637,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       final entries = _metadata.playlist;
       final index = _currentEntry(entries);
       if (index >= 0) {
-        if (index + 1 >= entries.length) return;
+        if (index + 1 >= entries.length) return await _findNextSeason();
         final entry = entries[index + 1];
         final current = _metadata.episodeUrl;
         final players = entry.players.isNotEmpty
@@ -2052,13 +2669,67 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         image: _metadata.image,
         language: _players.firstOrNull?.language ?? '',
       ).timeout(const Duration(seconds: 45));
-      if (!mounted || next == null) return;
+      if (!mounted) return;
+      if (next == null) return await _findNextSeason();
       setState(() => _nextEpisode = next);
     } catch (_) {
       // No next episode is not an error.
     } finally {
       _nextLookup = false;
     }
+  }
+
+  /// Season of [_nextEpisode] when it is not this one.
+  PlaybackMetadata? _nextSeason;
+
+  /// The last episode of a season leads to the first of the next one.
+  Future<void> _findNextSeason() async {
+    final current = _metadata.episodeUrl;
+    if (_metadata.seriesUrl.isEmpty) return;
+    final page = await openMedia(
+      source: _source,
+      url: _metadata.seriesUrl,
+    ).timeout(const Duration(seconds: 45));
+    final season = seasonAfter(
+      page.seasons,
+      _metadata.seasonTitle,
+      _metadata.seasonUrl,
+    );
+    if (season == null || !mounted) return;
+    final group = await versionOf(
+      _source,
+      _metadata.seriesTitle,
+      season,
+      _players.firstOrNull?.language ?? '',
+    ).timeout(const Duration(seconds: 45));
+    final first = group?.episodes.firstOrNull;
+    if (group == null || first == null || !mounted) return;
+    final players = first.players.isNotEmpty
+        ? first.players
+        : await episodePlayers(
+            source: _source,
+            url: first.url,
+          ).timeout(const Duration(seconds: 45));
+    if (!mounted || players.isEmpty || current != _metadata.episodeUrl) return;
+    setState(() {
+      _nextSeason = _metadata.copyWith(
+        seasonTitle: season.title,
+        seasonUrl: season.url,
+        playlist: [
+          for (final episode in group.episodes)
+            PlaylistEntry(
+              title: episode.title,
+              url: episode.url,
+              players: episode.players,
+            ),
+        ],
+      );
+      _nextEpisode = NextEpisode(
+        episodeTitle: first.title,
+        episodeUrl: first.url,
+        players: players,
+      );
+    });
   }
 
   /// Link of the next episode, asked just before the end of this one.
@@ -2098,7 +2769,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     await _startEpisode(
       next.episodeTitle,
       next.players,
-      _metadata.copyWith(
+      (_nextSeason ?? _metadata).copyWith(
         episodeTitle: next.episodeTitle,
         episodeUrl: next.episodeUrl,
       ),
@@ -2120,17 +2791,29 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     return false;
   }
 
+  Future<bool> _playPrevious() async {
+    final entries = _playlistEntries();
+    final index = _currentEntry(entries);
+    if (index < 1) return false;
+    await _playPlaylistEntry(entries[index - 1]);
+    return true;
+  }
+
   Future<void> _startEpisode(
     String title,
     List<PlayOption> players,
     PlaybackMetadata metadata,
   ) async {
     _progressTimer?.cancel();
+    _entryAsked++;
+    _resumeAfter = false;
+    _lost = 0;
     if (_hasPlayed) {
       unawaited(_player.pause());
       await _saveProgress();
       if (!mounted) return;
     }
+    _castHolds = false;
     setState(() {
       _trying = false;
       // The player being watched goes first.
@@ -2144,6 +2827,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       _watchRecorded = false;
       _selectedSubtitle = null;
       _nextEpisode = null;
+      _nextSeason = null;
       _segments = const [];
       _segment.value = null;
       _resetQualities();
@@ -2191,13 +2875,38 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     return index >= 0 && index + 1 < entries.length;
   }
 
+  bool get _hasPreviousEpisode => _currentEntry(_playlistEntries()) > 0;
+
+  /// Only the last episode clicked counts, however long the others take.
+  int _entryAsked = 0;
+
+  /// The video was playing when another episode was asked.
+  bool _resumeAfter = false;
+
+  /// The episode asked cannot be played: back to the one on screen.
+  void _keepWatching() {
+    setState(() {
+      _trying = false;
+      _status = '';
+    });
+    if (_resumeAfter) unawaited(_player.play());
+    _resumeAfter = false;
+  }
+
   Future<void> _playPlaylistEntry(PlaylistEntry entry) async {
     if (_local != null) return _openFile(entry.url);
+    final asked = ++_entryAsked;
     final currentUrl = _metadata.episodeUrl;
-    if (currentUrl.isNotEmpty && entry.url == currentUrl) return;
+    if (currentUrl.isNotEmpty && entry.url == currentUrl) {
+      if (_resumeAfter) _keepWatching();
+      return;
+    }
     var players = entry.players;
     if (players.isEmpty) {
-      if (_hasPlayed) unawaited(_player.pause());
+      if (_hasPlayed && _player.state.playing) {
+        _resumeAfter = true;
+        unawaited(_player.pause());
+      }
       setState(() {
         _trying = true;
         _status = trName(entry.title);
@@ -2210,22 +2919,16 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           url: entry.url,
         ).timeout(const Duration(seconds: 50));
       } catch (error) {
-        if (mounted) {
-          setState(() {
-            _trying = false;
-            _status = '';
-          });
+        if (mounted && asked == _entryAsked) {
+          _keepWatching();
           _message(tr('Lecteurs indisponibles : {0}', [errorText(error)]));
         }
         return;
       }
     }
-    if (!mounted) return;
+    if (!mounted || asked != _entryAsked) return;
     if (players.isEmpty) {
-      setState(() {
-        _trying = false;
-        _status = '';
-      });
+      _keepWatching();
       _message(tr('Aucun lecteur disponible pour cet épisode.'));
       return;
     }
@@ -2614,7 +3317,24 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: _error != null || (_trying && !_hasPlayed)
+      body: _castName != null && _error == null
+          ? CastRemote(
+              session: _cast,
+              name: _castName!,
+              title: trName(_displayTitle),
+              subtitle: _metadata.seriesTitle == _displayTitle
+                  ? ''
+                  : trName(_metadata.seriesTitle),
+              image: _metadata.image,
+              live: _isLive,
+              onStop: () => unawaited(_stopCast()),
+              onBack: _back,
+              onNext: _hasNextEpisode ? () => unawaited(_playNext()) : null,
+              onPrevious: _hasPreviousEpisode
+                  ? () => unawaited(_playPrevious())
+                  : null,
+            )
+          : _error != null || (_trying && !_hasPlayed)
           ? _buildNonVideo()
           : SizedBox.expand(
               child: Video(
@@ -2625,7 +3345,12 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
                   style: TextStyle(
                     height: 1.35,
                     fontSize: 32 * prefs.subtitleScale,
-                    color: Colors.white,
+                    color: prefs.subtitleColor == 1
+                        ? const Color(0xFFFFE45C)
+                        : Colors.white,
+                    backgroundColor: prefs.subtitleBackground
+                        ? const Color(0xB3000000)
+                        : null,
                     fontWeight: FontWeight.w600,
                     shadows: const [
                       Shadow(blurRadius: 6),
@@ -2825,9 +3550,43 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
           _row(tr('Décalage'), '${page._subtitleDelay.toStringAsFixed(1)} s', (
             step,
           ) async {
-            await page._delaySubtitles(page._subtitleDelay + step * 0.5);
+            await page._pickDelay(page._subtitleDelay + step * 0.5);
             if (mounted) setState(() {});
           }),
+          Row(
+            children: [
+              Expanded(child: Text(tr('Fond sombre'))),
+              Switch(
+                value: prefs.subtitleBackground,
+                onChanged: (value) async {
+                  await prefs.set('subtitle.background', value);
+                  page._refresh();
+                  if (mounted) setState(() {});
+                },
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Expanded(child: Text(tr('Couleur'))),
+              for (final (index, label) in [
+                tr('Blanc'),
+                tr('Jaune'),
+              ].indexed) ...[
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text(label),
+                  showCheckmark: false,
+                  selected: prefs.subtitleColor == index,
+                  onSelected: (_) async {
+                    await prefs.set('subtitle.color', index);
+                    page._refresh();
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );
@@ -2873,10 +3632,12 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   DateTime? _lastBump;
   final ValueNotifier<_Flash?> _flash = ValueNotifier(null);
   Timer? _flashTimer;
+  Timer? _volumeTimer;
   Timer? _seekTimer;
   Duration? _pendingSeek;
 
   Player get _player => widget.playerPage._player;
+  bool get _isLive => widget.playerPage._isLive;
 
   @override
   void initState() {
@@ -3021,7 +3782,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   /// Left third: 10 s back. Right third: 10 s forward. Middle: pause.
   void _onTouchDoubleTap(TapDownDetails details, double width) {
     final x = details.localPosition.dx;
-    if (x < width / 3) {
+    if (_isLive) {
+      unawaited(_player.playOrPause());
+    } else if (x < width / 3) {
       _seekBy(-10);
     } else if (x > width * 2 / 3) {
       _seekBy(10);
@@ -3056,7 +3819,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     if (drag == null) {
       if (moved.distance < 14) return;
       if (moved.dx.abs() > moved.dy.abs()) {
-        if (_durationNotifier.value <= Duration.zero) return;
+        if (_isLive || _durationNotifier.value <= Duration.zero) return;
         _dragFrom = _pendingSeek ?? _positionNotifier.value;
         _drag = _Drag.seek;
       } else {
@@ -3087,11 +3850,15 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
           ),
         );
       case _Drag.brightness || _Drag.volume:
+        // Above the loudest of the phone, the player adds its own.
         _dragLevel = (_dragLevel - details.delta.dy / (size.height * 0.75))
-            .clamp(0.0, 1.0);
+            .clamp(0.0, drag == _Drag.volume ? loudest / 100 : 1.0);
         final percent = (_dragLevel * 100).round();
         if (drag == _Drag.volume) {
-          unawaited(setPhoneVolume(_dragLevel));
+          unawaited(setPhoneVolume(math.min(1, _dragLevel)));
+          _setVolume(
+            Platform.isIOS ? _dragLevel * 100 : math.max(100, _dragLevel * 100),
+          );
           _showFlash(_Flash(_FlashKind.volume, percent));
         } else {
           // Never fully black: the screen must stay readable.
@@ -3102,11 +3869,18 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   }
 
   Future<void> _startLevelDrag(bool brightness) async {
-    final level = await (brightness ? screenBrightness() : phoneVolume());
+    final level = brightness
+        ? await screenBrightness()
+        // The iPhone keeps its volume to itself: the player has its own.
+        : Platform.isIOS
+        ? math.min(1.0, _volume / 100)
+        : await phoneVolume();
     if (!mounted || _drag != _Drag.waiting || level == null) return;
     // Sound turned off inside the player would hide the phone's volume.
-    if (!brightness && _volume <= 0) _setVolume(100);
-    _dragLevel = level;
+    if (!brightness && _volume <= 0 && !Platform.isIOS) _setVolume(100);
+    _dragLevel = !brightness && level >= 0.99 && _volume > 100
+        ? _volume / 100
+        : level;
     _drag = brightness ? _Drag.brightness : _Drag.volume;
   }
 
@@ -3128,7 +3902,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
 
   /// Hold the screen: double speed until the finger leaves.
   void _onHoldStart() {
-    if (!_playing) return;
+    if (!_playing || _isLive) return;
     _rateBeforeHold = _player.state.rate;
     unawaited(_player.setRate(2));
     _flashTimer?.cancel();
@@ -3176,6 +3950,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
 
   /// Quick presses add up: the player only seeks once, to the final target.
   void _seekBy(int seconds) {
+    if (_isLive) {
+      _showNotice(tr('En direct, on ne peut ni avancer ni reculer.'));
+      return;
+    }
     final base = _pendingSeek ?? _positionNotifier.value;
     var target = base + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
@@ -3225,10 +4003,17 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   void _setVolume(double value) {
     setState(() => _volume = value);
     unawaited(_player.setVolume(value));
+    _volumeTimer?.cancel();
+    if (_onPhone || value <= 0) return;
+    // Once the slider has stopped.
+    _volumeTimer = Timer(
+      const Duration(milliseconds: 600),
+      () => unawaited(prefs.set('play.volume', value, quietly: true)),
+    );
   }
 
   void _changeVolume(double delta) {
-    final next = (_volume + delta).clamp(0.0, 100.0).toDouble();
+    final next = (_volume + delta).clamp(0.0, loudest).toDouble();
     _setVolume(next);
     _showFlash(_Flash(_FlashKind.volume, next.round()));
   }
@@ -3271,6 +4056,13 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     }
     if (widget.playerPage._mini) {
       await widget.playerPage._setMini(false);
+    }
+  }
+
+  Future<void> _playPreviousFromShortcut() async {
+    final played = await widget.playerPage._playPrevious();
+    if (!played && mounted) {
+      _showNotice(tr('Aucun épisode précédent.'));
     }
   }
 
@@ -3409,6 +4201,11 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       case LogicalKeyboardKey.mediaTrackNext:
         _bump();
         unawaited(_playNextFromShortcut());
+        return true;
+      case LogicalKeyboardKey.keyB:
+      case LogicalKeyboardKey.mediaTrackPrevious:
+        _bump();
+        unawaited(_playPreviousFromShortcut());
         return true;
       case LogicalKeyboardKey.keyC:
         _bump();
@@ -3689,6 +4486,41 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     },
                   ),
                 ),
+                StatefulBuilder(
+                  builder: (context, update) {
+                    final page = widget.playerPage;
+                    Future<void> change(double by) async {
+                      await page._delaySound(
+                        (page._soundDelay + by).clamp(-5.0, 5.0),
+                      );
+                      if (context.mounted) update(() {});
+                    }
+
+                    return ListTile(
+                      contentPadding: const EdgeInsets.only(
+                        left: 22,
+                        right: 12,
+                      ),
+                      title: Text(tr('Décalage du son')),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: tr('Moins'),
+                            onPressed: () => unawaited(change(-0.1)),
+                            icon: const Icon(Icons.remove_rounded),
+                          ),
+                          Text('${page._soundDelay.toStringAsFixed(1)} s'),
+                          IconButton(
+                            tooltip: tr('Plus'),
+                            onPressed: () => unawaited(change(0.1)),
+                            icon: const Icon(Icons.add_rounded),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
                 const SizedBox(height: 8),
               ],
             ),
@@ -3815,34 +4647,12 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                         automatic: true,
                       ),
                     ),
-                  for (final height in heights) ...[
-                    const Divider(height: 22),
-                    Text(
-                      height > 0
-                          ? '${height}p${height >= 2160
-                                ? ' · 4K'
-                                : height >= 1080
-                                ? ' · Full HD'
-                                : height >= 720
-                                ? ' · HD'
-                                : ''}'
-                          : tr('Qualité connue au lancement'),
-                      style: textTheme.titleMedium,
+                  // One line for each picture: who sends it is our business.
+                  for (final height in heights)
+                    _buildQualityLine(
+                      groups[height]!,
+                      (choice) => pick(sheetContext, choice),
                     ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final choice in groups[height]!)
-                          ChoiceChip(
-                            label: Text(_choiceLabel(choice)),
-                            selected: choice.url == page._currentUrl,
-                            onSelected: (_) => pick(sheetContext, choice),
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
               );
             },
@@ -3852,11 +4662,41 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     );
   }
 
-  String _choiceLabel(_QualityChoice choice) {
-    final bandwidth = choice.variant?.bandwidth ?? BigInt.zero;
-    if (bandwidth <= BigInt.zero) return choice.name;
-    final rate = (bandwidth / BigInt.from(1000000)).toStringAsFixed(1);
-    return '${choice.name} · $rate Mb/s';
+  Widget _buildQualityLine(
+    List<_QualityChoice> choices,
+    void Function(_QualityChoice) pick,
+  ) {
+    final height = choices.first.height;
+    final current = choices.indexWhere(
+      (choice) => choice.url == widget.playerPage._currentUrl,
+    );
+    final chosen = current >= 0 && widget.playerPage._preferredHeight != 0;
+    final bandwidth = choices[math.max(0, current)].variant?.bandwidth;
+    final rate = bandwidth == null || bandwidth <= BigInt.zero
+        ? 0.0
+        : bandwidth / BigInt.from(1000000);
+    final about = [
+      aboutQuality(height, rate: rate),
+      if (current >= 0) tr('en cours'),
+    ].join(' · ');
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        chosen ? Icons.check_circle_rounded : Icons.hd_outlined,
+        color: chosen ? AppColors.accent : AppColors.muted,
+      ),
+      title: Text(
+        height > 0 ? '${height}p' : tr('Qualité connue au lancement'),
+      ),
+      subtitle: about.isEmpty ? null : Text(about),
+      trailing: choices.length > 1
+          ? TextButton(
+              onPressed: () => pick(choices[(current + 1) % choices.length]),
+              child: Text(tr('Autre lecteur')),
+            )
+          : null,
+      onTap: () => pick(choices[math.max(0, current)]),
+    );
   }
 
   static const _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -3872,6 +4712,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       onSelected: (value) {
         unawaited(
           _player.setRate(value).then((_) {
+            unawaited(prefs.set('play.speed', value, quietly: true));
             if (mounted) setState(() {});
           }),
         );
@@ -4259,9 +5100,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         overlayColor: Colors.white.withValues(alpha: 0.12),
       ),
       child: Slider(
-        value: _volume.clamp(0, 100).toDouble(),
+        value: _volume.clamp(0, loudest).toDouble(),
         min: 0,
-        max: 100,
+        max: loudest,
         onChanged: _setVolume,
       ),
     );
@@ -4428,11 +5269,13 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          skip(Icons.replay_10_rounded, tr('Reculer de 10 s'), () {
-            _seekBy(-10);
-            _scheduleHide();
-          }),
-          const SizedBox(width: 34),
+          if (!_isLive) ...[
+            skip(Icons.replay_10_rounded, tr('Reculer de 10 s'), () {
+              _seekBy(-10);
+              _scheduleHide();
+            }),
+            const SizedBox(width: 34),
+          ],
           SizedBox.square(
             dimension: 76,
             child: IconButton(
@@ -4466,40 +5309,136 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     ),
             ),
           ),
-          const SizedBox(width: 34),
-          skip(Icons.forward_10_rounded, tr('Avancer de 10 s'), () {
-            _seekBy(10);
-            _scheduleHide();
-          }),
+          if (!_isLive) ...[
+            const SizedBox(width: 34),
+            skip(Icons.forward_10_rounded, tr('Avancer de 10 s'), () {
+              _seekBy(10);
+              _scheduleHide();
+            }),
+          ],
         ],
       ),
     );
   }
+
+  Future<void> _showSleepTimer() async {
+    final page = widget.playerPage;
+    final left = page._sleepAt?.difference(DateTime.now()).inMinutes;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr('Mettre en pause dans'),
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+              ),
+              if (left != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  tr('Reste {0} min', [left + 1]),
+                  style: const TextStyle(color: AppColors.muted),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (minutes, label) in [
+                    (null, tr('Jamais')),
+                    for (final minutes in const [15, 30, 45, 60, 90])
+                      (minutes, tr('{0} min', [minutes])),
+                    if (!_isLive) (0, tr('Fin de la vidéo')),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      showCheckmark: false,
+                      selected: minutes == null
+                          ? !page._sleeping
+                          : minutes == 0 && page._sleepAtEnd,
+                      onSelected: (_) {
+                        page._sleepIn(minutes);
+                        Navigator.pop(sheetContext);
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Nothing answers to the fingers but the button that unlocks.
+  bool _locked = false;
+
+  Widget _buildLock() => Align(
+    alignment: Alignment.bottomCenter,
+    child: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 24),
+        child: AnimatedOpacity(
+          opacity: _visible ? 1 : 0,
+          duration: const Duration(milliseconds: 150),
+          child: FilledButton.icon(
+            onPressed: () {
+              if (!_visible) return _toggleVisible();
+              setState(() => _locked = false);
+              _scheduleHide();
+            },
+            icon: const Icon(Icons.lock_open_rounded, size: 20),
+            label: Text(tr('Déverrouiller')),
+          ),
+        ),
+      ),
+    ),
+  );
 
   Widget _buildTransport({bool compact = false}) {
     final hasNext = widget.playerPage._hasNextEpisode;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _PlayerIconButton(
-          icon: Icons.replay_10_rounded,
-          tooltip: tr('Reculer de 10 s (←)'),
-          size: 24,
-          onPressed: () => _seekBy(-10),
-        ),
-        const SizedBox(width: 8),
+        if (widget.playerPage._hasPreviousEpisode) ...[
+          _PlayerIconButton(
+            icon: Icons.skip_previous_rounded,
+            tooltip: tr('Épisode précédent (B)'),
+            size: 24,
+            onPressed: () => unawaited(_playPreviousFromShortcut()),
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (!_isLive) ...[
+          _PlayerIconButton(
+            icon: Icons.replay_10_rounded,
+            tooltip: tr('Reculer de 10 s (←)'),
+            size: 24,
+            onPressed: () => _seekBy(-10),
+          ),
+          const SizedBox(width: 8),
+        ],
         _PlayPauseButton(
           playing: _playing,
           onPressed: _togglePlay,
           compact: compact,
         ),
-        const SizedBox(width: 8),
-        _PlayerIconButton(
-          icon: Icons.forward_10_rounded,
-          tooltip: tr('Avancer de 10 s (→)'),
-          size: 24,
-          onPressed: () => _seekBy(10),
-        ),
+        if (!_isLive) ...[
+          const SizedBox(width: 8),
+          _PlayerIconButton(
+            icon: Icons.forward_10_rounded,
+            tooltip: tr('Avancer de 10 s (→)'),
+            size: 24,
+            onPressed: () => _seekBy(10),
+          ),
+        ],
         if (hasNext) ...[
           const SizedBox(width: 8),
           _PlayerIconButton(
@@ -4531,7 +5470,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         onPressed: _showAudioTracks,
       ),
       _buildQualityChip(),
-      _buildSpeedButton(),
+      if (!_isLive) _buildSpeedButton(),
     ];
   }
 
@@ -4555,6 +5494,24 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
           icon: Icons.screenshot_rounded,
           tooltip: tr('Capture d’écran (S)'),
           onPressed: () => unawaited(_captureScreenshot()),
+        ),
+      _PlayerIconButton(
+        icon: Icons.bedtime_outlined,
+        tooltip: tr('Minuterie de sommeil'),
+        active: page._sleeping,
+        onPressed: () => unawaited(_showSleepTimer()),
+      ),
+      if (_onPhone && !isTv)
+        _PlayerIconButton(
+          icon: Icons.lock_outline_rounded,
+          tooltip: tr('Verrouiller l’écran'),
+          onPressed: () => setState(() => _locked = true),
+        ),
+      if (!isTv)
+        _PlayerIconButton(
+          icon: Icons.cast_rounded,
+          tooltip: tr('Regarder sur la télé'),
+          onPressed: () => unawaited(page._chooseTelevision()),
         ),
       if (page._canMini)
         _PlayerIconButton(
@@ -4611,6 +5568,13 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         children: [
           ...left,
           ...right,
+          if (widget.playerPage._hasPreviousEpisode)
+            _PlayerIconButton(
+              icon: Icons.skip_previous_rounded,
+              tooltip: tr('Épisode précédent'),
+              size: 24,
+              onPressed: () => unawaited(_playPreviousFromShortcut()),
+            ),
           if (widget.playerPage._hasNextEpisode)
             _PlayerIconButton(
               icon: Icons.skip_next_rounded,
@@ -4882,6 +5846,12 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     onDoubleTap: () => unawaited(_toggleFullscreen()),
                     child: const SizedBox.expand(),
                   )
+                else if (_locked)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _toggleVisible,
+                    child: const SizedBox.expand(),
+                  )
                 else
                   LayoutBuilder(
                     builder: (context, constraints) => GestureDetector(
@@ -4905,7 +5875,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                   ),
                 if (widget.playerPage._trying)
                   Center(child: _buildLoadingBadge()),
-                if (_visible && _onPhone && !widget.playerPage._trying)
+                if (_visible &&
+                    _onPhone &&
+                    !_locked &&
+                    !widget.playerPage._trying)
                   // The buttons leave their place to the time aimed at.
                   ValueListenableBuilder<Duration?>(
                     valueListenable: _dragPositionNotifier,
@@ -4915,8 +5888,12 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     ),
                     child: _buildCenterTransport(),
                   ),
-                if (_visible) ...[_buildTopBar(), _buildBottomBar()],
-                _buildSkipButton(),
+                if (_locked)
+                  _buildLock()
+                else ...[
+                  if (_visible) ...[_buildTopBar(), _buildBottomBar()],
+                  _buildSkipButton(),
+                ],
                 if (_notice != null)
                   Positioned(
                     left: 16,
@@ -5097,7 +6074,12 @@ class _FlashIndicator extends StatelessWidget {
               SizedBox(
                 width: compact ? 70 : 130,
                 child: LinearProgressIndicator(
-                  value: (value / 100).clamp(0.0, 1.0),
+                  value:
+                      (value /
+                              (flash.kind == _FlashKind.volume && value > 100
+                                  ? loudest
+                                  : 100))
+                          .clamp(0.0, 1.0),
                   minHeight: 4,
                   borderRadius: BorderRadius.circular(2),
                   color: AppColors.accent,

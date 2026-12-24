@@ -2,10 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../core/i18n.dart';
 import '../../core/error_text.dart';
 import '../../core/demo.dart';
 import '../../core/anilist_link.dart';
+import '../../core/prefs.dart';
 import '../../core/updates.dart';
 import '../../design/columns.dart';
 import '../../design/tokens.dart';
@@ -14,8 +16,10 @@ import '../../src/rust/api/anilist.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/state.dart';
 import 'connection_panel.dart';
+import 'playback_panel.dart';
 import 'transfer_panel.dart';
 import 'version_panel.dart';
+import '../../core/device.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -31,6 +35,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _loading = true;
   bool _saving = false;
   bool _anilistBusy = false;
+  bool _anilistAsked = false;
   String? _error;
 
   @override
@@ -76,14 +81,19 @@ class _SettingsPageState extends State<SettingsPage> {
       _error = null;
     });
     try {
-      final statusFuture = _fetchAniListStatus();
       final settings = await appSettings().timeout(const Duration(seconds: 10));
-      final status = await statusFuture;
       if (!mounted) return;
       setState(() {
         _settings = settings;
-        _anilistStatus = status;
         _loading = false;
+        _anilistAsked = true;
+      });
+      // Far away, and slow at times: only its own panel waits for it.
+      final status = await _fetchAniListStatus();
+      if (!mounted) return;
+      setState(() {
+        _anilistStatus = status;
+        _anilistAsked = false;
       });
     } catch (error) {
       if (!mounted) return;
@@ -100,18 +110,31 @@ class _SettingsPageState extends State<SettingsPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// The key that was just copied on the page of AniList.
+  Future<void> _pasteAndConnect() async {
+    final copied = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = copied?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (text.isEmpty) {
+      _message(tr('Copie d’abord la clé sur la page AniList.'));
+      return;
+    }
+    _tokenController.text = text;
+    await _saveAndTestAniListToken();
+  }
+
   Future<void> _saveAndTestAniListToken() async {
     if (_anilistBusy) return;
     final entered = anilistTokenIn(_tokenController.text);
     if (looksLikeClientSecret(entered)) {
       _message(
-        tr('Ceci est le « Secret » du client, pas le jeton. Suis l’étape 2.'),
+        tr('Ceci est le « Secret » du client, pas la clé. Suis l’étape 2.'),
       );
       return;
     }
     final hasStoredToken = _anilistStatus?.hasToken ?? false;
     if (entered.isEmpty && !hasStoredToken) {
-      _message(tr('Colle un token personnel AniList avant de tester.'));
+      _message(tr('Colle d’abord ta clé AniList.'));
       return;
     }
     setState(() => _anilistBusy = true);
@@ -130,7 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _tokenController.clear();
         _message(tr('Connecté à AniList en tant que {0}.', [status.username]));
       } else {
-        _message(status.message);
+        _message(tr(status.message));
       }
     } catch (error) {
       if (!mounted) return;
@@ -151,11 +174,11 @@ class _SettingsPageState extends State<SettingsPage> {
         _anilistStatus = status;
         _anilistBusy = false;
       });
-      _message(tr('Token AniList supprimé.'));
+      _message(tr('Compte AniList déconnecté.'));
     } catch (error) {
       if (!mounted) return;
       setState(() => _anilistBusy = false);
-      _message(tr('Token AniList non supprimé : {0}', [errorText(error)]));
+      _message(tr('AniList : {0}', [errorText(error)]));
     }
   }
 
@@ -201,12 +224,23 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  /// What is asked at each download, or the quality always taken.
+  Future<void> _chooseQuality(String value) async {
+    await prefs.set('download.ask', value == 'ask');
+    await _save(downloadQuality: value == 'ask' ? 'auto' : value);
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
+    final kept = settings?.downloadQuality ?? 'auto';
+    final quality = int.tryParse(kept) != null
+        ? kept
+        : prefs.askQuality
+        ? 'ask'
+        : 'auto';
     return SafeArea(
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
+      child: PageScroll(
         padding: pagePadding(context, top: 34),
         child: Center(
           child: ConstrainedBox(
@@ -274,6 +308,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       _SettingsPanel(
+                        title: tr('Lecteur'),
+                        child: const PlaybackPanel(),
+                      ),
+                      _SettingsPanel(
                         title: tr('Connexion et téléchargements'),
                         child: const ConnectionPanel(),
                       ),
@@ -284,7 +322,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           children: [
                             Text(
                               tr(
-                                'Quand la qualité choisie est disponible dans le flux, le téléchargement démarre directement avec. Sinon le choix est proposé.',
+                                'Une qualité choisie ici est prise sans demander. Si la vidéo ne l’a pas, la plus proche en dessous est prise.',
                               ),
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: AppColors.muted),
@@ -294,24 +332,25 @@ class _SettingsPageState extends State<SettingsPage> {
                               spacing: 10,
                               runSpacing: 10,
                               children: [
-                                for (final option in const [
-                                  ('auto', 'Auto'),
-                                  ('2160', '2160p'),
-                                  ('1080', '1080p'),
-                                  ('720', '720p'),
-                                  ('480', '480p'),
+                                for (final (value, label) in [
+                                  ('ask', tr('Demander à chaque fois')),
+                                  ('auto', tr('La meilleure')),
+                                  for (final height in const [
+                                    2160,
+                                    1080,
+                                    720,
+                                    480,
+                                    360,
+                                  ])
+                                    ('$height', '${height}p'),
                                 ])
                                   ChoiceChip(
-                                    label: Text(option.$2),
-                                    selected:
-                                        settings.downloadQuality == option.$1,
+                                    label: Text(label),
+                                    showCheckmark: false,
+                                    selected: value == quality,
                                     onSelected: _saving
                                         ? null
-                                        : (selected) {
-                                            if (selected) {
-                                              _save(downloadQuality: option.$1);
-                                            }
-                                          },
+                                        : (_) => _chooseQuality(value),
                                   ),
                               ],
                             ),
@@ -329,13 +368,20 @@ class _SettingsPageState extends State<SettingsPage> {
                           children: [
                             Text(
                               tr(
-                                'Connecte ton compte pour afficher ta liste « En cours » sur l’accueil et synchroniser ta progression AniList. Le token reste local dans progress.json, partagé avec le terminal, et n’est jamais journalisé.',
+                                'Avec ton compte, ta liste « En cours » s’affiche sur l’accueil et les épisodes regardés s’y ajoutent tout seuls. Ta clé reste sur cet appareil.',
                               ),
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: AppColors.muted),
                             ),
                             const SizedBox(height: 14),
-                            _AniListStatusView(status: _anilistStatus),
+                            if (_anilistAsked)
+                              const LinearProgressIndicator(
+                                minHeight: 2,
+                                color: AppColors.accent,
+                                backgroundColor: AppColors.surfaceAlt,
+                              )
+                            else
+                              _AniListStatusView(status: _anilistStatus),
                             if (_anilistStatus?.hasToken ?? false) ...[
                               const SizedBox(height: 10),
                               Text(
@@ -370,12 +416,12 @@ class _SettingsPageState extends State<SettingsPage> {
                               autocorrect: false,
                               onSubmitted: (_) => _saveAndTestAniListToken(),
                               decoration: InputDecoration(
-                                labelText: tr('Token AniList'),
+                                labelText: tr('Clé AniList'),
                                 hintText: (_anilistStatus?.hasToken ?? false)
                                     ? tr(
-                                        'Token enregistré — colle un nouveau token pour le remplacer',
+                                        'Clé enregistrée : colle une autre clé pour la remplacer',
                                       )
-                                    : tr('Colle ton token personnel AniList'),
+                                    : tr('Colle ici la clé donnée par AniList'),
                                 prefixIcon: const Icon(Icons.key_rounded),
                               ),
                             ),
@@ -384,6 +430,16 @@ class _SettingsPageState extends State<SettingsPage> {
                               spacing: 10,
                               runSpacing: 10,
                               children: [
+                                OutlinedButton.icon(
+                                  onPressed: _anilistBusy
+                                      ? null
+                                      : _pasteAndConnect,
+                                  icon: const Icon(
+                                    Icons.content_paste_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(tr('Coller et connecter')),
+                                ),
                                 FilledButton.icon(
                                   onPressed: _anilistBusy
                                       ? null
@@ -400,7 +456,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                           Icons.verified_user_rounded,
                                           size: 18,
                                         ),
-                                  label: Text(tr('Enregistrer et tester')),
+                                  label: Text(tr('Connecter')),
                                 ),
                                 if (_anilistStatus?.hasToken ?? false)
                                   TextButton.icon(
@@ -411,33 +467,27 @@ class _SettingsPageState extends State<SettingsPage> {
                                       Icons.link_off_rounded,
                                       size: 18,
                                     ),
-                                    label: Text(tr('Supprimer le token')),
+                                    label: Text(tr('Déconnecter')),
                                   ),
                               ],
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              tr(
-                                'Le champ est masqué. Le token est écrit dans progress.json sous la clé anilist_token, sans modifier les autres clés.',
-                              ),
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(color: AppColors.muted),
                             ),
                           ],
                         ),
                       ),
-                      _SettingsCard(
-                        title: tr('Synchronisation'),
-                        rows: [
-                          _SettingsRow(
-                            icon: Icons.sync_rounded,
-                            title: tr('Partagé avec le terminal'),
-                            subtitle: tr(
-                              'Historique, reprise, langue et qualité sont écrits dans le même fichier que FreeFlix CLI.',
+                      // A phone has no terminal.
+                      if (!isPhone)
+                        _SettingsCard(
+                          title: tr('Synchronisation'),
+                          rows: [
+                            _SettingsRow(
+                              icon: Icons.sync_rounded,
+                              title: tr('Partagé avec le terminal'),
+                              subtitle: tr(
+                                'Historique, reprise, langue et qualité sont écrits dans le même fichier que FreeFlix CLI.',
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
                       _SettingsPanel(
                         title: tr('Nouveaux épisodes'),
                         child: Column(
@@ -445,7 +495,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           children: [
                             Text(
                               tr(
-                                'Vérifie les séries Anime-Sama de ton historique partagé et signale les épisodes sortis depuis ta dernière lecture.',
+                                'Les épisodes sortis pour tes séries suivies et celles que tu as commencées.',
                               ),
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: AppColors.muted),
@@ -483,7 +533,9 @@ class _SettingsPageState extends State<SettingsPage> {
                           _SettingsRow(
                             icon: Icons.play_circle_filled_rounded,
                             title: 'HiAnime',
-                            subtitle: tr('Animes VO sub/dub'),
+                            subtitle: tr(
+                              'Animes en anglais, sous-titrés ou doublés',
+                            ),
                           ),
                           _SettingsRow(
                             icon: Icons.menu_book_rounded,
@@ -493,27 +545,13 @@ class _SettingsPageState extends State<SettingsPage> {
                           _SettingsRow(
                             icon: Icons.star_rounded,
                             title: 'GoldenMS',
-                            subtitle: tr('Films et séries EN via Cinemeta'),
+                            subtitle: tr('Films et séries en anglais'),
                           ),
                         ],
                       ),
                       _SettingsCard(
                         title: tr('Application'),
                         rows: [
-                          _SettingsRow(
-                            icon: Icons.play_circle_outline_rounded,
-                            title: tr('Lecteur'),
-                            subtitle: tr(
-                              'media_kit · libmpv · HLS/MP4 · sous-titres',
-                            ),
-                          ),
-                          _SettingsRow(
-                            icon: Icons.terminal_rounded,
-                            title: tr('Terminal'),
-                            subtitle: tr(
-                              'FreeFlix CLI reste un client officiel',
-                            ),
-                          ),
                           _SettingsRow(
                             icon: Icons.volunteer_activism_outlined,
                             title: tr('Gratuit, sans pub, sans compte'),
@@ -544,8 +582,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                 InfoPill(
                                   label: 'FreeFlix app $appVersionLabel',
                                 ),
-                                InfoPill(label: 'GPL-3.0-or-later'),
-                                InfoPill(label: tr('Desktop d’abord')),
+                                InfoPill(label: tr('Logiciel libre')),
                               ],
                             ),
                             const SizedBox(height: 14),
@@ -553,13 +590,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               const VersionPanel(),
                               const SizedBox(height: 14),
                             ],
-                            Text(
-                              tr(
-                                'L’historique et les réglages sont partagés avec la version terminal.',
-                              ),
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(color: AppColors.muted),
-                            ),
                           ],
                         ),
                       ),
@@ -595,7 +625,8 @@ class _SettingsPanel extends StatelessWidget {
         children: [
           Text(title, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
-          child,
+          // Switches and rows draw their touches on it.
+          Material(type: MaterialType.transparency, child: child),
         ],
       ),
     );
@@ -646,9 +677,7 @@ class _AniListStatusView extends StatelessWidget {
       icon = Icons.cloud_off_rounded;
       color = AppColors.muted;
       title = tr('État AniList indisponible');
-      subtitle = tr(
-        'Le moteur Rust n’a pas répondu. Réessaie dans un instant.',
-      );
+      subtitle = tr('AniList ne répond pas pour le moment.');
     } else if (status.connected) {
       icon = Icons.check_circle_rounded;
       color = AppColors.success;
@@ -659,13 +688,13 @@ class _AniListStatusView extends StatelessWidget {
     } else if (status.hasToken) {
       icon = Icons.error_outline_rounded;
       color = AppColors.error;
-      title = tr('Token enregistré, non validé');
-      subtitle = status.message;
+      title = tr('Clé enregistrée, mais refusée');
+      subtitle = tr(status.message);
     } else {
       icon = Icons.link_off_rounded;
       color = AppColors.muted;
       title = tr('Aucun compte AniList connecté');
-      subtitle = status.message;
+      subtitle = tr(status.message);
     }
     return Container(
       width: double.infinity,
@@ -857,7 +886,7 @@ class _AniListStepsState extends State<_AniListSteps> {
         const SizedBox(height: 14),
         Text(
           tr(
-            '2. Écris ici son « ID », ouvre la page, accepte, puis colle le jeton plus bas.',
+            '2. Écris ici son « ID », ouvre la page, accepte et copie la clé. Reviens et appuie sur « Coller et connecter ».',
           ),
           style: style,
         ),
@@ -880,7 +909,7 @@ class _AniListStepsState extends State<_AniListSteps> {
                     ? null
                     : () => _open(anilistTokenPage(_clientId.text)),
                 icon: const Icon(Icons.vpn_key_rounded, size: 18),
-                label: Text(tr('Obtenir mon jeton')),
+                label: Text(tr('Obtenir ma clé')),
               ),
             ),
           ],

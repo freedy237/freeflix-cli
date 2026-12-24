@@ -3,8 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeflix_app/features/search/search_page.dart';
 import 'package:freeflix_app/src/rust/api/search.dart';
 
-SearchHit _hit(String title, String kind) =>
-    SearchHit(source: 'test', title: title, url: title, image: '', kind: kind);
+SearchHit _hit(String title, String kind) => SearchHit(
+  source: 'test',
+  title: title,
+  url: title,
+  image: '',
+  kind: kind,
+  year: '',
+  genres: const [],
+);
 
 void main() {
   final looseAnime = [for (var i = 0; i < 30; i++) _hit('Anime $i', 'anime')];
@@ -35,6 +42,8 @@ void main() {
 
   test('a page that moved is found again by its title', () {
     SearchHit hit(String title) => SearchHit(
+      year: '',
+      genres: const [],
       source: 'Anime-Sama',
       title: title,
       url: title,

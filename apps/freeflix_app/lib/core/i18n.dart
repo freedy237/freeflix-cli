@@ -62,15 +62,98 @@ String trName(String name) {
 
 @visibleForTesting
 const english = <String, String>{
-  'La source met trop de temps à répondre. Réessayez dans un instant.':
+  'débit min. {0} Mb/s': 'min. {0} Mb/s',
+  '{0} Go/h': '{0} GB/h',
+  'Direct': 'Live',
+  'Les matchs du jour': 'Matches of the day',
+  'Les chaînes du monde': 'Channels of the world',
+  'Chaînes': 'Channels',
+  'Voir les chaînes': 'See the channels',
+  'Chaînes indisponibles': 'Channels unavailable',
+  'Regardées récemment': 'Watched recently',
+  'Mes chaînes': 'My channels',
+  'Touche l’étoile d’une chaîne pour la retrouver ici.':
+      'Tap the star of a channel to find it here.',
+  'Essaie un autre nom, un autre thème ou un autre pays.':
+      'Try another name, another theme or another country.',
+  'Voir toutes les chaînes': 'See all channels',
+  'Résultats': 'Results',
+  'Toutes les chaînes': 'All channels',
+  'Chercher une chaîne': 'Find a channel',
+  'Pays': 'Country',
+  'Recherche des vraies qualités…': 'Finding the real qualities…',
+  'Cette chaîne ne diffuse pas pour le moment.':
+      'This channel is not broadcasting right now.',
+  'en cours': 'playing',
+  'Autre lecteur': 'Other player',
+  'Sport': 'Sport',
+  'Info': 'News',
+  'Films et séries': 'Films and series',
+  'Enfants': 'Kids',
+  'Musique': 'Music',
+  'Découverte': 'Discovery',
+  'Religion': 'Religion',
+  'Généralistes': 'General',
+  'Appuie sur OK pour lancer': 'Press OK to start',
+  'Navigateur de la télé': 'Browser of the TV',
+  'Cette télé ne sait pas lire ce film directement. Essaie « Navigateur de la télé », ou un autre lecteur.': 'This TV cannot play this film directly. Try "Browser of the TV", or another player.',
+  'Cette télé ne sait pas lire cette vidéo. Essaie une autre qualité, un autre lecteur ou « Navigateur de la télé ».': 'This TV cannot play this video. Try another quality, another player or "Browser of the TV".',
+  'La télé ne répond pas. Vérifie qu’elle est allumée et sur le même Wi-Fi.':
+      'The TV does not answer. Check that it is on, and on the same Wi-Fi.',
+  'Regarder sur la télé': 'Watch on the TV',
+  'Recherche des télés…': 'Looking for TVs…',
+  'Rien pour l’instant. La télé doit être allumée et sur le même Wi-Fi. Sinon, utilise une des solutions ci-dessous.': 'Nothing yet. The TV must be on, and on the same Wi-Fi. Otherwise, use one of the ways below.',
+  'La télé doit être allumée et sur le même Wi-Fi.':
+      'The TV must be on, and on the same Wi-Fi.',
+  'Pour toute télé qui a Internet : tu tapes une petite adresse, et la vidéo arrive.':
+      'For any TV with Internet: type a short address, and the video comes.',
+  'Copier l’écran du téléphone': 'Copy the screen of the phone',
+  'Pour Kindlink, Miracast et les clés HDMI : ouvre-le d’abord sur la télé, puis choisis-la ici.': 'For Kindlink, Miracast and HDMI sticks: open it on the TV first, then choose the TV here.',
+  'Ce téléphone ne propose pas la copie d’écran.':
+      'This phone cannot copy its screen.',
+  'Connexion à {0}…': 'Connecting to {0}…',
+  'Sur {0}': 'On {0}',
+  'Ouvre le navigateur Internet de la télé et tape cette adresse :':
+      'Open the Internet browser of the TV and type this address:',
+  'Arrêter et reprendre ici': 'Stop and go on here',
+  'La télé s’est arrêtée. Tu peux continuer ici.':
+      'The TV stopped. You can go on here.',
+  'Réparation de la vidéo…': 'Repairing the video…',
+  'Ce fichier est incomplet ou abîmé. Supprime-le, puis télécharge-le de nouveau.':
+      'This file is incomplete or damaged. Delete it, then download it again.',
+  'Le direct ne répond plus. Réessaie dans quelques minutes.':
+      'The live stream no longer answers. Try again in a few minutes.',
+  'Le direct ne répond pas. Nouvel essai dans {0} s.':
+      'The live stream does not answer. Trying again in {0} s.',
+  'La vidéo n’arrive plus. Vérifie ta connexion, puis réessaie.':
+      'The video stopped arriving. Check your connection, then try again.',
+  'Connexion trop lente : passage en {0}p.':
+      'Slow connection: switching to {0}p.',
+  'En direct, on ne peut ni avancer ni reculer.':
+      'A live stream cannot be moved forward or back.',
+  'Aucun épisode précédent.': 'No previous episode.',
+  'Épisode précédent (B)': 'Previous episode (B)',
+  'Épisode précédent': 'Previous episode',
+  'Tu es en données mobiles : {0} Mo à télécharger.':
+      'You are on mobile data: {0} MB to download.',
+  'Tu es en données mobiles.': 'You are on mobile data.',
+  'Des téléchargements sont en cours : ils s’arrêtent pendant l’installation et reprennent après.': 'Downloads are running: they stop during the installation and go on after it.',
+  'Appuie encore pour continuer.': 'Press again to continue.',
+  'Impossible de vérifier : pas de connexion ?':
+      'Could not check: no connection?',
+  'Quitte FreeFlix, puis glisse la nouvelle version dans Applications.':
+      'Quit FreeFlix, then drag the new version into Applications.',
+  'Quitter FreeFlix': 'Quit FreeFlix',
+  'Mettre à jour ({0} Mo)': 'Update ({0} MB)',
+  'La source met trop de temps à répondre. Réessaie dans un instant.':
       'The source is taking too long to answer. Try again in a moment.',
-  'La source est injoignable. Vérifiez votre connexion, puis réessayez.':
+  'La source est injoignable. Vérifie ta connexion, puis réessaie.':
       'The source cannot be reached. Check your connection, then try again.',
   'Cette page n’existe plus sur la source.':
       'This page no longer exists on the source.',
-  'La source refuse de répondre pour le moment. Réessayez plus tard.':
+  'La source refuse de répondre pour le moment. Réessaie plus tard.':
       'The source refuses to answer right now. Try again later.',
-  'Une erreur est survenue. Réessayez.': 'Something went wrong. Try again.',
+  'Une erreur est survenue. Réessaie.': 'Something went wrong. Try again.',
   'Série suivie.': 'Added to your list.',
   'Série retirée des suivis.': 'Removed from your list.',
   'Aucun lecteur disponible pour ce titre.':
@@ -169,7 +252,7 @@ const english = <String, String>{
   'Reprendre, suivre et retrouver': 'Resume, follow and find again',
   'Statistiques': 'Statistics',
   'Liste indisponible': 'List unavailable',
-  'Votre liste est encore vide': 'Your list is still empty',
+  'Ta liste est encore vide': 'Your list is still empty',
   'Tes séries suivies et tes lectures en cours apparaîtront ici.':
       'The series you follow and what you are watching will show up here.',
   'Séries suivies': 'Followed series',
@@ -545,6 +628,7 @@ const english = <String, String>{
   'Regarder propose les qualités du direct.':
       'Watch offers the qualities of the live stream.',
   'Choisis la qualité': 'Choose the quality',
+  'Qualité détectée': 'Detected quality',
   'Aucun match aujourd’hui': 'No match today',
   'Rien n’est annoncé pour l’instant. Les matchs s’afficheront ici dès leur publication.':
       'Nothing is announced for now. Matches will show up here once published.',
@@ -640,4 +724,238 @@ const english = <String, String>{
   'Télécharger aussi les sous-titres': 'Download the subtitles too',
   'Rangés à côté de la vidéo, dans la langue de l’application.':
       'Kept beside the video, in the language of the application.',
+  'Les chaînes du monde en direct': 'Live channels from around the world',
+  '{0} chaîne en direct': '{0} live channel',
+  '{0} chaînes en direct': '{0} live channels',
+  '{0} source': '{0} source',
+  '{0} chaîne': '{0} channel',
+  '{0} chaînes': '{0} channels',
+  '{0} chaîne affichée': '{0} channel shown',
+  '{0} chaînes affichées': '{0} channels shown',
+  'Rechercher une chaîne, un réseau, un pays…':
+      'Search a channel, network or country…',
+  'Toutes': 'All',
+  'Favoris': 'Favorites',
+  'Tous les pays': 'All countries',
+  'Tous les réseaux': 'All networks',
+  'Réinitialiser': 'Reset',
+  'Aucune chaîne trouvée': 'No channel found',
+  'Aucune chaîne en favori': 'No favorite channel',
+  'Ajoute des chaînes avec l’étoile pour les retrouver ici.':
+      'Add channels with the star to find them here.',
+  'Essaie un autre filtre ou une autre recherche.':
+      'Try another filter or search.',
+  'Aucune chaîne disponible': 'No channel available',
+  'Le catalogue Live TV est vide pour le moment.':
+      'The Live TV catalogue is empty for now.',
+  'Chaînes Live TV indisponibles': 'Live TV channels unavailable',
+  'Pas de connexion : dernières chaînes connues.':
+      'No connection: last known channels.',
+  'Ajouter aux favoris': 'Add to favorites',
+  'Retirer des favoris': 'Remove from favorites',
+  'Aucune source pour cette chaîne.': 'No source for this channel.',
+  'Aucun flux disponible pour cette chaîne.':
+      'No stream available for this channel.',
+  'Effacer': 'Clear',
+  '2. Écris ici son « ID », ouvre la page, accepte et copie la clé. Reviens et appuie sur « Coller et connecter ».': '2. Type its "ID" here, open the page, accept and copy the key. Come back and press "Paste and connect".',
+  'Application Fichiers, dossier FreeFlix':
+      'Files application, FreeFlix folder',
+  'Afficher la suite': 'Show more',
+  'Affiches et morceaux gardés pour aller vite : {0}.':
+      'Posters and pieces kept to go faster: {0}.',
+  'Ajouter à ma liste': 'Add to my list',
+  'Ajouté à ta liste.': 'Added to your list.',
+  'AniList ne répond pas pour le moment.':
+      'AniList is not answering right now.',
+  'Animes en anglais, sous-titrés ou doublés':
+      'Anime in English, subbed or dubbed',
+  'Annuler ce téléchargement ?': 'Cancel this download?',
+  'Année': 'Year',
+  'Aucun nouvel épisode pour tes séries. Ajoute une série à ta liste pour être prévenu.':
+      'No new episode for your series. Add a series to your list to be told.',
+  'Aucune application pour ouvrir ce dossier.': 'No app can open this folder.',
+  'Avec ton compte, ta liste « En cours » s’affiche sur l’accueil et les épisodes regardés s’y ajoutent tout seuls. Ta clé reste sur cet appareil.': 'With your account, your "Watching" list shows on the home page and watched episodes are added by themselves. Your key stays on this device.',
+  'Bande-annonce': 'Trailer',
+  'Blanc': 'White',
+  'Cache vidé. Tes vidéos et ton historique sont intacts.':
+      'Cache cleared. Your videos and your history are untouched.',
+  'Carte mémoire': 'Memory card',
+  'Ce dossier n’a pas pu être créé.': 'This folder could not be created.',
+  'Ce fichier ne peut pas être partagé d’ici.':
+      'This file cannot be shared from here.',
+  'Ce fichier n’est plus dans le dossier : il a été déplacé ou supprimé.':
+      'This file is no longer in the folder: it was moved or deleted.',
+  'Ce que tu as regardé': 'What you watched',
+  'Ceci est le « Secret » du client, pas la clé. Suis l’étape 2.':
+      'This is the client "Secret", not the key. Follow step 2.',
+  'Change le type, l’année ou le genre choisi au-dessus.':
+      'Change the type, year or genre chosen above.',
+  'Chercher dans l’historique': 'Search the history',
+  'Choisir': 'Select',
+  'Choisir ce dossier': 'Choose this folder',
+  'Choisir le dossier': 'Choose the folder',
+  'Choisir plusieurs': 'Select several',
+  'Clé AniList': 'AniList key',
+  'Clé enregistrée : colle une autre clé pour la remplacer':
+      'Key saved: paste another one to replace it',
+  'Clé enregistrée, mais refusée': 'Key saved, but refused',
+  'Colle d’abord ta clé AniList.': 'Paste your AniList key first.',
+  'Colle ici la clé donnée par AniList': 'Paste the key given by AniList here',
+  'Coller et connecter': 'Paste and connect',
+  'Compte AniList déconnecté.': 'AniList account disconnected.',
+  'Connecter': 'Connect',
+  'Continuer le téléchargement': 'Keep downloading',
+  'Copie d’abord la clé sur la page AniList.':
+      'First copy the key on the AniList page.',
+  'Copié : colle-le où tu veux.': 'Copied: paste it where you want.',
+  'Couleur': 'Color',
+  'Couleur des sous-titres': 'Subtitle color',
+  'Créer': 'Create',
+  'Dans le même genre': 'More like this',
+  'De A à Z': 'A to Z',
+  'Demander à chaque fois': 'Ask every time',
+  'Disque {0}': 'Drive {0}',
+  'Documents': 'Documents',
+  'Dossier habituel': 'Usual folder',
+  'Dossier personnel': 'Home folder',
+  'Dossier précédent': 'Previous folder',
+  'Décalage du son': 'Sound delay',
+  'Déconnecter': 'Disconnect',
+  'Déverrouiller': 'Unlock',
+  'Effacer les recherches': 'Clear searches',
+  'Effacer les recherches ?': 'Clear searches?',
+  'Effacer l’historique': 'Clear history',
+  'Effacer tout l’historique ?': 'Clear the whole history?',
+  'Films et séries en anglais': 'Films and series in English',
+  'Films à voir': 'Films to watch',
+  'Fin de la vidéo': 'End of the video',
+  'Fond derrière les sous-titres': 'Background behind subtitles',
+  'Fond sombre': 'Dark background',
+  'FreeFlix ne peut pas écrire dans ce dossier.':
+      'FreeFlix cannot write in this folder.',
+  'Genre': 'Genre',
+  'Grande': 'Large',
+  'Historique effacé.': 'History cleared.',
+  'Il n’y a sûrement pas assez de place : choisis une qualité plus légère ou libère le disque.': 'There is probably not enough room: choose a lighter quality or free some space.',
+  'Jamais': 'Never',
+  'Jaune': 'Yellow',
+  'Je te conseille « {0} » sur FreeFlix.': 'I recommend "{0}" on FreeFlix.',
+  'Les reprises et les épisodes vus sont oubliés. Ta liste et tes téléchargements restent.': 'Resume points and watched episodes are forgotten. Your list and your downloads stay.',
+  'Les titres déjà cherchés ne seront plus proposés.':
+      'Titles already searched will no longer be suggested.',
+  'Les épisodes sortis pour tes séries suivies et celles que tu as commencées.':
+      'Episodes released for the series you follow and those you started.',
+  'Lire la suite': 'Read more',
+  'Logiciel libre': 'Free software',
+  'Marquer comme non vu': 'Mark as unwatched',
+  'Marquer comme vu': 'Mark as watched',
+  'Mettre en pause dans': 'Pause in',
+  'Minuterie de sommeil': 'Sleep timer',
+  'Non terminés': 'Unfinished',
+  'Nouveau dossier': 'New folder',
+  'Numéro ou nom de l’épisode': 'Episode number or name',
+  'Obtenir ma clé': 'Get my key',
+  'Options': 'Options',
+  'Ouvrir': 'Open',
+  'Ouvrir le dossier': 'Open the folder',
+  'Où ranger les vidéos ?': 'Where should videos go?',
+  'Partager': 'Share',
+  'Pas de connexion : voici le dernier catalogue connu.':
+      'No connection: here is the last known catalogue.',
+  'Pas d’autre dossier ici.': 'No other folder here.',
+  'Petite': 'Small',
+  'Plus de résultats': 'More results',
+  'Plus lisible sur une image claire.': 'Easier to read on a bright picture.',
+  'Qualité au démarrage': 'Starting quality',
+  'Recherche des nouveaux épisodes…': 'Looking for new episodes…',
+  'Recherche d’un lecteur qui répond…': 'Looking for a player that answers…',
+  'Recherches effacées.': 'Searches cleared.',
+  'Regarde un film ou un épisode : tes chiffres apparaîtront ici.':
+      'Watch a film or an episode: your numbers will show here.',
+  'Retirer de ma liste': 'Remove from my list',
+  'Retiré de ta liste.': 'Removed from your list.',
+  'Récents': 'Recent',
+  'Réduire': 'Show less',
+  'Supprimer ({0})': 'Delete ({0})',
+  'Supprimer la vidéo choisie ?': 'Delete the selected video?',
+  'Supprimer les {0} vidéos choisies ?': 'Delete the {0} selected videos?',
+  'Taille des sous-titres': 'Subtitle size',
+  'Temps passé': 'Time spent',
+  'Terminer': 'Done',
+  'Tes séries suivies et celles que tu as commencées':
+      'The series you follow and those you started',
+  'Tes titres suivis et tes lectures en cours apparaîtront ici.':
+      'Titles you follow and what you are watching will show here.',
+  'Tout choisir': 'Select all',
+  'Tout effacer': 'Clear all',
+  'Tout marquer comme vu jusqu’ici': 'Mark everything up to here as watched',
+  'Trouver un film ou une série': 'Find a film or a series',
+  'Très grande': 'Very large',
+  'Tu es en données mobiles : ce téléchargement peut coûter cher.':
+      'You are on mobile data: this download may be expensive.',
+  'Tu es à jour': 'You are up to date',
+  'Télécharger quand même': 'Download anyway',
+  'Télécharger sans Wi-Fi ?': 'Download without Wi-Fi?',
+  'Une qualité choisie ici est prise sans demander. Si la vidéo ne l’a pas, la plus proche en dessous est prise.': 'A quality chosen here is taken without asking. If the video does not have it, the closest one below is taken.',
+  'Verrouiller l’écran': 'Lock the screen',
+  'Vider le cache': 'Clear the cache',
+  'Vidéos': 'Videos',
+  'Vérification impossible': 'Could not check',
+  'vu {0} sur {1}': 'watched {0} of {1}',
+  '{0} % sont déjà là et seront perdus. « Pause » les garde.':
+      '{0}% is already there and will be lost. "Pause" keeps it.',
+  '{0} min': '{0} min',
+  '{0} versions': '{0} versions',
+  '{0}/s en tout': '{0}/s in total',
+  '« {0} » retiré de l’historique.': '"{0}" removed from the history.',
+  '« {0} » retiré de ta liste.': '"{0}" removed from your list.',
+  'À la fin d’un épisode, le suivant démarre tout seul.':
+      'At the end of an episode, the next one starts by itself.',
+  'Épisode suivant automatique': 'Automatic next episode',
+  'Nouvel essai automatique dans {0} h.': 'Trying again by itself in {0} h.',
+  'Nouvel essai automatique dans {0} min.':
+      'Trying again by itself in {0} min.',
+  'Connecté à AniList.': 'Connected to AniList.',
+  'Token AniList invalide ou AniList injoignable.':
+      'Invalid AniList key, or AniList cannot be reached.',
+  'Aucun token AniList configuré.': 'No AniList key yet.',
+  'Aucun lecteur ne donne ce fichier pour le moment.':
+      'No player gives this file right now.',
+  'Ce fichier a disparu ou est abîmé : relance-le pour le réparer.':
+      'This file is gone or damaged: start it again to repair it.',
+  'Disque plein : libère de la place puis réessaie.':
+      'Disk full: free some space, then try again.',
+  'Dossier de téléchargement inaccessible.':
+      'The download folder cannot be reached.',
+  'Erreur interne du téléchargement.': 'Internal download error.',
+  'Impossible d\'écrire dans le dossier de téléchargement.':
+      'Cannot write in the download folder.',
+  'La source met trop de temps à répondre.':
+      'The source takes too long to answer.',
+  'Le fichier téléchargé est vide ou abîmé.':
+      'The downloaded file is empty or damaged.',
+  'Le lien a expiré. Supprime cette tâche et relance le téléchargement depuis la fiche.': 'The link has expired. Delete this download and start it again from its page.',
+  'Le serveur est injoignable pour le moment.':
+      'The server cannot be reached right now.',
+  'Le serveur met trop de temps à répondre.':
+      'The server takes too long to answer.',
+  'Le téléchargement n\'a pas pu se terminer.':
+      'The download could not finish.',
+  'Tâche de téléchargement introuvable.': 'Download not found.',
+  'URL de téléchargement invalide.': 'Invalid download address.',
+  'assemblage de la vidéo incomplet': 'The video could not be put together.',
+  'ce flux est en direct : il ne peut pas être téléchargé':
+      'This is a live stream: it cannot be downloaded.',
+  'ce lecteur ne propose aucune vidéo': 'This player offers no video.',
+  'cette vidéo est protégée : essaie un autre lecteur':
+      'This video is protected: try another player.',
+  'cette vidéo est vide': 'This video is empty.',
+  'hors ligne': 'Offline',
+  'la connexion s\'est arrêtée': 'The connection stopped.',
+  'la connexion s\'est arrêtée avant la fin':
+      'The connection stopped before the end.',
+  'le lecteur ne répond pas': 'The player is not answering.',
+  'le lien ne mène pas à une vidéo': 'The link does not lead to a video.',
+  'le serveur ne répond pas': 'The server is not answering.',
+  'lien vidéo invalide': 'Invalid video link.',
 };

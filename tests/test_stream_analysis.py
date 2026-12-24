@@ -120,6 +120,8 @@ def test_goldenms_extract_does_not_wait_for_slow_sources(monkeypatch):
 
     monkeypatch.setattr(x, "search_vidlink", fast)
     monkeypatch.setattr(x, "search_xpass", fast)
+    monkeypatch.setattr(x, "search_vixsrc", fast)
+    monkeypatch.setattr("freeflix_cli.scraping.goldenms._UNPLUGGED", set())
     monkeypatch.setattr(x, "search_hexa", slow)
     monkeypatch.setattr(x, "search_mapple", slow)
     monkeypatch.setattr(x, "search_videasy", slow)

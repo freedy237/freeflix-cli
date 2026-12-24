@@ -27,12 +27,12 @@ String errorText(Object error) {
   bool has(List<String> words) => words.any(text.contains);
   if (has(['timeout', 'timed out'])) {
     return tr(
-      'La source met trop de temps à répondre. Réessayez dans un instant.',
+      'La source met trop de temps à répondre. Réessaie dans un instant.',
     );
   }
   if (has(['error sending request', 'connect', 'dns', 'socket', 'reset by'])) {
     return tr(
-      'La source est injoignable. Vérifiez votre connexion, puis réessayez.',
+      'La source est injoignable. Vérifie ta connexion, puis réessaie.',
     );
   }
   if (has(['404', 'not found'])) {
@@ -40,8 +40,8 @@ String errorText(Object error) {
   }
   if (has(['http status', 'challenge', '403', '503', '522'])) {
     return tr(
-      'La source refuse de répondre pour le moment. Réessayez plus tard.',
+      'La source refuse de répondre pour le moment. Réessaie plus tard.',
     );
   }
-  return tr('Une erreur est survenue. Réessayez.');
+  return tr('Une erreur est survenue. Réessaie.');
 }

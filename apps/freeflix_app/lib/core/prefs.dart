@@ -29,11 +29,41 @@ class Prefs extends ChangeNotifier {
   /// Same loudness from one episode to the next.
   bool get evenVolume => _bool('play.even');
 
+  /// The next episode starts by itself.
+  bool get autoNext => _store?.getBool(_key('play.next')) ?? true;
+
+  /// Height wanted for a video that offers several, 0 to let it decide.
+  /// The same choice as the quality menu of the player.
+  int get playHeight => _store?.getInt(_key('play.height')) ?? 0;
+
+  /// 0 white, 1 yellow; see [subtitleBackground] too.
+  int get subtitleColor => _store?.getInt(_key('subtitle.color')) ?? 0;
+  bool get subtitleBackground => _bool('subtitle.background');
+
+  /// Ask for the quality of every download.
+  bool get askQuality => _store?.getBool(_key('download.ask')) ?? true;
+
+  /// See [WindowPlace].
+  String get window => _store?.getString(_key('window.place')) ?? '';
+
   /// Answer times of the sources, see [SourcePace].
   String get sourcePace => _store?.getString(_key('search.pace')) ?? '';
 
   /// Places in the downloaded videos, see [LocalPositions].
   String get localPositions => _store?.getString(_key('play.local')) ?? '{}';
+
+  /// Of the player, on a computer: 100 is what the file holds.
+  double get volume =>
+      (_store?.getDouble(_key('play.volume')) ?? 100).clamp(5.0, loudest);
+
+  double get speed => _store?.getDouble(_key('play.speed')) ?? 1;
+
+  /// Downloaded videos whose clock was looked at.
+  List<String> get checkedFiles =>
+      _store?.getStringList(_key('play.checked')) ?? const [];
+
+  /// Version whose file was asked: once it runs, the file is useless.
+  String get updateAsked => _store?.getString(_key('update.asked')) ?? '';
 
   double get subtitleScale => _store?.getDouble(_key('subtitle.scale')) ?? 1;
 
@@ -59,11 +89,15 @@ class Prefs extends ChangeNotifier {
       final bool value => store.setBool(key, value),
       final int value => store.setInt(key, value),
       final double value => store.setDouble(key, value),
+      final List<String> value => store.setStringList(key, value),
       _ => store.setString(key, '$value'),
     };
     if (!quietly) notifyListeners();
   }
 }
+
+/// Percent of the recorded sound the player can reach.
+const loudest = 150.0;
 
 final prefs = Prefs();
 

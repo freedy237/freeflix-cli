@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cinemeta_id`, `cinemeta_meta`, `clean_title`, `collect_stremio`, `encoded`, `episode_number`, `fetch_stremio`, `fetch_wyzie`, `find_inner`, `language_matches`, `last_number`, `season_number`, `stremio_url`
+// These functions are ignored because they are not marked as `pub`: `best_meta`, `cinemeta_id`, `cinemeta_meta`, `clean_title`, `collect_stremio`, `encoded`, `episode_number`, `fetch_stremio`, `fetch_wyzie`, `find_inner`, `language_matches`, `last_number`, `season_number`, `stremio_url`, `year_in`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 Future<List<SubtitleOption>> findSubtitles({

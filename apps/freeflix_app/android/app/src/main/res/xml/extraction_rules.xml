@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From Android 12 on. Nothing private goes to the cloud; a cable or the
+     Wi-Fi between two phones of the same person may take everything. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="AutoFlixCLI/" />
+    </cloud-backup>
+</data-extraction-rules>

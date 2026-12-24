@@ -18,7 +18,39 @@ pub struct SubtitleOption {
     pub url: String,
 }
 
+/// The year at the end of "Dune (2021)", if any.
+fn year_in(title: &str) -> Option<&str> {
+    let (_, end) = title.trim().rsplit_once('(')?;
+    let year = end.strip_suffix(')')?;
+    (year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit())).then_some(year)
+}
+
+/// Among several titles found, the one that was asked for: the same name and
+/// the same year, then the same name, then the first.
+fn best_meta<'a>(metas: &'a [Value], title: &str, year: Option<&str>) -> Option<&'a Value> {
+    let plain = |text: &str| {
+        text.chars().filter(|one| one.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>()
+    };
+    let wanted = plain(title);
+    let same_name = |meta: &&Value| plain(meta["name"].as_str().unwrap_or("")) == wanted;
+    let same_year = |meta: &&Value| {
+        year.is_some_and(|year| {
+            meta["releaseInfo"].as_str().or_else(|| meta["year"].as_str()).unwrap_or("").starts_with(year)
+        })
+    };
+    metas
+        .iter()
+        .find(|meta| same_name(meta) && same_year(meta))
+        .or_else(|| metas.iter().find(same_name))
+        .or_else(|| metas.iter().find(same_year))
+        .or_else(|| metas.first())
+}
+
 fn clean_title(title: &str) -> String {
+    let title = match year_in(title) {
+        Some(_) => title.rsplit_once('(').map_or(title, |(name, _)| name).trim(),
+        None => title,
+    };
     let lower = title.to_lowercase();
     for marker in [" - saison", " - season", " - série", " - serie"] {
         if let Some(index) = lower.find(marker) {
@@ -88,6 +120,7 @@ fn encoded(text: &str) -> String {
 async fn cinemeta_id(
     http: &Arc<dyn HttpClient>,
     title: &str,
+    year: Option<&str>,
     is_movie: bool,
 ) -> Option<(String, bool)> {
     let kinds: &[(&str, bool)] = if is_movie {
@@ -109,7 +142,8 @@ async fn cinemeta_id(
         };
         if let Some(imdb) = value
             .get("metas")
-            .and_then(|metas| metas.get(0))
+            .and_then(Value::as_array)
+            .and_then(|metas| best_meta(metas, title, year))
             .and_then(|meta| meta.get("imdb_id"))
             .and_then(|id| id.as_str())
         {
@@ -177,20 +211,21 @@ fn stremio_url(base: &str, imdb: &str, season: Option<u32>, episode: Option<u32>
     }
 }
 
+/// Compared as whole words: "afr" is Afrikaans, "slovenian" is not English.
 fn language_matches(candidate: &str, wanted: &str) -> bool {
     let wanted = wanted.trim().to_lowercase();
     if wanted.is_empty() {
         return true;
     }
-    let candidate = candidate.to_lowercase();
-    if candidate == wanted || candidate.starts_with(&wanted) {
-        return true;
-    }
-    match wanted.as_str() {
-        "fr" | "french" => candidate.contains("french") || candidate.contains("français") || candidate.contains("fra") || candidate.contains("fr"),
-        "en" | "english" => candidate.contains("english") || candidate.contains("eng") || candidate.contains("en"),
-        _ => candidate.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == wanted),
-    }
+    let names: &[&str] = match wanted.as_str() {
+        "fr" | "french" => &["fr", "fre", "fra", "french", "français", "francais", "vf"],
+        "en" | "english" => &["en", "eng", "english", "anglais"],
+        other => &[other],
+    };
+    candidate
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| names.contains(&word))
 }
 
 fn collect_stremio(
@@ -305,7 +340,7 @@ async fn find_inner(
         if title.is_empty() {
             continue;
         }
-        if let Some(value) = cinemeta_id(&http, &title, is_movie).await {
+        if let Some(value) = cinemeta_id(&http, &title, year_in(&series_title), is_movie).await {
             resolved = Some(value);
             break;
         }
@@ -400,6 +435,37 @@ pub async fn find_subtitles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_wanted_language_is_kept() {
+        for french in ["fr", "fre", "FRA", "French", "Français", "fr-FR", "French (Canada)"] {
+            assert!(language_matches(french, "fr"), "{french}");
+        }
+        for other in ["afr", "Afrikaans", "eng", "African"] {
+            assert!(!language_matches(other, "fr"), "{other}");
+        }
+        for other in ["Slovenian", "Armenian", "ben", "French"] {
+            assert!(!language_matches(other, "en"), "{other}");
+        }
+        assert!(language_matches("English (AI)", "en") && language_matches("spa", ""));
+    }
+
+    #[test]
+    fn the_right_title_is_picked() {
+        let metas = serde_json::json!([
+            {"name": "Dune: Part Two", "releaseInfo": "2024"},
+            {"name": "Dune", "releaseInfo": "1984"},
+            {"name": "Dune", "releaseInfo": "2021"}
+        ]);
+        let metas = metas.as_array().unwrap();
+        let year = |title: &str, year| best_meta(metas, title, year).unwrap()["releaseInfo"].clone();
+        assert_eq!(year("Dune", Some("2021")), "2021");
+        assert_eq!(year("Dune", None), "1984");
+        assert_eq!(year("Inconnu", None), "2024");
+        assert_eq!(year_in("Dune (2021)"), Some("2021"));
+        assert_eq!(year_in("Alien (Director)"), None);
+        assert_eq!(clean_title("Dune (2021)"), "Dune");
+    }
 
     #[test]
     fn subtitle_numbers() {

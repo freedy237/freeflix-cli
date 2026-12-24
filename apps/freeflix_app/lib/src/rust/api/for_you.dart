@@ -8,9 +8,21 @@ import 'media.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cache_path`, `looked_up_genres`, `noted_genres`, `public_genres`, `rank_animes`, `recent_first`, `same_genres`, `similar_animes`, `suggestions`
+// These functions are ignored because they are not marked as `pub`: `cache_path`, `in_every_list`, `looked_up_genres`, `noted_genres`, `public_genres`, `rank_animes`, `recent_first`, `same_genres`, `similar_animes`, `suggestions`
 
 /// Rails of suggestions, computed once a day. Empty for someone who has not
 /// watched anything yet.
 Future<HomeFeed> forYou({required String language}) =>
     RustLib.instance.api.crateApiForYouForYou(language: language);
+
+/// Titles of the same genres, the most watched first. The page of each finds
+/// it in the language of the viewer.
+Future<List<MediaCard>> similarTitles({
+  required String title,
+  required List<String> genres,
+  required bool isMovie,
+}) => RustLib.instance.api.crateApiForYouSimilarTitles(
+  title: title,
+  genres: genres,
+  isMovie: isMovie,
+);

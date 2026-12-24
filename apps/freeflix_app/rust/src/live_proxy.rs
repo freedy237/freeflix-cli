@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -20,6 +20,7 @@ use freeflix_http::{HttpClient, StreamResponse, WreqHttpClient};
 
 const KEPT_SESSIONS: usize = 48;
 const KEPT_SEGMENTS: usize = 4096;
+const KEPT_PLAYLISTS: usize = 64;
 /// The check before playback and the player read the same lists one after the
 /// other: the second one is served from memory. The list of qualities does not
 /// change; the list of pieces does, every few seconds.
@@ -53,6 +54,7 @@ struct State {
     /// few seconds, and a piece must keep its name from one time to the next.
     keys: HashMap<String, String>,
     segments: VecDeque<String>,
+    playlists: VecDeque<String>,
     /// Rewritten playlists, by name, with the time they were read.
     lists: HashMap<String, (Instant, String)>,
     next: u64,
@@ -63,6 +65,20 @@ struct Session {
     origin: String,
     headers: Vec<(String, String)>,
     state: Mutex<State>,
+    /// The service no longer accepts this link.
+    refused: AtomicBool,
+}
+
+/// Whether a list of `address`, given by `publish`, was refused last time.
+pub(crate) fn refused(address: &str) -> bool {
+    let Some((_, rest)) = address.split_once("/live/") else {
+        return false;
+    };
+    let token = rest.split('/').next().unwrap_or_default();
+    SESSIONS.lock().is_ok_and(|all| {
+        all.iter()
+            .any(|session| session.token == token && session.refused.load(Ordering::Relaxed))
+    })
 }
 
 /// Start proxying `playlist_url` and return its localhost address.
@@ -78,6 +94,7 @@ pub(crate) fn publish(playlist_url: &str, headers: &[(String, String)]) -> Resul
         items: HashMap::new(),
         keys: HashMap::new(),
         segments: VecDeque::new(),
+        playlists: VecDeque::new(),
         lists: HashMap::new(),
         next: 0,
     };
@@ -94,6 +111,7 @@ pub(crate) fn publish(playlist_url: &str, headers: &[(String, String)]) -> Resul
         origin: playlist_url.to_string(),
         headers: upstream_headers(headers),
         state: Mutex::new(state),
+        refused: AtomicBool::new(false),
     });
     let mut all = SESSIONS
         .lock()
@@ -178,15 +196,18 @@ fn register(
             parent: parent.to_string(),
         },
     );
-    if kind != Kind::Playlist {
-        state.segments.push_back(key.clone());
-        while state.segments.len() > KEPT_SEGMENTS {
-            if let Some(old) = state.segments.pop_front() {
-                if let Some(item) = state.items.remove(&old) {
-                    if state.keys.get(&item.url) == Some(&old) {
-                        state.keys.remove(&item.url);
-                    }
-                }
+    // A signed address changes at every reading: the old ones must leave.
+    let (known, most) = match kind {
+        Kind::Playlist => (&mut state.playlists, KEPT_PLAYLISTS),
+        _ => (&mut state.segments, KEPT_SEGMENTS),
+    };
+    known.push_back(key.clone());
+    let old = if known.len() > most { known.pop_front() } else { None };
+    if let Some(old) = old {
+        state.lists.remove(&old);
+        if let Some(item) = state.items.remove(&old) {
+            if state.keys.get(&item.url) == Some(&old) {
+                state.keys.remove(&item.url);
             }
         }
     }
@@ -260,6 +281,25 @@ fn rewrite_playlist(session: &Session, base: &str, body: &str) -> Result<String>
     Ok(out)
 }
 
+/// The service answered, but not with a list.
+#[derive(Debug)]
+struct Refusal(u16);
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(out, "upstream HTTP {}", self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// The link itself is dead: asking it again is useless.
+fn is_refusal(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<Refusal>()
+        .is_some_and(|refusal| matches!(refusal.0, 401 | 403 | 404 | 410))
+}
+
 async fn fetch_playlist(
     http: &WreqHttpClient,
     url: &str,
@@ -267,7 +307,7 @@ async fn fetch_playlist(
 ) -> Result<(String, String)> {
     let pairs = header_pairs(headers);
     let response = match http.get_with_headers(url, &pairs).await {
-        Ok(response) if response.status < 500 => response,
+        Ok(response) if response.status < 400 => response,
         // These hosts often miss one request and answer the next.
         _ => {
             tokio::time::sleep(Duration::from_millis(400)).await;
@@ -275,7 +315,7 @@ async fn fetch_playlist(
         }
     };
     if response.status != 200 {
-        bail!("upstream HTTP {}", response.status);
+        return Err(Refusal(response.status).into());
     }
     let final_url = if response.final_url.is_empty() {
         url.to_string()
@@ -353,6 +393,12 @@ async fn fresh_segments(
     segments
 }
 
+/// Name of a piece without what signs its address.
+fn piece_name(url: &str) -> &str {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// `None` when the piece is refused, or when nothing answers in time.
 async fn open_piece(
     http: &WreqHttpClient,
@@ -385,19 +431,19 @@ async fn open_segment(
             .await
             .ok_or_else(|| anyhow!("upstream piece unavailable"));
     }
-    // The segment was valid when the playlist was fetched, but the live
-    // window moved on. Ask the media playlist for its newest pieces.
+    // Its address may have been signed again since: look for the same piece.
+    // Another one in its place would make the picture jump forward and then
+    // back; without an answer, the player goes on to the next by itself.
     let parent = if item.parent.is_empty() {
         session.origin.as_str()
     } else {
         item.parent.as_str()
     };
-    let mut candidates = fresh_segments(http, session, parent).await;
-    candidates.reverse();
-    for url in candidates.into_iter().take(6) {
-        if url == item.url {
-            continue;
-        }
+    let candidates = fresh_segments(http, session, parent).await;
+    let same = candidates
+        .into_iter()
+        .find(|url| *url != item.url && piece_name(url) == piece_name(&item.url));
+    if let Some(url) = same {
         if let Some(response) = open_piece(http, session, &url, None).await {
             return Ok(response);
         }
@@ -503,6 +549,8 @@ fn answer(mut stream: TcpStream) {
                 let http = WreqHttpClient::new()?;
                 fetch_playlist(&http, &item.url, &session.headers).await
             });
+            let dead = matches!(&fetched, Ok(Err(error)) if is_refusal(error));
+            session.refused.store(dead, Ordering::Relaxed);
             let fetched = match fetched {
                 Ok(Ok((body, base))) => rewrite_playlist(&session, &base, &body),
                 Ok(Err(error)) => Err(error),
@@ -524,13 +572,8 @@ fn answer(mut stream: TcpStream) {
                 Err(error) => {
                     eprintln!("[live_proxy] playlist {} failed: {error:#}", item.url);
                     let message = format!("upstream unavailable: {error}");
-                    send(
-                        &mut stream,
-                        "502 Bad Gateway",
-                        "text/plain",
-                        message.as_bytes(),
-                        head_only,
-                    );
+                    let status = if dead { "404 Not Found" } else { "502 Bad Gateway" };
+                    send(&mut stream, status, "text/plain", message.as_bytes(), head_only);
                 }
             }
         }
@@ -773,9 +816,11 @@ mod tests {
                 items: HashMap::new(),
                 keys: HashMap::new(),
                 segments: VecDeque::new(),
+                playlists: VecDeque::new(),
                 lists: HashMap::new(),
                 next: 0,
             }),
+            refused: AtomicBool::new(false),
         }
     }
 
@@ -801,6 +846,70 @@ mod tests {
         assert_eq!(first[5], second[3]);
         assert_ne!(first[5], second[5]);
         assert_eq!(session.state.lock().unwrap().items.len(), 4);
+    }
+
+    #[test]
+    fn signed_lists_do_not_pile_up() {
+        let session = session(Vec::new());
+        for turn in 0..200 {
+            let list = format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhd.m3u8?t={turn}\n");
+            rewrite_playlist(&session, "http://h/live.m3u8", &list).unwrap();
+        }
+        let state = session.state.lock().unwrap();
+        assert_eq!(state.items.len(), KEPT_PLAYLISTS);
+        assert_eq!(state.keys.len(), KEPT_PLAYLISTS);
+    }
+
+    /// Answers with what `page` says for a path, 404 for the rest.
+    fn site(page: fn(&str) -> Option<String>) -> String {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                let mut request = [0u8; 4096];
+                let size = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..size]).to_string();
+                let path = request.split(' ').nth(1).unwrap_or_default().to_string();
+                match page(&path) {
+                    Some(body) => send(&mut stream, "200 OK", "text/plain", body.as_bytes(), false),
+                    None => send(&mut stream, "404 Not Found", "text/plain", b"", false),
+                }
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_refused_link_is_known_at_once() {
+        let site = site(|_| None);
+        let local = publish(&format!("{site}/live.m3u8"), &[]).unwrap();
+        assert!(!refused(&local));
+        let (head, _) = local_get(&local);
+        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+        assert!(refused(&local));
+        assert!(!refused("https://elsewhere/live.m3u8"));
+    }
+
+    #[test]
+    fn a_missing_piece_is_never_replaced_by_another() {
+        let site = site(|path| match path {
+            "/live.m3u8" => Some("#EXTM3U\n#EXTINF:6,\n1.ts?t=new\n#EXTINF:6,\n9.ts?t=new\n".into()),
+            "/1.ts?t=new" => Some("one".into()),
+            "/9.ts?t=new" => Some("nine".into()),
+            _ => None,
+        });
+        let parent = format!("{site}/live.m3u8");
+        let local = publish(&parent, &[]).unwrap();
+        let token = local.rsplit('/').nth(1).unwrap();
+        let found = SESSIONS.lock().unwrap().iter().find(|s| s.token == token).cloned().unwrap();
+        let ask = |piece: &str| {
+            let url = format!("{site}/{piece}");
+            let key = register(&mut found.state.lock().unwrap(), url, Kind::Segment, &parent, false);
+            local_get(&local.replace("index.m3u8", &key))
+        };
+        // Signed again: the same piece. Gone: nothing else in its place.
+        assert_eq!(ask("1.ts?t=old").1, b"one");
+        assert!(ask("5.ts?t=old").0.starts_with("HTTP/1.1 502"));
     }
 
     #[test]

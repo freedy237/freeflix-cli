@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use freeflix_http::{HttpClient, WreqHttpClient};
+use freeflix_http::WreqHttpClient;
 
 use super::subtitles::{find_subtitles, SubtitleOption};
 
@@ -92,42 +92,78 @@ pub(crate) fn fetch(video: PathBuf, folder: String, title: String) {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
             return;
         };
-        runtime.block_on(async {
-            let (series, season) = folder.split_once('/').unwrap_or(("", ""));
-            let film = series.is_empty();
+        let (series, season) = folder.split_once('/').unwrap_or(("", ""));
+        let film = series.is_empty();
+        let found = runtime.block_on(async {
+            // The year of a film tells it from another of the same name.
             let search = find_subtitles(
-                if film { without_year(&title) } else { series.to_string() },
+                if film { title.clone() } else { series.to_string() },
                 season.to_string(),
                 title.clone(),
                 film,
                 language.clone(),
             );
-            let Ok(found) = tokio::time::timeout(Duration::from_secs(60), search).await else {
-                return;
-            };
-            let Ok(http) = WreqHttpClient::new() else {
-                return;
-            };
-            for option in found.iter().take(3) {
-                let answer = tokio::time::timeout(Duration::from_secs(20), http.get(&option.url));
-                let Ok(Ok(answer)) = answer.await else {
-                    continue;
-                };
-                if let Some(path) = target(&video, &language, &answer.body) {
-                    if answer.status == 200 && video.is_file() && fs::write(path, &answer.body).is_ok() {
-                        return;
+            tokio::time::timeout(Duration::from_secs(60), search).await.unwrap_or_default()
+        });
+        let Ok(http) = WreqHttpClient::new() else {
+            return;
+        };
+        for option in found.iter().take(3) {
+            let answer = freeflix_http::block_on_io(async {
+                tokio::time::timeout(Duration::from_secs(20), async {
+                    let answer = http.open(&option.url, &[]).await.ok()?;
+                    if answer.status != 200 {
+                        return None;
                     }
+                    answer.bytes().await.ok()
+                })
+                .await
+                .ok()
+                .flatten()
+            });
+            let Ok(Some(body)) = answer else {
+                continue;
+            };
+            let text = readable(&body);
+            if let Some(path) = target(&video, &language, &text) {
+                if video.is_file() && fs::write(path, &text).is_ok() {
+                    return;
                 }
             }
-        });
+        }
     });
 }
 
-/// "Club Kid (2026)" is known as "Club Kid".
-fn without_year(title: &str) -> String {
-    match title.rsplit_once(" (") {
-        Some((name, end)) if end.len() == 5 && end.ends_with(')') => name.to_string(),
-        _ => title.to_string(),
+/// Many French subtitles are not in UTF-8: read as such, every accent is lost.
+fn readable(body: &[u8]) -> String {
+    let wide = |body: &[u8], read: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = body.chunks_exact(2).map(|two| read([two[0], two[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match body {
+        [0xff, 0xfe, rest @ ..] => return wide(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => return wide(rest, u16::from_be_bytes),
+        _ => {}
+    }
+    match std::str::from_utf8(body) {
+        Ok(text) => text.to_string(),
+        // Windows-1252, the usual one in western Europe.
+        Err(_) => body
+            .iter()
+            .map(|byte| match byte {
+                0x80 => '€',
+                0x85 => '…',
+                0x8c => 'Œ',
+                0x91 | 0x92 => '’',
+                0x93 => '“',
+                0x94 => '”',
+                0x96 => '–',
+                0x97 => '—',
+                0x9c => 'œ',
+                0x9f => 'Ÿ',
+                other => char::from(*other),
+            })
+            .collect(),
     }
 }
 
@@ -157,7 +193,8 @@ mod tests {
         assert!(!path.exists() && video.exists());
         assert!(root.join("From - S01E04 - 1080p.fr.srt").exists());
         fs::remove_dir_all(root).unwrap();
-        assert_eq!(without_year("Club Kid (2026)"), "Club Kid");
-        assert_eq!(without_year("Alien (Director)"), "Alien (Director)");
+        assert_eq!(readable("déjà".as_bytes()), "déjà");
+        assert_eq!(readable(b"d\xe9j\xe0, c\x9cur"), "déjà, cœur");
+        assert_eq!(readable(b"\xff\xfed\x00\xe9\x00"), "dé");
     }
 }

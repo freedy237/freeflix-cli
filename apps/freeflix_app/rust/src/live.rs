@@ -10,6 +10,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use futures::future::Either;
 use freeflix_http::{HttpClient, WreqHttpClient};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -507,9 +508,20 @@ async fn true_qualities(announced: Vec<LiveStream>) -> Vec<LiveStream> {
     all.into_iter().map(|(_, stream)| stream).collect()
 }
 
+/// Heights of the pictures a live stream sends now, best first. An error when
+/// it does not answer.
+pub(crate) async fn heights_of(url: &str, headers: &[(String, String)]) -> Result<Vec<u32>> {
+    let stream = LiveStream {
+        name: String::new(),
+        url: url.to_string(),
+        headers: headers.to_vec(),
+    };
+    measured_heights(&stream).await
+}
+
 /// How long a measure is trusted: links are asked again during a match.
-const MEASURE_LIFETIME: Duration = Duration::from_secs(10 * 60);
-const MEASURE_TIMEOUT: Duration = Duration::from_secs(6);
+const MEASURE_LIFETIME: Duration = Duration::from_secs(3 * 60);
+const MEASURE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Heights of the pictures sent now; none when the stream answers but cannot be
 /// read, an error when it does not answer.
@@ -532,19 +544,91 @@ async fn measured_heights(stream: &LiveStream) -> Result<Vec<u32>> {
 }
 
 async fn measure(stream: &LiveStream) -> Result<Vec<u32>> {
-    let http = WreqHttpClient::new()?;
     let headers = crate::live_proxy::upstream_headers(&stream.headers);
-    let headers = crate::live_proxy::header_pairs(&headers);
-    let answer = http.open(&stream.url, &headers).await?;
+    measure_url(&stream.url, &headers, 0).await
+}
+
+/// Read a playlist and, when it is a master, measure its variants if they do
+/// not announce their resolution. Redirects matter for relative links: every
+/// URL is resolved against the address that finally answered, not the short
+/// link that was given.
+async fn measure_url(url: &str, headers: &[(String, String)], depth: u8) -> Result<Vec<u32>> {
+    let http = WreqHttpClient::new()?;
+    let pairs = crate::live_proxy::header_pairs(headers);
+    let answer = http.get_with_headers(url, &pairs).await?;
     if answer.status != 200 {
         bail!("HTTP {}", answer.status);
     }
-    let playlist = answer.text().await?;
+    let playlist = answer.body;
     if !playlist.contains("#EXTM3U") {
         bail!("no playlist");
     }
+    let base = if answer.final_url.trim().is_empty() {
+        url.to_string()
+    } else {
+        answer.final_url.trim().to_string()
+    };
     if playlist.contains("#EXT-X-STREAM-INF") {
-        return Ok(listed_heights(&playlist));
+        let listed = listed_heights(&playlist);
+        if !listed.is_empty() || depth >= 2 {
+            return Ok(listed);
+        }
+        let variants = variant_urls(&playlist, &base);
+        let mut measured = Vec::new();
+        if !variants.is_empty() {
+            let results = futures::future::join_all(variants.iter().take(12).cloned().map(
+                |variant| {
+                    let headers = headers.to_vec();
+                    async move { measure_url(&variant, &headers, depth + 1).await }
+                },
+            ))
+            .await;
+            for result in results {
+                if let Ok(heights) = result {
+                    measured.extend(heights);
+                }
+            }
+        }
+        if measured.is_empty() {
+            measured = height_hints(&variants);
+        }
+        measured.sort_by_key(|height| std::cmp::Reverse(*height));
+        measured.dedup();
+        return Ok(measured);
+    }
+    match measure_media(&playlist, &base, headers).await {
+        Ok(heights) if !heights.is_empty() => Ok(heights),
+        result => {
+            let hints = height_hints(&[base]);
+            if !hints.is_empty() {
+                return Ok(hints);
+            }
+            result
+        }
+    }
+}
+
+async fn measure_media(
+    playlist: &str,
+    base: &str,
+    headers: &[(String, String)],
+) -> Result<Vec<u32>> {
+    let http = WreqHttpClient::new()?;
+    let pairs = crate::live_proxy::header_pairs(headers);
+    // fMP4 streams put the picture size in the initialisation section.
+    for line in playlist
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("#EXT-X-MAP"))
+    {
+        let Some(uri) = hls_attribute(line, "URI") else {
+            continue;
+        };
+        if let Ok(map_url) = url::Url::parse(base).and_then(|root| root.join(&uri)) {
+            if let Ok(size) = fetch_piece_size(&http, map_url.as_str(), &pairs).await {
+                return Ok(vec![standard_height(size.0, size.1)]);
+            }
+        }
     }
     let Some(piece) = playlist
         .lines()
@@ -553,8 +637,22 @@ async fn measure(stream: &LiveStream) -> Result<Vec<u32>> {
     else {
         bail!("empty playlist");
     };
-    let piece = url::Url::parse(&stream.url)?.join(piece)?;
-    let mut answer = http.open(piece.as_str(), &headers).await?;
+    let piece = url::Url::parse(base)?.join(piece)?;
+    let start = fetch_piece(&http, piece.as_str(), &pairs).await?;
+    if start.is_empty() {
+        bail!("empty piece");
+    }
+    Ok(picture_size(&start)
+        .map(|(width, height)| vec![standard_height(width, height)])
+        .unwrap_or_default())
+}
+
+async fn fetch_piece(
+    http: &WreqHttpClient,
+    url: &str,
+    pairs: &[(&str, &str)],
+) -> Result<Vec<u8>> {
+    let mut answer = http.open(url, pairs).await?;
     if !(200..300).contains(&answer.status) {
         bail!("HTTP {}", answer.status);
     }
@@ -563,14 +661,95 @@ async fn measure(stream: &LiveStream) -> Result<Vec<u32>> {
     while start.len() < 256 * 1024 {
         let Some(chunk) = answer.chunk().await? else { break };
         start.extend(chunk);
-        if let Some((width, height)) = picture_size(&start) {
-            return Ok(vec![standard_height(width, height)]);
+        if picture_size(&start).is_some() {
+            break;
         }
     }
+    Ok(start)
+}
+
+async fn fetch_piece_size(
+    http: &WreqHttpClient,
+    url: &str,
+    pairs: &[(&str, &str)],
+) -> Result<(u32, u32)> {
+    let start = fetch_piece(http, url, pairs).await?;
     if start.is_empty() {
         bail!("empty piece");
     }
-    Ok(Vec::new())
+    picture_size(&start).ok_or_else(|| anyhow!("picture size not found"))
+}
+
+fn hls_attribute(line: &str, name: &str) -> Option<String> {
+    let lower = line.to_ascii_lowercase();
+    let needle = format!("{}=", name.to_ascii_lowercase());
+    let bytes = lower.as_bytes();
+    let mut from = 0;
+    while let Some(offset) = lower[from..].find(&needle) {
+        let start = from + offset;
+        let before_ok = start == 0
+            || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'-');
+        if !before_ok {
+            from = start + needle.len();
+            continue;
+        }
+        let rest = &line[start + needle.len()..];
+        let value = if let Some(quoted) = rest.strip_prefix('"') {
+            quoted.split('"').next().unwrap_or_default()
+        } else {
+            rest.split(',').next().unwrap_or_default().trim()
+        };
+        return Some(value.to_string());
+    }
+    None
+}
+
+fn variant_urls(playlist: &str, base: &str) -> Vec<String> {
+    let root = url::Url::parse(base).ok();
+    let mut found = Vec::new();
+    let mut wants_uri = false;
+    for line in playlist.lines().map(str::trim) {
+        if line.starts_with("#EXT-X-STREAM-INF") {
+            wants_uri = true;
+            continue;
+        }
+        if !wants_uri || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        wants_uri = false;
+        let resolved = if line.starts_with("http://") || line.starts_with("https://") {
+            Some(line.to_string())
+        } else {
+            root.as_ref().and_then(|root| root.join(line).ok()).map(|url| url.to_string())
+        };
+        if let Some(url) = resolved {
+            if !found.contains(&url) {
+                found.push(url);
+            }
+        }
+    }
+    found
+}
+
+/// Last resort for playlists whose variants carry the height in their name
+/// instead of the standard RESOLUTION attribute, e.g. Pluto's `h(720)`.
+fn height_hints(urls: &[String]) -> Vec<u32> {
+    static HINT: OnceLock<Regex> = OnceLock::new();
+    let hint = HINT.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[^a-z0-9])h\((\d{3,4})\)|(\d{3,4})p(?:[^a-z0-9]|$)").expect("static regex")
+    });
+    let mut heights: Vec<u32> = urls
+        .iter()
+        .flat_map(|url| hint.captures_iter(url))
+        .filter_map(|found| {
+            let digits = found.get(1).or_else(|| found.get(2))?;
+            let height: u32 = digits.as_str().parse().ok()?;
+            (144..=2160).contains(&height).then(|| standard_height(height * 16 / 9, height))
+        })
+        .collect();
+    heights.sort_by_key(|height| std::cmp::Reverse(*height));
+    heights.dedup();
+    heights
 }
 
 /// Heights of the qualities a playlist offers, best first.
@@ -579,7 +758,7 @@ fn listed_heights(playlist: &str) -> Vec<u32> {
         .lines()
         .filter(|line| line.starts_with("#EXT-X-STREAM-INF"))
         .filter_map(|line| {
-            let size = line.split_once("RESOLUTION=")?.1.split(',').next()?;
+            let size = hls_attribute(line, "RESOLUTION")?;
             let (width, height) = size.trim().split_once('x')?;
             Some(standard_height(width.parse().ok()?, height.parse().ok()?))
         })
@@ -590,7 +769,7 @@ fn listed_heights(playlist: &str) -> Vec<u32> {
 }
 
 /// A wide film in 1920x800 is what everybody calls 1080p.
-fn standard_height(width: u32, height: u32) -> u32 {
+pub(crate) fn standard_height(width: u32, height: u32) -> u32 {
     let wanted = height.max(width * 9 / 16);
     [2160, 1440, 1080, 720, 576, 480, 360, 240, 144]
         .into_iter()
@@ -598,8 +777,41 @@ fn standard_height(width: u32, height: u32) -> u32 {
         .unwrap_or(wanted)
 }
 
-/// Width and height of the H.264 video at the start of an MPEG-TS piece.
+/// Width and height at the start of a piece: MPEG-TS H.264 or fMP4 `tkhd`.
 fn picture_size(piece: &[u8]) -> Option<(u32, u32)> {
+    mp4_picture_size(piece).or_else(|| ts_picture_size(piece))
+}
+
+/// Width and height of the video track in an MP4 initialisation section.
+fn mp4_picture_size(piece: &[u8]) -> Option<(u32, u32)> {
+    let mut from = 0;
+    while let Some(offset) = piece[from..].windows(4).position(|bytes| bytes == b"tkhd") {
+        let at = from + offset;
+        if at >= 4 {
+            let size = u32::from_be_bytes(piece[at - 4..at].try_into().ok()?) as usize;
+            if size >= 24 && at - 4 + size <= piece.len() {
+                // The last two 16.16 fixed-point fields of tkhd are the size.
+                let payload = &piece[at + 4..at - 4 + size];
+                if payload.len() >= 8 {
+                    let width = u32::from_be_bytes(
+                        payload[payload.len() - 8..payload.len() - 4].try_into().ok()?,
+                    ) >> 16;
+                    let height = u32::from_be_bytes(
+                        payload[payload.len() - 4..].try_into().ok()?,
+                    ) >> 16;
+                    if (16..=8192).contains(&width) && (16..=8192).contains(&height) {
+                        return Some((width, height));
+                    }
+                }
+            }
+        }
+        from = at + 4;
+    }
+    None
+}
+
+/// Width and height of the H.264 video at the start of an MPEG-TS piece.
+fn ts_picture_size(piece: &[u8]) -> Option<(u32, u32)> {
     // Each track is cut in packets: they are joined before being read.
     let mut tracks: std::collections::BTreeMap<u16, Vec<u8>> = Default::default();
     for packet in piece.chunks_exact(188) {
@@ -741,6 +953,63 @@ mod tests {
         assert_eq!(listed_heights(playlist), [1080, 360]);
         assert!(listed_heights("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\na").is_empty());
         assert_eq!(standard_height(426, 240), 240);
+    }
+
+    #[test]
+    fn variants_without_resolution_are_resolved_and_measured() {
+        let master = "#EXTM3U\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1,mp4a\"\n\
+            h(576)/playlist.m3u8?x=1\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=2\n\
+            h(720)/playlist.m3u8?x=2\n";
+        assert!(listed_heights(master).is_empty());
+        assert_eq!(
+            variant_urls(master, "https://cdn.example/live/channel/master.m3u8"),
+            [
+                "https://cdn.example/live/channel/h(576)/playlist.m3u8?x=1",
+                "https://cdn.example/live/channel/h(720)/playlist.m3u8?x=2",
+            ]
+        );
+        assert_eq!(
+            height_hints(&variant_urls(
+                master,
+                "https://cdn.example/live/channel/master.m3u8"
+            )),
+            [720, 576]
+        );
+        let with_resolution =
+            "#EXT-X-STREAM-INF:RESOLUTION=\"1280x720\"\nhttps://cdn.example/720.m3u8\n";
+        assert_eq!(listed_heights(with_resolution), [720]);
+    }
+
+    #[test]
+    fn reads_sizes_in_mp4_and_ts_pieces() {
+        // A minimal MP4 `tkhd` box with 1920x1080 fixed-point dimensions.
+        let mut boxed = vec![0u8; 4];
+        boxed.extend(b"tkhd");
+        boxed.extend([0u8; 76]);
+        boxed.extend((1920u32 << 16).to_be_bytes());
+        boxed.extend((1080u32 << 16).to_be_bytes());
+        let size = boxed.len() as u32;
+        boxed[..4].copy_from_slice(&size.to_be_bytes());
+        assert_eq!(mp4_picture_size(&boxed), Some((1920, 1080)));
+        assert_eq!(picture_size(&boxed), Some((1920, 1080)));
+        let mut ftyp = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+        ftyp.extend(&boxed);
+        assert_eq!(mp4_picture_size(&ftyp), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn reads_map_and_unquoted_hls_attributes() {
+        let line = "#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"720@0\"";
+        assert_eq!(hls_attribute(line, "URI").as_deref(), Some("init.mp4"));
+        assert_eq!(hls_attribute(line, "BYTERANGE").as_deref(), Some("720@0"));
+        assert_eq!(
+            hls_attribute("#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360", "RESOLUTION")
+                .as_deref(),
+            Some("640x360")
+        );
+        assert_eq!(hls_attribute("#EXT-X-MAP:URI=init.mp4", "URI").as_deref(), Some("init.mp4"));
     }
 
     #[test]

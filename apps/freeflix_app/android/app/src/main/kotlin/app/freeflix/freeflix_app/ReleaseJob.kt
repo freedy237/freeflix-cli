@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import java.io.File
 import kotlin.concurrent.thread
@@ -16,12 +17,22 @@ class ReleaseJob : JobService() {
         NativeBridge.start(this)
         thread {
             try {
-                // One release per line: title, tab, text.
+                // One release per line: title, text, source, address, picture.
                 NativeBridge.releases(File(filesDir, "AutoFlixCLI").path)
                     .lines()
                     .map { it.split('\t') }
-                    .filter { it.size == 2 }
-                    .forEach { (title, text) -> Notices.show(this, title, text) }
+                    .filter { it.size == 5 }
+                    .forEach { (title, text, source, address, picture) ->
+                        val page = Uri.Builder()
+                            .path("/detail")
+                            .appendQueryParameter("source", source)
+                            .appendQueryParameter("url", address)
+                            .appendQueryParameter("title", title)
+                            .appendQueryParameter("image", picture)
+                            .appendQueryParameter("kind", "")
+                            .appendQueryParameter("keep", "1")
+                        Notices.show(this, title, text, page.build().toString())
+                    }
             } catch (error: UnsatisfiedLinkError) {
                 Log.w("FreeFlix", "Releases not checked", error)
             }

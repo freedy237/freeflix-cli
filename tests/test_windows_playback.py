@@ -68,6 +68,15 @@ class _FakeStream:
     def __init__(self):
         self.closed = False
 
+    def read1(self, size):
+        return b""
+
+    def write(self, data):
+        pass
+
+    def flush(self):
+        pass
+
     def close(self):
         self.closed = True
 
@@ -76,6 +85,7 @@ class _FakeProc:
     def __init__(self, rc=0, stdout=None):
         self.rc = rc
         self.stdout = stdout
+        self.stdin = _FakeStream()
         self.returncode = rc
         self.terminated = False
         self.killed = False
@@ -192,9 +202,8 @@ def test_ffmpeg_pipe_uses_managed_ffmpeg_and_hides_console(
     assert "-nostdin" in ff_cmd
     assert ff_kw["stdin"] is pm.subprocess.DEVNULL
     assert ff_kw["creationflags"] == flag
-    assert mpv_kw["stdin"] is ff_stdout           # pipe handed to the player
+    assert mpv_kw["stdin"] is pm.subprocess.PIPE  # fed by FreeFlix itself
     assert mpv_kw["creationflags"] == flag
-    assert ff_stdout.closed is True               # parent end closed
     assert mpv_cmd[-1] == "-"
     assert mpv_cmd[0] == "/mpv/mpv.exe"
 
@@ -503,3 +512,50 @@ def test_no_console_window_kwargs_are_empty_on_posix(posix):
     assert pm._no_console_window() == {}
     # The pipe path still works with plain subprocess kwargs.
     assert (_sp.PIPE is not None)
+
+
+class _Chunks(_FakeStream):
+    def __init__(self, *chunks):
+        super().__init__()
+        self._chunks = list(chunks)
+
+    def read1(self, size):
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+def _feed(monkeypatch, runs, finished=False):
+    """A live feed whose successive ffmpeg send *runs*."""
+    started = []
+
+    def fake_popen(cmd, **kwargs):
+        started.append(cmd)
+        return _FakeProc(stdout=_Chunks(*(runs.pop(0) if runs else ())))
+
+    # It may look for a graphics card with a program of its own.
+    monkeypatch.setattr(pm, "_nvidia_env", lambda *args: None)
+    monkeypatch.setattr(pm.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(pm._LiveFeed, "PAUSES", (0, 0, 0))
+    monkeypatch.setattr(pm._LiveFeed, "_finished", lambda self: finished)
+    feed = pm._LiveFeed("ffmpeg", "http://cdn/live.m3u8", {})
+    feed.open()
+    seen = []
+    feed.pump(seen.append, lambda: None)
+    assert feed.ended.wait(5)
+    return seen, started, feed
+
+
+def test_a_cut_live_stream_starts_again_for_the_same_player(monkeypatch):
+    seen, started, feed = _feed(monkeypatch, [[b"a"], [], [b"b"]])
+    assert seen == [b"a", b"b"]
+    assert len(started) == 4  # the first one, then three attempts
+    assert feed.lost is True
+
+
+def test_a_stream_that_never_came_gives_up_quickly(monkeypatch):
+    seen, started, feed = _feed(monkeypatch, [])
+    assert (seen, len(started), feed.lost) == ([], 2, True)
+
+
+def test_a_finished_match_is_not_played_again(monkeypatch):
+    seen, started, feed = _feed(monkeypatch, [[b"a"]], finished=True)
+    assert (seen, len(started), feed.lost) == ([b"a"], 1, False)

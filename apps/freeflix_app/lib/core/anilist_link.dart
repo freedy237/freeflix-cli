@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'device.dart';
+
 /// Grows each time the app writes on the AniList list of the viewer.
 final anilistChanges = ValueNotifier<int>(0);
 
@@ -37,7 +39,7 @@ bool looksLikeClientSecret(String token) =>
 /// Open [address] in the browser; false when that is not possible.
 Future<bool> openInBrowser(String address) async {
   try {
-    if (Platform.isAndroid) {
+    if (isPhone) {
       const channel = MethodChannel('app.freeflix/platform');
       return await channel.invokeMethod<bool>('openLink', address) ?? false;
     }

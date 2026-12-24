@@ -8,9 +8,21 @@ import '../../core/error_text.dart';
 import '../../core/i18n.dart';
 import '../../core/platform_folders.dart';
 import '../../design/tokens.dart';
+import '../../src/rust/api/state.dart';
 import '../../src/rust/api/transfer.dart';
+import '../../core/device.dart';
 
 const _fileName = 'FreeFlix-historique.json';
+
+/// A name that is not taken: an older copy is never replaced.
+Future<String> freeName(String folder) async {
+  final (stem, end) = (_fileName.split('.').first, '.json');
+  var path = '$folder/$_fileName';
+  for (var copy = 2; await File(path).exists(); copy++) {
+    path = '$folder/$stem-$copy$end';
+  }
+  return path;
+}
 
 /// Carry the history from one device to another with a file.
 class TransferPanel extends StatefulWidget {
@@ -41,13 +53,13 @@ class _TransferPanelState extends State<TransferPanel> {
 
   Future<String> _export() async {
     final String path;
-    if (Platform.isAndroid) {
+    if (isPhone) {
       if (!await ensureDownloadAccess()) {
         return tr('Sans accès aux fichiers, l’historique ne peut être écrit.');
       }
       final folder = Directory(await publicDownloads());
       await folder.create(recursive: true);
-      path = '${folder.path}/$_fileName';
+      path = await freeName(folder.path);
     } else {
       final chosen = await getSaveLocation(suggestedName: _fileName);
       if (chosen == null) return '';
@@ -60,6 +72,37 @@ class _TransferPanelState extends State<TransferPanel> {
     );
   }
 
+  /// Ask first, then erase.
+  Future<String> _erase(
+    String question,
+    String detail,
+    Future<void> Function() work,
+    String done,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(question),
+        content: Text(detail),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Annuler')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Effacer')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return '';
+    await work();
+    return done;
+  }
+
   Future<String> _import() async {
     final file = await openFile(
       acceptedTypeGroups: [
@@ -67,6 +110,7 @@ class _TransferPanelState extends State<TransferPanel> {
           label: 'FreeFlix',
           extensions: ['json'],
           mimeTypes: ['application/json', 'text/plain', '*/*'],
+          uniformTypeIdentifiers: ['public.json', 'public.text', 'public.data'],
         ),
       ],
     );
@@ -101,6 +145,34 @@ class _TransferPanelState extends State<TransferPanel> {
           OutlinedButton(
             onPressed: _busy ? null : () => _run(_import),
             child: Text(tr('Récupérer un fichier')),
+          ),
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () => _run(
+                    () => _erase(
+                      tr('Effacer tout l’historique ?'),
+                      tr(
+                        'Les reprises et les épisodes vus sont oubliés. Ta liste et tes téléchargements restent.',
+                      ),
+                      clearHistory,
+                      tr('Historique effacé.'),
+                    ),
+                  ),
+            child: Text(tr('Effacer l’historique')),
+          ),
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () => _run(
+                    () => _erase(
+                      tr('Effacer les recherches ?'),
+                      tr('Les titres déjà cherchés ne seront plus proposés.'),
+                      () => forgetSearch(query: ''),
+                      tr('Recherches effacées.'),
+                    ),
+                  ),
+            child: Text(tr('Effacer les recherches')),
           ),
         ],
       ),

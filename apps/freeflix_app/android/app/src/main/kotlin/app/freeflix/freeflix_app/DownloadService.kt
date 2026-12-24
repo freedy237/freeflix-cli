@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import java.util.Locale
 
 /**
  * Does nothing itself: as long as it runs, the system keeps the app and its
@@ -55,7 +56,19 @@ class DownloadService : Service() {
     }
 
     /** Android 15 limits this kind of work to six hours a day. */
-    override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val french = Locale.getDefault().language == "fr"
+        Notices.show(
+            this,
+            if (french) "Téléchargements arrêtés par Android" else "Downloads stopped by Android",
+            if (french) {
+                "Android les limite à 6 h par jour en arrière-plan. Ouvre FreeFlix pour continuer."
+            } else {
+                "Android limits them to 6 hours a day in the background. Open FreeFlix to go on."
+            },
+        )
+        stopSelf()
+    }
 
     override fun onDestroy() {
         running = null

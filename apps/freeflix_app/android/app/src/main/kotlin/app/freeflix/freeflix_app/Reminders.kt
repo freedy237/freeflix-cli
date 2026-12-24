@@ -21,6 +21,7 @@ class Reminders : BroadcastReceiver() {
             context,
             intent.getStringExtra("title") ?: return,
             intent.getStringExtra("text") ?: "",
+            intent.getStringExtra("page") ?: "",
         )
     }
 
@@ -65,6 +66,7 @@ class Reminders : BroadcastReceiver() {
                     .setAction(TELL)
                     .putExtra("title", one?.optString("title"))
                     .putExtra("text", one?.optString("text"))
+                    .putExtra("page", one?.optString("page"))
                 val alarm = PendingIntent.getBroadcast(
                     context,
                     place,

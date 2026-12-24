@@ -61,7 +61,13 @@ def setup(verbose: bool = False) -> logging.Logger:
             sys.__excepthook__(exc_type, exc, tb)
             return
         _logger.error("Unhandled exception", exc_info=(exc_type, exc, tb))
-        sys.__excepthook__(exc_type, exc, tb)
+        if any(getattr(h, "_ff_stderr", False) for h in _logger.handlers):
+            sys.__excepthook__(exc_type, exc, tb)
+            return
+        # Lines of code help nobody but the person who repairs.
+        from .i18n import t
+        print(f"\n{t('Something went wrong. The details were saved in:')}"
+              f" {LOG_FILE}", file=sys.stderr)
 
     sys.excepthook = _hook
     _configured = True

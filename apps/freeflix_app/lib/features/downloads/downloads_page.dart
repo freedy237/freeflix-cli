@@ -1,13 +1,15 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show File;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
 import '../../core/download_names.dart';
+import '../../core/folders.dart';
 import '../../core/local_episodes.dart';
 import '../../core/error_text.dart';
 import '../../design/columns.dart';
@@ -19,6 +21,7 @@ import '../../design/tokens.dart';
 import 'active_download.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/downloads.dart';
+import '../../core/device.dart';
 
 class DownloadsPage extends StatefulWidget {
   const DownloadsPage({super.key});
@@ -42,8 +45,12 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
     super.initState();
     unawaited(checkDownloads().catchError((_) {}));
     _refresh();
-    _timer = Timer.periodic(const Duration(milliseconds: 700), (_) {
-      if (shown) _refresh();
+    _timer = Timer.periodic(const Duration(milliseconds: 700), (timer) {
+      // Nothing moves: a look now and then is enough.
+      final moving = _jobs.any(
+        (job) => const {'running', 'queued', 'pausing'}.contains(job.status),
+      );
+      if (shown && (moving || timer.tick % 6 == 0)) _refresh();
     });
   }
 
@@ -91,11 +98,28 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _playLocal(DownloadJob job) {
-    if (job.path.isEmpty) {
-      _snack(tr('Le fichier terminé est introuvable.'));
+  /// Selected to be deleted together; null outside of that mode.
+  Set<String>? _selected;
+
+  void _select(String id) => setState(() {
+    final selected = _selected ??= {};
+    if (!selected.remove(id)) selected.add(id);
+  });
+
+  Future<void> _playLocal(DownloadJob job) async {
+    if (job.path.isEmpty || !await File(job.path).exists()) {
+      // Moved or deleted by another application: the list learns it.
+      unawaited(checkDownloads().then((_) => _refresh()).catchError((_) {}));
+      if (mounted) {
+        _snack(
+          tr(
+            'Ce fichier n’est plus dans le dossier : il a été déplacé ou supprimé.',
+          ),
+        );
+      }
       return;
     }
+    if (!mounted) return;
     // What it is, for the AniList list and the list of episodes.
     final about = localMetadata(job);
     context.push(
@@ -115,15 +139,54 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
     );
   }
 
-  Future<void> _deleteWatched(List<DownloadJob> watched) async {
+  Future<void> _openFolder([String folder = '']) async {
+    if (await openFolder(folder.isEmpty ? downloadFolder() : folder)) return;
+    if (mounted) _snack(tr('Aucune application pour ouvrir ce dossier.'));
+  }
+
+  Future<void> _share(DownloadJob job) async {
+    if (await shareFile(job.path)) return;
+    if (mounted) _snack(tr('Ce fichier ne peut pas être partagé d’ici.'));
+  }
+
+  Future<void> _cancel(DownloadJob job) async {
+    // A few percent are quickly downloaded again.
+    if (job.percent < 5) return _act(() => cancelDownload(id: job.id));
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: Text(tr('Supprimer ce qui a été vu ?')),
+        title: Text(tr('Annuler ce téléchargement ?')),
         content: Text(
-          watched.map((job) => trName(job.title)).take(8).join('\n') +
-              (watched.length > 8 ? '\n…' : ''),
+          tr('{0} % sont déjà là et seront perdus. « Pause » les garde.', [
+            job.percent.floor(),
+          ]),
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Continuer le téléchargement')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Annuler')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await _act(() => cancelDownload(id: job.id));
+  }
+
+  Future<void> _deleteTogether(List<DownloadJob> jobs, String title) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(title),
+        content: Text(
+          jobs.map((job) => trName(job.title)).take(8).join('\n') +
+              (jobs.length > 8 ? '\n…' : ''),
         ),
         actions: [
           TextButton(
@@ -138,8 +201,20 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
       ),
     );
     if (confirmed != true) return;
-    for (final job in watched) {
-      await _act(() => removeDownload(id: job.id, deleteFile: true));
+    // The list is only drawn again once, and one failure leaves the others.
+    Object? failure;
+    for (final job in jobs) {
+      try {
+        await removeDownload(id: job.id, deleteFile: job.status == 'completed');
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _selected = null);
+    await _refresh();
+    if (failure != null && mounted) {
+      _snack(tr('Action impossible : {0}', [errorText(failure)]));
     }
   }
 
@@ -171,6 +246,8 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
       () => removeDownload(id: job.id, deleteFile: job.status == 'completed'),
     );
   }
+
+  static const _part = 24;
 
   /// '', 'films' or 'series'.
   String _filter = '';
@@ -213,6 +290,9 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
     final watched = _jobs
         .where((job) => job.watched && job.status == 'completed')
         .toList();
+    final running = _jobs.where((job) => job.status == 'running').toList();
+    final speed = totalSpeed(running.map((job) => job.speed));
+    final selected = _selected;
     final held = prefs.wifiOnly && meteredNetwork.value && moving;
     return [
       if (held) ...[
@@ -251,14 +331,64 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
                 style: const TextStyle(color: AppColors.muted),
               ),
             ),
+          if (running.length > 1 && speed > 0)
+            Text(
+              tr('{0}/s en tout', [sizeLabel(speed)]),
+              style: const TextStyle(color: AppColors.accent),
+            ),
         ],
       ),
-      if (moving || stopped > 1 || watched.isNotEmpty) ...[
-        const SizedBox(height: 14),
+      const SizedBox(height: 14),
+      if (selected != null)
         Wrap(
           spacing: 10,
           runSpacing: 10,
           children: [
+            FilledButton.icon(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => _deleteTogether(
+                      _jobs.where((job) => selected.contains(job.id)).toList(),
+                      trCount(
+                        selected.length,
+                        'Supprimer la vidéo choisie ?',
+                        'Supprimer les {0} vidéos choisies ?',
+                      ),
+                    ),
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              label: Text(tr('Supprimer ({0})', [selected.length])),
+            ),
+            OutlinedButton(
+              onPressed: () => setState(
+                () => _selected = {
+                  for (final job in _jobs)
+                    if (job.status == 'completed') job.id,
+                },
+              ),
+              child: Text(tr('Tout choisir')),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _selected = null),
+              child: Text(tr('Terminer')),
+            ),
+          ],
+        )
+      else
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _openFolder,
+              icon: const Icon(Icons.folder_open_rounded, size: 18),
+              label: Text(tr('Ouvrir le dossier')),
+            ),
+            if (files > 1)
+              OutlinedButton.icon(
+                onPressed: () => setState(() => _selected = {}),
+                icon: const Icon(Icons.checklist_rounded, size: 18),
+                label: Text(tr('Choisir plusieurs')),
+              ),
             if (moving)
               OutlinedButton.icon(
                 onPressed: () => _act(pauseAllDownloads),
@@ -273,7 +403,8 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
               ),
             if (watched.isNotEmpty)
               OutlinedButton.icon(
-                onPressed: () => _deleteWatched(watched),
+                onPressed: () =>
+                    _deleteTogether(watched, tr('Supprimer ce qui a été vu ?')),
                 icon: const Icon(Icons.auto_delete_outlined, size: 18),
                 label: Text(
                   trCount(
@@ -286,7 +417,6 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
               ),
           ],
         ),
-      ],
       const SizedBox(height: 24),
       for (final MapEntry(key: folder, value: jobs) in folders.entries)
         if (filter.isEmpty || (filter == 'films') == _isFilms(folder)) ...[
@@ -304,22 +434,29 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
                       ),
           ),
           const SizedBox(height: 12),
-          ColumnsLayout(
-            children: [
-              for (final job in jobs)
-                _DownloadRow(
-                  key: ValueKey(job.id),
-                  job: job,
-                  showPoster: _isFilms(folder),
-                  onPause: () => _act(() => pauseDownload(id: job.id)),
-                  onResume: () => _act(() => resumeDownload(id: job.id)),
-                  onCancel: () => _act(() => cancelDownload(id: job.id)),
-                  onPlay: () => _playLocal(job),
-                  onDelete: () => _delete(job),
-                  onFirst: () => _act(() => downloadFirst(id: job.id)),
-                ),
-            ],
-          ),
+          // By parts of two dozens, full rows whatever the columns: only what
+          // is near the screen is built.
+          for (var start = 0; start < jobs.length; start += _part)
+            ColumnsLayout(
+              children: [
+                for (final job in jobs.skip(start).take(_part))
+                  _DownloadRow(
+                    key: ValueKey(job.id),
+                    job: job,
+                    showPoster: _isFilms(folder),
+                    onPause: () => _act(() => pauseDownload(id: job.id)),
+                    onResume: () => _act(() => resumeDownload(id: job.id)),
+                    onCancel: () => _cancel(job),
+                    selected: selected?.contains(job.id),
+                    onSelect: () => _select(job.id),
+                    onShare: isPhone ? () => _share(job) : null,
+                    onFolder: () => _openFolder(File(job.path).parent.path),
+                    onPlay: () => _playLocal(job),
+                    onDelete: () => _delete(job),
+                    onFirst: () => _act(() => downloadFirst(id: job.id)),
+                  ),
+              ],
+            ),
           const SizedBox(height: 30),
         ],
     ];
@@ -336,64 +473,65 @@ class _DownloadsPageState extends State<DownloadsPage> with ShownAware {
         color: AppColors.accent,
         backgroundColor: AppColors.surface,
         onRefresh: _refresh,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: pagePadding(context, top: 34),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: double.infinity),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  PageHeader(
-                    title: tr('Téléchargements'),
-                    subtitle: tr('Regarder hors ligne'),
-                    // On a phone the path only takes the place of the title.
-                    trailing:
-                        active + queued == 0 &&
-                            MediaQuery.sizeOf(context).width < 600
-                        ? null
-                        : InfoPill(
-                            label: active + queued > 0
-                                ? tr('{0} en cours', [active]) +
-                                      (queued > 0
-                                          ? tr(' · {0} en attente', [queued])
-                                          : '')
-                                : '${Platform.isAndroid ? "Download" : "~/Downloads"}/FreeFlix',
-                          ),
-                  ),
-                  if (_loading)
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(34),
-                        child: CircularProgressIndicator(),
-                      ),
-                    )
-                  else if (_error != null)
-                    EmptyState(
-                      icon: Icons.cloud_off_rounded,
-                      title: tr('Téléchargements indisponibles'),
-                      message: _error!,
-                      action: FilledButton.icon(
-                        onPressed: _refresh,
-                        icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: Text(tr('Réessayer')),
-                      ),
-                    )
-                  else if (_jobs.isEmpty)
-                    EmptyState(
-                      icon: Icons.download_for_offline_outlined,
-                      title: tr('Aucun téléchargement'),
-                      message: tr(
-                        'Ouvre un film ou une série et choisis « Télécharger ». Les fichiers iront dans {0}.',
-                        ['${Platform.isAndroid ? "Download" : "~/Downloads"}/FreeFlix'],
-                      ),
-                    )
-                  else
-                    ..._buildShelves(),
-                ],
+        child: SmoothScroll(
+          builder: (context, controller) => CustomScrollView(
+            controller: controller,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: pagePadding(context, top: 34),
+                sliver: SliverList.list(
+                  children: [
+                    PageHeader(
+                      title: tr('Téléchargements'),
+                      subtitle: tr('Regarder hors ligne'),
+                      // On a phone the path only takes the place of the title.
+                      trailing:
+                          active + queued == 0 &&
+                              MediaQuery.sizeOf(context).width < 600
+                          ? null
+                          : InfoPill(
+                              label: active + queued > 0
+                                  ? tr('{0} en cours', [active]) +
+                                        (queued > 0
+                                            ? tr(' · {0} en attente', [queued])
+                                            : '')
+                                  : nameOf(downloadFolder()),
+                            ),
+                    ),
+                    if (_loading)
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(34),
+                          child: CircularProgressIndicator(),
+                        ),
+                      )
+                    else if (_error != null)
+                      EmptyState(
+                        icon: Icons.cloud_off_rounded,
+                        title: tr('Téléchargements indisponibles'),
+                        message: _error!,
+                        action: FilledButton.icon(
+                          onPressed: _refresh,
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: Text(tr('Réessayer')),
+                        ),
+                      )
+                    else if (_jobs.isEmpty)
+                      EmptyState(
+                        icon: Icons.download_for_offline_outlined,
+                        title: tr('Aucun téléchargement'),
+                        message: tr(
+                          'Ouvre un film ou une série et choisis « Télécharger ». Les fichiers iront dans {0}.',
+                          [downloadFolder()],
+                        ),
+                      )
+                    else
+                      ..._buildShelves(),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),
@@ -412,8 +550,17 @@ class _DownloadRow extends StatelessWidget {
     required this.onPlay,
     required this.onDelete,
     required this.onFirst,
+    required this.selected,
+    required this.onSelect,
+    required this.onShare,
+    required this.onFolder,
   });
 
+  /// Null when nothing is being chosen.
+  final bool? selected;
+  final VoidCallback onSelect;
+  final VoidCallback? onShare;
+  final VoidCallback onFolder;
   final DownloadJob job;
   final bool showPoster;
   final VoidCallback onPause;
@@ -466,7 +613,7 @@ class _DownloadRow extends StatelessWidget {
         details: details,
         progress: job.percent / 100,
         active: running,
-        error: failed ? _reason(job.error) : '',
+        error: failed ? reasonOf(job.error) : '',
         action: job.status == 'pausing' ? null : action,
         actionIcon: icon,
         actionLabel: tooltip,
@@ -479,7 +626,8 @@ class _DownloadRow extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: onPlay,
+        onTap: selected == null ? onPlay : onSelect,
+        onLongPress: onSelect,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(
@@ -527,12 +675,24 @@ class _DownloadRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton(
-                tooltip: tr('Supprimer'),
-                onPressed: onDelete,
-                color: AppColors.muted,
-                icon: const Icon(Icons.delete_outline_rounded),
-              ),
+              if (selected != null)
+                Checkbox(value: selected, onChanged: (_) => onSelect())
+              else
+                PopupMenuButton<VoidCallback>(
+                  tooltip: tr('Options'),
+                  color: AppColors.surfaceAlt,
+                  iconColor: AppColors.muted,
+                  onSelected: (action) => action(),
+                  itemBuilder: (context) => [
+                    for (final (action, label) in [
+                      if (onShare != null) (onShare!, tr('Partager')),
+                      (onFolder, tr('Ouvrir le dossier')),
+                      (onSelect, tr('Choisir')),
+                      (onDelete, tr('Supprimer')),
+                    ])
+                      PopupMenuItem(value: action, child: Text(label)),
+                  ],
+                ),
             ],
           ),
         ),
@@ -655,11 +815,34 @@ class _FolderHeader extends StatelessWidget {
   }
 }
 
+/// "850 Ko/s" and "1.2 Mo/s" together, in bytes per second.
+@visibleForTesting
+double totalSpeed(Iterable<String> speeds) => speeds.fold(0, (sum, speed) {
+  final match = RegExp(r'([\d.]+) ([KM])o/s').firstMatch(speed);
+  final value = double.tryParse(match?[1] ?? '') ?? 0;
+  return sum + value * (match?[2] == 'M' ? 1e6 : 1e3);
+});
+
 /// The engine explains itself in French; what the network says is technical.
+@visibleForTesting
+String reasonOf(String error) {
+  // "Reason. Nouvel essai automatique dans 5 min."
+  final retry = RegExp(r'\s*Nouvel essai automatique dans (\d+) (h|min)\.$')
+      .firstMatch(error);
+  if (retry == null) return _reason(error);
+  final again = retry[2] == 'h'
+      ? tr('Nouvel essai automatique dans {0} h.', [retry[1]])
+      : tr('Nouvel essai automatique dans {0} min.', [retry[1]]);
+  return '${_reason(error.substring(0, retry.start))} $again';
+}
+
 String _reason(String error) =>
-    RegExp(r'request failed|error sending|https?://|HTTP \d').hasMatch(error)
+    error.contains('\n') ||
+        RegExp(
+          r'request failed|error sending|https?://|HTTP \d|ERROR|WARNING|[{<`]',
+        ).hasMatch(error)
     ? errorText(error)
-    : error;
+    : tr(error);
 
 String _statusLabel(String status) => switch (status) {
   'queued' => tr('En attente'),

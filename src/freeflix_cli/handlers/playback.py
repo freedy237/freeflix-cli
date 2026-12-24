@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 from ..cli_utils import (
     console,
@@ -12,6 +13,7 @@ from ..cli_utils import (
     spinner,
 )
 from ..player_manager import (
+    download_needs_relay,
     next_episode_asked,
     prepare_playback,
     stream_was_dead,
@@ -521,7 +523,22 @@ def play_episode_flow(
             title=window_title,
             subtitle_url=subtitle_url,
             is_direct=direct_media,
+            relay_download=True,
         )
+        if not success and download_needs_relay():
+            others = [p for p in supported_players if p is not selected_player]
+            if others:
+                print_info(t("This player does not give the file: trying the "
+                             "others…"))
+                if _download_one_episode(
+                        provider_name, series_title, season_title,
+                        SimpleNamespace(title=episode.title, players=others,
+                                        url=getattr(episode, "url", "")),
+                        series_url, season_url, logo_url, headers,
+                        window_title):
+                    return True
+            print_warning(t("No player gives this file for now. Try again "
+                            "later, or in another language."))
 
         if success:
             _LAST_SERVER.clear()

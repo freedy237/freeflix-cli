@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../core/i18n.dart';
 import '../../core/releases.dart';
 import '../../core/shown.dart';
+import '../../core/titles.dart';
 import '../../src/rust/api/releases.dart';
 import '../../core/error_text.dart';
 import '../../core/history_actions.dart';
@@ -28,7 +30,36 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
   List<FollowedSeries> _followed = const [];
   List<Release> _releases = const [];
   bool _loading = true;
+
+  /// Of the history and of the list: one may fail without the other.
   String? _error;
+
+  static const _step = 60;
+  int _shown = _step;
+  final _search = TextEditingController();
+
+  /// 'recent', 'title' or 'unfinished'.
+  String _order = 'recent';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  List<HistoryEntry> get _sorted {
+    final wanted = plain(_search.text).trim();
+    final found = _history
+        .where((entry) => plain(entry.seriesTitle).contains(wanted))
+        .where((entry) => _order != 'unfinished' || !entry.watched)
+        .toList();
+    if (_order == 'title') {
+      found.sort(
+        (a, b) => plain(a.seriesTitle).compareTo(plain(b.seriesTitle)),
+      );
+    }
+    return found;
+  }
 
   @override
   void onShown() => _load();
@@ -45,28 +76,36 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
       _loading = _history.isEmpty && _followed.isEmpty;
       _error = null;
     });
-    try {
-      final history = await continueWatching(limit: 100)
-          .timeout(const Duration(seconds: 10));
-      final followed = await followedSeries().timeout(
-        const Duration(seconds: 10),
-      );
-      if (!mounted) return;
-      setState(() {
-        _history = history;
-        _followed = followed;
-        _releases = releases();
-        _loading = false;
-      });
-      // Shown now: the badge of the menu has done its work.
-      unawaited(releasesSeen());
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = errorText(error);
-      });
+    Object? failure;
+    Future<List<T>?> read<T>(Future<List<T>> Function() ask) async {
+      try {
+        return await ask().timeout(const Duration(seconds: 10));
+      } catch (error) {
+        failure ??= error;
+        return null;
+      }
     }
+
+    final (history, followed) = await (
+      read(() => continueWatching(limit: 2000)),
+      read(followedSeries),
+    ).wait;
+    var fresh = _releases;
+    try {
+      fresh = releases();
+    } catch (_) {
+      // Only a rail.
+    }
+    if (!mounted) return;
+    setState(() {
+      _history = history ?? _history;
+      _followed = followed ?? _followed;
+      _releases = fresh;
+      _loading = false;
+      _error = failure == null ? null : errorText(failure!);
+    });
+    // Shown now: the badge of the menu has done its work.
+    unawaited(releasesSeen());
   }
 
   Future<void> _resume(HistoryEntry entry) async {
@@ -84,36 +123,105 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
     if (mounted) await _load();
   }
 
-  Future<void> _deleteHistory(HistoryEntry entry) async {
+  Future<void> _deleteHistory(HistoryEntry entry) =>
+      forgetHistoryEntry(context, entry, () {
+        if (mounted) unawaited(_load());
+      });
+
+  Future<void> _follow(FollowedSeries entry, bool followed) => setFollowed(
+    provider: entry.source,
+    seriesTitle: entry.title,
+    seriesUrl: entry.seriesUrl,
+    seasonUrl: entry.seasonUrl,
+    image: entry.image,
+    kind: entry.kind,
+    followed: followed,
+  );
+
+  Future<void> _unfollow(FollowedSeries entry) async {
+    final messenger = ScaffoldMessenger.of(context);
     try {
-      await removeHistoryEntry(
-        provider: entry.source,
-        seriesTitle: entry.seriesTitle,
-      ).timeout(const Duration(seconds: 10));
-      if (mounted) await _load();
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
+      await _follow(entry, false);
+      if (mounted) unawaited(_load());
+      messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text(
-              tr('Suppression impossible : {0}', [errorText(error)]),
+            persist: false,
+            duration: const Duration(seconds: 7),
+            content: Text(tr('« {0} » retiré de ta liste.', [entry.title])),
+            action: SnackBarAction(
+              label: tr('Annuler'),
+              onPressed: () async {
+                try {
+                  await _follow(entry, true);
+                } catch (_) {
+                  // Its page can put it back.
+                }
+                if (mounted) unawaited(_load());
+              },
             ),
           ),
         );
+    } catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(errorText(error))));
     }
+  }
+
+  Widget _followedRail(String title, List<FollowedSeries> entries) => Rail(
+    title: title,
+    gutter: 0,
+    itemCount: entries.length,
+    itemBuilder: (context, index) => PosterCard(
+      image: entries[index].image,
+      title: entries[index].title,
+      subtitle: trName(entries[index].lastEpisodeTitle),
+      icon: entries[index].kind == 'movie'
+          ? Icons.movie_rounded
+          : Icons.tv_rounded,
+      onTap: () => _openFollowed(entries[index]),
+      onMenu: () => _followedMenu(entries[index]),
+    ),
+  );
+
+  Future<void> _followedMenu(FollowedSeries entry) async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              autofocus: true,
+              leading: const Icon(Icons.info_outline_rounded),
+              title: Text(tr('Voir la fiche')),
+              onTap: () => Navigator.pop(sheet, 'page'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.bookmark_remove_outlined),
+              title: Text(tr('Retirer de ma liste')),
+              onTap: () => Navigator.pop(sheet, 'remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (chosen == 'page') await _openFollowed(entry);
+    if (chosen == 'remove') await _unfollow(entry);
   }
 
   @override
   Widget build(BuildContext context) {
+    final sorted = _sorted;
     return SafeArea(
       child: RefreshIndicator(
         color: AppColors.accent,
         backgroundColor: AppColors.surface,
         onRefresh: _load,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
+        child: PageScroll(
           padding: pagePadding(context, top: 34),
           child: Center(
             child: ConstrainedBox(
@@ -137,7 +245,9 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                         child: CircularProgressIndicator(),
                       ),
                     )
-                  else if (_error != null)
+                  else if (_error != null &&
+                      _history.isEmpty &&
+                      _followed.isEmpty)
                     EmptyState(
                       icon: Icons.cloud_off_rounded,
                       title: tr('Liste indisponible'),
@@ -151,9 +261,14 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                   else if (_history.isEmpty && _followed.isEmpty)
                     EmptyState(
                       icon: Icons.bookmark_add_outlined,
-                      title: tr('Votre liste est encore vide'),
+                      title: tr('Ta liste est encore vide'),
                       message: tr(
-                        'Tes séries suivies et tes lectures en cours apparaîtront ici.',
+                        'Tes titres suivis et tes lectures en cours apparaîtront ici.',
+                      ),
+                      action: FilledButton.icon(
+                        onPressed: () => context.go('/search'),
+                        icon: const Icon(Icons.search_rounded, size: 18),
+                        label: Text(tr('Trouver un film ou une série')),
                       ),
                     )
                   else ...[
@@ -161,6 +276,7 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                       Rail(
                         title: tr('Nouveautés de tes séries'),
                         gutter: 0,
+                        onMore: () => context.go('/notifications'),
                         itemCount: _releases.length,
                         itemBuilder: (context, index) {
                           final release = _releases[index];
@@ -169,50 +285,81 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                             title: release.title,
                             subtitle: releaseLabel(release),
                             icon: Icons.fiber_new_rounded,
-                            onTap: () => context.push(
-                              Uri(
-                                path: '/detail',
-                                queryParameters: {
-                                  'source': release.source,
-                                  'url': release.url,
-                                  'kind': release.source.contains('Anim')
-                                      ? 'anime'
-                                      : 'series',
-                                  'title': release.title,
-                                  'image': release.image,
-                                  'keep': '1',
-                                },
-                              ).toString(),
-                            ),
+                            onTap: () => context.push(releasePage(release)),
                           );
                         },
                       ),
-                    if (_followed.isNotEmpty) ...[
-                      Rail(
-                        title: tr('Séries suivies'),
-                        gutter: 0,
-                        itemCount: _followed.length,
-                        itemBuilder: (context, index) => PosterCard(
-                          image: _followed[index].image,
-                          title: _followed[index].title,
-                          subtitle: trName(_followed[index].lastEpisodeTitle),
-                          icon: Icons.tv_rounded,
-                          onTap: () => _openFollowed(_followed[index]),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(color: AppColors.warning),
                         ),
                       ),
-                    ],
+                    for (final (title, films) in [
+                      (tr('Séries suivies'), false),
+                      (tr('Films à voir'), true),
+                    ])
+                      if (_followed
+                              .where((one) => (one.kind == 'movie') == films)
+                              .toList()
+                          case final entries when entries.isNotEmpty)
+                        _followedRail(title, entries),
                     if (_history.isNotEmpty) ...[
                       SectionHeader(
                         title: tr('Historique'),
                         subtitle: trCount(
-                          _history.length,
+                          sorted.length,
                           '{0} titre',
                           '{0} titres',
                         ),
                       ),
+                      if (_history.length > 6) ...[
+                        RemoteField(
+                          child: TextField(
+                            controller: _search,
+                            onChanged: (_) => setState(() => _shown = _step),
+                            decoration: InputDecoration(
+                              hintText: tr('Chercher dans l’historique'),
+                              prefixIcon: const Icon(Icons.search_rounded),
+                              suffixIcon: _search.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: tr('Effacer'),
+                                      onPressed: () => setState(_search.clear),
+                                      icon: const Icon(Icons.close_rounded),
+                                    ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final (value, label) in [
+                              ('recent', tr('Récents')),
+                              ('title', tr('De A à Z')),
+                              ('unfinished', tr('Non terminés')),
+                            ])
+                              ChoiceChip(
+                                label: Text(label),
+                                showCheckmark: false,
+                                selected: _order == value,
+                                onSelected: (_) => setState(() {
+                                  _order = value;
+                                  _shown = _step;
+                                }),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      if (sorted.isEmpty) Text(tr('Aucun résultat')),
                       ColumnsLayout(
                         children: [
-                          for (final entry in _history)
+                          for (final entry in sorted.take(_shown))
                             _HistoryTile(
                               entry: entry,
                               onTap: () => _resume(entry),
@@ -221,6 +368,17 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                             ),
                         ],
                       ),
+                      // Shown as it is asked for: a long history stays light.
+                      if (sorted.length > _shown)
+                        Center(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: OutlinedButton(
+                              onPressed: () => setState(() => _shown += _step),
+                              child: Text(tr('Afficher la suite')),
+                            ),
+                          ),
+                        ),
                     ],
                   ],
                 ],

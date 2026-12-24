@@ -5,7 +5,15 @@ import 'package:freeflix_app/features/search/search_page.dart';
 import 'package:freeflix_app/src/rust/api/search.dart';
 
 SearchHit _hit(String source, String title, {String kind = 'anime'}) =>
-    SearchHit(source: source, title: title, url: title, image: '', kind: kind);
+    SearchHit(
+      source: source,
+      title: title,
+      url: title,
+      image: '',
+      kind: kind,
+      year: '',
+      genres: const [],
+    );
 
 void main() {
   test('typing mistakes', () {

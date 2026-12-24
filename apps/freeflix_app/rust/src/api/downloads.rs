@@ -266,6 +266,7 @@ fn player_to_json(player: &PlayOption) -> Value {
         "headers": headers,
         "language": &player.language,
         "slot": &player.slot_json,
+        "decryption_key": &player.decryption_key,
     })
 }
 
@@ -280,6 +281,7 @@ fn player_from_value(value: &Value) -> Option<PlayOption> {
             .collect(),
         language: text_field(object, "language"),
         slot_json: text_field(object, "slot"),
+        decryption_key: text_field(object, "decryption_key"),
     })
 }
 
@@ -400,6 +402,31 @@ fn state_to_json(jobs: &[DownloadJob], specs: &HashMap<String, DownloadSpec>) ->
     })
 }
 
+/// An iPhone moves the folder of an application at each update: the videos are
+/// still there, under another name. `None` when nothing has to change.
+fn followed_folder(path: &Path, root: &Path) -> Option<PathBuf> {
+    let text = path.to_str()?;
+    let (before, inside) = text.split_once("/Documents")?;
+    let moved = before.contains("/Containers/Data/Application/") && !path.starts_with(root);
+    (moved && (inside.is_empty() || inside.starts_with('/')))
+        .then(|| root.join(inside.trim_start_matches('/')))
+}
+
+fn follow_folder(state: &mut LoadedState, root: &Path) {
+    for job in &mut state.jobs {
+        if let Some(path) = followed_folder(Path::new(&job.path), root) {
+            job.path = path.to_string_lossy().into_owned();
+        }
+    }
+    for spec in state.specs.values_mut() {
+        for path in [&mut spec.out_dir, &mut spec.temp_dir] {
+            if let Some(moved) = followed_folder(path, root) {
+                *path = moved;
+            }
+        }
+    }
+}
+
 fn load_state_file(path: &Path) -> LoadedState {
     let mut state = LoadedState::default();
     let Ok(text) = fs::read_to_string(path) else {
@@ -493,6 +520,9 @@ fn startup_state(path: Option<&Path>) -> LoadedState {
         Some(path) => load_state_file(path),
         None => LoadedState::default(),
     };
+    if cfg!(target_os = "ios") {
+        follow_folder(&mut state, &default_root());
+    }
     let changed = normalize_loaded_state(&mut state.jobs, &mut state.specs);
     if changed {
         if let Some(path) = path {
@@ -841,6 +871,21 @@ fn owns_queue() -> bool {
 
 /// Continue what was going on when the app was closed.
 pub fn resume_interrupted_downloads() {
+    // What failed the last time deserves another chance, without a button.
+    let mut again = false;
+    if let Ok(mut all) = jobs().lock() {
+        for job in all.iter_mut().filter(|job| job.status == "error" && job.error != DAMAGED) {
+            if job.error.contains("Disque plein") || job.error.contains(native_download::NO_SPACE) {
+                continue;
+            }
+            job.status = "queued".to_string();
+            job.error.clear();
+            again = true;
+        }
+    }
+    if again {
+        persist_state();
+    }
     pump_queue();
 }
 
@@ -906,23 +951,54 @@ fn finish_with_error(id: &str, error: String) {
             job.error = error;
         }
     });
-    if failed && again {
-        retry_later(id);
+    if failed && !(again && retry_later(id)) {
+        tell_failed(id);
     }
+}
+
+/// Said once, when it has failed for a while or needs somebody.
+fn tell_failed(id: &str) {
+    let title = jobs()
+        .lock()
+        .ok()
+        .and_then(|all| all.iter().find(|job| job.id == id).map(|job| job.title.clone()))
+        .unwrap_or_default();
+    let text = if super::language::language_prefs().interface == "en" {
+        "Download failed: open FreeFlix to see why"
+    } else {
+        "Téléchargement échoué : ouvre FreeFlix pour voir pourquoi"
+    };
+    android::tell_finished(&title, text);
 }
 
 /// A host that refuses today often answers an hour later: nobody should have
 /// to come back and press a button for the missing episode of a season.
-fn retry_later(id: &str) {
+///
+/// False when nothing more will be tried, or when it is time to say so.
+fn retry_later(id: &str) -> bool {
     static TRIES: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
     let Ok(mut tries) = TRIES.lock() else {
-        return;
+        return false;
     };
     let done = tries.get_or_insert_default().entry(id.to_string()).or_default();
-    let Some(pause) = retry_pauses().get(*done).copied() else {
-        return;
+    let pauses = retry_pauses();
+    // Then a few times a day: a host can stay down for a night.
+    let Some(pause) = pauses.get((*done).min(pauses.len() - 1)).copied() else {
+        return false;
     };
+    if *done >= LAST_RETRY {
+        return false;
+    }
     *done += 1;
+    let quiet = *done != pauses.len();
+    // Said on the screen as well: nothing to press.
+    let minutes = pause.as_secs() / 60;
+    let next = if minutes >= 60 {
+        format!("Nouvel essai automatique dans {} h.", minutes / 60)
+    } else {
+        format!("Nouvel essai automatique dans {} min.", minutes.max(1))
+    };
+    update_job(id, |job| job.error = format!("{} {next}", job.error.trim_end()));
     let id = id.to_string();
     thread::spawn(move || {
         thread::sleep(pause);
@@ -931,14 +1007,17 @@ fn retry_later(id: &str) {
             resume_download(id);
         }
     });
+    quiet
 }
 
-fn retry_pauses() -> [Duration; 3] {
+const LAST_RETRY: usize = 12;
+
+fn retry_pauses() -> [Duration; 4] {
     #[cfg(test)]
     if tests::HURRY.load(std::sync::atomic::Ordering::Relaxed) {
-        return [Duration::from_secs(1); 3];
+        return [Duration::from_secs(1); 4];
     }
-    [5, 20, 60].map(|minutes| Duration::from_secs(minutes * 60))
+    [5, 20, 60, 180].map(|minutes| Duration::from_secs(minutes * 60))
 }
 
 /// Settle a job the user paused, cancelled or removed.
@@ -1188,7 +1267,8 @@ fn run_job(id: &str) {
     };
     update_job(id, |job| job.error.clear());
     if let Err(error) = fs::create_dir_all(&spec.temp_dir) {
-        finish_with_error(id, format!("Dossier de téléchargement inaccessible : {error}"));
+        eprintln!("[downloads] {error}");
+        finish_with_error(id, "Dossier de téléchargement inaccessible.".to_string());
         return;
     }
 
@@ -1222,13 +1302,14 @@ fn run_job(id: &str) {
     let mut attempts = 0;
     let mut second_round = false;
     let mut looked_elsewhere = false;
+    let mut forgiving = false;
     let mut stale = now_unix() - spec.resolved_at > LINK_LIFETIME_SECONDS;
     loop {
         let before = job_percent(id);
         let outcome = if spec.url.is_empty() && !spec.players.is_empty() {
             // Not started yet: look for the wanted quality among the players.
             if switch_player(&mut spec, &mut untried) {
-                run_download(&spec)
+                run_download(&spec, forgiving)
             } else {
                 Outcome::Failed("aucun lecteur ne répond".to_string())
             }
@@ -1236,12 +1317,12 @@ fn run_job(id: &str) {
             match resolve_player(&spec.source, &spec.players[0], spec.height) {
                 Ok((link, _)) => {
                     store_link(&mut spec, link);
-                    run_download(&spec)
+                    run_download(&spec, forgiving)
                 }
                 Err(error) => Outcome::Failed(error.to_string()),
             }
         } else {
-            run_download(&spec)
+            run_download(&spec, forgiving)
         };
         // A pause pressed at the very end must not hide a finished file.
         if matches!(outcome, Outcome::Done)
@@ -1312,6 +1393,13 @@ fn run_job(id: &str) {
                     switched = switch_player(&mut spec, &mut untried);
                 }
             }
+            if !switched && !full && !forgiving && !spec.players.is_empty() {
+                // The last chance: the same players, without the pieces that
+                // nobody gives.
+                forgiving = true;
+                untried = spec.players.len();
+                switched = switch_player(&mut spec, &mut untried);
+            }
             if !switched {
                 if current_status(id) == "running" {
                     finish_with_error(id, friendly_error(&error, spec.players.is_empty()));
@@ -1346,10 +1434,39 @@ fn friendly_error(error: &str, unknown_player: bool) -> String {
         return "Le lien a expiré. Supprime cette tâche et relance le téléchargement depuis la fiche."
             .to_string();
     }
-    if error.is_empty() {
-        return "Le téléchargement n'a pas pu se terminer.".to_string();
+    plain_reason(error)
+}
+
+/// One sentence for the viewer. What the tools and the network say is technical:
+/// it goes to the journal, never on the screen.
+fn plain_reason(error: &str) -> String {
+    let lower = error.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    let technical = error.lines().count() > 1
+        || error.chars().count() > 160
+        || error.contains(['{', '<', '[', '`'])
+        || says(&[
+            "error", "warning", "traceback", "://", "http ", "request failed", "exit code",
+            "failed to", "unable to", "panicked", "invalid", "timed out",
+        ]);
+    if !technical && !error.is_empty() {
+        return error.to_string();
     }
-    error.chars().take(1200).collect()
+    if !error.is_empty() {
+        eprintln!("[downloads] {error}");
+    }
+    let reason = if says(&["timed out", "timeout"]) {
+        "Le serveur met trop de temps à répondre."
+    } else if says(&["error sending", "connect", "dns", "reset", "resolve", "network"]) {
+        "Le serveur est injoignable pour le moment."
+    } else if says(&["401", "403", "404", "410", "forbidden", "not found", "unsupported url"]) {
+        "Aucun lecteur ne donne ce fichier pour le moment."
+    } else if says(&["permission denied", "read-only", "os error 13", "os error 30"]) {
+        "Impossible d'écrire dans le dossier de téléchargement."
+    } else {
+        "Le téléchargement n'a pas pu se terminer."
+    };
+    reason.to_string()
 }
 
 fn complete_job(id: &str, spec: &DownloadSpec) {
@@ -1503,7 +1620,7 @@ fn ytdlp_arguments(spec: &DownloadSpec) -> Vec<String> {
 
 /// yt-dlp does not exist on phones.
 fn only_native() -> bool {
-    cfg!(target_os = "android")
+    cfg!(any(target_os = "android", target_os = "ios"))
         || std::env::var("FREEFLIX_NATIVE_DOWNLOADS").is_ok_and(|value| value == "1")
 }
 
@@ -1519,27 +1636,32 @@ fn started_by_ytdlp(temp_dir: &Path) -> bool {
 
 /// The built-in downloader asks like a browser and never loses the sound; the
 /// pages and formats it does not know are for yt-dlp.
-fn run_download(spec: &DownloadSpec) -> Outcome {
+///
+/// `forgiving` accepts the few pieces that no host has any more.
+fn run_download(spec: &DownloadSpec, forgiving: bool) -> Outcome {
     if only_native() {
-        return run_native(spec);
+        return run_native(spec, forgiving);
     }
     let path = spec.url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
     if !is_media_url(&spec.url) || path.ends_with(".mpd") || started_by_ytdlp(&spec.temp_dir) {
         return match run_ytdlp(spec) {
-            Outcome::Failed(error) if error.contains("403") => match run_native(spec) {
-                Outcome::Failed(_) => Outcome::Failed(error),
-                other => other,
-            },
+            Outcome::Failed(error) if !error.contains("No space left") => {
+                match run_native(spec, forgiving) {
+                    Outcome::Failed(_) => Outcome::Failed(error),
+                    other => other,
+                }
+            }
             other => other,
         };
     }
-    run_native(spec)
+    run_native(spec, forgiving)
 }
 
-fn run_native(spec: &DownloadSpec) -> Outcome {
+fn run_native(spec: &DownloadSpec, forgiving: bool) -> Outcome {
     let id = spec.id.as_str();
     let saved = Mutex::new(Instant::now());
     let request = native_download::Request {
+        forgiving,
         url: &spec.url,
         headers: &spec.headers,
         height: spec.height,
@@ -1626,8 +1748,14 @@ fn run_ytdlp(spec: &DownloadSpec) -> Outcome {
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return run_native(spec),
-        Err(error) => return Outcome::Failed(format!("Impossible de lancer yt-dlp : {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return run_native(spec, false)
+        }
+        Err(error) => {
+            // Blocked or damaged: the built-in one does most of the work.
+            eprintln!("[downloads] yt-dlp: {error}");
+            return run_native(spec, false);
+        }
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -2046,6 +2174,15 @@ fn clear_damaged(id: &str) {
     }
 }
 
+/// Make a downloaded video readable from start to end when its clock starts
+/// again in the middle. True when the file was changed. Slow for a long video.
+pub fn repair_video(path: String) -> Result<bool> {
+    let Some((_, file)) = safe_download_path(Path::new(&path)) else {
+        return Ok(false);
+    };
+    crate::clock::repair(&file)
+}
+
 pub fn pause_all_downloads() {
     for job in download_jobs() {
         if matches!(job.status.as_str(), "queued" | "running") {
@@ -2309,6 +2446,25 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    #[test]
+    fn nobody_reads_the_words_of_a_tool() {
+        let raw = [
+            "WARNING: [generic] Falling back\nERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden",
+            "Traceback (most recent call last):\n  File \"yt_dlp/x.py\", line 1",
+            "request failed: error sending request for uri (https://a.b/c.ts?token=1)",
+            "<html><head><title>502</title>",
+            "HTTP 404",
+        ];
+        for text in raw {
+            let said = friendly_error(text, false);
+            assert!(said.ends_with('.') && said.lines().count() == 1, "{said}");
+            for word in ["ERROR", "http", "HTTP", "<", "File"] {
+                assert!(!said.contains(word), "{said}");
+            }
+        }
+        assert_eq!(friendly_error("cette vidéo est vide", false), "cette vidéo est vide");
+    }
+
     struct TempDir(PathBuf);
 
     impl Drop for TempDir {
@@ -2401,6 +2557,7 @@ mod tests {
                 }],
                 language: "VF".to_string(),
                 slot_json: String::new(),
+                decryption_key: String::new(),
             }],
             episode_url: String::new(),
             height: 1080,
@@ -2459,6 +2616,22 @@ mod tests {
         assert_eq!(job.folder, "From/Saison 1");
         assert_eq!(job.title, "From - S01E03 - Choosing Day");
         assert_eq!((job.quality.as_str(), job.status.as_str()), ("1080p", "completed"));
+    }
+
+    #[test]
+    fn the_videos_of_an_iphone_are_found_after_an_update() {
+        let root = Path::new("/var/mobile/Containers/Data/Application/NEW/Documents");
+        let moved = |path: &str| {
+            followed_folder(Path::new(path), root).map(|path| path.to_string_lossy().into_owned())
+        };
+        let old = "/var/mobile/Containers/Data/Application/OLD/Documents";
+        assert_eq!(
+            moved(&format!("{old}/Dune/Dune.mp4")).unwrap(),
+            "/var/mobile/Containers/Data/Application/NEW/Documents/Dune/Dune.mp4"
+        );
+        assert_eq!(moved(&root.join("a.mp4").to_string_lossy()), None);
+        assert_eq!(moved("/home/me/Documents/a.mp4"), None);
+        assert_eq!(moved(""), None);
     }
 
     #[test]
@@ -2775,6 +2948,7 @@ mod tests {
             headers: Vec::new(),
             language: String::new(),
             slot_json: String::new(),
+            decryption_key: String::new(),
         };
         let start = |title: &str, players: Vec<PlayOption>| {
             start_download(
@@ -2887,6 +3061,7 @@ mod tests {
             headers: Vec::new(),
             language: String::new(),
             slot_json: String::new(),
+            decryption_key: String::new(),
         };
         let episode = EpisodeOption { title: "Un".into(), url: "x".into(), players: vec![player] };
         download_season("GoldenMS".into(), vec![episode], "Panne/Saison 1".into(), 720, String::new()).unwrap();
@@ -2921,6 +3096,7 @@ mod tests {
             headers: Vec::new(),
             language: "VF".to_string(),
             slot_json: String::new(),
+            decryption_key: String::new(),
         };
         let episode = EpisodeOption {
             title: "Frieren - S02E01".to_string(),
@@ -2962,6 +3138,7 @@ mod tests {
             headers: Vec::new(),
             language: String::new(),
             slot_json: String::new(),
+            decryption_key: String::new(),
         };
         let cases: &[(&str, &[&str])] = &[
             ("normal", &["ok/ts/p.m3u8"]),
@@ -3097,6 +3274,7 @@ mod tests {
                     headers: Vec::new(),
                     language: String::new(),
                     slot_json: String::new(),
+                    decryption_key: String::new(),
                 })
                 .collect();
             let episode = EpisodeOption {

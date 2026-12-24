@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'subtitles.dart';
 
-// These functions are ignored because they are not marked as `pub`: `beside`, `fetch`, `remove`, `target`, `without_year`
+// These functions are ignored because they are not marked as `pub`: `beside`, `fetch`, `readable`, `remove`, `target`
 
 void setDownloadSubtitles({required String language}) => RustLib.instance.api
     .crateApiSidecarSetDownloadSubtitles(language: language);

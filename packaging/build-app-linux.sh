@@ -2,14 +2,15 @@
 # Build an installable .deb for the Flutter desktop app.
 #
 # Usage: packaging/build-app-linux.sh [outdir]
-# Honors SKIP_BUILD=1 to reuse apps/freeflix_app/build/linux/x64/release.
+# Honors SKIP_BUILD=1 to reuse apps/freeflix_app/build/linux/<x64|arm64>/release.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/flutter-env.sh"
 APP="$ROOT/apps/freeflix_app"
 OUT="${1:-$ROOT/dist/app-linux}"
-BUNDLE="$APP/build/linux/x64/release/bundle"
+case "$(uname -m)" in aarch64) BUILT_FOR=arm64 ;; *) BUILT_FOR=x64 ;; esac
+BUNDLE="$APP/build/linux/$BUILT_FOR/release/bundle"
 mkdir -p "$OUT"
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then

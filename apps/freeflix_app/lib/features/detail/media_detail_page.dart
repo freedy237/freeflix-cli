@@ -5,16 +5,26 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../design/smooth_scroll.dart';
 import '../../app/router.dart';
+import '../../core/bitrate.dart';
 import '../../core/i18n.dart';
 import '../../core/error_text.dart';
 import '../../design/poster.dart';
 import '../../core/download_names.dart';
+import '../../core/anilist_link.dart' show openInBrowser;
 import '../../core/facts.dart';
+import '../../core/folders.dart' show shareText;
+import '../../core/network.dart';
+import '../../core/next_season.dart';
+import '../../core/prefs.dart';
+import '../../design/rail.dart';
+import '../../src/rust/api/for_you.dart';
 import '../../core/preload.dart';
 import '../../src/rust/api/elsewhere.dart';
 import '../../src/rust/api/known_pages.dart';
 import '../../core/sizes.dart';
+import '../../core/titles.dart' show plain;
 import '../../src/rust/api/schedule.dart';
 import '../../src/rust/api/search.dart';
 import 'match_header.dart';
@@ -87,6 +97,34 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   bool _busy = false;
   bool _following = false;
   bool _autoplayed = false;
+
+  /// A film marked or played to its end.
+  bool _filmWatched = false;
+  List<MediaCard> _similar = const [];
+
+  /// Episodes shown at once in a long season.
+  static const _slice = 50;
+  int? _sliceShown;
+  final _episodeSearch = TextEditingController();
+
+  /// Of the search for a player before a download; another number cancels.
+  int _downloadSearch = 0;
+
+  /// Every step of the opening shares the same patience: added up, they went
+  /// over three minutes.
+  final _opening = Stopwatch();
+
+  Duration _upTo(int seconds) {
+    final left = 75 - _opening.elapsed.inSeconds;
+    return Duration(seconds: left.clamp(6, seconds));
+  }
+
+  @override
+  void dispose() {
+    _episodeSearch.dispose();
+    super.dispose();
+  }
+
   bool _showPlayerList = false;
   HistoryEntry? _lastWatched;
   Map<String, ResumeInfo> _progress = const {};
@@ -156,10 +194,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   Future<MediaDetail> _openPage() async {
     Object failure;
     try {
-      final detail = await Preload.open(
-        _source,
-        _url,
-      ).timeout(const Duration(seconds: 50));
+      final detail = await Preload.open(_source, _url).timeout(_upTo(40));
       if (!_isEmpty(detail) || widget.kind == 'live') return detail;
       failure = tr('Ce titre n’est plus sur cette source.');
     } on TimeoutException {
@@ -177,13 +212,13 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         query: seriesName(widget.title),
         source: _source,
         full: false,
-      ).timeout(const Duration(seconds: 30));
+      ).timeout(_upTo(20));
       final hit = sameTitle(hits, widget.title);
       if (hit != null && hit.url != _url) {
         final detail = await openMedia(
           source: _source,
           url: hit.url,
-        ).timeout(const Duration(seconds: 50));
+        ).timeout(_upTo(40));
         if (!_isEmpty(detail)) {
           _url = hit.url;
           unawaited(_repairFollowed());
@@ -210,6 +245,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         seriesUrl: _url,
         seasonUrl: _url,
         image: _image,
+        kind: _kind == 'movie' ? 'movie' : '',
         followed: true,
       );
     } catch (_) {
@@ -219,7 +255,34 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
   bool _searchedAgain = false;
 
+  /// Ask the source again, the page staying in place.
+  Future<void> _refresh() async {
+    if (_busy || _detail == null) return;
+    _opening
+      ..reset()
+      ..start();
+    try {
+      final detail = await _openPage();
+      if (!mounted) return;
+      setState(() => _detail = detail);
+      final wanted = _selectedSeason;
+      if (_isSeries) {
+        final season =
+            detail.seasons.where((one) => one.url == wanted?.url).firstOrNull ??
+            detail.seasons.firstOrNull;
+        if (season != null) await _loadSeason(season, quiet: true);
+      } else {
+        await _refreshProgress();
+      }
+    } catch (error) {
+      if (mounted) _snack(errorText(error));
+    }
+  }
+
   Future<void> _load() async {
+    _opening
+      ..reset()
+      ..start();
     setState(() {
       _loading = true;
       _error = null;
@@ -293,8 +356,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           await _openCurrentSeason();
         }
       } else {
-        await _refreshLastWatched();
+        await _refreshProgress();
       }
+      if (mounted) unawaited(_findSimilar());
       if (mounted && widget.autoplay && !_autoplayed) {
         _autoplayed = true;
         await _playMain();
@@ -307,6 +371,22 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         _loading = false;
         _error = errorText(error);
       });
+    }
+  }
+
+  Future<void> _findSimilar() async {
+    final detail = _detail;
+    if (detail == null || detail.kind == 'live' || savingData) return;
+    if (detail.info.genres.isEmpty || _similar.isNotEmpty) return;
+    try {
+      final found = await similarTitles(
+        title: _title,
+        genres: detail.info.genres,
+        isMovie: !_isSeries,
+      ).timeout(const Duration(seconds: 25));
+      if (mounted) setState(() => _similar = found);
+    } catch (_) {
+      // The page is complete without.
     }
   }
 
@@ -345,7 +425,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           subtitle: '',
         ),
         language: language,
-      ).timeout(const Duration(seconds: 40));
+      ).timeout(_upTo(30));
       if (card == null) return false;
       _source = card.source;
       _url = card.url;
@@ -413,6 +493,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   /// Button "Regarder en anglais" / "Regarder en français".
   Future<void> _switchLanguage() async {
     final wanted = _otherLanguage;
+    _opening
+      ..reset()
+      ..start();
     setState(() => _busy = true);
     final found = await _useLanguage(wanted);
     if (!mounted) return;
@@ -428,6 +511,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       _season = null;
       _lastWatched = null;
       _progress = const {};
+      _filmWatched = false;
+      _similar = const [];
       _languageIndex = 0;
       _playerLanguage = null;
       _showPlayerList = false;
@@ -501,7 +586,10 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }
     return (_detail?.seasons.length ?? 0) > 1
         ? _title.replaceFirst(
-            RegExp(r'\s*[-–:]\s*Saison\s+\d+\s*$', caseSensitive: false),
+            RegExp(
+              r'\s*[-–:]\s*(?:Saison|Season)\s+\d+\s*$',
+              caseSensitive: false,
+            ),
             '',
           )
         : _title;
@@ -527,6 +615,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
   Future<void> _refreshProgress() async {
     await _refreshLastWatched();
+    if (_detail != null && !_isSeries && _kind != 'live') {
+      try {
+        final points = await seasonProgress(
+          seriesTitle: _title,
+          seasonTitle: 'Movie',
+          episodeTitles: [_title],
+        ).timeout(const Duration(seconds: 5));
+        if (mounted) setState(() => _filmWatched = points.first.watched);
+      } catch (_) {
+        // Only a mark.
+      }
+      return;
+    }
     final season = _season;
     if (season == null || season.groups.isEmpty) return;
     final titles = {
@@ -571,9 +672,64 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         : episodes[index];
   }
 
-  Future<void> _loadSeason(SeasonRef season) async {
+  Future<void> _mark(List<String> episodes, {required bool watched}) async {
+    final season = _isSeries ? _season?.title : 'Movie';
+    if (season == null) return;
+    try {
+      await setWatched(
+        seriesTitle: _title,
+        seasonTitle: season,
+        episodeTitles: episodes,
+        watched: watched,
+      ).timeout(const Duration(seconds: 8));
+      await _refreshProgress();
+    } catch (error) {
+      if (mounted) _snack(errorText(error));
+    }
+  }
+
+  /// The season to begin once this one is finished.
+  SeasonRef? get _seasonToStart {
+    final last = _lastWatched;
+    final season = _season;
+    final episodes = _episodes;
+    if (last == null || season == null || episodes.isEmpty) return null;
+    if (last.seasonTitle != season.title ||
+        episodes.last.title != last.episodeTitle ||
+        !(_progress[last.episodeTitle]?.watched ?? last.watched)) {
+      return null;
+    }
+    return seasonAfter(
+      _detail?.seasons ?? const [],
+      season.title,
+      _selectedSeason?.url ?? '',
+    );
+  }
+
+  Future<void> _loadSeason(SeasonRef season, {bool quiet = false}) async {
+    if (quiet) {
+      try {
+        final loaded = await openSeason(
+          source: _source,
+          url: season.url,
+        ).timeout(const Duration(seconds: 40));
+        if (!mounted) return;
+        setState(() {
+          _selectedSeason = season;
+          _season = loaded;
+          _seasonError = null;
+          _seasonLoading = false;
+        });
+        await _refreshProgress();
+      } catch (error) {
+        if (mounted) _snack(errorText(error));
+      }
+      return;
+    }
+    _episodeSearch.clear();
     setState(() {
       _selectedSeason = season;
+      _sliceShown = null;
       _season = null;
       _progress = const {};
       _seasonError = null;
@@ -632,6 +788,33 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }());
   }
 
+  /// Films and seasons are heavy: a phone away from the Wi-Fi asks first.
+  Future<bool> _acceptMobileData() async {
+    if (!meteredNetwork.value || prefs.wifiOnly) return true;
+    final answer = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(tr('Télécharger sans Wi-Fi ?')),
+        content: Text(
+          tr('Tu es en données mobiles : ce téléchargement peut coûter cher.'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Annuler')),
+          ),
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('Télécharger')),
+          ),
+        ],
+      ),
+    );
+    return answer ?? false;
+  }
+
   Future<void> _downloadWholeSeason() async {
     final season = _season;
     final episodes = _episodes;
@@ -642,6 +825,12 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         .catchError((_) => null);
     if (!mounted) return;
     var height = int.tryParse(settings?.downloadQuality ?? '') ?? 0;
+    final free = downloadSpaceLeft();
+    double needed() =>
+        estimatedSize(height: height == 0 ? 1080 : height, minutes: _minutes) *
+        episodes.length;
+    // Zero: the disk did not say.
+    bool tooBig() => free > 0 && needed() > free;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -669,16 +858,22 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
               const SizedBox(height: 16),
               Text(
                 tr('Environ {0} en tout, {1} libres.', [
-                  sizeLabel(
-                    estimatedSize(
-                          height: height == 0 ? 1080 : height,
-                          minutes: _minutes,
-                        ) *
-                        episodes.length,
-                  ),
-                  sizeLabel(downloadSpaceLeft()),
+                  sizeLabel(needed()),
+                  sizeLabel(free),
                 ]),
+                style: tooBig()
+                    ? const TextStyle(color: AppColors.warning)
+                    : null,
               ),
+              if (tooBig()) ...[
+                const SizedBox(height: 6),
+                Text(
+                  tr(
+                    'Il n’y a sûrement pas assez de place : choisis une qualité plus légère ou libère le disque.',
+                  ),
+                  style: const TextStyle(color: AppColors.warning),
+                ),
+              ],
               const SizedBox(height: 10),
               Text(
                 tr(
@@ -696,13 +891,16 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
             FilledButton(
               autofocus: true,
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(tr('Télécharger')),
+              child: Text(
+                tooBig() ? tr('Télécharger quand même') : tr('Télécharger'),
+              ),
             ),
           ],
         ),
       ),
     );
     if (confirmed != true || !mounted) return;
+    if (!await _acceptMobileData()) return;
     if (!await ensureDownloadAccess()) {
       if (mounted) {
         _snack(
@@ -754,7 +952,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   }
 
   Future<void> _toggleFollowing() async {
-    if (_kind == 'live' || _kind == 'movie') return;
+    if (_kind == 'live') return;
     final next = !_following;
     setState(() => _following = next);
     try {
@@ -764,15 +962,20 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         seriesUrl: _url,
         seasonUrl: _selectedSeason?.url ?? _season?.url ?? _url,
         image: _image,
+        kind: _kind == 'movie' ? 'movie' : '',
         followed: next,
       ).timeout(const Duration(seconds: 10));
       if (mounted) {
         _snack(
           next
-              ? tr('Série suivie : tu seras prévenu des nouvelles sorties.')
-              : tr('Série retirée des suivis.'),
+              ? (_isSeries
+                    ? tr(
+                        'Série suivie : tu seras prévenu des nouvelles sorties.',
+                      )
+                    : tr('Ajouté à ta liste.'))
+              : tr('Retiré de ta liste.'),
         );
-        if (next) {
+        if (next && _isSeries) {
           // Remembers what exists today: only what follows is new.
           unawaited(allowNotifications());
           unawaited(checkForReleases());
@@ -793,6 +996,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     if (detail == null || _busy) return;
     if (_kind == 'live') return _pickQuality(detail);
     if (_isSeries) {
+      final next = _seasonToStart;
+      if (next != null) {
+        await _loadSeason(next);
+        if (!mounted || _season == null) return;
+      }
       final episode = _currentEpisode;
       if (episode != null) await _openEpisode(episode);
       return;
@@ -943,6 +1151,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   Future<void> _downloadAny(List<PlayOption> players, DownloadName name) async {
     final DownloadName(:title, folder: subfolder) = name;
     if (_busy || players.isEmpty) return;
+    if (!await _acceptMobileData()) return;
     if (!await ensureDownloadAccess()) {
       _snack(
         tr('Autorise l’accès au stockage pour enregistrer dans Download.'),
@@ -951,15 +1160,35 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }
     if (!mounted) return;
     setState(() => _busy = true);
+    final search = ++_downloadSearch;
+    final messenger = ScaffoldMessenger.of(context);
+    // Several players may be tried: say it, and let the viewer stop.
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: true,
+          duration: const Duration(minutes: 3),
+          content: Text(tr('Recherche d’un lecteur qui répond…')),
+          action: SnackBarAction(
+            label: tr('Annuler'),
+            onPressed: () {
+              _downloadSearch++;
+              if (mounted) setState(() => _busy = false);
+            },
+          ),
+        ),
+      );
     StreamResult? stream;
     var candidates = players;
     Future<void> first(List<PlayOption> players) async {
       for (final (index, player) in players.indexed) {
+        if (search != _downloadSearch) return;
         try {
           stream = await resolvePlay(
             source: _source,
             option: player,
-          ).timeout(const Duration(seconds: 40));
+          ).timeout(const Duration(seconds: 25));
           // The download manager falls back on the others, but never on
           // another language than the one that was picked.
           candidates = [
@@ -976,7 +1205,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
     try {
       await first(players);
-      if (stream == null) {
+      if (stream == null && search == _downloadSearch) {
         final slash = subfolder.indexOf('/');
         await first(
           await sameEpisodeElsewhere(
@@ -993,8 +1222,13 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     } catch (_) {
       // Said below.
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (search == _downloadSearch) {
+        messenger.hideCurrentSnackBar();
+        if (mounted) setState(() => _busy = false);
+      }
     }
+    // Cancelled, or replaced by another.
+    if (search != _downloadSearch) return;
     final link = stream;
     if (link == null) {
       if (mounted) {
@@ -1022,20 +1256,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     try {
       final settings = await appSettings().timeout(const Duration(seconds: 5));
       final preferred = int.tryParse(settings.downloadQuality);
-      if (preferred != null) {
-        for (final variant in variants) {
-          if (variant.height == preferred) {
-            await _startDownload(
-              link,
-              candidates,
-              title,
-              subfolder,
-              quality: variant.label,
-              variant: variant,
-            );
-            return;
-          }
-        }
+      if (preferred != null || !prefs.askQuality) {
+        final variant = preferred == null
+            ? null
+            : closestVariant(variants, preferred);
+        await _startDownload(
+          link,
+          candidates,
+          title,
+          subfolder,
+          quality: variant?.label ?? 'Auto',
+          variant: variant,
+        );
+        return;
       }
     } catch (_) {
       // Fall back to the quality chooser.
@@ -1159,6 +1392,25 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }
   }
 
+  Future<void> _share() async {
+    final year = cleanFact(_detail?.info.year ?? '');
+    final said = await shareText(
+      tr('Je te conseille « {0} » sur FreeFlix.', [
+        year.isEmpty ? _displayTitle : '$_displayTitle ($year)',
+      ]),
+    );
+    if (said.isNotEmpty && mounted) _snack(said);
+  }
+
+  Future<void> _openTrailer(String trailer) async {
+    // Some pages only give the number of the video.
+    final address = trailer.startsWith('http')
+        ? trailer
+        : 'https://www.youtube.com/watch?v=$trailer';
+    if (await openInBrowser(address) || !mounted) return;
+    _snack(await shareText(address));
+  }
+
   String _playerLabel(PlayOption player) {
     return player.language.isEmpty
         ? player.name
@@ -1276,11 +1528,17 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           icon: const Icon(Icons.arrow_back_rounded),
         ),
         actions: [
-          if (_detail != null && _kind != 'live' && _kind != 'movie')
+          if (_detail != null && _kind != 'live')
+            IconButton(
+              tooltip: tr('Partager'),
+              onPressed: _share,
+              icon: const Icon(Icons.share_outlined),
+            ),
+          if (_detail != null && _kind != 'live')
             IconButton(
               tooltip: _following
-                  ? tr('Ne plus suivre')
-                  : tr('Suivre cette série'),
+                  ? tr('Retirer de ma liste')
+                  : tr('Ajouter à ma liste'),
               onPressed: _toggleFollowing,
               icon: Icon(
                 _following
@@ -1392,43 +1650,76 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                   actions: _buildMatchActions(detail),
                 ),
               )
-            : SingleChildScrollView(
-                padding: pagePadding(context, top: 24),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: double.infinity,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _DetailHeader(
-                          title: _displayTitle,
-                          image: _image,
-                          source: _source,
-                          kind: _kind,
-                          info: detail.info,
-                          actions: _buildActions(detail),
-                        ),
-                        const SizedBox(height: 24),
-                        if (_busy) ...[
-                          const SizedBox(height: 18),
-                          const LinearProgressIndicator(
-                            color: AppColors.accent,
-                            backgroundColor: AppColors.surfaceAlt,
+            : RefreshIndicator(
+                color: AppColors.accent,
+                backgroundColor: AppColors.surface,
+                onRefresh: _refresh,
+                child: PageScroll(
+                  padding: pagePadding(context, top: 24),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: double.infinity,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _DetailHeader(
+                            title: _displayTitle,
+                            image: _image,
+                            source: _source,
+                            kind: _kind,
+                            info: detail.info,
+                            actions: _buildActions(detail),
                           ),
+                          const SizedBox(height: 24),
+                          if (_busy) ...[
+                            const SizedBox(height: 18),
+                            const LinearProgressIndicator(
+                              color: AppColors.accent,
+                              backgroundColor: AppColors.surfaceAlt,
+                            ),
+                          ],
+                          const SizedBox(height: 30),
+                          if (detail.kind == 'series' ||
+                              detail.kind == 'anime' ||
+                              detail.seasons.isNotEmpty)
+                            _buildSeries(detail)
+                          else if (detail.kind != 'live' ||
+                              detail.players.isEmpty)
+                            _buildPlayers(detail),
+                          const SizedBox(height: 30),
+                          _MediaOverview(info: detail.info, source: _source),
+                          if (_similar.isNotEmpty) ...[
+                            const SizedBox(height: 24),
+                            Rail(
+                              title: tr('Dans le même genre'),
+                              gutter: 0,
+                              itemCount: _similar.length,
+                              itemBuilder: (context, index) {
+                                final card = _similar[index];
+                                return PosterCard(
+                                  card: card,
+                                  image: card.image,
+                                  title: card.title,
+                                  onTap: () => context.push(
+                                    Uri(
+                                      path: '/detail',
+                                      queryParameters: {
+                                        'source': card.source,
+                                        'url': card.url,
+                                        'kind': card.kind,
+                                        'title': card.title,
+                                        'image': card.image,
+                                      },
+                                    ).toString(),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                         ],
-                        const SizedBox(height: 30),
-                        if (detail.kind == 'series' ||
-                            detail.kind == 'anime' ||
-                            detail.seasons.isNotEmpty)
-                          _buildSeries(detail)
-                        else if (detail.kind != 'live' ||
-                            detail.players.isEmpty)
-                          _buildPlayers(detail),
-                        const SizedBox(height: 30),
-                        _MediaOverview(info: detail.info, source: _source),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -1488,7 +1779,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     final resuming = _isSeries
         ? last != null && last.seasonTitle == _season?.title
         : last != null && last.position > 30 && !last.watched;
+    final next = _isSeries ? _seasonToStart : null;
     final verb = resuming ? tr('Reprendre') : tr('Lecture');
+    final trailer = detail.info.trailerUrl.trim();
     final ready = !_busy && (!_isSeries || episode != null);
     return Wrap(
       spacing: 10,
@@ -1499,7 +1792,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           onPressed: ready ? _playMain : null,
           icon: const Icon(Icons.play_arrow_rounded, size: 22),
           label: Text(
-            episode == null ? verb : '$verb · ${_shortEpisode(episode.title)}',
+            next != null
+                ? '${tr('Continuer')} · ${_shortSeason(next.title)}'
+                : episode == null
+                ? verb
+                : '$verb · ${_shortEpisode(episode.title)}',
           ),
         ),
         if (!_isSeries)
@@ -1510,14 +1807,31 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
             icon: const Icon(Icons.download_rounded, size: 18),
             label: Text(tr('Télécharger')),
           ),
-        if (_kind != 'movie')
+        OutlinedButton.icon(
+          onPressed: _toggleFollowing,
+          icon: Icon(
+            _following ? Icons.check_rounded : Icons.add_rounded,
+            size: 18,
+          ),
+          label: Text(tr('Ma liste')),
+        ),
+        if (!_isSeries)
           OutlinedButton.icon(
-            onPressed: _toggleFollowing,
+            onPressed: () => _mark([_title], watched: !_filmWatched),
             icon: Icon(
-              _following ? Icons.check_rounded : Icons.add_rounded,
+              _filmWatched
+                  ? Icons.check_circle_rounded
+                  : Icons.check_circle_outline_rounded,
               size: 18,
+              color: _filmWatched ? AppColors.success : null,
             ),
-            label: Text(tr('Ma liste')),
+            label: Text(_filmWatched ? tr('Vu') : tr('Marquer comme vu')),
+          ),
+        if (trailer.isNotEmpty)
+          OutlinedButton.icon(
+            onPressed: () => _openTrailer(trailer),
+            icon: const Icon(Icons.smart_display_outlined, size: 18),
+            label: Text(tr('Bande-annonce')),
           ),
         if (_languageOf(_source).isNotEmpty)
           OutlinedButton.icon(
@@ -1564,6 +1878,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                   autofocus: index == 0,
                   leading: const Icon(Icons.play_arrow_rounded),
                   title: Text(player.name),
+                  subtitle: Text(aboutQuality(heightInName(player.name))),
                   onTap: () => Navigator.pop(sheetContext, index),
                 ),
             ],
@@ -1756,6 +2071,22 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         : _languageIndex.clamp(0, groups.length - 1);
     final episodes = _episodes;
     final current = _lastWatched == null ? null : _currentEpisode;
+    final wanted = plain(_episodeSearch.text).trim();
+    final long = episodes.length > _slice;
+    final slices = (episodes.length / _slice).ceil();
+    final slice =
+        (_sliceShown ??
+                (current == null ? 0 : episodes.indexOf(current) ~/ _slice))
+            .clamp(0, slices == 0 ? 0 : slices - 1);
+    // A long season is shown by parts: hundreds of rows at once are slow.
+    final visible = wanted.isNotEmpty
+        ? episodes
+              .where((episode) => matchesEpisode(episode.title, wanted))
+              .take(_slice)
+              .toList()
+        : long
+        ? episodes.skip(slice * _slice).take(_slice).toList()
+        : episodes;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1777,28 +2108,110 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         ],
         if (episodes.isEmpty)
           Text(tr('Aucun épisode trouvé pour cette saison.'))
-        else
+        else ...[
+          if (episodes.length > 24) ...[
+            RemoteField(
+              child: TextField(
+                controller: _episodeSearch,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: tr('Numéro ou nom de l’épisode'),
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _episodeSearch.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: tr('Effacer'),
+                          onPressed: () => setState(_episodeSearch.clear),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (long && wanted.isEmpty) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var part = 0; part < slices; part++)
+                  ChoiceChip(
+                    label: Text(
+                      '${part * _slice + 1}-'
+                      '${((part + 1) * _slice).clamp(0, episodes.length)}',
+                    ),
+                    showCheckmark: false,
+                    selected: part == slice,
+                    onSelected: (_) => setState(() => _sliceShown = part),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
+          if (visible.isEmpty) Text(tr('Aucun résultat')),
           ColumnsLayout(
             minWidth: 420,
             spacing: 12,
             runSpacing: 8,
             children: [
-              for (final episode in episodes)
+              for (final episode in visible)
                 _EpisodeTile(
                   title: _episodeLabel(episode.title),
                   progress: _progress[episode.title],
                   current: identical(episode, current),
                   enabled: !_busy,
-                  onAction: (action) => _openEpisode(episode, action: action),
+                  onAction: (action) => switch (action) {
+                    _EpisodeAction.markWatched => _mark([
+                      episode.title,
+                    ], watched: true),
+                    _EpisodeAction.markUnwatched => _mark([
+                      episode.title,
+                    ], watched: false),
+                    _EpisodeAction.markUntilHere => _mark([
+                      for (final one in episodes.take(
+                        episodes.indexOf(episode) + 1,
+                      ))
+                        one.title,
+                    ], watched: true),
+                    _ => _openEpisode(episode, action: action),
+                  },
                 ),
             ],
           ),
+        ],
       ],
     );
   }
 }
 
-enum _EpisodeAction { play, download, choosePlayer }
+enum _EpisodeAction {
+  play,
+  download,
+  choosePlayer,
+  markWatched,
+  markUnwatched,
+  markUntilHere,
+}
+
+/// The wanted height, or the closest below it, or the smallest.
+@visibleForTesting
+StreamVariant? closestVariant(List<StreamVariant> variants, int height) {
+  final known = variants.where((variant) => variant.height > 0).toList()
+    ..sort((a, b) => b.height.compareTo(a.height));
+  return known.where((variant) => variant.height <= height).firstOrNull ??
+      known.lastOrNull;
+}
+
+/// A number designates the episode; words are looked for in the name.
+@visibleForTesting
+bool matchesEpisode(String title, String wanted) {
+  final number = int.tryParse(wanted);
+  if (number == null) return plain(title).contains(plain(wanted));
+  return RegExp(r'\d+')
+      .allMatches(title)
+      .take(1)
+      .any((match) => int.tryParse(match[0]!) == number);
+}
 
 String _episodeLabel(String title) => trName(
   title.replaceFirst(RegExp(r'^[EÉ]pisode\b', caseSensitive: false), 'Épisode'),
@@ -1878,12 +2291,31 @@ class _EpisodeTile extends StatelessWidget {
                         : null,
                     icon: const Icon(Icons.download_rounded, size: 20),
                   ),
-                  IconButton(
-                    tooltip: tr('Choisir un lecteur'),
-                    onPressed: enabled
-                        ? () => onAction(_EpisodeAction.choosePlayer)
-                        : null,
+                  PopupMenuButton<_EpisodeAction>(
+                    tooltip: tr('Options'),
+                    enabled: enabled,
+                    color: AppColors.surfaceAlt,
+                    onSelected: onAction,
                     icon: const Icon(Icons.more_vert_rounded, size: 20),
+                    itemBuilder: (context) => [
+                      for (final (action, label) in [
+                        (_EpisodeAction.choosePlayer, tr('Choisir un lecteur')),
+                        watched
+                            ? (
+                                _EpisodeAction.markUnwatched,
+                                tr('Marquer comme non vu'),
+                              )
+                            : (
+                                _EpisodeAction.markWatched,
+                                tr('Marquer comme vu'),
+                              ),
+                        (
+                          _EpisodeAction.markUntilHere,
+                          tr('Tout marquer comme vu jusqu’ici'),
+                        ),
+                      ])
+                        PopupMenuItem(value: action, child: Text(label)),
+                    ],
                   ),
                 ],
               ),
@@ -1957,14 +2389,6 @@ class _MediaOverview extends StatelessWidget {
           tr('Source : {0}', [source]),
           style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
         ),
-        const SizedBox(height: 8),
-        if (info.trailerUrl.isNotEmpty) ...[
-          SelectableText(
-            tr('Bande-annonce : {0}', [info.trailerUrl]),
-            style: textTheme.labelMedium?.copyWith(color: AppColors.info),
-          ),
-          const SizedBox(height: 8),
-        ],
       ],
     );
   }
@@ -2080,12 +2504,7 @@ class _DetailHeader extends StatelessWidget {
           const SizedBox(height: 22),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
-            child: Text(
-              synopsis,
-              maxLines: 7,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodyLarge,
-            ),
+            child: _Synopsis(synopsis),
           ),
         ],
         if (kind == 'live') ...[
@@ -2125,6 +2544,55 @@ class _DetailHeader extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// A long summary is cut, and opens on demand.
+class _Synopsis extends StatefulWidget {
+  const _Synopsis(this.text);
+
+  final String text;
+
+  @override
+  State<_Synopsis> createState() => _SynopsisState();
+}
+
+class _SynopsisState extends State<_Synopsis> {
+  static const _lines = 5;
+  bool _whole = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyLarge;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: _lines,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: constraints.maxWidth);
+        final cut = painter.didExceedMaxLines;
+        painter.dispose();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.text,
+              maxLines: _whole ? null : _lines,
+              overflow: _whole ? null : TextOverflow.ellipsis,
+              style: style,
+            ),
+            if (cut)
+              TextButton(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: () => setState(() => _whole = !_whole),
+                child: Text(_whole ? tr('Réduire') : tr('Lire la suite')),
+              ),
+          ],
+        );
+      },
     );
   }
 }

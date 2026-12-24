@@ -111,13 +111,20 @@ pub struct AppUpdate {
     /// The file for this system, or the page when there is none.
     pub url: String,
     pub page: String,
+    /// Bytes of the file, 0 when unknown.
+    pub size: f64,
 }
 
 /// A version newer than `current`, with the file for `system` ("linux",
-/// "windows", "macos" or "android").
-pub async fn app_update(current: String, system: String) -> Option<AppUpdate> {
+/// "windows", "macos", "ios" or "android").
+/// Fails when nobody can tell, which is not the same as having the last one.
+pub async fn app_update(current: String, system: String) -> Result<Option<AppUpdate>> {
     let system = if system == "linux" { linux_packages().to_string() } else { system };
-    newer(&serde_json::from_str(&get(RELEASES).await?).ok()?, &current, &system)
+    let Some(releases) = get(RELEASES).await else {
+        bail!("GitHub ne répond pas");
+    };
+    let arm = cfg!(target_arch = "aarch64") && matches!(system.as_str(), "windows" | "deb" | "rpm");
+    Ok(newer(&serde_json::from_str(&releases)?, &current, &system, arm))
 }
 
 /// "rpm" or "deb" when this very application was installed by the system; a
@@ -260,9 +267,13 @@ fn numbers(version: &str) -> Vec<u32> {
         .collect()
 }
 
-fn newer(releases: &Value, current: &str, system: &str) -> Option<AppUpdate> {
+/// `arm`: this computer needs the files made for ARM processors. They have a
+/// release of their own, "arm-v1.1.0": versions up to 1.0.2 take the first file
+/// that ends well, whatever the processor.
+fn newer(releases: &Value, current: &str, system: &str, arm: bool) -> Option<AppUpdate> {
     let ending = match system {
         "android" => ".apk",
+        "ios" => ".ipa",
         "windows" => ".exe",
         "macos" => ".dmg",
         "deb" => ".deb",
@@ -279,18 +290,37 @@ fn newer(releases: &Value, current: &str, system: &str) -> Option<AppUpdate> {
     if numbers(version) <= numbers(current) {
         return None;
     }
+    let release = if arm {
+        let tag = format!("arm-v{version}");
+        let own = releases.as_array()?.iter().find(|one| one["tag_name"] == tag.as_str());
+        let Some(own) = own.filter(|one| !one["draft"].as_bool().unwrap_or(false)) else {
+            let page = release["html_url"].as_str()?.to_string();
+            return Some(AppUpdate {
+                version: version.to_string(),
+                size: 0.0,
+                url: page.clone(),
+                page,
+            });
+        };
+        own
+    } else {
+        release
+    };
     let page = release["html_url"].as_str()?.to_string();
-    let files: Vec<&str> = release["assets"]
+    let files: Vec<(&str, f64)> = release["assets"]
         .as_array()?
         .iter()
-        .filter_map(|asset| asset["browser_download_url"].as_str())
-        .filter(|url| !ending.is_empty() && url.ends_with(ending))
+        .filter_map(|asset| {
+            Some((asset["browser_download_url"].as_str()?, asset["size"].as_f64().unwrap_or(0.0)))
+        })
+        .filter(|(url, _)| !ending.is_empty() && url.ends_with(ending))
         .collect();
     // The APK for every phone, when there are several.
-    let file = files.iter().find(|url| url.contains("app-release")).or(files.first());
+    let file = files.iter().find(|(url, _)| url.contains("app-release")).or(files.first());
     Some(AppUpdate {
         version: version.to_string(),
-        url: file.map_or_else(|| page.clone(), |file| file.to_string()),
+        size: file.map_or(0.0, |(_, size)| *size),
+        url: file.map_or_else(|| page.clone(), |(url, _)| url.to_string()),
         page,
     })
 }
@@ -386,10 +416,32 @@ mod tests {
                 {"browser_download_url": "https://x/app-release.apk"},
                 {"browser_download_url": "https://x/app-release.apk.sha256"}]}
         ]);
-        let found = newer(&releases, "0.9.0-preview", "android").unwrap();
+        let found = newer(&releases, "0.9.0-preview", "android", false).unwrap();
         assert_eq!((found.version.as_str(), found.url.as_str()), ("0.10.0", "https://x/app-release.apk"));
-        assert_eq!(newer(&releases, "0.9.0", "linux").unwrap().url, "p10");
-        assert!(newer(&releases, "0.10.0", "linux").is_none());
-        assert!(newer(&releases, "1.0.0", "linux").is_none());
+        assert_eq!(newer(&releases, "0.9.0", "linux", false).unwrap().url, "p10");
+        assert!(newer(&releases, "0.10.0", "linux", false).is_none());
+        assert!(newer(&releases, "1.0.0", "linux", false).is_none());
+    }
+
+    #[test]
+    fn each_processor_gets_its_own_file() {
+        let asset = |name: &str| json!({"browser_download_url": name});
+        let normal = json!({"tag_name": "app-v1.1.0", "html_url": "page", "assets": [
+            asset("a.x86_64.rpm"), asset("a-x86_64-setup.exe"), asset("a_amd64.deb")]});
+        let arm = json!({"tag_name": "arm-v1.1.0", "html_url": "arm page", "assets": [
+            asset("a.aarch64.rpm"), asset("a-arm64-setup.exe"), asset("a_arm64.deb")]});
+        let url = |releases: &Value, system: &str, arm: bool| {
+            newer(releases, "1.0.0", system, arm).unwrap().url
+        };
+        for releases in [json!([normal, arm]), json!([arm, normal])] {
+            assert_eq!(url(&releases, "rpm", false), "a.x86_64.rpm");
+            assert_eq!(url(&releases, "windows", false), "a-x86_64-setup.exe");
+            assert_eq!(url(&releases, "deb", false), "a_amd64.deb");
+            assert_eq!(url(&releases, "rpm", true), "a.aarch64.rpm");
+            assert_eq!(url(&releases, "windows", true), "a-arm64-setup.exe");
+            assert_eq!(url(&releases, "deb", true), "a_arm64.deb");
+        }
+        // Nothing for this processor yet: the page, never the wrong file.
+        assert_eq!(url(&json!([normal]), "windows", true), "page");
     }
 }

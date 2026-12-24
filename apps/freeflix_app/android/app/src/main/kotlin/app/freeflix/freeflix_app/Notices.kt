@@ -12,8 +12,11 @@ import androidx.core.app.NotificationCompat
 object Notices {
     private const val CHANNEL = "releases"
 
+    /** Page of the application that a notification opens. */
+    const val PAGE = "page"
+
     /** One per [title]: the last replaces the others. */
-    fun show(context: Context, title: String, text: String) {
+    fun show(context: Context, title: String, text: String, page: String = "") {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -22,8 +25,11 @@ object Notices {
         }
         val open = PendingIntent.getActivity(
             context,
-            2,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            // One each: with the same number, they would all open the last page.
+            title.hashCode(),
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(PAGE, page),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         manager.notify(
@@ -32,6 +38,7 @@ object Notices {
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(title)
                 .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
                 .setContentIntent(open)
                 .build(),

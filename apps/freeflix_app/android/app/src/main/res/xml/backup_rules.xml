@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Up to Android 11. The history holds the key of the AniList account and
+     the cookies of the sources: it is carried with "Récupérer un fichier". -->
+<full-backup-content>
+    <exclude domain="file" path="AutoFlixCLI/" />
+</full-backup-content>

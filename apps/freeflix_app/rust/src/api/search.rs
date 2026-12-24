@@ -30,7 +30,30 @@ pub struct SearchHit {
     pub image: String,
     /// film | series | anime
     pub kind: String,
+    /// "2021", empty when the source does not say it.
+    pub year: String,
+    pub genres: Vec<String>,
 }
+
+/// The year at the end of a title or at the start of "2008-2013".
+fn year_of(text: &str) -> String {
+    let digits = |part: &str| {
+        part.len() == 4
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+            && (part.starts_with("19") || part.starts_with("20"))
+    };
+    if let Some(year) = text.get(..4).filter(|part| digits(part)) {
+        if text.len() == 4 || !text.as_bytes()[4].is_ascii_alphanumeric() && text.len() <= 9 {
+            return year.to_string();
+        }
+    }
+    text.rsplit_once('(')
+        .and_then(|(_, end)| end.trim().strip_suffix(')'))
+        .filter(|part| digits(part))
+        .unwrap_or_default()
+        .to_string()
+}
+
 
 /// Search one source. The Flutter layer calls this once per selected provider
 /// so results can be displayed progressively and each source has its own
@@ -245,6 +268,8 @@ async fn search_anime_sama(
         .into_iter()
         .map(|result| SearchHit {
             source: "Anime-Sama".to_string(),
+            year: year_of(&result.title),
+            genres: result.genres,
             title: result.title,
             url: result.url,
             image: result.image,
@@ -277,6 +302,8 @@ async fn search_french_stream(
             };
             SearchHit {
                 source: "French-Stream".to_string(),
+                year: year_of(&result.title),
+                genres: result.genres,
                 title: result
                     .title
                     .trim_end_matches(" - série")
@@ -311,6 +338,8 @@ async fn search_coflix(
             }
             .to_string(),
             source: "Coflix".to_string(),
+            year: year_of(&result.title),
+            genres: result.genres,
             title: result.title,
             url: result.url,
             image: result.image,
@@ -334,6 +363,8 @@ async fn search_hianime(
         .into_iter()
         .map(|result| SearchHit {
             source: "HiAnime".to_string(),
+            year: year_of(&result.title),
+            genres: result.genres,
             title: result.title,
             url: result.url,
             image: result.image,
@@ -355,6 +386,8 @@ async fn search_french_manga(
         .into_iter()
         .map(|result| SearchHit {
             source: "French-Manga".to_string(),
+            year: year_of(&result.title),
+            genres: result.genres,
             title: result.title,
             url: result.url,
             image: result.image,
@@ -378,6 +411,8 @@ async fn search_goldenms(
         }
         hits.push(SearchHit {
             source: "GoldenMS".to_string(),
+            year: year_of(&item.release_info),
+            genres: Vec::new(),
             title: item.name,
             url: goldenms_media_url("movie", &item.id),
             image: item.poster,
@@ -390,6 +425,8 @@ async fn search_goldenms(
         }
         hits.push(SearchHit {
             source: "GoldenMS".to_string(),
+            year: year_of(&item.release_info),
+            genres: Vec::new(),
             title: item.name,
             url: goldenms_media_url("series", &item.id),
             image: item.poster,
@@ -397,6 +434,22 @@ async fn search_goldenms(
         });
     }
     Ok(hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::year_of;
+
+    #[test]
+    fn the_year_is_read_where_it_is_written() {
+        assert_eq!(year_of("Dune (2021)"), "2021");
+        assert_eq!(year_of("2008-2013"), "2008");
+        assert_eq!(year_of("2024–"), "2024");
+        assert_eq!(year_of("2012"), "2012");
+        assert_eq!(year_of("Naruto"), "");
+        assert_eq!(year_of("2001 l'odyssée de l'espace"), "");
+        assert_eq!(year_of("Épisode (1)"), "");
+    }
 }
 
 #[cfg(test)]

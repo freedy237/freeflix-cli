@@ -8,11 +8,13 @@
 
 import 'api/anilist.dart';
 import 'api/anilist_sync.dart';
+import 'api/controls.dart';
 import 'api/downloads.dart';
 import 'api/elsewhere.dart';
 import 'api/for_you.dart';
 import 'api/known_pages.dart';
 import 'api/language.dart';
+import 'api/live_tv.dart';
 import 'api/media.dart';
 import 'api/notifications.dart';
 import 'api/ratings.dart';
@@ -45,6 +47,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  RustStreamSink<MediaCommand> dco_decode_StreamSink_media_command_Sse(
+    dynamic raw,
+  );
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -178,6 +185,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LanguageEpisodes> dco_decode_list_language_episodes(dynamic raw);
 
   @protected
+  List<LiveTvChannel> dco_decode_list_live_tv_channel(dynamic raw);
+
+  @protected
+  List<LiveTvSource> dco_decode_list_live_tv_source(dynamic raw);
+
+  @protected
   List<MediaCard> dco_decode_list_media_card(dynamic raw);
 
   @protected
@@ -185,6 +198,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PlayOption> dco_decode_list_play_option(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -217,7 +233,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SubtitleOption> dco_decode_list_subtitle_option(dynamic raw);
 
   @protected
+  LiveTvCatalogue dco_decode_live_tv_catalogue(dynamic raw);
+
+  @protected
+  LiveTvChannel dco_decode_live_tv_channel(dynamic raw);
+
+  @protected
+  LiveTvSource dco_decode_live_tv_source(dynamic raw);
+
+  @protected
   MediaCard dco_decode_media_card(dynamic raw);
+
+  @protected
+  MediaCommand dco_decode_media_command(dynamic raw);
 
   @protected
   MediaDetail dco_decode_media_detail(dynamic raw);
@@ -305,6 +333,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<MediaCommand> sse_decode_StreamSink_media_command_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -454,6 +487,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LiveTvChannel> sse_decode_list_live_tv_channel(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LiveTvSource> sse_decode_list_live_tv_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MediaCard> sse_decode_list_media_card(SseDeserializer deserializer);
 
   @protected
@@ -461,6 +504,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PlayOption> sse_decode_list_play_option(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -497,7 +543,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LiveTvCatalogue sse_decode_live_tv_catalogue(SseDeserializer deserializer);
+
+  @protected
+  LiveTvChannel sse_decode_live_tv_channel(SseDeserializer deserializer);
+
+  @protected
+  LiveTvSource sse_decode_live_tv_source(SseDeserializer deserializer);
+
+  @protected
   MediaCard sse_decode_media_card(SseDeserializer deserializer);
+
+  @protected
+  MediaCommand sse_decode_media_command(SseDeserializer deserializer);
 
   @protected
   MediaDetail sse_decode_media_detail(SseDeserializer deserializer);
@@ -594,6 +652,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_media_command_Sse(
+    RustStreamSink<MediaCommand> self,
     SseSerializer serializer,
   );
 
@@ -793,6 +857,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_live_tv_channel(
+    List<LiveTvChannel> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_live_tv_source(
+    List<LiveTvSource> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_media_card(
     List<MediaCard> self,
     SseSerializer serializer,
@@ -809,6 +885,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<PlayOption> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -868,7 +947,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_live_tv_catalogue(
+    LiveTvCatalogue self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_live_tv_channel(LiveTvChannel self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_live_tv_source(LiveTvSource self, SseSerializer serializer);
+
+  @protected
   void sse_encode_media_card(MediaCard self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_media_command(MediaCommand self, SseSerializer serializer);
 
   @protected
   void sse_encode_media_detail(MediaDetail self, SseSerializer serializer);

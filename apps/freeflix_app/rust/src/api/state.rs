@@ -55,6 +55,8 @@ pub struct FollowedSeries {
     pub last_episode_title: String,
     pub last_episode_number: i32,
     pub added_at: String,
+    /// "movie" for a film kept for later, empty for a series.
+    pub kind: String,
 }
 
 #[derive(Clone, Debug)]
@@ -397,6 +399,7 @@ pub fn followed_series() -> Vec<FollowedSeries> {
             last_episode_title: entry.get("last_episode_title").and_then(Value::as_str).unwrap_or("").to_string(),
             last_episode_number: entry.get("last_episode_num").and_then(Value::as_i64).unwrap_or(0) as i32,
             added_at: entry.get("added_at").and_then(Value::as_str).unwrap_or("").to_string(),
+            kind: entry.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
         });
     }
     entries.sort_by(|left, right| right.added_at.cmp(&left.added_at));
@@ -422,6 +425,7 @@ pub fn set_followed(
     series_url: String,
     season_url: String,
     image: String,
+    kind: String,
     followed: bool,
 ) -> Result<()> {
     if provider.trim().is_empty() || series_title.trim().is_empty() {
@@ -440,6 +444,7 @@ pub fn set_followed(
         .and_then(Value::as_object_mut)
         .ok_or_else(|| anyhow!("followed_series n'est pas un objet"))?;
     let key = format!("{provider}|{series_title}");
+    let key_of = key.clone();
     if followed {
         let existing = series.get(&key).and_then(Value::as_object).cloned();
         let now = Local::now().format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
@@ -487,6 +492,11 @@ pub fn set_followed(
                 "added_at": added_at,
             }),
         );
+        if kind == "movie" {
+            if let Some(entry) = series.get_mut(&key_of) {
+                entry["kind"] = json!(kind);
+            }
+        }
     } else {
         series.remove(&key);
     }
@@ -524,6 +534,73 @@ pub fn remember_search(query: String) -> Result<()> {
     save_progress(&progress)
 }
 
+/// Forget one search, or all of them when [query] is empty.
+pub fn forget_search(query: String) -> Result<()> {
+    let _guard = progress_lock();
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    if let Some(all) = object.get_mut("search_history").and_then(Value::as_array_mut) {
+        all.retain(|item| !query.is_empty() && item.as_str() != Some(query.as_str()));
+    }
+    save_progress(&progress)
+}
+
+/// Empty the history. What was watched, the list and the statistics stay.
+pub fn clear_history() -> Result<()> {
+    // A mistake can be repaired from the copy of the day.
+    back_up_history();
+    let _guard = progress_lock();
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    object.insert("history".to_string(), json!({}));
+    object.insert("last_watched_global".to_string(), Value::Null);
+    save_progress(&progress)
+}
+
+/// Mark episodes as watched or not, by hand.
+pub fn set_watched(
+    series_title: String,
+    season_title: String,
+    episode_titles: Vec<String>,
+    watched: bool,
+) -> Result<()> {
+    let _guard = progress_lock();
+    let mut progress = load_progress();
+    let keys: Vec<String> = episode_titles
+        .iter()
+        .map(|episode| resume_key(&series_title, &season_title, episode))
+        .collect();
+    mark(&mut progress, &keys, watched)?;
+    save_progress(&progress)
+}
+
+fn mark(progress: &mut Value, keys: &[String], watched: bool) -> Result<()> {
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    let all = object.entry("watched_episodes").or_insert_with(|| json!([]));
+    if !all.is_array() {
+        *all = json!([]);
+    }
+    if let Some(all) = all.as_array_mut() {
+        all.retain(|item| !keys.iter().any(|key| item.as_str() == Some(key.as_str())));
+        if watched {
+            all.extend(keys.iter().map(|key| json!(key)));
+        }
+    }
+    // Watched or started again: there is no place to go back to.
+    if let Some(places) = object.get_mut("episode_positions").and_then(Value::as_object_mut) {
+        for key in keys {
+            places.remove(key);
+        }
+    }
+    Ok(())
+}
+
 /// Remove one history row and clear last_watched_global if it points to it.
 pub fn remove_history_entry(provider: String, series_title: String) -> Result<()> {
     let _guard = progress_lock();
@@ -531,8 +608,12 @@ pub fn remove_history_entry(provider: String, series_title: String) -> Result<()
     let object = progress
         .as_object_mut()
         .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
-    if let Some(history) = object.get_mut("history").and_then(Value::as_object_mut) {
-        history.remove(&format!("{provider}|{series_title}"));
+    let removed = object
+        .get_mut("history")
+        .and_then(Value::as_object_mut)
+        .and_then(|history| history.remove(&format!("{provider}|{series_title}")));
+    if let Ok(mut last) = REMOVED.lock() {
+        *last = removed.map(|entry| (format!("{provider}|{series_title}"), entry));
     }
     let clear_global = object
         .get("last_watched_global")
@@ -545,6 +626,29 @@ pub fn remove_history_entry(provider: String, series_title: String) -> Result<()
         .unwrap_or(false);
     if clear_global {
         object.insert("last_watched_global".to_string(), Value::Null);
+    }
+    save_progress(&progress)
+}
+
+/// The last row removed, for the "Annuler" button.
+static REMOVED: std::sync::Mutex<Option<(String, Value)>> = std::sync::Mutex::new(None);
+
+/// Put the last removed row back.
+pub fn restore_history_entry() -> Result<()> {
+    let Some((key, entry)) = REMOVED.lock().ok().and_then(|mut last| last.take()) else {
+        return Ok(());
+    };
+    let _guard = progress_lock();
+    let mut progress = load_progress();
+    let object = progress
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
+    if let Some(history) = object
+        .entry("history")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+    {
+        history.entry(key).or_insert(entry);
     }
     save_progress(&progress)
 }
@@ -764,6 +868,22 @@ mod tests {
     }
 
     #[test]
+    fn episodes_are_marked_by_hand() {
+        let mut progress = json!({
+            "watched_episodes": ["a", "b"],
+            "episode_positions": {"c": 100.0, "d": 50.0}
+        });
+        mark(&mut progress, &["b".into(), "c".into()], true).unwrap();
+        assert_eq!(progress["watched_episodes"], json!(["a", "b", "c"]));
+        assert_eq!(progress["episode_positions"], json!({"d": 50.0}));
+        mark(&mut progress, &["a".into(), "c".into()], false).unwrap();
+        assert_eq!(progress["watched_episodes"], json!(["b"]));
+        let mut empty = json!({});
+        mark(&mut empty, &["x".into()], true).unwrap();
+        assert_eq!(empty["watched_episodes"], json!(["x"]));
+    }
+
+    #[test]
     fn the_data_folder_of_each_system() {
         let folder = |system: &str, known: &[(&str, &str)]| {
             resolve_state_dir(system, |name| {
@@ -799,6 +919,7 @@ mod tests {
             "https://coflix.ac/serie/the-crown/".to_string(),
             "https://coflix.ac/serie/the-crown/".to_string(),
             "https://example.com/poster.jpg".to_string(),
+            String::new(),
             true,
         )
         .expect("follow");
@@ -809,6 +930,7 @@ mod tests {
         set_followed(
             "Coflix".to_string(),
             "The Crown".to_string(),
+            String::new(),
             String::new(),
             String::new(),
             String::new(),

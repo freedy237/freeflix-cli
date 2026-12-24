@@ -29,6 +29,7 @@ from .net_config import shared_session
 from typing import Dict
 from .tracker import tracker
 from .i18n import t
+from .logsetup import log
 from .icons import icon
 
 
@@ -2591,6 +2592,17 @@ def _retry_hls_sequential(stream_url: str, attempts: int = 3,
     return False
 
 
+#: How the last download ended: a cancel must not start another player.
+_LAST_DOWNLOAD = {"failed": False, "interrupted": False}
+
+
+def download_needs_relay() -> bool:
+    """Whether the last download failed by itself, once per failure."""
+    failed = _LAST_DOWNLOAD["failed"] and not _LAST_DOWNLOAD["interrupted"]
+    _LAST_DOWNLOAD["failed"] = False
+    return failed
+
+
 def _download_stream(
     stream_url: str,
     referer: str,
@@ -2798,7 +2810,9 @@ def _download_stream(
                 cmd_to_run, safe_title, batch_callback=cb, cancel_check=cancel
             )
         from .procenv import child_env
-        return subprocess.run(cmd_to_run, env=child_env()).returncode
+        return subprocess.run(cmd_to_run, env=child_env(),
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode
 
     def _conservative(cmd_to_run):
         """Second attempt: fewer parallel fragments (CDNs throttle bursts)."""
@@ -2814,6 +2828,7 @@ def _download_stream(
     data_bad = False      # True only when the produced file failed verification
     max_attempts = 2
     attempt = 0
+    hole_seen = False
     # Attempt 2 resumes: completed HLS fragments are kept, so a single CDN
     # reset does not restart a 1 GB episode from zero.
     retry_cmd = None
@@ -2831,7 +2846,8 @@ def _download_stream(
             rc = _run(cmd if attempt == 1 else retry_cmd)
             dl_ok = rc == 0
             if not dl_ok and not output_suppressed:
-                print_error(f"{t('Download failed')} ({t('exit code')} {rc}).")
+                log(f"download failed: {cmd[0]} returned {rc}")
+                print_warning(f"{t('Download failed')}.")
         except KeyboardInterrupt:
             interrupted = True
             if not output_suppressed:
@@ -2839,7 +2855,8 @@ def _download_stream(
             break
         except Exception as e:
             if not output_suppressed:
-                print_error(f"{t('Download error:')} {e}")
+                log(f"download error: {e!r}")
+                print_warning(f"{t('Download failed')}.")
             dl_ok = False
         finally:
             _sweep_download_litter()
@@ -2890,9 +2907,22 @@ def _download_stream(
         )
         # yt-dlp fetches several fragments at once and may note as done one
         # that never came: the resumed file then skips it without a word.
-        if ok and resumed and _has_hole(staged):
-            ok, reason = False, "hole"
-            max_attempts = attempt + 1  # once more, from a clean start
+        # A host may also answer one piece with a web page: it is written in the
+        # file as it came, and the length stays right. A picture that stops
+        # because the source jumps makes the file longer than announced instead.
+        if ok and is_hls:
+            if resumed:
+                holed = _has_hole(staged)
+            else:
+                length = _ffprobe_file_info(staged)[0]
+                holed = bool(expected_duration and length
+                             and length <= float(expected_duration) + 1
+                             and _has_hole(staged, 2.0))
+            if holed:
+                ok, reason = False, "hole"
+                if not hole_seen:
+                    max_attempts = attempt + 1  # once more, from a clean start
+                hole_seen = True
         if ok:
             dl_ok = True
             break
@@ -2970,6 +3000,7 @@ def _download_stream(
         # No sequential retry will follow a user cancel: drop the retry state.
         _ytdlp_meta.pop((stream_url, safe_title), None)
 
+    _LAST_DOWNLOAD["interrupted"] = interrupted
     if not dl_ok:
         if interrupted and staged is None:
             pass  # already reported
@@ -3232,6 +3263,153 @@ def _ffmpeg_failure_reason(log_path: str, stream_url: str = "") -> str:
     return lines[-1][:160]
 
 
+class _LiveFeed:
+    """Hand a live stream to a player as MPEG-TS, across network cuts.
+
+    ffmpeg gives up as soon as one playlist refresh fails, which closed the
+    player for a Wi-Fi that blinked. It is started again here, while the player
+    keeps its window and its last picture.
+    """
+
+    PAUSES = (1, 2, 4, 8, 8, 8)
+
+    def __init__(self, ffmpeg: str, stream_url: str, headers: dict,
+                 log_path: str | None = None):
+        self._url = stream_url
+        self._headers = dict(headers or {})
+        self._log_path = log_path
+        hdr = "".join(
+            f"{k}: {str(v).replace(chr(13), ' ').replace(chr(10), ' ')}\r\n"
+            for k, v in self._headers.items() if v
+        )
+        self._cmd = [
+            # -nostdin: never steal the TUI's keystrokes / the console's stdin.
+            ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-headers", hdr,
+            "-allowed_segment_extensions", "ALL", "-extension_picky", "0",
+            # A silent connection must fail, or nothing ever starts again.
+            "-rw_timeout", "15000000",
+            "-fflags", "+genpts+discardcorrupt",
+            "-i", stream_url, "-c", "copy",
+            "-muxdelay", "0", "-muxpreload", "0",
+            "-avoid_negative_ts", "make_zero", "-f", "mpegts", "pipe:1",
+        ]
+        self._proc = None
+        self._stop = _threading.Event()
+        #: Nothing more will come.
+        self.ended = _threading.Event()
+        #: It ended because the stream could not be reached any more.
+        self.lost = False
+
+    def open(self) -> None:
+        """Start the first ffmpeg; raises when it cannot be started."""
+        # A log FILE, never a pipe nobody reads: it tells "the CDN refuses the
+        # stream" from "the player crashed".
+        log = open(self._log_path, "ab") if self._log_path else subprocess.DEVNULL
+        try:
+            self._proc = subprocess.Popen(
+                self._cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
+                stdout=subprocess.PIPE, stderr=log, **_no_console_window())
+        finally:
+            if self._log_path:
+                log.close()
+
+    def pump(self, write, finish) -> None:
+        """Copy to *write* in a thread; *finish* is called once at the end."""
+        _threading.Thread(target=self._run, args=(write, finish),
+                          name="freeflix-live-feed", daemon=True).start()
+
+    def _run(self, write, finish) -> None:
+        failures = 0
+        received = False
+        try:
+            while not self._stop.is_set():
+                started = time.monotonic()
+                fresh = self._copy(write)
+                if self._stop.is_set() or fresh is None:
+                    return
+                received = received or fresh
+                # A run that lasted is a new start; short ones are failures.
+                if fresh and time.monotonic() - started > 20:
+                    failures = 0
+                # Never seen anything: another source deserves its chance.
+                allowed = len(self.PAUSES) if received else 1
+                if self._finished():
+                    return
+                if failures >= allowed:
+                    self.lost = True
+                    return
+                if self._stop.wait(self.PAUSES[failures]):
+                    return
+                failures += 1
+                self.open()
+        except Exception:  # noqa: BLE001 - told through `lost`
+            self.lost = not self._stop.is_set()
+        finally:
+            self.ended.set()
+            try:
+                finish()
+            except Exception:  # noqa: BLE001 - player already gone
+                pass
+
+    def _copy(self, write):
+        """True when data came, None when the player went away."""
+        out = self._proc.stdout
+        got = False
+        try:
+            while True:
+                chunk = out.read1(65536)
+                if not chunk:
+                    return got
+                got = True
+                try:
+                    write(chunk)
+                except (OSError, ValueError):
+                    return None
+        finally:
+            out.close()
+            self._kill()
+
+    def _finished(self) -> bool:
+        """The match is over: its list says so, and must not be replayed."""
+        from .yacine_live_proxy import _LiveProxy, _close_quietly
+
+        try:
+            conn, resp = _LiveProxy._request(self._url, self._headers)
+            try:
+                return b"#EXT-X-ENDLIST" in resp.read(2_000_000)
+            finally:
+                _close_quietly(conn)
+        except Exception:  # noqa: BLE001 - unreachable is not finished
+            return False
+
+    def _kill(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def close(self) -> None:
+        self._stop.set()
+        self._kill()
+
+
+def _feed_stdin(feed: _LiveFeed, player) -> None:
+    """Send the stream to the standard input of *player*."""
+    def write(chunk):
+        player.stdin.write(chunk)
+        player.stdin.flush()
+
+    feed.pump(write, lambda: player.stdin.close())
+
+
 def _play_ffmpeg_pipe(player_executable, stream_url: str, headers: dict,
                       title: str) -> bool:
     """ExoPlayer-like path: ffmpeg handles HLS, mpv plays the remuxed TS.
@@ -3244,20 +3422,6 @@ def _play_ffmpeg_pipe(player_executable, stream_url: str, headers: dict,
     ffmpeg = _resolve_tool("ffmpeg")
     if not ffmpeg:
         return False
-    hdr = "".join(
-        f"{k}: {str(v).replace(chr(13), ' ').replace(chr(10), ' ')}\r\n"
-        for k, v in (headers or {}).items() if v
-    )
-    ff_cmd = [
-        # -nostdin: never steal the TUI's keystrokes / the console's stdin.
-        ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
-        "-headers", hdr,
-        "-allowed_segment_extensions", "ALL", "-extension_picky", "0",
-        "-fflags", "+genpts+discardcorrupt",
-        "-i", stream_url, "-c", "copy",
-        "-muxdelay", "0", "-muxpreload", "0",
-        "-avoid_negative_ts", "make_zero", "-f", "mpegts", "pipe:1",
-    ]
     mpv_cmd = [
         player_executable, *_mpv_config_args(),
         f"--title={title}", "--no-resume-playback", "--force-window=yes",
@@ -3265,53 +3429,32 @@ def _play_ffmpeg_pipe(player_executable, stream_url: str, headers: dict,
         "--demuxer-readahead-secs=20", "--cache-pause=no",
         "--cache-on-disk=no", "-",
     ]
-    ff = None
+    feed = None
     try:
-        # stdin=DEVNULL: without it ffmpeg can read the terminal's stdin on
-        # Windows (where a console child shares the console input buffer) and
-        # swallow playback keys. The stdout pipe is inherited by mpv on both
-        # platforms (subprocess duplicates the handle for the child).
-        # ffmpeg's stderr goes to a LOG FILE, never a pipe: the old DEVNULL
-        # made every failure a silent "Reading from stdin... Failed to
-        # recognize file format" with no cause. The file also lets the
-        # watchdog below tell "CDN refuses the stream" from "mpv crashed".
         ff_log_path = os.path.join(tempfile.gettempdir(),
                                    "freeflix-ffmpeg.log")
         try:
             os.unlink(ff_log_path)
         except OSError:
             pass
-        ff_log = open(ff_log_path, "wb")
-        try:
-            ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
-                                  stdout=subprocess.PIPE,
-                                  stderr=ff_log,
-                                  **_no_console_window())
-        finally:
-            ff_log.close()
-        mpv = subprocess.Popen(mpv_cmd, stdin=ff.stdout, env=_nvidia_env(),
-                               **_no_console_window())
-        ff.stdout.close()
-        # Watchdog: when ffmpeg dies, mpv blocks forever on its stdin ("Audio
-        # device underrun" loops, or a frozen window). Poll instead of a bare
-        # wait() and give up cleanly after a short grace so the caller can
-        # fall back to another source.
-        grace = 2.5
-        dead_since = None
+        feed = _LiveFeed(ffmpeg, stream_url, headers, ff_log_path)
+        feed.open()
+        mpv = subprocess.Popen(mpv_cmd, stdin=subprocess.PIPE,
+                               env=_nvidia_env(), **_no_console_window())
+        _feed_stdin(feed, mpv)
+        # Once nothing more comes, mpv shows what it has left; past that it
+        # could stay frozen, so the caller can try another source.
+        grace = 25
+        ended_at = None
         while True:
             try:
                 rc = mpv.wait(timeout=0.25)
                 break
             except subprocess.TimeoutExpired:
                 pass
-            if ff.poll() is not None:
-                dead_since = dead_since or time.monotonic()
-                try:
-                    if mpv.stdin is not None:
-                        mpv.stdin.close()
-                except Exception:
-                    pass
-                if time.monotonic() - dead_since > grace:
+            if feed.ended.is_set():
+                ended_at = ended_at or time.monotonic()
+                if time.monotonic() - ended_at > grace:
                     mpv.terminate()
                     try:
                         mpv.wait(timeout=3)
@@ -3319,6 +3462,8 @@ def _play_ffmpeg_pipe(player_executable, stream_url: str, headers: dict,
                         mpv.kill()
                     rc = 1
                     break
+        if feed.lost:
+            rc = rc or 1
         if rc != 0:
             reason = _ffmpeg_failure_reason(ff_log_path, stream_url)
             if reason:
@@ -3333,15 +3478,8 @@ def _play_ffmpeg_pipe(player_executable, stream_url: str, headers: dict,
         print_error(f"{t('Error running player:')} {e}")
         return False
     finally:
-        if ff is not None:
-            try:
-                ff.terminate()
-                ff.wait(timeout=3)
-            except Exception:
-                try:
-                    ff.kill()
-                except Exception:
-                    pass
+        if feed is not None:
+            feed.close()
 
 
 def _play_vlc_pipe(player_executable, stream_url: str, headers: dict,
@@ -3355,19 +3493,6 @@ def _play_vlc_pipe(player_executable, stream_url: str, headers: dict,
     ffmpeg = _resolve_tool("ffmpeg")
     if not ffmpeg:
         return False
-    hdr = "".join(
-        f"{k}: {str(v).replace(chr(13), ' ').replace(chr(10), ' ')}\r\n"
-        for k, v in (headers or {}).items() if v
-    )
-    ff_cmd = [
-        ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
-        "-headers", hdr,
-        "-allowed_segment_extensions", "ALL", "-extension_picky", "0",
-        "-fflags", "+genpts+discardcorrupt",
-        "-i", stream_url, "-c", "copy",
-        "-muxdelay", "0", "-muxpreload", "0",
-        "-avoid_negative_ts", "make_zero", "-f", "mpegts", "pipe:1",
-    ]
     # --intf dummy makes VLC consume stdin (plain VLC treats it as CLI
     # commands); the video window is still created by the normal vout.
     vlc_log = os.path.join(tempfile.gettempdir(), "freeflix-vlc.log")
@@ -3387,19 +3512,18 @@ def _play_vlc_pipe(player_executable, stream_url: str, headers: dict,
     if os.name == "posix" and os.environ.get("DISPLAY"):
         vlc_cmd.append("--vout=xcb_x11")
     vlc_cmd.append("-")
-    ff = None
+    feed = None
     try:
-        ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,
-                              **_no_console_window())
-        vlc = subprocess.Popen(vlc_cmd, stdin=ff.stdout, env=_nvidia_env(),
+        feed = _LiveFeed(ffmpeg, stream_url, headers)
+        feed.open()
+        vlc = subprocess.Popen(vlc_cmd, stdin=subprocess.PIPE,
+                               env=_nvidia_env(),
                                stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL,
                                **_no_console_window())
-        ff.stdout.close()
+        _feed_stdin(feed, vlc)
         rc = vlc.wait()
-        if rc != 0:
+        if rc != 0 or feed.lost:
             print_error(t("Error running player:"))
             return False
         print_success(t("Playback completed successfully!"))
@@ -3408,15 +3532,8 @@ def _play_vlc_pipe(player_executable, stream_url: str, headers: dict,
         print_error(f"{t('Error running player:')} {e}")
         return False
     finally:
-        if ff is not None:
-            try:
-                ff.terminate()
-                ff.wait(timeout=3)
-            except Exception:
-                try:
-                    ff.kill()
-                except Exception:
-                    pass
+        if feed is not None:
+            feed.close()
 
 
 class _TsRelay:
@@ -3465,7 +3582,8 @@ class _TsRelay:
                 self.end_headers()
                 try:
                     while True:
-                        chunk = relay._queue.get(timeout=0.5)
+                        # Longer than the pauses between two attempts.
+                        chunk = relay._queue.get(timeout=60)
                         if chunk is None:
                             break
                         self.wfile.write(chunk)
@@ -3536,26 +3654,13 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
     ffmpeg = _resolve_tool("ffmpeg")
     if not ffmpeg:
         return False
-    hdr = "".join(
-        f"{k}: {str(v).replace(chr(13), ' ').replace(chr(10), ' ')}\r\n"
-        for k, v in (headers or {}).items() if v
-    )
-    ff_cmd = [
-        ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
-        "-headers", hdr,
-        "-allowed_segment_extensions", "ALL", "-extension_picky", "0",
-        "-fflags", "+genpts+discardcorrupt",
-        "-i", stream_url, "-c", "copy",
-        "-muxdelay", "0", "-muxpreload", "0",
-        "-avoid_negative_ts", "make_zero", "-f", "mpegts", "pipe:1",
-    ]
     vlc_log = os.path.join(tempfile.gettempdir(), "freeflix-vlc.log")
     try:
         os.unlink(vlc_log)
     except OSError:
         pass
     relay = _TsRelay()
-    ff = None
+    feed = None
     try:
         if not relay.start():
             return False
@@ -3567,25 +3672,9 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
             "--file-logging", f"--logfile={vlc_log}", "--log-verbose=1",
             relay.url,
         ]
-        ff = subprocess.Popen(ff_cmd, stdin=subprocess.DEVNULL, env=_nvidia_env(),
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,
-                              **_no_console_window())
-
-        def _pump():
-            try:
-                while True:
-                    chunk = ff.stdout.read(65536)
-                    if not chunk:
-                        break
-                    relay.feed(chunk)
-            except Exception:
-                pass
-            finally:
-                relay.finish()
-
-        _threading.Thread(target=_pump, name="freeflix-ts-pump",
-                          daemon=True).start()
+        feed = _LiveFeed(ffmpeg, stream_url, headers)
+        feed.open()
+        feed.pump(relay.feed, relay.finish)
         # Do not open a VLC window on a dead stream: if ffmpeg produces no
         # data quickly (CDN refused / expired), let the caller use the proxy
         # fallback instead of showing a black window.
@@ -3596,7 +3685,7 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
                                stderr=subprocess.DEVNULL,
                                **_no_console_window())
         rc = vlc.wait()
-        if rc != 0:
+        if rc != 0 or feed.lost:
             print_error(t("Error running player:"))
             return False
         print_success(t("Playback completed successfully!"))
@@ -3605,15 +3694,8 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
         print_error(f"{t('Error running player:')} {e}")
         return False
     finally:
-        if ff is not None:
-            try:
-                ff.terminate()
-                ff.wait(timeout=3)
-            except Exception:
-                try:
-                    ff.kill()
-                except Exception:
-                    pass
+        if feed is not None:
+            feed.close()
         relay.close()
 
 
@@ -3977,7 +4059,8 @@ def play_direct_stream(stream_url: str, headers: dict, title: str,
         except OSError:
             pass
         cmd = [exe, "--no-one-instance", "--play-and-exit", "--quiet",
-               "--avcodec-hw=none", "--ignore-config",
+               # Decoding on the processor heats a laptop for a whole match.
+               "--avcodec-hw=any", "--ignore-config",
                "--no-media-library", "--no-plugins-cache",
                "--file-logging", f"--logfile={vlc_log}",
                "--log-verbose=1", local_url]
@@ -4114,6 +4197,7 @@ def play_video(
     batch_view=None,
     subfolder: str = None,
     batch_label: str = None,
+    relay_download: bool = False,
 ) -> bool:
     """
     Attempt to play a video with the chosen player.
@@ -4485,6 +4569,10 @@ def play_video(
                 return True
             if force_player:
                 # Non-interactive caller (batch). Just report failure.
+                return False
+            if relay_download:
+                # The caller knows the other players and goes on by itself.
+                _LAST_DOWNLOAD["failed"] = True
                 return False
             retry = select_from_list(
                 [

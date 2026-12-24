@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `already_watched`, `announcement`, `compare`, `load`, `look_for_releases`, `look`, `path`, `save`, `season_number`, `update`
+// These functions are ignored because they are not marked as `pub`: `already_watched`, `announcement`, `check`, `compare`, `load`, `look_for_releases`, `look`, `path`, `save`, `season_number`, `update`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Known`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
@@ -18,8 +18,7 @@ List<Release> releases() => RustLib.instance.api.crateApiReleasesReleases();
 Future<void> markReleasesSeen() =>
     RustLib.instance.api.crateApiReleasesMarkReleasesSeen();
 
-/// Look at the followed series that were not checked lately, one after the
-/// other to leave the connection to the video. Returns the new releases.
+/// Look at the followed series that were not checked lately. Returns the new releases.
 Future<List<Release>> checkReleases() =>
     RustLib.instance.api.crateApiReleasesCheckReleases();
 

@@ -31,11 +31,17 @@ def _close_quietly(conn) -> None:
 
 
 class _LiveProxy:
+    #: Far more than a player keeps in reserve, for a match of several hours.
+    MAX_ITEMS = 1024
+
     def __init__(self, playlist_url: str, headers: dict):
         self.playlist_url = playlist_url
         self.headers = dict(headers or {})
         self.token = secrets.token_urlsafe(12)
         self.items: dict[str, tuple[str, str]] = {}
+        # A piece keeps its name from one reading of the playlist to the next.
+        self._names: dict[tuple[str, str], str] = {}
+        self._lock = threading.Lock()
         self._counter = 0
         self.httpd: http.server.ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
@@ -172,10 +178,19 @@ class _LiveProxy:
             self._register(urllib.parse.urljoin(base, ln), "segment")
 
     def _register(self, url: str, kind: str) -> str:
-        self._counter += 1
-        key = f"{self._counter}.{'m3u8' if kind == 'playlist' else 'ts'}"
-        self.items[key] = (url, kind)
-        return key
+        with self._lock:
+            key = self._names.get((url, kind))
+            if key and key in self.items:
+                return key
+            self._counter += 1
+            key = f"{self._counter}.{'m3u8' if kind == 'playlist' else 'ts'}"
+            self.items[key] = (url, kind)
+            self._names[(url, kind)] = key
+            while len(self.items) > self.MAX_ITEMS:
+                # The oldest, but never the address given to the player.
+                old = next(k for k in self.items if k != "1.m3u8")
+                self._names.pop(self.items.pop(old), None)
+            return key
 
     def _rewrite(self, text: str, base: str) -> str:
         out = []

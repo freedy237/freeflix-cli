@@ -27,6 +27,7 @@ String testSession(String server) {
         language: 'VF',
         headers: const [],
         slotJson: '',
+        decryptionKey: '',
       ),
   ];
   final playlist = [

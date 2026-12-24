@@ -1,20 +1,21 @@
 //! "New episodes" scan shared with the FreeFlix terminal.
 //!
-//! The TUI re-scrapes the Anime-Sama series present in the shared history and
-//! reports seasons whose latest available episode is newer than the last
-//! watched one. Errors on one series never abort the whole scan.
+//! Seasons whose latest available episode is newer than the last watched one
+//! are reported, whatever the source. Errors on one series never abort the
+//! whole scan.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
-use freeflix_core::Episode;
-use freeflix_http::{HttpClient, WreqHttpClient};
-use freeflix_sources::anime_sama::AnimeSama;
-
-use crate::api::state::continue_watching;
+use crate::api::media::{open_media_inner, open_season_inner};
+use crate::api::state::{continue_watching, HistoryEntry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewEpisode {
+    pub source: String,
+    pub url: String,
+    pub image: String,
     pub series: String,
     pub season: String,
     pub current: u32,
@@ -37,81 +38,43 @@ fn first_number(value: &str) -> Option<u32> {
     }
 }
 
-fn max_available_episodes(episodes: &BTreeMap<String, Vec<Episode>>) -> u32 {
-    episodes
-        .values()
-        .map(|list| list.len() as u32)
-        .max()
-        .unwrap_or(0)
+fn finding_for(entry: &HistoryEntry, available: u32) -> Option<NewEpisode> {
+    let current = first_number(&entry.episode_title)?;
+    (available > current).then(|| NewEpisode {
+        source: entry.source.clone(),
+        url: entry.series_url.clone(),
+        image: entry.image.clone(),
+        series: entry.series_title.clone(),
+        season: entry.season_title.clone(),
+        current,
+        available,
+    })
 }
 
-fn finding_for(
-    series: &str,
-    season: &str,
-    episode_title: &str,
-    available: u32,
-) -> Option<NewEpisode> {
-    let current = first_number(episode_title)?;
-    if available > current {
-        Some(NewEpisode {
-            series: series.to_string(),
-            season: season.to_string(),
-            current,
-            available,
-        })
-    } else {
-        None
-    }
-}
+const SCAN_CONCURRENCY: usize = 4;
+/// The latest watched are enough: each one costs two pages.
+const SCAN_LIMIT: usize = 24;
 
-const SCAN_CONCURRENCY: usize = 6;
-
-/// Scan the Anime-Sama entries of the shared history for new episodes.
+/// Look for what came out in the series of the history.
 ///
-/// The scan is best effort, exactly like the TUI: a failed series or season is
-/// skipped and the remaining entries are still returned. No history means no
-/// network request.
+/// Best effort, like the terminal: a series that fails is skipped. No history
+/// means no network request.
 pub async fn scan_new_episodes() -> Vec<NewEpisode> {
-    let history = continue_watching(u32::MAX);
-    if !history.iter().any(|entry| entry.source == "Anime-Sama") {
-        return Vec::new();
-    }
-
-    let Ok(client) = WreqHttpClient::new() else {
-        return Vec::new();
-    };
-    let http: Arc<dyn HttpClient> = Arc::new(client);
-    let anime = Arc::new(AnimeSama::new(http, crate::api::media::anime_origin()));
-
     let mut seen = HashSet::new();
     let slots = Arc::new(tokio::sync::Semaphore::new(SCAN_CONCURRENCY));
     let mut tasks = Vec::new();
-    for entry in history {
-        if entry.source != "Anime-Sama" {
-            continue;
-        }
-        let key = (entry.series_title.clone(), entry.season_title.clone());
-        if !seen.insert(key) {
-            continue;
-        }
-        if entry.series_url.trim().is_empty() || first_number(&entry.episode_title).is_none() {
-            continue;
-        }
-        let (anime, slots) = (anime.clone(), slots.clone());
+    let series = continue_watching(u32::MAX).into_iter().filter(|entry| {
+        !matches!(entry.season_title.as_str(), "Movie" | "Film")
+            && !entry.series_url.trim().is_empty()
+            && first_number(&entry.episode_title).is_some()
+            && seen.insert((entry.source.clone(), entry.series_title.clone()))
+    });
+    for entry in series.take(SCAN_LIMIT) {
+        let slots = slots.clone();
         tasks.push(tokio::spawn(async move {
             let _slot = slots.acquire_owned().await.ok()?;
-            let series = anime.series(&entry.series_url).await.ok()?;
-            let access = series
-                .seasons
-                .iter()
-                .find(|season| season.title == entry.season_title)?;
-            let season = anime.season(&access.url).await.ok()?;
-            finding_for(
-                &entry.series_title,
-                &entry.season_title,
-                &entry.episode_title,
-                max_available_episodes(&season.episodes),
-            )
+            let work = tokio::task::spawn_blocking(move || look_at(entry));
+            work.await.ok().flatten()
         }));
     }
     let mut findings = Vec::new();
@@ -121,18 +84,47 @@ pub async fn scan_new_episodes() -> Vec<NewEpisode> {
             findings.push(finding);
         }
     }
-
     findings
+}
+
+fn look_at(entry: HistoryEntry) -> Option<NewEpisode> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    let work = async {
+        let detail =
+            open_media_inner(entry.source.clone(), entry.series_url.clone()).await.ok()?;
+        let season = detail.seasons.iter().find(|season| {
+            season.title == entry.season_title
+                || (!entry.season_url.is_empty() && season.url == entry.season_url)
+        })?;
+        let season = open_season_inner(entry.source.clone(), season.url.clone()).await.ok()?;
+        let available =
+            season.groups.iter().map(|group| group.episodes.len() as u32).max().unwrap_or(0);
+        finding_for(&entry, available)
+    };
+    runtime
+        .block_on(async { tokio::time::timeout(Duration::from_secs(40), work).await })
+        .ok()
+        .flatten()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn episode(title: &str) -> Episode {
-        Episode {
-            title: title.to_string(),
-            players: Vec::new(),
+    fn entry(episode: &str) -> HistoryEntry {
+        HistoryEntry {
+            source: "Coflix".into(),
+            series_title: "Naruto".into(),
+            season_title: "Saison 1".into(),
+            episode_title: episode.into(),
+            series_url: "https://x/naruto".into(),
+            season_url: String::new(),
+            episode_url: String::new(),
+            image: String::new(),
+            last_watched: String::new(),
+            position: 0.0,
+            duration: 0.0,
+            watched: true,
         }
     }
 
@@ -146,40 +138,11 @@ mod tests {
 
     #[test]
     fn only_a_higher_available_count_is_a_finding() {
-        assert_eq!(
-            finding_for("Naruto", "Saison 1", "Episode 12", 15),
-            Some(NewEpisode {
-                series: "Naruto".to_string(),
-                season: "Saison 1".to_string(),
-                current: 12,
-                available: 15,
-            })
-        );
-        assert_eq!(finding_for("Naruto", "Saison 1", "Episode 15", 15), None);
-        assert_eq!(finding_for("Naruto", "Saison 1", "Episode 16", 15), None);
-        assert_eq!(finding_for("Naruto", "Saison 1", "Episode ?", 15), None);
-    }
-
-    #[test]
-    fn max_available_uses_the_longest_language_track() {
-        let mut episodes = BTreeMap::new();
-        episodes.insert(
-            "vostfr".to_string(),
-            vec![episode("Episode 1"), episode("Episode 2")],
-        );
-        episodes.insert(
-            "vf".to_string(),
-            vec![
-                episode("Episode 1"),
-                episode("Episode 2"),
-                episode("Episode 3"),
-                episode("Episode 4"),
-            ],
-        );
-        assert_eq!(max_available_episodes(&episodes), 4);
-        assert_eq!(
-            max_available_episodes(&BTreeMap::<String, Vec<Episode>>::new()),
-            0
-        );
+        let found = finding_for(&entry("Episode 12"), 15).unwrap();
+        assert_eq!((found.current, found.available), (12, 15));
+        assert_eq!((found.source.as_str(), found.url.as_str()), ("Coflix", "https://x/naruto"));
+        assert_eq!(finding_for(&entry("Episode 15"), 15), None);
+        assert_eq!(finding_for(&entry("Episode 16"), 15), None);
+        assert_eq!(finding_for(&entry("Episode ?"), 15), None);
     }
 }

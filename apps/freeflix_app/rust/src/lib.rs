@@ -1,8 +1,12 @@
 pub mod api;
 mod backup;
+mod clock;
 mod limits;
+mod media_controls;
 mod live;
 mod live_proxy;
+mod iptv_org;
+mod reezn_live;
 mod android;
 mod native_download;
 mod disguise;

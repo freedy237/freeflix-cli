@@ -51,12 +51,13 @@ PrivilegesRequired=lowest
 CloseApplications=force
 RestartApplications=no
 #if MyArch == "arm64"
-ArchitecturesAllowed=arm64
+; Checked by right-pc.iss, which explains what to do.
 ArchitecturesInstallIn64BitMode=arm64
 #else
-ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 #endif
+
+#include "right-pc.iss"
 
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"

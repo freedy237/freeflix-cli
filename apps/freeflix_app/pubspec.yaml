@@ -1,7 +1,7 @@
 name: freeflix_app
 description: "FreeFlix — desktop and mobile app (Rust core + Flutter)."
 publish_to: 'none'
-version: 1.0.2+7
+version: 2.0.0+9
 
 environment:
   sdk: ^3.14.3
@@ -22,6 +22,8 @@ dependencies:
   window_manager: ^0.5.2
   shared_preferences: ^2.5.6
   file_selector: ^1.1.0
+  # Media controls of the Linux desktops.
+  dbus: ^0.8.1
 
 dev_dependencies:
   flutter_test:
