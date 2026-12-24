@@ -88,6 +88,7 @@ void main() {
     Directory('${root.path}/Films').createSync();
     Directory('${root.path}/.cache').createSync();
     File('${root.path}/note.txt').createSync();
+    final created = '${root.path}${Platform.pathSeparator}FreeFlix';
     String? chosen;
     await tester.pumpWidget(
       MaterialApp(
@@ -121,11 +122,11 @@ void main() {
     await tester.tap(find.byTooltip('Nouveau dossier'));
     await until(() => shows('Créer'));
     await tester.tap(find.text('Créer'));
-    await until(() => shows('${root.path}/FreeFlix'));
-    expect(Directory('${root.path}/FreeFlix').existsSync(), isTrue);
+    await until(() => shows(created));
+    expect(Directory(created).existsSync(), isTrue);
     await tester.tap(find.text('Choisir ce dossier'));
     await until(() => chosen != null);
-    expect(chosen, '${root.path}/FreeFlix');
+    expect(chosen, created);
     // Nothing left behind by the writing trial.
     expect(
       root
