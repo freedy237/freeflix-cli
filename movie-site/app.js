@@ -6,7 +6,7 @@ let currentRoute = 0; // Lets a slow answer be dropped once the visitor has move
 // Text goes in as text nodes, so nothing from the API is parsed as HTML.
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.filter((child) => child != null));
+  node.append(...children.filter((child) => child != null && child !== false));
   return node;
 }
 
@@ -196,21 +196,63 @@ async function titlePage(id, type) {
   }
   const imdb = () => el("a", { className: "btn chip", href: `https://www.imdb.com/title/${id}/`, target: "_blank", rel: "noopener" }, "View on IMDb");
 
-  const play = el("button", { className: "btn primary", type: "button" }, icon("play"), "Play");
   const image = backdrop(title);
   image.classList.add("on");
+  const play = el("button", { className: "btn primary", type: "button" }, icon("play"), "Play");
   const top = el("section", { className: "hero" }, image, el("div", { className: "shade" }),
     el("div", { className: "wrap" }, lead(title, typeName(title.type), play, imdb())));
-  const details = el("div", { className: "wrap" }, list);
-  play.onclick = () => {
-    top.replaceWith(el("div", { className: "wrap" }, player(title),
-      el("div", { className: "about" }, el("h1", {}, title.name),
-        el("p", { className: "facts" }, factLine(title)),
-        title.description && el("p", {}, title.description))));
-    details.append(imdb());
+  const watching = el("div", { className: "wrap" });
+
+  function watch(season, episode) {
+    const about = el("div", { className: "about" }, el("h1", {}, title.name),
+      season != null && el("p", { className: "now" }, `Season ${season}, episode ${episode}`),
+      el("p", { className: "facts" }, factLine(title)),
+      title.description && el("p", {}, title.description),
+      el("div", { className: "actions" }, imdb()));
+    watching.replaceChildren(player(title, season, episode), about);
+    if (top.isConnected) top.replaceWith(watching);
     scrollTo(0, 0);
+  }
+
+  const episodes = title.type === "series" ? episodePicker(title, watch) : null;
+  play.onclick = () => (episodes ? episodes.playFirst() : watch());
+  return [`${title.name} - Matinee`, top, el("div", { className: "wrap" }, episodes?.node, list)];
+}
+
+function episodePicker(title, watch) {
+  const all = (title.videos ?? []).filter((video) => video.season != null && video.number != null);
+  // A series with no episode list can still be played from its start.
+  if (!all.length) all.push({ season: 1, number: 1, name: "Episode 1" });
+  // Season 0 holds the specials, which belong after the real seasons.
+  const seasons = [...new Set(all.map((video) => video.season))].sort((a, b) => (a || Infinity) - (b || Infinity));
+  const inSeason = (season) => all.filter((video) => video.season === season).sort((a, b) => a.number - b.number);
+  let current;
+
+  const select = el("select", {}, ...seasons.map((season) =>
+    el("option", { value: season }, season === 0 ? "Specials" : `Season ${season}`)));
+  select.setAttribute("aria-label", "Season");
+  const items = el("ol", { className: "episodes" });
+
+  function list() {
+    items.replaceChildren(...inSeason(Number(select.value)).map((video) => {
+      const button = el("button", { type: "button" },
+        el("span", {}, String(video.number)), video.name || `Episode ${video.number}`);
+      if (video === current) button.setAttribute("aria-current", "true");
+      button.onclick = () => play(video);
+      return el("li", {}, button);
+    }));
+  }
+  function play(video) {
+    current = video;
+    list();
+    watch(video.season, video.number);
+  }
+  select.onchange = list;
+  list();
+  return {
+    node: el("section", {}, el("div", { className: "head" }, el("h2", {}, "Episodes"), select), items),
+    playFirst: () => play(inSeason(Number(select.value))[0]),
   };
-  return [`${title.name} - Matinee`, top, details];
 }
 
 // YouTube refuses to show its normal pages in a frame; turn those links into embed links.
@@ -225,8 +267,8 @@ function toEmbeddable(link) {
   return video ? `https://www.youtube-nocookie.com/embed/${video}?autoplay=1` : url.href;
 }
 
-function player(title) {
-  const link = getEmbedUrl(title);
+function player(title, season, episode) {
+  const link = getEmbedUrl(title, season, episode);
   return el("div", { className: "player" }, link
     ? el("iframe", {
         src: toEmbeddable(link),

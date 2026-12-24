@@ -228,6 +228,15 @@ main { flex: 1; }
 .about { padding-top: 32px; }
 .about h1 { font-size: clamp(32px, 4vw, 52px); }
 .about > p { max-width: 68ch; margin-top: 12px; }
+.now { color: var(--accent); font-weight: 700; }
+.about .actions { margin-top: 20px; }
+select { height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 99px; background: #1b1b22; color: var(--fg); font: 700 16px "Manrope", system-ui, sans-serif; cursor: pointer; }
+.hero + .wrap, .wrap + .wrap { padding-top: 32px; }
+.episodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.episodes button { display: flex; gap: 14px; width: 100%; height: 100%; padding: 13px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 15px; font-weight: 600; text-align: left; transition: background-color .2s; }
+.episodes button:hover { background: #1c1c24; }
+.episodes button span { min-width: 1.4em; color: var(--muted); }
+.episodes [aria-current] { border-color: var(--accent); box-shadow: none; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 28px; margin: 24px 0 32px; }
 dt { color: var(--faint); font-weight: 600; }
 dd { margin: 0; }
