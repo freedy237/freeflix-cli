@@ -8,10 +8,10 @@ $ErrorActionPreference = "Stop"
 $Work = Join-Path $env:RUNNER_TEMP "arm64-libraries"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
-function Get-Asset($Repository, $Pattern) {
+function Get-Asset($Repository, $Pattern, $Version = "latest") {
   $Headers = @{ "User-Agent" = "build" }
   if ($env:GITHUB_TOKEN) { $Headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
-  $Release = Invoke-RestMethod "https://api.github.com/repos/$Repository/releases/latest" -Headers $Headers
+  $Release = Invoke-RestMethod "https://api.github.com/repos/$Repository/releases/$Version" -Headers $Headers
   $Asset = $Release.assets | Where-Object { $_.name -match $Pattern } | Select-Object -First 1
   if (-not $Asset) { throw "nothing like $Pattern in $Repository" }
   $File = Join-Path $Work $Asset.name
@@ -40,7 +40,8 @@ $Lists = Get-ChildItem (Join-Path $Cache "hosted\pub.dev") -Directory -Filter "m
 if (-not $Lists) { throw "media_kit_libs_windows_video not found: run flutter pub get first" }
 
 $Mpv = Get-Asset "shinchiro/mpv-winbuild-cmake" '^mpv-dev-aarch64-.*\.7z$'
-$Electron = Get-Asset "electron/electron" '^electron-v[0-9.]+-win32-arm64\.zip$'
+# Later versions build libEGL and libGLESv2 inside the program.
+$Electron = Get-Asset "electron/electron" '^electron-v[0-9.]+-win32-arm64\.zip$' "tags/v43.10.1"
 
 # Same shape as the archive of media_kit, whose headers are kept.
 $Angle = Join-Path $Work "ANGLE"
