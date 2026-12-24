@@ -10,6 +10,14 @@ void main() {
     );
   });
 
+  test('a decoder that does not open waits for the picture', () {
+    expect(isDecoderTrouble('Could not open codec.'), isTrue);
+    expect(
+      isDecoderTrouble('Failed to open https://host/video.m3u8.'),
+      isFalse,
+    );
+  });
+
   test('a video that cannot open is still a failure', () {
     expect(isSkippedPiece('Failed to open https://host/video.m3u8.'), isFalse);
     expect(

@@ -206,6 +206,9 @@ class _PlayerPageState extends State<PlayerPage>
   bool _hasPlayed = false;
   bool _watchRecorded = false;
   String? _attemptError;
+
+  /// A decoder that did not open, for the link being tried.
+  String? _codecDoubt;
   Completer<String?>? _attemptWatcher;
   PlaybackMetadata _metadata = emptyPlaybackMetadata;
   late Future<void> _cacheReady;
@@ -795,8 +798,9 @@ class _PlayerPageState extends State<PlayerPage>
     // tear down a healthy playback.
     if (!_trying && _isNonFatalPlayerError(message)) return;
     // Whether the video starts is judged on its picture, not on one lost piece.
-    if (isSkippedPiece(message)) {
-      if (!_trying && !_switching) _troubled = true;
+    if (isSkippedPiece(message)) return;
+    if (isDecoderTrouble(message)) {
+      _codecDoubt = message;
       return;
     }
     _attemptError = message;
@@ -881,7 +885,9 @@ class _PlayerPageState extends State<PlayerPage>
       }
       stuck += 2;
       if (stuck == 4 && !_isLive) _askRelay();
-      final patience = _isLive ? (cut ? 2 : 10) : (_troubled || cut ? 8 : 24);
+      final patience = _isLive
+          ? (cut ? 2 : 10)
+          : (_troubled || cut ? (isTv ? 16 : 8) : (isTv ? 40 : 24));
       if (stuck < patience) return;
       _stallTimer?.cancel();
       unawaited(_recover(state.position));
@@ -1142,7 +1148,7 @@ class _PlayerPageState extends State<PlayerPage>
       _status = _hasPlayed ? label : tr('Lancement…');
       _error = null;
       _resetQualities();
-      _attemptError = null;
+      _attemptError = _codecDoubt = null;
     });
     String? lastError;
     _trace('start ${_players.length} players');
@@ -1188,13 +1194,43 @@ class _PlayerPageState extends State<PlayerPage>
       search = null;
     }
 
+    // The last link given to mpv, which may start after it was given up.
+    _ResolvedPlayer? opened;
+    Future<void> started(_ResolvedPlayer resolved) async {
+      setState(() {
+        _trying = false;
+        _status = '';
+        _error = null;
+        _hasPlayed = true;
+      });
+      PlayerMemory.remember(
+        _source,
+        _metadata.seriesTitle,
+        _players[resolved.index],
+      );
+      unawaited(_exploreQualities(resolved.variants));
+      unawaited(_restoreSubtitles());
+      unawaited(_restoreSound());
+      await _startTracking(resume);
+      _afterStart();
+      _watchStalls();
+      unawaited(_loadPlaylist());
+      unawaited(_loadSegments());
+    }
+
     while (true) {
       if (waiting.isEmpty && running.isEmpty) {
         await _lookElsewhere(waiting, token);
         if (!mounted || token != _token) return;
         if (waiting.isEmpty) break;
       }
-      while (waiting.isNotEmpty && running.length < (alone ? 1 : 5)) {
+      while (waiting.isNotEmpty &&
+          running.length <
+              (alone
+                  ? 1
+                  : isTv
+                  ? 3
+                  : 5)) {
         final index = waiting.removeAt(0);
         running[index] = _takeAhead(index) ?? _resolvePlayer(index);
       }
@@ -1202,7 +1238,7 @@ class _PlayerPageState extends State<PlayerPage>
       final first = _firstReady(running);
       if (silent) {
         final pending = search ??=
-            Future<void>.delayed(const Duration(seconds: 4)).then((_) {
+            Future<void>.delayed(Duration(seconds: isTv ? 15 : 8)).then((_) {
               if (silent && token == _token) {
                 return _lookElsewhere(waiting, token);
               }
@@ -1217,7 +1253,23 @@ class _PlayerPageState extends State<PlayerPage>
           continue;
         }
       }
-      final resolved = await first;
+      // A slow player may start while the others are asked: it is the one.
+      var asking = true;
+      final slowOne = opened;
+      final (plays, resolved) = await Future.any([
+        first.then((found) => (false, found)),
+        if (slowOne != null)
+          _whenItPlays(() => asking && mounted && token == _token)
+              .then((_) => (true, slowOne)),
+      ]);
+      asking = false;
+      if (!mounted || token != _token) return;
+      if (plays) {
+        _trace('late start of ${resolved.index}');
+        _failedPlayers.remove(resolved.index);
+        await started(resolved);
+        return;
+      }
       if (resolved.stream != null) silent = false;
       _trace(
         'link ${resolved.index} ${resolved.error ?? resolved.stream?.url}',
@@ -1236,7 +1288,7 @@ class _PlayerPageState extends State<PlayerPage>
       setState(() {
         _attemptIndex = resolved.index;
         _error = null;
-        _attemptError = null;
+        _attemptError = _codecDoubt = null;
       });
       try {
         _headers = {
@@ -1255,6 +1307,7 @@ class _PlayerPageState extends State<PlayerPage>
         );
         _currentUrl = choice.url;
         await _applyDecryptionKey(stream.decryptionKey);
+        opened = resolved;
         await _player
             .open(
               Media(
@@ -1265,7 +1318,7 @@ class _PlayerPageState extends State<PlayerPage>
                 httpHeaders: _headers.isEmpty ? null : _headers,
               ),
             )
-            .timeout(const Duration(seconds: 15));
+            .timeout(Duration(seconds: isTv ? 30 : 15));
         if (!mounted || token != _token) return;
         _trace('opened');
         final others = waiting.isNotEmpty || running.isNotEmpty;
@@ -1276,25 +1329,7 @@ class _PlayerPageState extends State<PlayerPage>
         if (!mounted || token != _token) return;
         _trace('outcome ${failure ?? 'playing'}');
         if (failure == null) {
-          setState(() {
-            _trying = false;
-            _status = '';
-            _error = null;
-            _hasPlayed = true;
-          });
-          PlayerMemory.remember(
-            _source,
-            _metadata.seriesTitle,
-            _players[resolved.index],
-          );
-          unawaited(_exploreQualities(resolved.variants));
-          unawaited(_restoreSubtitles());
-          unawaited(_restoreSound());
-          await _startTracking(resume);
-          _afterStart();
-          _watchStalls();
-          unawaited(_loadPlaylist());
-          unawaited(_loadSegments());
+          await started(resolved);
           return;
         }
         lastError = failure;
@@ -1314,6 +1349,16 @@ class _PlayerPageState extends State<PlayerPage>
       }
     }
     if (!mounted || token != _token) return;
+    // Never an error page over a video that plays.
+    final late = opened;
+    if (late != null && await _startedLate()) {
+      if (!mounted || token != _token) return;
+      _failedPlayers.remove(late.index);
+      await started(late);
+      return;
+    }
+    await _silence();
+    if (!mounted || token != _token) return;
     setState(() {
       _trying = false;
       _status = '';
@@ -1321,6 +1366,32 @@ class _PlayerPageState extends State<PlayerPage>
           lastError ??
           tr('Aucun lecteur de cette source ne répond pour le moment.');
     });
+  }
+
+  /// Completes when the video that is open moves; never once [wanted] is false.
+  Future<void> _whenItPlays(bool Function() wanted) async {
+    while (wanted()) {
+      if (await _startedLate() && wanted()) return;
+    }
+    return Completer<void>().future;
+  }
+
+  /// Whether what was given up plays after all.
+  Future<bool> _startedLate() async {
+    final before = _player.state.position;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (!mounted) return false;
+    final state = _player.state;
+    return state.position > before && (state.width ?? 0) > 0;
+  }
+
+  /// An error page must not leave a sound behind it.
+  Future<void> _silence() async {
+    try {
+      await _player.stop().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Nothing was open.
+    }
   }
 
   /// Episode already looked for on the other sources, and that search.
@@ -1573,7 +1644,7 @@ class _PlayerPageState extends State<PlayerPage>
       _status = tr('Ouverture…');
       _error = null;
       _resetQualities();
-      _attemptError = null;
+      _attemptError = _codecDoubt = null;
     });
     try {
       await _cacheReady;
@@ -1591,7 +1662,11 @@ class _PlayerPageState extends State<PlayerPage>
           )
           .timeout(const Duration(seconds: 20));
       if (!mounted || token != _token) return;
-      final failure = await _waitForAttemptOutcome(const Duration(seconds: 15));
+      final failure = await _waitForAttemptOutcome(
+        Duration(seconds: isTv ? 30 : 15),
+      );
+      if (!mounted || token != _token) return;
+      if (failure != null) await _silence();
       if (!mounted || token != _token) return;
       setState(() {
         _trying = false;
@@ -1633,18 +1708,28 @@ class _PlayerPageState extends State<PlayerPage>
     if (_attemptError != null) return _attemptError;
     final watcher = Completer<String?>();
     _attemptWatcher = watcher;
-    final timer = Timer(duration, () {
+    // A slow device, or a slow link: what is loading is not dead.
+    var patient = strict;
+    late Timer timer;
+    void judge() {
       if (!watcher.isCompleted) {
         final state = _player.state;
         final arriving =
             state.buffer > Duration.zero ||
             state.duration > Duration.zero ||
             (state.width ?? 0) > 0;
+        if (patient && arriving) {
+          patient = false;
+          timer = Timer(Duration(seconds: isTv ? 25 : 12), judge);
+          return;
+        }
         watcher.complete(
           strict || !arriving ? tr('Le flux ne démarre pas.') : null,
         );
       }
-    });
+    }
+
+    timer = Timer(duration, judge);
     // Two increasing positions: the first event may be the reset of the
     // previous media, or the start position itself.
     Duration? first;
@@ -1657,9 +1742,18 @@ class _PlayerPageState extends State<PlayerPage>
         watcher.complete(null);
       }
     });
-    final result = await watcher.future;
+    var result = await watcher.future;
     timer.cancel();
     await positions.cancel();
+    // mpv often gets over it with another decoder; a sound without its
+    // picture is a failure.
+    final doubt = _codecDoubt;
+    if (result == null && doubt != null) {
+      for (var i = 0; i < 16 && (_player.state.width ?? 0) == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if ((_player.state.width ?? 0) == 0) result = doubt;
+    }
     if (identical(_attemptWatcher, watcher)) _attemptWatcher = null;
     return result;
   }
@@ -1880,7 +1974,7 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   Future<String?> _openChoice(_QualityChoice choice, Duration position) async {
-    _attemptError = null;
+    _attemptError = _codecDoubt = null;
     // A live stream only keeps its last seconds: it is joined where it is now,
     // and asking for a position makes it fail.
     final start = _isLive ? Duration.zero : position;
@@ -2968,7 +3062,7 @@ class _PlayerPageState extends State<PlayerPage>
         _trying = true;
         _status = trName(entry.title);
         _error = null;
-        _attemptError = null;
+        _attemptError = _codecDoubt = null;
       });
       try {
         players = await episodePlayers(
@@ -3518,6 +3612,7 @@ class _PlayerPageState extends State<PlayerPage>
                               label: Text(tr('Lecteur suivant')),
                             ),
                           FilledButton.icon(
+                            autofocus: isTv,
                             onPressed: _retry,
                             icon: const Icon(Icons.refresh_rounded, size: 18),
                             label: Text(tr('Réessayer')),
@@ -4150,15 +4245,23 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       _seekBy(key == LogicalKeyboardKey.mediaRewind ? -30 : 30);
       return KeyEventResult.handled;
     }
+    // Back puts the buttons away before it leaves the video.
+    if (key == LogicalKeyboardKey.goBack && _visible && _playing) {
+      _hideTimer?.cancel();
+      _remote.requestFocus();
+      setState(() => _visible = false);
+      return KeyEventResult.handled;
+    }
     if (_visible && !_remote.hasPrimaryFocus) {
       _bump();
       return KeyEventResult.ignored;
     }
     switch (key) {
+      // Held down, it goes faster.
       case LogicalKeyboardKey.arrowLeft:
-        _seekBy(-10);
+        _seekBy(event is KeyRepeatEvent ? -30 : -10);
       case LogicalKeyboardKey.arrowRight:
-        _seekBy(10);
+        _seekBy(event is KeyRepeatEvent ? 30 : 10);
       case LogicalKeyboardKey.select || LogicalKeyboardKey.enter:
         if (event is! KeyDownEvent) break;
         if (widget.playerPage._segment.value != null) {

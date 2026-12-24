@@ -89,13 +89,27 @@ class _Ring extends CustomPainter {
   final Rect rect;
 
   @override
-  void paint(Canvas canvas, Size size) => canvas.drawRRect(
-    RRect.fromRectAndRadius(rect.inflate(3), const Radius.circular(12)),
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..color = Colors.white,
-  );
+  void paint(Canvas canvas, Size size) {
+    // A dark line on both sides: white alone is lost on a light button.
+    final frame = RRect.fromRectAndRadius(
+      rect.inflate(6),
+      const Radius.circular(18),
+    );
+    final paint = Paint()..style = PaintingStyle.stroke;
+    canvas
+      ..drawRRect(
+        frame,
+        paint
+          ..strokeWidth = 9
+          ..color = const Color(0xE60B0B0F),
+      )
+      ..drawRRect(
+        frame,
+        paint
+          ..strokeWidth = 4
+          ..color = Colors.white,
+      );
+  }
 
   @override
   bool shouldRepaint(_Ring old) => old.rect != rect;
