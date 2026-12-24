@@ -43,7 +43,7 @@ class _FreeFlixAppState extends State<FreeFlixApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
-      title: 'FreeFlix',
+      title: 'FreeFlix CLI App',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       darkTheme: buildAppTheme(),

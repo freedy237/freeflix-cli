@@ -36,7 +36,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/demo.mp4"><img src="docs/demo.webp" alt="FreeFlix en action : accueil, recherche, lecteur, téléchargements et programme" width="800"></a>
+  <a href="docs/demo.mp4"><img src="docs/demo.webp" alt="FreeFlix CLI App en action : accueil, recherche, lecteur, téléchargements et programme" width="800"></a>
 </p>
 
 <p align="center">

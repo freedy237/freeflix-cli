@@ -83,7 +83,7 @@ class _WelcomePageState extends State<WelcomePage> {
                   Text(
                     _contentStep
                         ? tr('Dans quelle langue veux-tu regarder ?')
-                        : tr('Bienvenue sur FreeFlix'),
+                        : tr('Bienvenue sur FreeFlix CLI App'),
                     textAlign: TextAlign.center,
                     style: textTheme.headlineMedium,
                   ),

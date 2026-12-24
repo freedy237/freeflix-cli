@@ -3990,7 +3990,7 @@ def play_direct_stream(stream_url: str, headers: dict, title: str,
             print_error(t("Could not launch the Android player."))
             if platform_android.is_proot():
                 print_warning(t("Under proot, Android's 'am' can't launch apps. "
-                                "Run FreeFlix directly in Termux."))
+                                "Run FreeFlix CLI directly in Termux."))
             if diag:
                 console.print(f"[dim]{diag[:400]}[/dim]")
             console.print(f"[dim]{platform_android.diagnose()}[/dim]")
@@ -4161,7 +4161,7 @@ def _play_android_external(stream_url, headers, player_config, domain, is_mp4,
         print_error(t("Could not launch the Android player."))
         if platform_android.is_proot():
             print_warning(t("Under proot, Android's 'am' can't launch apps. "
-                            "Run FreeFlix directly in Termux "
+                            "Run FreeFlix CLI directly in Termux "
                             "(pip install curl_cffi --pre), "
                             "or use Termux:X11 + mpv."))
         if diag:

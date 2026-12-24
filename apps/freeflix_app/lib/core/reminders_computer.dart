@@ -62,7 +62,7 @@ Future<Set<String>> _onLinux(List<Reminder> all) async {
       '--on-calendar=${linuxDate(one.at)}',
       '--timer-property=AccuracySec=5s',
       'notify-send',
-      '--app-name=FreeFlix',
+      '--app-name=FreeFlix CLI App',
       '--icon=freeflix-app',
       '--',
       one.title,

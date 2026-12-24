@@ -245,7 +245,7 @@ def cleanup_hint() -> str:
         }.get(sys.platform, "standalone binary")
         return (
             f"Download the latest {asset} from GitHub Releases and replace "
-            "the old one (close FreeFlix first)."
+            "the old one (close FreeFlix CLI first)."
         )
     if kind == "pipx":
         cmd = "pipx uninstall freeflix-cli && pipx install freeflix-cli"
@@ -255,8 +255,8 @@ def cleanup_hint() -> str:
         cmd = "uv tool uninstall freeflix-cli && uv tool install freeflix-cli"
     if os.name == "nt":
         return (
-            "Close FreeFlix, then run in PowerShell:\n"
+            "Close FreeFlix CLI, then run in PowerShell:\n"
             "  where.exe freeflix\n"
             f"  {cmd}"
         )
-    return f"Close FreeFlix, then run:\n  {cmd}"
+    return f"Close FreeFlix CLI, then run:\n  {cmd}"

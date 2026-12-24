@@ -255,13 +255,13 @@ def _run_update_command(cmd: list, package_name: str = "freeflix-cli"):
     others = _other_instances()
     if others:
         raise RuntimeError(
-            f"{t('Close the other FreeFlix windows first, then update again.')}"
+            f"{t('Close the other FreeFlix CLI windows first, then update again.')}"
             f" ({others})")
     helper = _spawn_detached(cmd, relaunch_mode, package_name)
     if helper is None:
         return subprocess.run(cmd, check=False).returncode
-    print_info(t("FreeFlix is closing so the update can replace it. "
-                 "Start FreeFlix again in a minute: the result is shown "
+    print_info(t("FreeFlix CLI is closing so the update can replace it. "
+                 "Start FreeFlix CLI again in a minute: the result is shown "
                  "at the next launch."))
     try:
         sys.stdout.flush()
@@ -530,7 +530,7 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
         plan = update_plan(package_name)
         latest = plan[1] if plan else current
         if current == latest:
-            print_success(f"{t('FreeFlix is up to date:')} {current}")
+            print_success(f"{t('FreeFlix CLI is up to date:')} {current}")
         else:
             print_info(f"{t('Running from a source checkout — nothing to install.')}"
                        f"  ({current})")
@@ -553,7 +553,7 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
                 from . import engine_update
 
                 if engine_update.supported() and engine_update.available(latest):
-                    print_info(f"{t('Updating FreeFlix…')} {latest}")
+                    print_info(f"{t('Updating FreeFlix CLI…')} {latest}")
                     target = engine_update.download_and_install(latest)
                     if target is not None:
                         print_success(
@@ -576,7 +576,7 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
     # A release can add Python dependencies: upgrading pulls them in for uv/
     # pipx/pip alike. Then the post-upgrade migrations install any NEW system
     # tool (mpv/ffmpeg/ffprobe/aria2c/…).
-    print_info(f"{t('Updating FreeFlix…')} ({label})")
+    print_info(f"{t('Updating FreeFlix CLI…')} ({label})")
     fresh = bool(update_plan(package_name))
     print_info(t("New dependencies, if any, are installed automatically."))
     try:
@@ -593,7 +593,7 @@ def run_update(package_name: str = "freeflix-cli") -> bool:
             print_success(f"{t('Update installed:')} {package_name}")
             return True
         print_error(t("Update failed."))
-        print_info(t("FreeFlix will retry on the next launch. "
+        print_info(t("FreeFlix CLI will retry on the next launch. "
                      "Nothing else is required from you."))
         return False
     print_success(f"{t('Update installed:')} {package_name}")
@@ -775,7 +775,7 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
         # The app stays; only the engine inside is replaced (engine-only zip).
         # The full installer remains the fallback if that asset is missing.
         if not plan:
-            print_success(f"{t('FreeFlix is up to date:')} {current}")
+            print_success(f"{t('FreeFlix CLI is up to date:')} {current}")
             pause()
             return False
         print_info(f"{t('Latest')}: [bold green]{latest}[/bold green]")
@@ -803,7 +803,7 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
         return False
 
     if not plan:
-        print_success(f"{t('FreeFlix is up to date:')} {current}")
+        print_success(f"{t('FreeFlix CLI is up to date:')} {current}")
         pause()
         return False
 
@@ -817,7 +817,7 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
     if not run_update(package_name):
         pause()
         return False
-    print_info(t("Press Enter to restart FreeFlix with the new version."))
+    print_info(t("Press Enter to restart FreeFlix CLI with the new version."))
     try:
         pause()
     except Exception:
@@ -847,7 +847,7 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
         except Exception:
             can_engine = False
         body = Text()
-        body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix is available!')}\n\n",
+        body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix CLI is available!')}\n\n",
                     style="bold yellow")
         body.append(f"     {t('Installed')}:  ", style="white")
         body.append(f"{current}\n", style="bold red")
@@ -878,7 +878,7 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
         return bool(ask_yes_no(t("Update now")))
 
     body = Text()
-    body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix is available!')}\n\n",
+    body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix CLI is available!')}\n\n",
                 style="bold yellow")
     body.append(f"     {t('Installed')}:  ", style="white")
     body.append(f"{current}\n", style="bold red")
@@ -934,7 +934,7 @@ def prompt_and_update(package_name: str = "freeflix-cli") -> bool:
     if not run_update(package_name):
         pause()
         return False
-    print_info(t("Press Enter to restart FreeFlix with the new version."))
+    print_info(t("Press Enter to restart FreeFlix CLI with the new version."))
     try:
         pause()
     except Exception:
@@ -957,7 +957,7 @@ def check_update(package_name: str = "freeflix-cli") -> bool:
     current, latest = plan
 
     body = Text()
-    body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix is available!')}\n\n",
+    body.append(f"\n  {icon('up')}  {t('A new version of FreeFlix CLI is available!')}\n\n",
                 style="bold yellow")
     body.append(f"     {t('Installed')}:  ", style="white")
     body.append(f"{current}\n", style="bold red")

@@ -143,7 +143,7 @@ class _MediaObject extends DBusObject {
     'CanQuit': const DBusBoolean(false),
     'CanRaise': const DBusBoolean(true),
     'HasTrackList': const DBusBoolean(false),
-    'Identity': const DBusString('FreeFlix'),
+    'Identity': const DBusString('FreeFlix CLI App'),
     'DesktopEntry': const DBusString('app.freeflix.freeflix_app'),
     'SupportedUriSchemes': DBusArray.string(const []),
     'SupportedMimeTypes': DBusArray.string(const []),

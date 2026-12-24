@@ -247,7 +247,7 @@ class PlaybackService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "FreeFlix", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL, "FreeFlix CLI App", NotificationManager.IMPORTANCE_LOW),
             )
             Notification.Builder(this, CHANNEL)
         } else {
@@ -274,7 +274,7 @@ class PlaybackService : Service() {
         Playback.token?.let(style::setMediaSession)
         return builder
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(now?.title?.ifEmpty { "FreeFlix" } ?: "FreeFlix")
+            .setContentTitle(now?.title?.ifEmpty { "FreeFlix CLI App" } ?: "FreeFlix CLI App")
             .setContentText(now?.subtitle ?: "")
             .setStyle(style)
             .setVisibility(Notification.VISIBILITY_PUBLIC)

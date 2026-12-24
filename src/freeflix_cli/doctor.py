@@ -782,7 +782,7 @@ def _bundle_data_entry(state: dict):
                   "(rebuilt with the data) - the auto-repair retries on next "
                   "launch")
     else:
-        action = ("relaunch FreeFlix (the auto-repair fetches the data into "
+        action = ("relaunch FreeFlix CLI (the auto-repair fetches the data into "
                   "the user cache) or run: freeflix --setup")
     return _entry("install", "match data", WARN, f"MISSING: {names}", action)
 
@@ -967,7 +967,7 @@ def collect_system() -> list:
     if version < (3, 9):
         out.append(_entry(
             "system", "python", FAIL, python_detail,
-            "install Python 3.9+ then reinstall FreeFlix "
+            "install Python 3.9+ then reinstall FreeFlix CLI "
             "(see https://github.com/freedy237/freeflix-cli#install)"))
     else:
         out.append(_entry("system", "python", PASS, python_detail))
@@ -1034,7 +1034,7 @@ def _progress_entry() -> list:
             return [_entry(
                 "config", "progress file", FAIL,
                 f"{path} is corrupt ({type(exc).__name__})",
-                f'mv "{path}" "{path}.bak"   (FreeFlix then starts fresh)')]
+                f'mv "{path}" "{path}.bak"   (FreeFlix CLI then starts fresh)')]
         if not isinstance(data, dict):
             return [_entry(
                 "config", "progress file", FAIL,
@@ -1053,7 +1053,7 @@ def _progress_entry() -> list:
             out.append(_entry(
                 "config", "progress schema", WARN,
                 f"unexpected types for: {', '.join(bad)}",
-                "FreeFlix ignores these keys; move progress.json aside "
+                "FreeFlix CLI ignores these keys; move progress.json aside "
                 "if something looks wrong"))
         else:
             out.append(_entry("config", "progress schema", PASS, "valid"))
@@ -1249,7 +1249,7 @@ def _binary_entry(name: str, role: str, missing_status: str,
         elif status == "OLD":
             out.append(_entry(
                 "binaries", name, WARN,
-                f"{info} (below FreeFlix minimum) | {path}",
+                f"{info} (below FreeFlix CLI minimum) | {path}",
                 _install_command(name)))
         else:
             out.append(_entry(
@@ -1882,11 +1882,11 @@ def _classify_exception(exc: BaseException) -> tuple:
     if isinstance(exc, bug_types) and not any(
             marker in low for marker in provider_markers):
         return ("BUG-FREEFLIX",
-                "this is a FreeFlix bug: report it at " + _ISSUES_URL
+                "this is a FreeFlix CLI bug: report it at " + _ISSUES_URL
                 + " with this report")
     if "cloudflare" in low or "cf-ray" in low or "403" in low:
         return ("MORT-FOURNISSEUR (Cloudflare)",
-                "provider-side: retry later; FreeFlix updates itself "
+                "provider-side: retry later; FreeFlix CLI updates itself "
                 "on the next launch when a newer release exists")
     if any(marker in low for marker in provider_markers):
         return ("MORT-FOURNISSEUR (unreachable)",
@@ -2327,7 +2327,7 @@ def collect_terminal() -> list:
                 out.append(_entry(
                     "terminal", "icon fallback", INFO,
                     "not installed - Nerd icons may render smaller or as boxes",
-                    "relaunch FreeFlix once to install it"))
+                    "relaunch FreeFlix CLI once to install it"))
     except Exception:
         pass
 
@@ -2487,7 +2487,7 @@ def collect_state() -> list:
             out.append(_entry(
                 "state", "interrupted downloads", WARN,
                 f"{len(pending)}: {titles}",
-                "relaunch FreeFlix and resume them, or delete "
+                "relaunch FreeFlix CLI and resume them, or delete "
                 f"{_app_paths()['downloads_temp']} to reclaim the space"))
         else:
             out.append(_entry("state", "interrupted downloads", PASS, "none"))
@@ -2553,7 +2553,7 @@ def collect_android() -> list:
         out.append(_entry(
             "android", "launcher", WARN,
             "proot cannot run Android's 'am'",
-            "run FreeFlix directly in Termux, or use Termux:X11 + mpv"))
+            "run FreeFlix CLI directly in Termux, or use Termux:X11 + mpv"))
     am = pa._am_binary()
     out.append(_entry("android", "am (activity manager)",
                       PASS if am else WARN, am or "not found",
@@ -2583,7 +2583,7 @@ def collect_android() -> list:
         out.append(_entry(
             "android", "playback target", FAIL,
             "no Android video player found",
-            "install mpv-android from F-Droid; FreeFlix hands it the local "
+            "install mpv-android from F-Droid; FreeFlix CLI hands it the local "
             "proxy URL (headers + chosen quality)"))
 
     # The proxy is what carries headers to the external player: make sure a

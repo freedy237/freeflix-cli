@@ -217,7 +217,7 @@ def main():
     try:
         from .app_terminal import set_window_title
 
-        set_window_title("FreeFlix")
+        set_window_title("FreeFlix CLI")
     except Exception:
         pass
 

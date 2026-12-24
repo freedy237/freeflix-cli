@@ -1,4 +1,4 @@
-name: FreeFlix app installers
+name: FreeFlix CLI App installers
 
 on:
   workflow_dispatch:
@@ -395,7 +395,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: "FreeFlix CLI App ${{ steps.version.outputs.value }} — ARM"
           body: |
-            FreeFlix ${{ steps.version.outputs.value }} pour les ordinateurs à processeur **ARM**.
+            FreeFlix CLI App ${{ steps.version.outputs.value }} pour les ordinateurs à processeur **ARM**.
 
             | Système | Fichier |
             | --- | --- |

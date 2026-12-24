@@ -706,8 +706,8 @@ def _verify_archive(arc_path: Path, info: dict, label: str) -> bool:
                 # not that the network was tampered with. Tell the user what
                 # actually fixes it instead of scaring them.
                 print_warning(
-                    f"{label}: {t('checksum mismatch — this config changed upstream after the FreeFlix release.')}\n"
-                    f"    {t('FreeFlix repairs this automatically on the next launch — no action needed.')}\n"
+                    f"{label}: {t('checksum mismatch — this config changed upstream after the FreeFlix CLI release.')}\n"
+                    f"    {t('FreeFlix CLI repairs this automatically on the next launch — no action needed.')}\n"
                     f"    {t('expected')} {expected}\n"
                     f"    {t('got')}      {got}"
                 )
@@ -838,7 +838,7 @@ def install_managed_wezterm(quiet: bool = False) -> bool:
     if not info:
         return False
     if not quiet:
-        print_info(f"  {t('Downloading WezTerm (the terminal FreeFlix uses)…')}")
+        print_info(f"  {t('Downloading WezTerm (the terminal FreeFlix CLI uses)…')}")
     ok = _download_and_install_binary("wezterm", info)
     if ok and not quiet:
         print_success("  ✓ WezTerm")
@@ -1766,7 +1766,7 @@ def _repair_setup_silently() -> bool:
         for _k in ("setup_attempted", "setup_declined", "setup_failure_version"):
             tracker.data.pop(_k, None)
         tracker._save_data()
-        print_info(t("Setup complete. Launching FreeFlix…"))
+        print_info(t("Setup complete. Launching FreeFlix CLI…"))
         return True
     # Warn once per installed version, not on every offline launch.
     ver = _get_installed_version()
@@ -3100,7 +3100,7 @@ def install_windows_players() -> bool:
     if not shutil.which("winget"):
         print_warning(
             t("winget not found. Install 'App Installer' from the Microsoft "
-            "Store, or install mpv and VLC manually, so FreeFlix can "
+            "Store, or install mpv and VLC manually, so FreeFlix CLI can "
             "launch them.")
         )
         return False
@@ -3166,7 +3166,7 @@ def print_platform_guidance_windows(gpus: Dict[str, bool]):
     print_info(f"  2. scripts/install.ps1 {t('installs')} 'CaskaydiaCove Nerd Font'.")
     print_info(f"     {t('In Windows Terminal: Settings > Defaults > Appearance >')}")
     print_info(f"     {t('Font face -> CaskaydiaCove Nerd Font.')}")
-    print_info(f"  3. {t('Then in FreeFlix: Settings > Icon Style -> nerd.')}")
+    print_info(f"  3. {t('Then in FreeFlix CLI: Settings > Icon Style -> nerd.')}")
     print_info(f"     {t('(Emoji icons are the default and work out of the box.)')}")
     print_info("")
 
@@ -3245,7 +3245,7 @@ def _run_android_setup() -> bool:
         if is_proot():
             print_warning("")
             print_warning(t("Heads-up : you're in proot. Android playback needs Termux — "
-                            "run FreeFlix directly in Termux (pip install curl_cffi --pre), "
+                            "run FreeFlix CLI directly in Termux (pip install curl_cffi --pre), "
                             "or set up Termux:X11 + mpv."))
     except Exception:
         pass
@@ -3254,7 +3254,7 @@ def _run_android_setup() -> bool:
     tracker.data["setup_done"] = True
     tracker.data.pop("setup_declined", None)
     tracker._save_data()
-    print_success(f"\n✓ {t('Android setup complete. Launching FreeFlix…')}\n")
+    print_success(f"\n✓ {t('Android setup complete. Launching FreeFlix CLI…')}\n")
     return True
 
 
@@ -3343,7 +3343,7 @@ def run_setup(force: bool = False) -> bool:
         for _k in ("setup_attempted", "setup_declined", "setup_failure_version"):
             tracker.data.pop(_k, None)
         tracker._save_data()
-        print_success(f"\n✓ {t('Setup complete. Launching FreeFlix…')}\n")
+        print_success(f"\n✓ {t('Setup complete. Launching FreeFlix CLI…')}\n")
         return True
     tracker.data["setup_done"] = False
     tracker.data["setup_failure_version"] = _get_installed_version()

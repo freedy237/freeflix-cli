@@ -1145,7 +1145,7 @@ def _help_overlay() -> Panel:
         ("Space",      _t("toggle episode (multi-select)")),
         ("a",          _t("select all (multi-select)")),
         ("Esc Esc",    _t("cancel a running download")),
-        ("Ctrl+C",     _t("quit FreeFlix")),
+        ("Ctrl+C",     _t("quit FreeFlix CLI")),
         ("? ",         _t("show / hide this help")),
         ("Shift+drag", _t("select text with the mouse")),
     ]

@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "FreeFlix" "\0"
-            VALUE "FileDescription", "FreeFlix" "\0"
+            VALUE "FileDescription", "FreeFlix CLI App" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "freeflix_app" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 app.freeflix. All rights reserved." "\0"
             VALUE "OriginalFilename", "freeflix_app.exe" "\0"
-            VALUE "ProductName", "FreeFlix" "\0"
+            VALUE "ProductName", "FreeFlix CLI App" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

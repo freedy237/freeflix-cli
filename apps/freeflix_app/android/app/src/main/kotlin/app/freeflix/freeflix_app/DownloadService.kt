@@ -29,7 +29,7 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL, "FreeFlix", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL, "FreeFlix CLI App", NotificationManager.IMPORTANCE_LOW),
             )
         }
         ServiceCompat.startForeground(
@@ -62,9 +62,9 @@ class DownloadService : Service() {
             this,
             if (french) "Téléchargements arrêtés par Android" else "Downloads stopped by Android",
             if (french) {
-                "Android les limite à 6 h par jour en arrière-plan. Ouvre FreeFlix pour continuer."
+                "Android les limite à 6 h par jour en arrière-plan. Ouvre FreeFlix CLI App pour continuer."
             } else {
-                "Android limits them to 6 hours a day in the background. Open FreeFlix to go on."
+                "Android limits them to 6 hours a day in the background. Open FreeFlix CLI App to go on."
             },
         )
         stopSelf()
@@ -86,7 +86,7 @@ class DownloadService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title.ifEmpty { "FreeFlix" })
+            .setContentTitle(title.ifEmpty { "FreeFlix CLI App" })
             .setContentText(if (waiting > 1) "$percent %  ·  +${waiting - 1}" else "$percent %")
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)

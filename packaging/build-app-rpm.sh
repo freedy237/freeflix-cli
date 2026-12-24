@@ -48,7 +48,7 @@ rm -f "$RPM" "$RPM.sha256"
 fpm -s dir -t rpm -n freeflix-app -v "$VERSION" --iteration 1 -a "$RPM_ARCH" \
   --license "GPL-3.0-or-later" -m "freedy237 <joresdomche@gmail.com>" \
   --url "https://github.com/freedy237/freeflix-cli" \
-  --description "FreeFlix desktop app for films, series and anime" \
+  --description "FreeFlix CLI App, desktop app for films, series and anime" \
   --depends gtk3 --depends mpv-libs --depends ffmpeg --depends yt-dlp \
   -C "$STAGE" -p "$RPM" .
 (cd "$OUT" && sha256sum "$(basename "$RPM")" > "$(basename "$RPM").sha256")

@@ -61,10 +61,10 @@ class _VersionPanelState extends State<VersionPanel> {
       notice = switch (step) {
         UpdateStep.started => tr('Suis l’installateur pour terminer.'),
         UpdateStep.permission => tr(
-          'Autorise FreeFlix à installer des applications, reviens ici et appuie encore : rien ne sera retéléchargé.',
+          'Autorise FreeFlix CLI App à installer des applications, reviens ici et appuie encore : rien ne sera retéléchargé.',
         ),
         UpdateStep.replace => tr(
-          'Quitte FreeFlix, puis glisse la nouvelle version dans Applications.',
+          'Quitte FreeFlix CLI App, puis glisse la nouvelle version dans Applications.',
         ),
         UpdateStep.installed => tr('Mise à jour installée.'),
         UpdateStep.refused => tr('La mise à jour n’a pas été installée.'),
@@ -77,7 +77,7 @@ class _VersionPanelState extends State<VersionPanel> {
 
   Future<void> _report() async {
     final report = [
-      'FreeFlix app $appVersionLabel',
+      'FreeFlix CLI App $appVersionLabel',
       '${Platform.operatingSystem} '
           '${withoutPrivateParts(Platform.operatingSystemVersion)}',
       for (final error in recentErrors) withoutPrivateParts(error),
@@ -134,12 +134,12 @@ class _VersionPanelState extends State<VersionPanel> {
                 if (_installed)
                   FilledButton(
                     onPressed: restartApplication,
-                    child: Text(tr('Redémarrer FreeFlix')),
+                    child: Text(tr('Redémarrer FreeFlix CLI App')),
                   )
                 else if (_replacing)
                   FilledButton(
                     onPressed: () => exit(0),
-                    child: Text(tr('Quitter FreeFlix')),
+                    child: Text(tr('Quitter FreeFlix CLI App')),
                   )
                 else if (installsItself(update))
                   FilledButton(

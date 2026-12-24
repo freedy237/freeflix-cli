@@ -176,7 +176,7 @@ class _ConnectionPanelState extends State<ConnectionPanel> with ShownAware {
             title: Text(tr('Dossier des vidéos')),
             subtitle: Text(
               Platform.isIOS
-                  ? tr('Application Fichiers, dossier FreeFlix')
+                  ? tr('Application Fichiers, dossier FreeFlix CLI App')
                   : downloadFolder(),
             ),
             // An application of the iPhone only writes in its own folder.

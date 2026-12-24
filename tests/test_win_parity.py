@@ -780,7 +780,7 @@ def test_tui_sets_the_freeflix_window_title(monkeypatch):
     monkeypatch.setattr(cli.sys, "frozen", False, raising=False)
     monkeypatch.setattr("freeflix_cli.main.main", lambda: 0)
     assert cli.main() == 0
-    assert calls == ["FreeFlix"]
+    assert calls == ["FreeFlix CLI"]
 
 
 # ── durable VLC live playback on Windows (TS over localhost HTTP) ──────

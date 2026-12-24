@@ -127,7 +127,7 @@ def _notify_windows_balloon(title: str, body: str) -> bool:
         fd, title_path = tempfile.mkstemp(
             prefix="freeflix-notify-title-", suffix=".txt")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(title or "FreeFlix")
+            f.write(title or "FreeFlix CLI")
         fd, body_path = tempfile.mkstemp(
             prefix="freeflix-notify-body-", suffix=".txt")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -224,7 +224,7 @@ def _notify(title: str, body: str):
         return
     try:
         subprocess.run(
-            [notify, "-a", "FreeFlix", "-i", "video-x-generic", title, body],
+            [notify, "-a", "FreeFlix CLI", "-i", "video-x-generic", title, body],
             check=False,
             timeout=5,
         )
@@ -242,7 +242,7 @@ def main():
         lines.append(
             f"• {f['series']} — {f['season']} : {t('ep')} {f['current']} → {f['available']}"
         )
-    _notify(t("New FreeFlix episodes available"), "\n".join(lines))
+    _notify(t("New FreeFlix CLI episodes available"), "\n".join(lines))
     return 0
 
 
@@ -294,7 +294,7 @@ def install_systemd_timer() -> bool:
 
     service_path.write_text(
         f"""[Unit]
-Description={t("FreeFlix: scan history for new anime episodes")}
+Description={t("FreeFlix CLI: scan history for new anime episodes")}
 After=network-online.target
 Wants=network-online.target
 
@@ -312,7 +312,7 @@ ExecStart={_notify_command_posix()}
     # install hammering the sites at the exact same second.
     timer_path.write_text(
         f"""[Unit]
-Description={t("Run FreeFlix episode scan once a day")}
+Description={t("Run FreeFlix CLI episode scan once a day")}
 
 [Timer]
 OnCalendar=daily

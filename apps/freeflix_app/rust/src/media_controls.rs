@@ -78,7 +78,7 @@ mod system {
 
     fn open(listener: &Arc<Mutex<Option<Listener>>>) -> Option<MediaControls> {
         let mut controls = MediaControls::new(PlatformConfig {
-            display_name: "FreeFlix",
+            display_name: "FreeFlix CLI App",
             dbus_name: "freeflix",
             hwnd: window(),
         })
