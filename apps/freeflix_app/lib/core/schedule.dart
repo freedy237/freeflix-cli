@@ -12,49 +12,68 @@ MatchState matchState(SportMatch match, DateTime now) {
 DateTime unixTime(int seconds) =>
     DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
 
+/// Matches are always given at the time of Cameroon (UTC+1 all year), as in
+/// the terminal version, whatever the clock of the device is set to.
+DateTime cameroonTime(DateTime time) =>
+    time.toUtc().add(const Duration(hours: 1));
+
+DateTime matchTime(int seconds) => cameroonTime(unixTime(seconds));
+
 String hourLabel(DateTime time) =>
     '${time.hour.toString().padLeft(2, '0')}:'
     '${time.minute.toString().padLeft(2, '0')}';
 
-/// "Aujourd’hui", "Demain" or "24/12".
+/// "Hier", "Aujourd’hui", "Demain" or "24/12".
 String dayLabel(DateTime time, DateTime now) {
   final day = DateTime(time.year, time.month, time.day);
   // Compared at noon: a day lasts 23 or 25 hours twice a year.
-  final distance = day
-      .add(const Duration(hours: 12))
-      .difference(DateTime(now.year, now.month, now.day))
-      .inDays;
+  final distance =
+      (day
+                  .add(const Duration(hours: 12))
+                  .difference(DateTime(now.year, now.month, now.day))
+                  .inHours /
+              24)
+          .floor();
   return switch (distance) {
     0 => tr('Aujourd’hui'),
     1 => tr('Demain'),
+    -1 => tr('Hier'),
     _ =>
       '${time.day.toString().padLeft(2, '0')}/'
           '${time.month.toString().padLeft(2, '0')}',
   };
 }
 
-/// Matches under their heading: the ones on air first, then day by day.
+/// Matches under their heading: on air, then to come day by day, then the
+/// finished ones, the latest first.
 List<(String, List<SportMatch>)> groupMatches(
   List<SportMatch> matches,
   DateTime now,
 ) {
   final groups = <String, List<SportMatch>>{};
   final live = <SportMatch>[];
+  final ended = <SportMatch>[];
   for (final match in matches) {
     switch (matchState(match, now)) {
       case MatchState.live:
         live.add(match);
       case MatchState.upcoming:
         groups
-            .putIfAbsent(dayLabel(unixTime(match.start), now), () => [])
+            .putIfAbsent(
+              dayLabel(matchTime(match.start), cameroonTime(now)),
+              () => [],
+            )
             .add(match);
       case MatchState.ended:
-        break;
+        ended.add(match);
     }
   }
   return [
     if (live.isNotEmpty) (tr('En direct'), live),
-    for (final entry in groups.entries) (entry.key, entry.value),
+    for (final entry in groups.entries)
+      ('${tr('À venir')} · ${entry.key}', entry.value),
+    if (ended.isNotEmpty)
+      (tr('Terminés'), ended..sort((a, b) => b.start.compareTo(a.start))),
   ];
 }
 

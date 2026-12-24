@@ -2702,9 +2702,15 @@ pub async fn resolve_play(source: String, option: PlayOption) -> Result<StreamRe
 
 pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Result<StreamResult> {
     if source == "Live TV" || source == "live" {
+        let headers: Vec<(String, String)> = option
+            .headers
+            .iter()
+            .map(|header| (header.name.clone(), header.value.clone()))
+            .collect();
+        let url = crate::live_proxy::publish(&option.url, &headers)?;
         return Ok(StreamResult {
-            url: option.url,
-            headers: option.headers,
+            url,
+            headers: Vec::new(),
         });
     }
     // The generic resolver passes HLS/MP4 links through but does not know

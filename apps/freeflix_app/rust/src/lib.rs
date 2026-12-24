@@ -2,6 +2,7 @@ pub mod api;
 mod backup;
 mod limits;
 mod live;
+mod live_proxy;
 mod android;
 mod native_download;
 mod disguise;

@@ -609,7 +609,10 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         url: _metadata.seriesUrl,
       ).timeout(const Duration(seconds: 12));
       if (!mounted || detail.players.isEmpty) return;
-      final current = _players.elementAtOrNull(_attemptIndex)?.name;
+      // Nothing was tried yet when the first links are all dead (-1).
+      final current = _attemptIndex < 0
+          ? null
+          : _players.elementAtOrNull(_attemptIndex)?.name;
       setState(() {
         _players = detail.players;
         _attemptIndex = math.max(
@@ -657,7 +660,19 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       return;
     }
     final token = ++_token;
-    final startIndex = start.clamp(0, _players.length - 1);
+    var startIndex = start.clamp(0, _players.length - 1);
+    if (_isLive) {
+      // Each link is a quality, and the viewer picked one.
+      final picked = _players.indexWhere(
+        (player) => heightInName(player.name) == _preferredHeight,
+      );
+      if (_preferredHeight != 0 &&
+          picked >= 0 &&
+          heightInName(_players[startIndex].name) != _preferredHeight) {
+        startIndex = picked;
+      }
+      _preferredHeight = heightInName(_players[startIndex].name);
+    }
     _advanceTimer?.cancel();
     _stallTimer?.cancel();
     setState(() {
@@ -671,7 +686,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     });
     String? lastError;
     _trace('start ${_players.length} players');
-    await _loadPreferredHeight();
+    if (!_isLive) await _loadPreferredHeight();
     final resume = await _loadResume();
     if (!mounted || token != _token) return;
     final resumeAt = resume == null
@@ -690,10 +705,29 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     // Links that answered but showed nothing in time: tried again, patiently,
     // once every other player had its chance.
     final slow = <int>{};
-    var alone = startIndex > 0;
+    var alone = startIndex > 0 || _isLive;
     // Nobody answers quickly: the other sources are asked meanwhile.
     var silent = true;
     Future<void>? search;
+    var liveRenewals = 0;
+    // A live host can be dead for a moment; ask the API for fresh links
+    // instead of giving up after the first refusal.
+    Future<void> renewLive() async {
+      if (!_isLive || liveRenewals >= 2) return;
+      liveRenewals++;
+      _trace('renew live links $liveRenewals');
+      await _renewLiveLinks();
+      if (!mounted || token != _token) return;
+      _failedPlayers.clear();
+      waiting.addAll([
+        for (var index = 0; index < _players.length; index++) index,
+      ]);
+      slow.clear();
+      alone = false;
+      silent = true;
+      search = null;
+    }
+
     while (true) {
       if (waiting.isEmpty && running.isEmpty) {
         await _lookElsewhere(waiting, token);
@@ -707,12 +741,15 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       alone = false;
       final first = _firstReady(running);
       if (silent) {
-        search ??= Future<void>.delayed(const Duration(seconds: 4)).then((_) {
-          if (silent && token == _token) return _lookElsewhere(waiting, token);
-        });
+        final pending = search ??=
+            Future<void>.delayed(const Duration(seconds: 4)).then((_) {
+              if (silent && token == _token) {
+                return _lookElsewhere(waiting, token);
+              }
+            });
         final early = await Future.any<_ResolvedPlayer?>([
           first,
-          search.then((_) => null),
+          pending.then((_) => null),
         ]);
         if (!mounted || token != _token) return;
         if (early == null) {
@@ -729,8 +766,11 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       running.remove(resolved.index);
       final stream = resolved.stream;
       if (stream == null) {
-        _failedPlayers.add(resolved.index);
         lastError = resolved.error;
+        _failedPlayers.add(resolved.index);
+        // The other links of the match keep their chance first.
+        if (waiting.isEmpty && running.isEmpty) await renewLive();
+        if (!mounted || token != _token) return;
         continue;
       }
       setState(() {
@@ -805,6 +845,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         lastError = errorText(error);
       }
       _failedPlayers.add(resolved.index);
+      if (waiting.isEmpty && running.isEmpty) await renewLive();
+      if (!mounted || token != _token) return;
       if (!_hasPlayed) {
         setState(() => _status = tr('Recherche d’un lecteur disponible…'));
       }
@@ -1178,7 +1220,8 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
         if (variant.height > 0 && seen.add(_qualityOf(variant)))
           _QualityChoice(
             player: player,
-            name: name,
+            // A link of a live stream is itself named after one quality.
+            name: _isLive ? '${_qualityOf(variant)}p' : name,
             stream: stream,
             variant: variant,
             height: _qualityOf(variant),
@@ -1295,8 +1338,13 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 
     final language = _players[index].language;
     final known = {for (final choice in _qualities.value) choice.player};
+    // Several qualities of a live stream may share one address, whose own list
+    // is already shown.
+    final addresses = {for (final player in known) _players[player].url};
     bool wanted(int other) =>
-        !known.contains(other) && _players[other].language == language;
+        !known.contains(other) &&
+        _players[other].language == language &&
+        (!_isLive || addresses.add(_players[other].url));
     // Those that did not answer at the start may only have been slow.
     final queue = [
       for (var other = 0; other < _players.length; other++)
@@ -1320,6 +1368,9 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
 
   Future<String?> _openChoice(_QualityChoice choice, Duration position) async {
     _attemptError = null;
+    // A live stream only keeps its last seconds: it is joined where it is now,
+    // and asking for a position makes it fail.
+    final start = _isLive ? Duration.zero : position;
     _headers = {
       for (final header in choice.stream.headers) header.name: header.value,
     };
@@ -1330,7 +1381,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
           .open(
             Media(
               choice.openUrl,
-              start: position > Duration.zero ? position : null,
+              start: start > Duration.zero ? start : null,
               httpHeaders: _headers.isEmpty ? null : _headers,
             ),
           )
@@ -1341,6 +1392,35 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
       );
     } catch (error) {
       return errorText(error);
+    }
+  }
+
+  /// The same live choice with a link signed now: the one found when the
+  /// stream started may have expired since.
+  Future<_QualityChoice> _freshLink(_QualityChoice choice) async {
+    // A quality inside the playlist being watched is still valid.
+    if (choice.variant != null || _metadata.seriesUrl.isEmpty) return choice;
+    try {
+      final detail = await openMedia(
+        source: _source,
+        url: _metadata.seriesUrl,
+      ).timeout(const Duration(seconds: 6));
+      final option = detail.players
+          .where((player) => player.name == choice.name)
+          .firstOrNull;
+      if (option == null) return choice;
+      final stream = await resolvePlay(
+        source: _source,
+        option: option,
+      ).timeout(const Duration(seconds: 6));
+      return _QualityChoice(
+        player: choice.player,
+        name: choice.name,
+        stream: stream,
+        height: choice.height,
+      );
+    } catch (_) {
+      return choice;
     }
   }
 
@@ -1367,6 +1447,7 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     // Check it while the current picture keeps playing: no black screen for a
     // quality that does not answer.
     String? failure;
+    if (_isLive) choice = await _freshLink(choice);
     try {
       final probe = await probeStream(
         url: choice.stream.url,
@@ -1430,14 +1511,19 @@ class _PlayerPageState extends State<PlayerPage> with WindowListener {
     if (!wasPlaying) await _player.pause();
     if (subtitle != null) await _loadSubtitle(subtitle);
     if (!mounted) return;
+    final lost = failure != null && _isLive;
     setState(() {
       _switching = false;
-      _error = failure;
+      _error = lost ? null : failure;
     });
+    // The links of a live stream expire: new ones are asked, on the picture.
+    if (lost) unawaited(_recover(_player.state.position));
   }
 
   Future<void> _rememberHeight(int height) async {
     setState(() => _preferredHeight = height);
+    // Not to watch the next film in the quality of a match.
+    if (_isLive) return;
     try {
       await (await SharedPreferences.getInstance()).setInt(_heightKey, height);
     } catch (_) {

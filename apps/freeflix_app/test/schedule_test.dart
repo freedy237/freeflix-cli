@@ -28,10 +28,12 @@ AnimeRelease _release(String title, String date, int time) => AnimeRelease(
 );
 
 void main() {
-  test('matches: on air first, then by day, never the finished ones', () {
-    final now = DateTime(2026, 12, 31, 21);
+  test('matches: on air, to come by day, then finished', () {
+    // 21:00 in Cameroon.
+    final now = DateTime.utc(2026, 12, 31, 20);
     DateTime at(int hours) => now.add(Duration(hours: hours));
     final groups = groupMatches([
+      _match('Ancien', at(-30), at(-28)),
       _match('Fini', at(-4), at(-2)),
       _match('Direct', at(-1), at(1)),
       _match('Soir', at(2), at(4)),
@@ -39,8 +41,43 @@ void main() {
       _match('Loin', at(60), at(62)),
     ], now);
     expect(
+      [
+        for (final (title, matches) in groups)
+          '$title: ${matches.map((match) => match.home).join(', ')}',
+      ],
+      [
+        'En direct: Direct',
+        'À venir · Aujourd’hui: Soir',
+        'À venir · Demain: Demain',
+        'À venir · 03/01: Loin',
+        'Terminés: Fini, Ancien',
+      ],
+    );
+  });
+
+  test('the hour and the day of a match are those of Cameroon', () {
+    final kickOff = DateTime.utc(2026, 12, 23, 23, 30);
+    final time = matchTime(kickOff.millisecondsSinceEpoch ~/ 1000);
+    expect(hourLabel(time), '00:30');
+    DateTime now(int day) => cameroonTime(DateTime.utc(2026, 12, day, 12));
+    expect(dayLabel(time, now(23)), 'Demain');
+    expect(dayLabel(time, now(24)), 'Aujourd’hui');
+    expect(dayLabel(time, now(25)), 'Hier');
+    expect(dayLabel(time, now(26)), '24/12');
+  });
+
+  test('a finished match stays visible when nothing else is listed', () {
+    final now = DateTime(2026, 12, 31, 21);
+    final groups = groupMatches([
+      _match(
+        'Fini',
+        now.subtract(const Duration(hours: 4)),
+        now.subtract(const Duration(hours: 2)),
+      ),
+    ], now);
+    expect(
       [for (final (title, matches) in groups) '$title ${matches.single.home}'],
-      ['En direct Direct', 'Aujourd’hui Soir', 'Demain Demain', '03/01 Loin'],
+      ['Terminés Fini'],
     );
   });
 

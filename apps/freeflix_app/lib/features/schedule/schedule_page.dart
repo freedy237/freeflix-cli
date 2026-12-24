@@ -17,10 +17,14 @@ import '../../src/rust/api/schedule.dart';
 
 /// One list of the page: shown at once from the disk, then refreshed.
 class _Feed<T> {
-  _Feed(this.load, this.lifetime);
+  _Feed(this.load, this.lifetime, {this.keepFor});
 
   final Future<List<T>> Function(bool cached) load;
   final Duration lifetime;
+
+  /// How long a list outlives a service that stopped answering, null for ever.
+  /// With a limit, the list of a previous session is not shown either.
+  final Duration? keepFor;
 
   List<T> items = const [];
   Object? error;
@@ -34,7 +38,7 @@ class _Feed<T> {
     if (loading || (!force && !stale)) return;
     loading = true;
     changed();
-    if (items.isEmpty) {
+    if (items.isEmpty && keepFor == null) {
       try {
         items = await load(true);
         changed();
@@ -48,11 +52,22 @@ class _Feed<T> {
       error = null;
     } catch (failure) {
       error = failure;
+      final limit = keepFor;
+      if (limit != null &&
+          (_isEmptyAnswer(failure) ||
+              updated == null ||
+              DateTime.now().difference(updated!) > limit)) {
+        items = const [];
+      }
     }
     loading = false;
     changed();
   }
 }
+
+/// The service answered, and announces nothing.
+bool _isEmptyAnswer(Object? error) =>
+    '${error ?? ''}'.contains('le programme reçu est vide');
 
 // Kept between two visits of the page.
 final _animes = _Feed<AnimeRelease>(
@@ -62,6 +77,8 @@ final _animes = _Feed<AnimeRelease>(
 final _matches = _Feed<SportMatch>(
   (cached) => sportMatches(cached: cached),
   const Duration(minutes: 5),
+  // The service takes matches back: an old list would announce ghosts.
+  keepFor: const Duration(minutes: 30),
 );
 
 class SchedulePage extends StatefulWidget {
@@ -195,7 +212,7 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
         onSelectionChanged: (selection) => _select(selection.first),
       ),
       const SizedBox(height: 18),
-      if (feed.error != null && feed.items.isNotEmpty && !_showMatches)
+      if (feed.error != null && feed.items.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Text(
@@ -211,11 +228,7 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
     if (feed.items.isNotEmpty) return null;
     // Only an answer without any match means that there is none. A service
     // that cannot be reached must not pass for a day without football.
-    if (_showMatches &&
-        (feed.updated != null ||
-            '${feed.error ?? ''}'.contains('le programme reçu est vide'))) {
-      return _noMatch();
-    }
+    if (_showMatches && _isEmptyAnswer(feed.error)) return _noMatch();
     if (_showMatches && feed.error != null) {
       return EmptyState(
         icon: Icons.cloud_off_rounded,
@@ -257,9 +270,9 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
 
   Widget _noMatch() => EmptyState(
     icon: Icons.sports_soccer_rounded,
-    title: tr('Pas de match pour le moment'),
+    title: tr('Aucun match aujourd’hui'),
     message: tr(
-      'Le programme n’est pas encore disponible. Il s’affichera ici tout seul.',
+      'Rien n’est annoncé pour l’instant. Les matchs s’afficheront ici dès leur publication.',
     ),
     action: OutlinedButton.icon(
       onPressed: () => _select(false),
@@ -357,24 +370,21 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
 
   List<Widget> _buildMatches() {
     final now = DateTime.now();
-    final open = [
-      for (final match in _matches.items)
-        if (matchState(match, now) != MatchState.ended) match,
-    ];
     final state = _buildState(_matches, tr('Aucun match annoncé'));
     if (state != null) return [SliverToBoxAdapter(child: state)];
-    if (open.isEmpty) {
+    final shown = _matches.items;
+    if (shown.isEmpty) {
       return [SliverToBoxAdapter(child: _noMatch())];
     }
     final championships = {
-      for (final match in open)
+      for (final match in shown)
         if (match.championship.isNotEmpty) match.championship,
     }.toList();
     final championship = championships.contains(_championship)
         ? _championship
         : '';
     final groups = groupMatches([
-      for (final match in open)
+      for (final match in shown)
         if (championship.isEmpty || match.championship == championship) match,
     ], now);
     return [
@@ -408,7 +418,7 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
             itemCount: matches.length,
             itemBuilder: (context, index) => _MatchCard(
               match: matches[index],
-              live: matchState(matches[index], now) == MatchState.live,
+              state: matchState(matches[index], now),
               onTap: () => _openMatch(matches[index]),
             ),
           ),
@@ -426,31 +436,20 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
   });
 
   void _openMatch(SportMatch match) {
-    final now = DateTime.now();
-    if (matchState(match, now) == MatchState.upcoming) {
-      // The channels only answer once the match is on.
-      final start = unixTime(match.start);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              tr('Ce match commence à {0} ({1}).', [
-                hourLabel(start),
-                dayLabel(start, now),
-              ]),
-            ),
-          ),
-        );
-      return;
-    }
     _open({
       'source': 'Live TV',
       'url': match.url,
       'kind': 'live',
       'title': '${match.home} - ${match.away}',
       'image': match.homeLogo,
-      'autoplay': '1',
+      'homeLogo': match.homeLogo,
+      'awayLogo': match.awayLogo,
+      'homeTeam': match.home,
+      'awayTeam': match.away,
+      'championship': match.championship,
+      'channels': match.channels.join(' · '),
+      'start': '${match.start}',
+      'end': '${match.end}',
     });
   }
 
@@ -765,17 +764,19 @@ class _NoPicture extends StatelessWidget {
 class _MatchCard extends StatelessWidget {
   const _MatchCard({
     required this.match,
-    required this.live,
+    required this.state,
     required this.onTap,
   });
 
   final SportMatch match;
-  final bool live;
+  final MatchState state;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final live = state == MatchState.live;
+    final start = matchTime(match.start);
     return _CardFrame(
       onTap: onTap,
       border: live ? AppColors.error.withValues(alpha: 0.6) : null,
@@ -795,13 +796,13 @@ class _MatchCard extends StatelessWidget {
                 ),
                 if (live)
                   _Tag(tr('EN DIRECT'), AppColors.error)
+                else if (state == MatchState.ended)
+                  _Tag(tr('Match terminé'), AppColors.muted)
                 else if (match.start - _early > DateTime.now().unix)
                   _Bell(
                     Reminder(
                       title: '${match.home} - ${match.away}',
-                      text: tr('Le match commence à {0}.', [
-                        hourLabel(unixTime(match.start)),
-                      ]),
+                      text: tr('Le match commence à {0}.', [hourLabel(start)]),
                       at: match.start - _early,
                     ),
                   ),
@@ -819,9 +820,18 @@ class _MatchCard extends StatelessWidget {
                             size: 40,
                             color: AppColors.accent,
                           )
-                        : Text(
-                            hourLabel(unixTime(match.start)),
-                            style: textTheme.titleLarge,
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                hourLabel(start),
+                                style: textTheme.titleLarge,
+                              ),
+                              Text(
+                                dayLabel(start, cameroonTime(DateTime.now())),
+                                style: textTheme.labelMedium,
+                              ),
+                            ],
                           ),
                   ),
                   Expanded(child: _Team(match.away, match.awayLogo)),

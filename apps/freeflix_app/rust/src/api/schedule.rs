@@ -68,7 +68,7 @@ pub async fn anime_schedule(cached: bool) -> Result<Vec<AnimeRelease>> {
     Ok(cards.into_iter().map(release).collect())
 }
 
-/// Matches of the day and of the next ones; the finished ones are left out.
+/// Every match announced; the page sorts those on air, to come and finished.
 pub async fn sport_matches(cached: bool) -> Result<Vec<SportMatch>> {
     let french = super::language::language_prefs().interface != "en";
     let events: Vec<LiveEvent> = if cached {
@@ -85,7 +85,7 @@ pub async fn sport_matches(cached: bool) -> Result<Vec<SportMatch>> {
         })
         .await?
     };
-    Ok(merge_broadcasts(events, live::unix_now() as i64))
+    Ok(merge_broadcasts(events))
 }
 
 fn release(card: ScheduleCard) -> AnimeRelease {
@@ -105,14 +105,13 @@ fn release(card: ScheduleCard) -> AnimeRelease {
 
 /// The catalogue has one line per channel: one match is shown once, with all
 /// the channels that broadcast it.
-fn merge_broadcasts(mut events: Vec<LiveEvent>, now: i64) -> Vec<SportMatch> {
+fn merge_broadcasts(mut events: Vec<LiveEvent>) -> Vec<SportMatch> {
     let key = |name: &str| {
         name.split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase()
     };
-    events.retain(|event| event.end.max(event.start + 60) > now);
     events.sort_by_key(|event| event.start);
     let mut matches: Vec<SportMatch> = Vec::new();
     for event in events {
@@ -168,6 +167,12 @@ where
         let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new()?);
         let (kept, found) = block_on_io(work(http))??;
         if found.is_empty() {
+            // The service took its matches back: the old list must not return.
+            if name == MATCH_FILE {
+                if let Some(path) = path(name) {
+                    let _ = fs::remove_file(path);
+                }
+            }
             return Err(anyhow!("le programme reçu est vide"));
         }
         if let (Some(path), Ok(body)) = (path(name), serde_json::to_vec(&kept)) {
@@ -210,16 +215,27 @@ mod tests {
                 event("2", "PARIS ", "Canal+", now - 500, now + 7_000),
                 event("4", "Paris", "beIN 1", now + 90_000, now + 97_000),
                 event("5", "Nice", "beIN 2", now - 9_000, now - 100),
-            ],
-            now,
-        );
+            ]);
         let lines: Vec<(&str, &str)> = found
             .iter()
             .map(|entry| (entry.home.as_str(), entry.url.as_str()))
             .collect();
-        assert_eq!(lines, [("Paris", "1,2"), ("Lyon", "3"), ("Paris", "4")]);
-        assert_eq!(found[0].channels, ["beIN 1", "Canal+"]);
-        assert_eq!(found[0].end, now + 7_000);
-        assert!(found[1].channels.is_empty());
+        assert_eq!(
+            lines,
+            [("Nice", "5"), ("Paris", "1,2"), ("Lyon", "3"), ("Paris", "4")]
+        );
+        assert_eq!(found[1].channels, ["beIN 1", "Canal+"]);
+        assert_eq!(found[1].end, now + 7_000);
+        assert!(found[2].channels.is_empty());
+    }
+
+    #[test]
+    fn finished_matches_are_kept() {
+        let now = 100_000;
+        let found = merge_broadcasts(
+            vec![event("5", "Nice", "beIN 2", now - 9_000, now - 100)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].home, "Nice");
+        assert_eq!(found[0].url, "5");
     }
 }

@@ -94,7 +94,7 @@ class PlaybackSession {
 
 /// Height a player announces in its name: "1080p", "FHD", "SD"… 0 if none.
 int heightInName(String name) {
-  final number = RegExp(r'(?<!\d)(2160|1440|1080|720|576|480|360)p?(?!\d)')
+  final number = RegExp(r'(?<!\d)(2160|1440|1080|720|576|480|360|240)p?(?!\d)')
       .firstMatch(name)
       ?.group(1);
   if (number != null) return int.parse(number);
@@ -187,7 +187,8 @@ class PlaybackSessionStore {
       source: source,
       title: title,
       players: List<PlayOption>.unmodifiable(
-        startIndex == 0
+        // The quality of a live stream was just picked by hand.
+        startIndex == 0 && source != 'Live TV'
             ? PlayerMemory.sort(source, metadata.seriesTitle, players)
             : players,
       ),

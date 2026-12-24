@@ -69,6 +69,7 @@ def test_fetch_streams_parses_and_sorts(monkeypatch):
 def test_fetch_events_falls_back_to_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(ym, "_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(ym, "_hosts_to_try", lambda: ["api"])
+    monkeypatch.setattr(ym, "_remote_config_host", lambda force=False: None)
     ev = ym.MatchEvent("1", "L", "C", 100, 200, "A", "B")
     ym._save_events([ev])
 
@@ -549,6 +550,7 @@ def test_empty_catalogue_raises_instead_of_blank_list(monkeypatch, tmp_path):
     """An API that answers [] must not wipe the cache or show nothing."""
     monkeypatch.setattr(ym, "_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(ym, "_hosts_to_try", lambda: ["api"])
+    monkeypatch.setattr(ym, "_remote_config_host", lambda force=False: None)
     monkeypatch.setattr(ym, "_request_json", lambda *a, **k: {"data": []})
     try:
         ym.fetch_events()
@@ -566,6 +568,7 @@ def test_empty_catalogue_survives_dead_fallback_host(monkeypatch, tmp_path):
     """
     monkeypatch.setattr(ym, "_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(ym, "_hosts_to_try", lambda: ["primary", "backup"])
+    monkeypatch.setattr(ym, "_remote_config_host", lambda force=False: None)
 
     def fake_request(host, path, timeout=10):
         if host == "primary":
@@ -584,6 +587,7 @@ def test_empty_catalogue_survives_dead_fallback_host(monkeypatch, tmp_path):
 def test_all_hosts_unreachable_reports_api_unavailable(monkeypatch, tmp_path):
     monkeypatch.setattr(ym, "_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(ym, "_hosts_to_try", lambda: ["a", "b"])
+    monkeypatch.setattr(ym, "_remote_config_host", lambda force=False: None)
 
     def boom(host, path, timeout=10):
         raise RuntimeError("HTTP 503")
@@ -600,6 +604,7 @@ def test_all_hosts_unreachable_reports_api_unavailable(monkeypatch, tmp_path):
 def test_empty_catalogue_falls_back_to_previous_snapshot(monkeypatch, tmp_path):
     monkeypatch.setattr(ym, "_cache_dir", lambda: tmp_path)
     monkeypatch.setattr(ym, "_hosts_to_try", lambda: ["api"])
+    monkeypatch.setattr(ym, "_remote_config_host", lambda force=False: None)
     ym._save_events([ym.MatchEvent("1", "L", "C", 1, 2, "A", "B")])
     monkeypatch.setattr(ym, "_request_json", lambda *a, **k: {"data": []})
     events, cached = ym.fetch_events()
@@ -679,17 +684,101 @@ def test_remote_config_host_fetches_and_caches(monkeypatch, tmp_path):
     ym._write_json(tmp_path / ym._RC_CACHE,
                    {"host": "def111.ycnapi.com", "ts": 0})  # expired
 
+    calls = []
+
     class _Resp:
         status_code = 200
 
         def json(self):
             return {"entries": {"defaults": "def444.ycnapi.com"}}
 
-    monkeypatch.setattr(ym.requests, "post", lambda *a, **k: _Resp())
+    def fake_post(*a, **k):
+        calls.append((a, k))
+        return _Resp()
+
+    monkeypatch.setattr(ym.requests, "post", fake_post)
     assert ym._remote_config_host() == "def444.ycnapi.com"
+    headers = calls[0][1]["headers"]
+    assert headers["X-Android-Package"] == "com.ytv.pronew"
+    assert headers["X-Android-Cert"] == "5088D66753061B1B1D7698E91EDADB4DE2C378D7"
     blob = _json.loads((tmp_path / ym._RC_CACHE).read_text(encoding="utf-8"))
     assert blob["host"] == "def444.ycnapi.com"
     assert blob["ts"] > 0
+
+
+def test_remote_config_force_refreshes_even_with_fresh_cache(monkeypatch, tmp_path):
+    """A rotated host must be discoverable without waiting for the cache TTL."""
+    import time as _time
+    _isolate_cache(monkeypatch, tmp_path)
+    ym._write_json(tmp_path / ym._RC_CACHE,
+                   {"host": "def333.ycnapi.com", "ts": int(_time.time())})
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"entries": {"defaults": "def555.ycnapi.com"}}
+
+    calls = []
+    monkeypatch.setattr(ym.requests, "post",
+                        lambda *a, **k: calls.append(1) or _Resp())
+    assert ym._remote_config_host() == "def333.ycnapi.com"
+    assert calls == []
+    assert ym._remote_config_host(force=True) == "def555.ycnapi.com"
+    assert len(calls) == 1
+
+
+def test_fetch_events_refreshes_rotated_host_after_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(ym, "_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(ym, "_hosts_to_try", lambda: ["old.ycnapi.com"])
+    rc_calls = []
+
+    def fresh_host(force=False):
+        rc_calls.append(force)
+        return "new.ycnapi.com"
+
+    monkeypatch.setattr(ym, "_remote_config_host", fresh_host)
+    requested = []
+
+    def fake_request(host, path, timeout=10):
+        requested.append(host)
+        if host == "old.ycnapi.com":
+            raise RuntimeError("DNS")
+        return {"data": [{"id": "1", "start_time": 100,
+                          "team_1": {"name": "A"},
+                          "team_2": {"name": "B"}}]}
+
+    monkeypatch.setattr(ym, "_request_json", fake_request)
+    events, cached = ym.fetch_events()
+    assert cached is False and [e.id for e in events] == ["1"]
+    assert rc_calls == [True]
+    assert requested == ["old.ycnapi.com", "new.ycnapi.com"]
+
+
+def test_fetch_streams_refreshes_rotated_host_after_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(ym, "_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(ym, "_hosts_to_try", lambda: ["old.ycnapi.com"])
+    rc_calls = []
+
+    def fresh_host(force=False):
+        rc_calls.append(force)
+        return "new.ycnapi.com"
+
+    monkeypatch.setattr(ym, "_remote_config_host", fresh_host)
+    requested = []
+
+    def fake_request(host, path, timeout=10):
+        requested.append(host)
+        if host == "old.ycnapi.com":
+            raise RuntimeError("DNS")
+        return {"data": [{"name": "HD", "url": "https://ok.example/hd.m3u8",
+                          "headers": {}}]}
+
+    monkeypatch.setattr(ym, "_request_json", fake_request)
+    streams = ym.fetch_streams("1")
+    assert [s["name"] for s in streams] == ["HD"]
+    assert rc_calls == [True]
+    assert requested == ["old.ycnapi.com", "new.ycnapi.com"]
 
 
 def test_remote_config_failure_is_backed_off(monkeypatch, tmp_path):
