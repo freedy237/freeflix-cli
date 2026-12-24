@@ -156,16 +156,3 @@ def test_wezterm_users_do_not_get_the_migration_notice(monkeypatch):
     assert at.running_in_wezterm() is True
     monkeypatch.setenv("TERM_PROGRAM", "WezTerm")
     assert at.running_in_wezterm() is True
-
-
-def test_download_url_matches_the_platform(monkeypatch):
-    from freeflix_cli import app_terminal as at
-
-    url = at._system_download_url()
-    assert url.startswith("https://github.com/freedy237/freeflix-cli/releases/")
-    if at.sys.platform == "linux":
-        assert url.endswith(".AppImage") or ".rpm" in url or ".deb" in url
-    elif at.sys.platform == "win32":
-        assert url.endswith(".exe")
-    else:
-        assert url.endswith(".dmg")

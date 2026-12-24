@@ -1,16 +1,16 @@
 name: Release
 
-# Triggers on any tag like v1.0.0, v1.0.1, v2.0.0…
+# One tag for everything, like app-v3.3.0: this workflow puts the terminal
+# version on PyPI, app-installers.yml puts the application in the downloads.
 on:
   push:
     tags:
-      - 'v*'
+      - 'app-v*'
 
-# Required by both Trusted Publisher (OIDC) and the release-creation step.
+# The Trusted Publisher of PyPI knows this file by its name: do not rename it.
 permissions:
   id-token: write   # PyPI Trusted Publisher (no token needed)
-  contents: write   # create the GitHub Release
-  actions: write    # dispatch the Binaries workflow
+  contents: read
 
 jobs:
   # Gate: never publish a tag that does not pass the suite or whose version
@@ -38,9 +38,12 @@ jobs:
           python - <<'EOF'
           import os, tomllib
           version = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
-          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("app-v")
           if version != tag:
               raise SystemExit(f"tag {tag!r} != pyproject version {version!r}")
+          app = open("apps/freeflix_app/pubspec.yaml").read()
+          if f"\nversion: {version}+" not in app:
+              raise SystemExit(f"the application is not in version {version}")
           print(f"version OK: {version}")
           EOF
 
@@ -48,7 +51,7 @@ jobs:
         run: uv run --with . --with pytest --with pytest-cov --with pytest-timeout -m pytest -q --timeout=120
 
   build-and-publish:
-    name: Build, publish to PyPI, create GitHub Release
+    name: Publish the terminal version to PyPI
     needs: test
     runs-on: ubuntu-latest
     # `environment: pypi` is what the PyPI Trusted Publisher setup looks for.
@@ -59,8 +62,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # we need git history to generate changelog
 
       - name: Install uv
         uses: astral-sh/setup-uv@v3
@@ -87,84 +88,3 @@ jobs:
           # Attestations need sigstore/Rekor; a 500 there used to abort the
           # whole release (PyPI accepts the upload without them).
           attestations: false
-
-      # AFTER PyPI: the publish action uploads every file in dist/, and a
-      # SHA256SUMS file there is rejected as an unknown distribution format.
-      - name: Write checksums
-        run: cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS
-
-      - name: Generate release notes from commits
-        id: notes
-        run: |
-          PREV=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || echo "")
-          if [ -z "$PREV" ]; then
-            RANGE="HEAD"
-          else
-            RANGE="$PREV..HEAD"
-          fi
-          {
-            echo "> 📦 \`uv tool install freeflix-cli\` · \`pipx install freeflix-cli\` · \`pip install --user freeflix-cli\`"
-            echo ""
-            echo "# FreeFlix CLI ${GITHUB_REF_NAME}"
-            echo ""
-            if [ -n "$PREV" ]; then
-              echo "## Changes since $PREV"
-            else
-              echo "## Changes"
-            fi
-            echo ""
-            git log "$RANGE" --pretty='- **%s** (%h)' --no-merges
-            echo ""
-            echo "## Install / upgrade"
-            echo ""
-            echo "# Linux / macOS"
-            echo '```bash'
-            echo "curl -fsSL https://raw.githubusercontent.com/freedy237/freeflix-cli/main/scripts/install.py | python3"
-            echo '```'
-            echo ""
-            echo "# Windows (PowerShell)"
-            echo '```powershell'
-            echo 'powershell -c "iwr -useb https://raw.githubusercontent.com/freedy237/freeflix-cli/main/scripts/install.ps1 | iex"'
-            echo '```'
-            echo ""
-            echo "## Checksums"
-            echo ""
-            echo "\`\`\`"
-            cat dist/SHA256SUMS 2>/dev/null || true
-            echo "\`\`\`"
-            echo ""
-            echo "## Upgrade an existing install"
-            echo ""
-            echo '```bash'
-            echo "uv tool install --upgrade freeflix-cli"
-            echo "# or"
-            echo "pipx upgrade freeflix-cli"
-            echo "# or"
-            echo "pip install --user --upgrade freeflix-cli"
-            echo '```'
-            echo ""
-            echo "## Credits"
-            echo ""
-            echo "Original work : [autoflix-cli](https://github.com/PaulExplorer/autoflix-cli) by PaulExplorer · Anime4K shaders : [bloc97](https://github.com/bloc97/Anime4K)."
-          } > release-notes.md
-          cat release-notes.md
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: "FreeFlix CLI ${{ github.ref_name }}"
-          body_path: release-notes.md
-          files: |
-            dist/*.whl
-            dist/*.tar.gz
-            dist/SHA256SUMS
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}  # rc/beta/alpha → prerelease
-
-      # A `release: published` event created with GITHUB_TOKEN does NOT start
-      # another workflow, so binaries.yml never ran. Dispatch it explicitly:
-      # workflow_dispatch IS allowed with GITHUB_TOKEN (actions: write).
-      - name: Build standalone binaries
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run binaries.yml -f tag="${GITHUB_REF_NAME}"

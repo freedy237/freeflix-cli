@@ -20,6 +20,8 @@ on:
 permissions:
   contents: write
 
+# A push on main only runs the tests. The installers are built for a tag, or by
+# hand: machines are scarce, those with macOS above all.
 jobs:
   tests:
     name: App tests
@@ -46,7 +48,7 @@ jobs:
 
   linux:
     name: Linux .deb + .rpm
-    if: ${{ !inputs.only || inputs.only == 'linux' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && (!inputs.only || inputs.only == 'linux') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -80,7 +82,7 @@ jobs:
 
   android:
     name: Android APK
-    if: ${{ !inputs.only || inputs.only == 'android' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && (!inputs.only || inputs.only == 'android') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -175,7 +177,7 @@ jobs:
 
   windows:
     name: Windows installer
-    if: ${{ !inputs.only || inputs.only == 'windows' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && (!inputs.only || inputs.only == 'windows') }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -207,7 +209,7 @@ jobs:
 
   macos:
     name: macOS DMG
-    if: ${{ !inputs.only || inputs.only == 'macos' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && (!inputs.only || inputs.only == 'macos') }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -232,7 +234,7 @@ jobs:
 
   ios:
     name: iPhone IPA
-    if: ${{ !inputs.only || inputs.only == 'ios' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && (!inputs.only || inputs.only == 'ios') }}
     runs-on: macos-latest
     timeout-minutes: 75
     steps:
@@ -258,7 +260,7 @@ jobs:
   # taken instead, and it fetches the right tools by itself.
   linux-arm:
     name: Linux ARM .deb + .rpm
-    if: ${{ !inputs.only || inputs.only == 'linux-arm' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && (!inputs.only || inputs.only == 'linux-arm') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -294,7 +296,7 @@ jobs:
 
   windows-arm:
     name: Windows ARM installer
-    if: ${{ !inputs.only || inputs.only == 'windows-arm' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && (!inputs.only || inputs.only == 'windows-arm') }}
     runs-on: windows-11-arm
     timeout-minutes: 75
     steps:
@@ -356,12 +358,15 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          name: "FreeFlix App ${{ steps.version.outputs.value }}"
-          # 0.x and 1.1.0-rc1 are previews. The mark "latest" stays on the
-          # terminal version, whose installer follows it.
+          name: "FreeFlix CLI App ${{ steps.version.outputs.value }}"
+          # 0.x and 1.1.0-rc1 are previews.
           prerelease: ${{ startsWith(steps.version.outputs.value, '0.') || contains(steps.version.outputs.value, '-') }}
-          make_latest: 'false'
+          make_latest: 'true'
           files: artifacts/*
+          body: |
+            Prends le fichier de ton appareil ci-dessous.
+
+            **FreeFlix CLI**, dans le terminal : `uv tool install --upgrade freeflix-cli` ([PyPI](https://pypi.org/project/freeflix-cli/${{ steps.version.outputs.value }}/)).
           generate_release_notes: true
 
   # A release of their own: versions up to 1.0.2 take the first file that ends
@@ -388,7 +393,7 @@ jobs:
         with:
           tag_name: "arm-v${{ steps.version.outputs.value }}"
           target_commitish: ${{ github.sha }}
-          name: "FreeFlix App ${{ steps.version.outputs.value }} — ARM"
+          name: "FreeFlix CLI App ${{ steps.version.outputs.value }} — ARM"
           body: |
             FreeFlix ${{ steps.version.outputs.value }} pour les ordinateurs à processeur **ARM**.
 

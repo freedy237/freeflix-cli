@@ -3,9 +3,8 @@ name: Binaries
 # Build a standalone executable (no Python needed) for Linux / Windows / macOS
 # and attach it to the matching GitHub Release.
 #
-# Triggered explicitly by release.yml (`gh workflow run binaries.yml -f tag=…`)
-# because a `release: published` event created with GITHUB_TOKEN does not start
-# another workflow. The `release` trigger is kept for manual/PAT releases.
+# Only by hand: the terminal version is installed with a command (uv, pipx or
+# pip), so a release no longer builds these packages.
 on:
   workflow_dispatch:
     inputs:
@@ -16,8 +15,6 @@ on:
         description: "Build and verify only — do not create/attach a release"
         type: boolean
         default: false
-  release:
-    types: [published]
 
 permissions:
   contents: write

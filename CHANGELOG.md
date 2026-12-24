@@ -1,6 +1,19 @@
 # Changelog
 
-## 3.3.0 — les directs tiennent, les téléchargements se rattrapent seuls
+## 3.3.0 — l'application et le terminal, un seul numéro
+
+**FreeFlix CLI App** (l'application, qui passe de 1.0.2 à 3.3.0) et **FreeFlix CLI** (le terminal) sortent maintenant ensemble. Le terminal s'installe seulement par commande : `uv tool install --upgrade freeflix-cli`.
+
+### FreeFlix CLI App
+
+- **Passer l'intro et le générique** : repères calés sur la durée de la vidéo, pour les séries, les animes et les films.
+- **Épisode suivant** : il démarre même quand sa recherche finit après la vidéo.
+- **Télé** : un lecteur lent n'est plus abandonné pendant qu'il charge. La télécommande passe d'une affiche à l'autre en un appui ; garder OK appuyé ouvre les options.
+- **Téléchargements Android** : les images ne se mélangent plus, la vidéo ne se bloque plus.
+- **Lecture** : un morceau de son illisible n'affiche plus « Lecture impossible ».
+- **Nouveau** : chaînes du monde entier, lecture sur la télé, iPhone, Windows et Linux ARM.
+
+### FreeFlix CLI
 
 - **Direct** : une coupure de connexion ne ferme plus le lecteur. Le flux est relancé tout seul, la fenêtre reste ouverte.
 - **Matchs** : la taille affichée est mesurée sur l'image réelle. Sous Windows, les sources qui répondent ne sont plus déclarées mortes.
