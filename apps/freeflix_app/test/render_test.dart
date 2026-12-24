@@ -25,7 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// The engine, without network nor disk. What is not here fails, as it does
 /// without a connection.
-class _Engine implements RustLibApi {
+class FakeEngine implements RustLibApi {
   final marked = <String>[];
   bool followed = false;
 
@@ -264,7 +264,7 @@ class _Engine implements RustLibApi {
 final _views = Platform.environment['FF_VIEWS'] ?? '';
 
 void main() {
-  final engine = _Engine();
+  final engine = FakeEngine();
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     RustLib.initMock(api: engine);

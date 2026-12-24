@@ -6,6 +6,7 @@ import '../../core/i18n.dart';
 import '../../core/releases.dart';
 import '../../core/updates.dart';
 import '../../design/brand_mark.dart';
+import '../../design/focus_ring.dart';
 import '../../design/tokens.dart';
 
 class _Destination {
@@ -132,14 +133,35 @@ class _DesktopShellState extends State<_DesktopShell> {
     for (final place in _places) {
       place.dispose();
     }
+    _page.dispose();
     super.dispose();
   }
 
-  /// A remote enters the menu on the page being shown, not on the entry that
-  /// happens to be at the same height.
-  void _entered(bool inside) {
-    if (inside && isTv) _places[widget.selectedIndex].requestFocus();
+  final _page = FocusScopeNode(debugLabel: 'page');
+
+  void _toMenu(TraversalDirection direction) {
+    if (direction == TraversalDirection.left) {
+      _places[widget.selectedIndex].requestFocus();
+    }
   }
+
+  /// Back where the remote was on the page, or on its first button.
+  void _toPage(TraversalDirection direction) {
+    if (direction != TraversalDirection.right) return;
+    _page.requestFocus();
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        final now = FocusManager.instance.primaryFocus;
+        if (mounted && now is FocusScopeNode) now.nextFocus();
+      })
+      ..ensureVisualUpdate();
+  }
+
+  Widget _menu(Widget child) => isTv
+      ? FocusScope(
+          child: RemoteEdge(onEdge: _toPage, child: child),
+        )
+      : child;
 
   @override
   Widget build(BuildContext context) {
@@ -151,11 +173,8 @@ class _DesktopShellState extends State<_DesktopShell> {
             right: false,
             child: SizedBox(
               width: 104,
-              child: Focus(
-                canRequestFocus: false,
-                skipTraversal: true,
-                onFocusChange: _entered,
-                child: Column(
+              child: _menu(
+                Column(
                   children: [
                     const Padding(
                       padding: EdgeInsets.fromLTRB(0, 24, 0, 28),
@@ -178,7 +197,18 @@ class _DesktopShellState extends State<_DesktopShell> {
               ),
             ),
           ),
-          Expanded(child: widget.child),
+          Expanded(
+            child: isTv
+                ? FocusScope(
+                    node: _page,
+                    child: RemoteEdge(
+                      onEdge: _toMenu,
+                      leftIsOut: true,
+                      child: widget.child,
+                    ),
+                  )
+                : widget.child,
+          ),
         ],
       ),
     );

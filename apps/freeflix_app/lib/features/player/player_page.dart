@@ -574,6 +574,11 @@ class _PlayerPageState extends State<PlayerPage>
     _segmentSub = _player.stream.position.listen(_followSegments);
     _usageTimer = Timer.periodic(_usageStep, (_) => _countData());
     _bufferingSub = _player.stream.buffering.listen(_onBuffering);
+    if (isTv) {
+      _rhythmSub = _player.stream.height.listen((height) {
+        if ((height ?? 0) > 0) unawaited(_followRhythm());
+      });
+    }
     _errorSub = _player.stream.error.listen(_handleStreamError);
     _completedSub = _player.stream.completed.listen((completed) {
       // The connection was cut, or the file is incomplete: not the end.
@@ -612,14 +617,16 @@ class _PlayerPageState extends State<PlayerPage>
     // when the video closes, and one that is nearly full does without it.
     // What is read in advance and never watched is lost data.
     final short = savingData;
-    final onDisk = !short && phone && (await freeSpace() ?? 0) > 5e9;
+    // A television is always on the same network, and has a slow processor and
+    // a slow disk: writing half an hour ahead takes from the picture.
+    final onDisk = !short && phone && !isTv && (await freeSpace() ?? 0) > 5e9;
     final inMemory = videoMemory(await deviceMemory(), phone: phone);
     final properties = <String, String>{
       'cache': 'yes',
       'cache-on-disk': onDisk ? 'yes' : 'no',
       for (final name in ['cache-secs', 'demuxer-readahead-secs'])
-        name: short
-            ? '90'
+        name: short || isTv
+            ? (isTv ? '120' : '90')
             : onDisk
             ? '1800'
             : '900',
@@ -639,6 +646,7 @@ class _PlayerPageState extends State<PlayerPage>
       // Under hardware decoding the default VO screenshot can fail with
       // "Error when converting image."; the software scaler always works.
       'screenshot-sw': 'yes',
+      if (isTv) ...tvPicture,
     };
     try {
       if (onDisk) {
@@ -2286,6 +2294,52 @@ class _PlayerPageState extends State<PlayerPage>
 
   final _guard = QualityGuard();
   StreamSubscription<bool>? _bufferingSub;
+  StreamSubscription<int?>? _rhythmSub;
+
+  /// Ask the television for a rhythm that suits the video.
+  Future<void> _followRhythm() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      final rate = double.tryParse(await platform.getProperty('container-fps'));
+      if (mounted && rate != null) await matchScreen(rate);
+    } catch (_) {
+      // The usual rhythm then.
+    }
+  }
+
+  /// What the player really does, to understand a picture that is not smooth.
+  Future<String> _pictureReport() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return '';
+    Future<String> read(String name) async {
+      try {
+        return await platform.getProperty(name);
+      } catch (_) {
+        return '';
+      }
+    }
+
+    String number(String value) =>
+        double.tryParse(value)?.toStringAsFixed(1) ?? '?';
+    final decoder = await read('hwdec-current');
+    final hardware = decoder.isNotEmpty && decoder != 'no';
+    return [
+      '${await read('video-codec-name')} ${_player.state.height ?? '?'}p',
+      tr('{0} images/s, {1} affichées', [
+        number(await read('container-fps')),
+        number(await read('estimated-vf-fps')),
+      ]),
+      tr('{0} images perdues', [
+        '${(int.tryParse(await read('frame-drop-count')) ?? 0) + (int.tryParse(await read('decoder-frame-drop-count')) ?? 0)}',
+      ]),
+      hardware
+          ? tr('décodage par la puce ({0})', [decoder])
+          : tr('décodage par le processeur'),
+      if (await screenRate() case final rate?) '${rate.toStringAsFixed(1)} Hz',
+    ].join(' · ');
+  }
+
   Duration _seen = Duration.zero;
 
   /// After a jump or an opening, waiting is normal.
@@ -2525,6 +2579,8 @@ class _PlayerPageState extends State<PlayerPage>
     scheduleMicrotask(() => watching.value = false);
     _usageTimer?.cancel();
     _bufferingSub?.cancel();
+    _rhythmSub?.cancel();
+    if (isTv) unawaited(matchScreen(0));
     unawaited(DataUsage.save());
     _segmentSub?.cancel();
     _segment.dispose();
@@ -3821,7 +3877,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         setState(() => _buffering = value);
       }),
       _player.stream.position.listen((value) {
-        if (!mounted) return;
+        if (!mounted || !_worthDrawing(_positionNotifier.value, value)) return;
         _positionNotifier.value = value;
       }),
       _player.stream.duration.listen((value) {
@@ -3829,7 +3885,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         _durationNotifier.value = value;
       }),
       _player.stream.buffer.listen((value) {
-        if (!mounted) return;
+        if (!mounted || !_worthDrawing(_bufferNotifier.value, value)) return;
         _bufferNotifier.value = value;
       }),
       _player.stream.volume.listen((value) {
@@ -3890,6 +3946,11 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     }
     super.dispose();
   }
+
+  /// The player tells the time with every picture: drawing the bar that often
+  /// would take from the video.
+  bool _worthDrawing(Duration shown, Duration now) =>
+      (now - shown).inMilliseconds.abs() >= (_visible ? 200 : 900);
 
   void _scheduleHide() {
     _hideTimer?.cancel();
@@ -5275,7 +5336,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       builder: (context, _) {
         final ahead = _bufferNotifier.value - _positionNotifier.value;
         final buffer = ahead.isNegative ? Duration.zero : ahead;
-        return Container(
+        final chip = Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.08),
@@ -5314,6 +5375,12 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
               ),
             ],
           ),
+        );
+        return InkWell(
+          borderRadius: BorderRadius.circular(11),
+          onTap: () async =>
+              _showNotice(await widget.playerPage._pictureReport()),
+          child: chip,
         );
       },
     );

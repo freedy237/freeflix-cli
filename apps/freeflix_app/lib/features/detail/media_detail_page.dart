@@ -2110,21 +2110,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           Text(tr('Aucun épisode trouvé pour cette saison.'))
         else ...[
           if (episodes.length > 24) ...[
-            RemoteField(
-              child: TextField(
-                controller: _episodeSearch,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: tr('Numéro ou nom de l’épisode'),
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _episodeSearch.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: tr('Effacer'),
-                          onPressed: () => setState(_episodeSearch.clear),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                ),
+            TextField(
+              controller: _episodeSearch,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: tr('Numéro ou nom de l’épisode'),
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _episodeSearch.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: tr('Effacer'),
+                        onPressed: () => setState(_episodeSearch.clear),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
               ),
             ),
             const SizedBox(height: 12),

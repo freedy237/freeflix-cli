@@ -1,7 +1,7 @@
 name: freeflix_app
 description: "FreeFlix CLI App — desktop and mobile app (Rust core + Flutter)."
 publish_to: 'none'
-version: 3.3.0+10
+version: 3.3.1+11
 
 environment:
   sdk: ^3.14.3

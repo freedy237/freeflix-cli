@@ -32,6 +32,16 @@ String _heroImageUrl(String image) {
   );
 }
 
+/// Decoded no larger than the screen: some posters are published very large.
+ImageProvider _heroImage(BuildContext context, String url) => ResizeImage(
+  PosterProvider(url),
+  width:
+      (MediaQuery.sizeOf(context).width *
+              MediaQuery.devicePixelRatioOf(context))
+          .round()
+          .clamp(480, 1280),
+);
+
 const _homeParts = ['catalogue', 'anime', 'anime_vo', 'live'];
 const _railOrder = [
   'Films du moment',
@@ -789,7 +799,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
       final next = widget.cards[(_index + 1) % count];
       unawaited(
         precacheImage(
-          PosterProvider(_heroImageUrl(next.image)),
+          _heroImage(context, _heroImageUrl(next.image)),
           context,
           onError: (_, _) {},
         ),
@@ -910,7 +920,7 @@ class _HeroImage extends StatelessWidget {
       children: [
         for (final url in {image, _heroImageUrl(image)})
           Image(
-            image: PosterProvider(url),
+            image: _heroImage(context, url),
             fit: BoxFit.cover,
             alignment: alignment,
             gaplessPlayback: true,

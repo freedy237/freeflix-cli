@@ -753,46 +753,42 @@ class _SearchPageState extends State<SearchPage> {
                           title: tr('Recherche'),
                           subtitle: tr('Films, séries et animes'),
                         ),
-                        RemoteField(
-                          child: TextField(
-                            controller: _controller,
-                            onSubmitted: (_) => _submit(),
-                            onChanged: _onChanged,
-                            autofocus: _lastQuery.isEmpty && !isPhone,
-                            textInputAction: TextInputAction.search,
-                            decoration: InputDecoration(
-                              hintText: tr('Un film, une série, un anime…'),
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              suffixIcon: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ListenableBuilder(
-                                    listenable: _controller,
-                                    builder: (context, _) =>
-                                        _controller.text.isEmpty
-                                        ? const SizedBox()
-                                        : IconButton(
-                                            tooltip: tr('Effacer'),
-                                            onPressed: _clear,
-                                            icon: const Icon(
-                                              Icons.close_rounded,
-                                            ),
-                                          ),
+                        TextField(
+                          controller: _controller,
+                          onSubmitted: (_) => _submit(),
+                          onChanged: _onChanged,
+                          autofocus: _lastQuery.isEmpty && !isPhone,
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            hintText: tr('Un film, une série, un anime…'),
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ListenableBuilder(
+                                  listenable: _controller,
+                                  builder: (context, _) =>
+                                      _controller.text.isEmpty
+                                      ? const SizedBox()
+                                      : IconButton(
+                                          tooltip: tr('Effacer'),
+                                          onPressed: _clear,
+                                          icon: const Icon(Icons.close_rounded),
+                                        ),
+                                ),
+                                IconButton(
+                                  tooltip: tr('Choisir les sources'),
+                                  onPressed: () => setState(
+                                    () => _showSources = !_showSources,
                                   ),
-                                  IconButton(
-                                    tooltip: tr('Choisir les sources'),
-                                    onPressed: () => setState(
-                                      () => _showSources = !_showSources,
-                                    ),
-                                    icon: Icon(
-                                      Icons.tune_rounded,
-                                      color: _showSources
-                                          ? AppColors.accent
-                                          : null,
-                                    ),
+                                  icon: Icon(
+                                    Icons.tune_rounded,
+                                    color: _showSources
+                                        ? AppColors.accent
+                                        : null,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),

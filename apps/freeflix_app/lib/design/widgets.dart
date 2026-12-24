@@ -1,7 +1,4 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-
-import '../core/device.dart';
 
 import '../core/i18n.dart';
 import 'tokens.dart';
@@ -261,30 +258,6 @@ class InfoPill extends StatelessWidget {
           fontWeight: FontWeight.w500,
         ),
       ),
-    );
-  }
-}
-
-/// Lets a remote leave a text field: up and down go to what is around it
-/// instead of moving in the text.
-class RemoteField extends StatelessWidget {
-  const RemoteField({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!isTv) return child;
-    void go(TraversalDirection direction) =>
-        FocusManager.instance.primaryFocus?.focusInDirection(direction);
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-            go(TraversalDirection.down),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-            go(TraversalDirection.up),
-      },
-      child: child,
     );
   }
 }

@@ -316,21 +316,19 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                         ),
                       ),
                       if (_history.length > 6) ...[
-                        RemoteField(
-                          child: TextField(
-                            controller: _search,
-                            onChanged: (_) => setState(() => _shown = _step),
-                            decoration: InputDecoration(
-                              hintText: tr('Chercher dans l’historique'),
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              suffixIcon: _search.text.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: tr('Effacer'),
-                                      onPressed: () => setState(_search.clear),
-                                      icon: const Icon(Icons.close_rounded),
-                                    ),
-                            ),
+                        TextField(
+                          controller: _search,
+                          onChanged: (_) => setState(() => _shown = _step),
+                          decoration: InputDecoration(
+                            hintText: tr('Chercher dans l’historique'),
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            suffixIcon: _search.text.isEmpty
+                                ? null
+                                : IconButton(
+                                    tooltip: tr('Effacer'),
+                                    onPressed: () => setState(_search.clear),
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
                           ),
                         ),
                         const SizedBox(height: 12),

@@ -82,6 +82,11 @@ class MainActivity : FlutterActivity() {
                     "tv" -> result.success(
                         packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
                     )
+                    "matchScreen" -> {
+                        matchScreen((call.arguments as Number).toFloat())
+                        result.success(null)
+                    }
+                    "screenRate" -> result.success(shownOn()?.refreshRate?.toDouble())
                     "updateFolder" -> result.success(File(cacheDir, "updates").path)
                     "install" -> result.success(install(File(call.arguments as String)))
                     "volume" -> result.success(volume())
@@ -154,6 +159,43 @@ class MainActivity : FlutterActivity() {
         val asked = from?.getStringExtra(Notices.PAGE) ?: ""
         from?.removeExtra(Notices.PAGE)
         return if (old) "" else asked
+    }
+
+    @Suppress("DEPRECATION")
+    private fun shownOn() =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+
+    private var usualMode = 0
+
+    /**
+     * A video of 25 pictures a second on a screen that shows 60 holds some of
+     * them longer than others, and seems to stumble. At 50, each one stays as
+     * long as the next. Only a whole number of times, twice at least: the
+     * buttons drawn over the video follow the same rhythm. 0 goes back.
+     */
+    private fun matchScreen(rate: Float) {
+        val screen = shownOn() ?: return
+        val now = screen.mode
+        if (rate < 10f) {
+            if (usualMode != 0) prefer(usualMode)
+            usualMode = 0
+            return
+        }
+        fun fits(shown: Float): Boolean {
+            val times = Math.round(shown / rate)
+            return shown >= 47f && times >= 1 && Math.abs(shown / times - rate) < rate * 0.002f
+        }
+        if (fits(now.refreshRate)) return
+        val best = screen.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .filter { fits(it.refreshRate) }
+            .minByOrNull { it.refreshRate } ?: return
+        if (usualMode == 0) usualMode = now.modeId
+        prefer(best.modeId)
+    }
+
+    private fun prefer(mode: Int) {
+        window.attributes = window.attributes.apply { preferredDisplayModeId = mode }
     }
 
     /// Many phones keep an application at 60 pictures a second unless it asks.

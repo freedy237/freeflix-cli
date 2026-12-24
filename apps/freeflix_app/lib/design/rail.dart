@@ -90,20 +90,7 @@ class _PosterCardState extends State<PosterCard> {
 
   void _focus(bool active) {
     setState(() => _active = active);
-    if (!active) {
-      _pressed = false;
-      return;
-    }
-    if (!isTv) return;
-    // In the middle: what comes next is seen on every side.
-    unawaited(
-      Scrollable.ensureVisible(
-        context,
-        alignment: 0.5,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-      ),
-    );
+    if (!active) _pressed = false;
   }
 
   bool _pressed = false;

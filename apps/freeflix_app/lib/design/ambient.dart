@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/device.dart';
 import '../core/poster_provider.dart';
 import 'tokens.dart';
 
@@ -19,7 +20,7 @@ class AmbientLight extends StatelessWidget {
       child: AnimatedSwitcher(
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
-            : const Duration(milliseconds: 700),
+            : Duration(milliseconds: isTv ? 320 : 700),
         layoutBuilder: (current, previous) =>
             Stack(fit: StackFit.expand, children: [...previous, ?current]),
         child: Stack(
