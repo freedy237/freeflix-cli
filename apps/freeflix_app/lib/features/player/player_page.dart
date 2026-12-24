@@ -37,6 +37,7 @@ import '../../core/prefs.dart';
 import '../../core/preload.dart';
 import '../../core/watching.dart';
 import '../../core/quality_guard.dart';
+import '../../core/segments.dart';
 import '../../core/series_memory.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/anilist_sync.dart';
@@ -145,7 +146,13 @@ class _PlayerPageState extends State<PlayerPage>
   Timer? _progressTimer;
   bool _savingProgress = false;
   bool _subtitleBusy = false;
-  bool _nextLookup = false;
+
+  /// The search under way, and the episode it is for.
+  (String, Future<void>)? _nextLookup;
+
+  /// The last one was cut, which is not the same as finding nothing.
+  bool _nextFailed = false;
+  DateTime _nextAsked = DateTime(0);
   SubtitleOption? _selectedSubtitle;
   NextEpisode? _nextEpisode;
 
@@ -177,7 +184,10 @@ class _PlayerPageState extends State<PlayerPage>
   StreamSubscription<Duration>? _segmentSub;
 
   /// Opening, recap and credits of the episode, and the one being shown.
-  List<SkipSegment> _segments = const [];
+  final _parts = SegmentFollower();
+
+  /// Length of the video these parts were found for, in seconds.
+  double _partsLength = 0;
   final ValueNotifier<SkipSegment?> _segment = ValueNotifier(null);
   Timer? _countdownTimer;
   String _masterUrl = '';
@@ -568,7 +578,7 @@ class _PlayerPageState extends State<PlayerPage>
         unawaited(_saveLocalPosition());
         unawaited(_syncAniList(completed: true));
         unawaited(_recordWatchOnce());
-        unawaited(_prepareNextEpisode().then((_) => _startCountdown()));
+        unawaited(_leadOn());
       }
     });
     if (session != null) {
@@ -2283,9 +2293,8 @@ class _PlayerPageState extends State<PlayerPage>
 
   Future<void> _loadSegments() async {
     final about = _local ?? _metadata;
-    if (_segments.isNotEmpty || (_local == null && !_isSeries)) return;
-    String playing() => _local == null ? _metadata.episodeUrl : _file;
-    final episode = playing();
+    if (_isLive || (_local == null && !_metadata.resumable)) return;
+    final episode = _playingEpisode;
     try {
       final duration = _player.state.duration > Duration.zero
           ? _player.state.duration
@@ -2293,6 +2302,12 @@ class _PlayerPageState extends State<PlayerPage>
                 .firstWhere((value) => value > Duration.zero)
                 .timeout(const Duration(seconds: 20));
       final seconds = duration.inMilliseconds / 1000;
+      if (!mounted || episode != _playingEpisode) return;
+      // Another player may have another cut, where everything has moved.
+      if ((seconds - _partsLength).abs() < 2) return;
+      _partsLength = seconds;
+      // Already there if nobody answers.
+      _parts.segments = completeSegments(const [], seconds, series: _isSeries);
       final found = _traceEnabled && _source == 'Test'
           ? testSegments(seconds)
           : await skipSegments(
@@ -2302,13 +2317,10 @@ class _PlayerPageState extends State<PlayerPage>
               episodeTitle: about.episodeTitle,
               duration: seconds,
             );
-      if (!mounted || episode != playing()) return;
-      _segments = [
-        ...found,
-        // Nobody described the credits: offer the next episode at the end.
-        if (seconds > 600 && !found.any((segment) => segment.kind == 'outro'))
-          SkipSegment(kind: 'outro', start: seconds - 35, end: seconds),
-      ];
+      if (!mounted || episode != _playingEpisode || seconds != _partsLength) {
+        return;
+      }
+      _parts.segments = completeSegments(found, seconds, series: _isSeries);
     } catch (_) {
       // Only a convenience.
     }
@@ -2317,36 +2329,53 @@ class _PlayerPageState extends State<PlayerPage>
   void _followSegments(Duration position) {
     _notePosition(position);
     unawaited(_syncAniList());
-    if (_segments.isEmpty) return;
-    final seconds = position.inMilliseconds / 1000;
-    final current = _trying
-        ? null
-        : _segments
-              .where(
-                (segment) =>
-                    seconds >= segment.start && seconds < segment.end - 1,
-              )
-              .firstOrNull;
+    final current = _trying ? null : _parts.at(position.inMilliseconds / 1000);
     if (current == _segment.value) return;
     _segment.value = current;
     if (current?.kind == 'outro') unawaited(_prepareNextEpisode());
   }
 
-  /// After the credits, a scene may remain: only the end of the file leads
-  /// to the next episode by itself.
+  /// What the button of [segment] does: a scene that follows the credits is
+  /// not to be missed.
+  bool _leadsToNext(SkipSegment segment) =>
+      segment.kind == 'outro' &&
+      _hasNextEpisode &&
+      !sceneFollows(segment, _partsLength);
+
+  /// Only the end of the file leads to the next episode by itself.
   Future<void> _skipSegment() async {
     final segment = _segment.value;
     if (segment == null) return;
     _segment.value = null;
-    if (segment.kind == 'outro' && _hasNextEpisode) {
+    if (_leadsToNext(segment)) {
       await _playNext();
-    } else {
-      await _player.seek(Duration(milliseconds: (segment.end * 1000).round()));
+      return;
     }
+    _parts.skip(segment);
+    // Some streams never answer when asked for their very last moment.
+    final last = _partsLength > 0 ? _partsLength - 1 : segment.end;
+    final target = Duration(
+      milliseconds: (math.min(segment.end, last) * 1000).round(),
+    );
+    await (_cast?.screen.seek(target) ?? _player.seek(target));
+  }
+
+  /// The end was reached: find the next episode, even if the connection blinks,
+  /// then count down.
+  Future<void> _leadOn() async {
+    final episode = _playingEpisode;
+    for (final pause in const [0, 3, 8]) {
+      await Future<void>.delayed(Duration(seconds: pause));
+      if (!mounted || episode != _playingEpisode) return;
+      if (!_player.state.completed) return;
+      await _prepareNextEpisode();
+      if (_nextEpisode != null || !_nextFailed) break;
+    }
+    if (mounted && episode == _playingEpisode) _startCountdown();
   }
 
   void _startCountdown() {
-    if (!mounted || _nextEpisode == null || _nextCountdown != null) return;
+    if (!mounted || !_hasNextEpisode || _nextCountdown != null) return;
     if (!prefs.autoNext || _sleepAtEnd) return;
     if (!_player.state.completed || _cutShort) return;
     setState(() => _nextCountdown = 8);
@@ -2357,7 +2386,7 @@ class _PlayerPageState extends State<PlayerPage>
         setState(() => _nextCountdown = left);
       } else {
         setState(_stopCountdown);
-        unawaited(_playNextEpisode());
+        unawaited(_playNext());
       }
     });
   }
@@ -2532,7 +2561,8 @@ class _PlayerPageState extends State<PlayerPage>
       _title = job.title;
       _nextEpisode = null;
       _selectedSubtitle = null;
-      _segments = const [];
+      _parts.clear();
+      _partsLength = 0;
       _segment.value = null;
       _hasPlayed = false;
     });
@@ -2611,7 +2641,22 @@ class _PlayerPageState extends State<PlayerPage>
     );
   }
 
-  Future<void> _prepareNextEpisode() async {
+  String get _playingEpisode => _local == null ? _metadata.episodeUrl : _file;
+
+  /// Whoever asks waits for the search already under way, unless it is for the
+  /// episode before.
+  Future<void> _prepareNextEpisode() {
+    final episode = _playingEpisode;
+    final running = _nextLookup;
+    if (running != null && running.$1 == episode) return running.$2;
+    final lookup = _findNextEpisode();
+    _nextLookup = (episode, lookup);
+    return lookup.whenComplete(() {
+      if (identical(_nextLookup?.$2, lookup)) _nextLookup = null;
+    });
+  }
+
+  Future<void> _findNextEpisode() async {
     if (_local != null) {
       await _loadFiles();
       final entries = _playlistEntries();
@@ -2627,19 +2672,20 @@ class _PlayerPageState extends State<PlayerPage>
       );
       return;
     }
-    if (_nextLookup || _nextEpisode != null || !_metadata.resumable) return;
+    if (_nextEpisode != null || !_metadata.resumable) return;
     final season = _metadata.seasonTitle.toLowerCase();
     if (season == 'movie' || season == 'film') return;
-    _nextLookup = true;
+    final current = _metadata.episodeUrl;
+    _nextFailed = false;
     try {
       // The list keeps the language being watched (VF or VOSTFR).
       await _loadPlaylist();
+      if (!mounted || current != _metadata.episodeUrl) return;
       final entries = _metadata.playlist;
       final index = _currentEntry(entries);
       if (index >= 0) {
         if (index + 1 >= entries.length) return await _findNextSeason();
         final entry = entries[index + 1];
-        final current = _metadata.episodeUrl;
         final players = entry.players.isNotEmpty
             ? entry.players
             : await episodePlayers(
@@ -2669,13 +2715,13 @@ class _PlayerPageState extends State<PlayerPage>
         image: _metadata.image,
         language: _players.firstOrNull?.language ?? '',
       ).timeout(const Duration(seconds: 45));
-      if (!mounted) return;
+      // Another episode was chosen meanwhile: this is the next of the old one.
+      if (!mounted || current != _metadata.episodeUrl) return;
       if (next == null) return await _findNextSeason();
       setState(() => _nextEpisode = next);
     } catch (_) {
-      // No next episode is not an error.
-    } finally {
-      _nextLookup = false;
+      // Playback does not depend on it; the end of the video asks again.
+      if (current == _metadata.episodeUrl) _nextFailed = true;
     }
   }
 
@@ -2778,6 +2824,10 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// Play the next episode from the known lookup or the season playlist.
   Future<bool> _playNext() async {
+    // Pressed twice, it would jump over an episode.
+    final now = DateTime.now();
+    if (now.difference(_nextAsked) < const Duration(seconds: 1)) return true;
+    _nextAsked = now;
     if (_nextEpisode != null) {
       await _playNextEpisode();
       return true;
@@ -2828,7 +2878,8 @@ class _PlayerPageState extends State<PlayerPage>
       _selectedSubtitle = null;
       _nextEpisode = null;
       _nextSeason = null;
-      _segments = const [];
+      _parts.clear();
+      _partsLength = 0;
       _segment.value = null;
       _resetQualities();
     });
@@ -5173,7 +5224,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             if (segment == null || page._nextCountdown != null) {
               return const SizedBox.shrink();
             }
-            final next = segment.kind == 'outro' && page._hasNextEpisode;
+            final next = page._leadsToNext(segment);
             return FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.white,
@@ -5209,11 +5260,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   }
 
   Widget _buildNextEpisodeBar() {
-    final next = widget.playerPage._nextEpisode;
     final page = widget.playerPage;
     final countdown = page._nextCountdown;
     // Before the end, the button of the credits offers it.
-    if (next == null || countdown == null) return const SizedBox.shrink();
+    if (countdown == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -5233,7 +5283,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                 borderRadius: BorderRadius.circular(14),
               ),
             ),
-            onPressed: () => unawaited(widget.playerPage._playNextEpisode()),
+            onPressed: () => unawaited(page._playNext()),
             icon: const Icon(Icons.skip_next_rounded, size: 20),
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 300),

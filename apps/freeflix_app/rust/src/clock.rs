@@ -128,7 +128,7 @@ pub(crate) fn is_packets(data: &[u8]) -> bool {
 }
 
 /// Whether a file is made of transport packets, whatever its name.
-fn is_stream(path: &Path) -> bool {
+pub(crate) fn is_stream(path: &Path) -> bool {
     let mut start = [0u8; PACKET + 1];
     File::open(path).and_then(|mut file| file.read_exact(&mut start)).is_ok()
         && start[0] == 0x47

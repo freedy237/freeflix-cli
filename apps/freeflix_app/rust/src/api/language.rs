@@ -206,7 +206,7 @@ pub(crate) struct ImdbTitle {
     pub(crate) id: String,
     pub(crate) name: String,
     image: String,
-    is_movie: bool,
+    pub(crate) is_movie: bool,
     year: i32,
 }
 
