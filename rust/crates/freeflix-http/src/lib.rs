@@ -121,6 +121,25 @@ impl Drop for RequestTask {
     }
 }
 
+
+/// Apply headers as raw bytes. `RequestBuilder::header` takes `&str` through
+/// `HeaderValue::from_str`, which rejects obs-text (bytes >= 0x80). Some CDNs
+/// sign a UTF-8 Referer containing zero-width characters; those bytes must be
+/// sent unchanged, so build the `HeaderValue` from bytes.
+fn with_headers(
+    mut request: wreq::RequestBuilder,
+    headers: &[(&str, &str)],
+) -> Result<wreq::RequestBuilder, HttpError> {
+    for (name, value) in headers {
+        let name = wreq::header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|error| HttpError::Request(format!("invalid header name: {error}")))?;
+        let value = wreq::header::HeaderValue::from_bytes(value.as_bytes())
+            .map_err(|error| HttpError::Request(format!("invalid header value: {error}")))?;
+        request = request.header(name, value);
+    }
+    Ok(request)
+}
+
 /// Real client backed by wreq. Every instance shares one connection pool, so
 /// a TLS handshake is only paid once per site.
 pub struct WreqHttpClient {
@@ -160,9 +179,7 @@ impl WreqHttpClient {
             .client
             .get(url)
             .timeout(Duration::from_secs(12 * 60 * 60));
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
+        request = with_headers(request, headers)?;
         let response = request
             .send()
             .await
@@ -235,10 +252,7 @@ impl HttpClient for WreqHttpClient {
         url: &str,
         headers: &[(&str, &str)],
     ) -> Result<HttpResponse, HttpError> {
-        let mut req = self.client.get(url);
-        for (name, value) in headers {
-            req = req.header(*name, *value);
-        }
+        let req = with_headers(self.client.get(url), headers)?;
         Self::send(req).await
     }
 
@@ -255,9 +269,7 @@ impl HttpClient for WreqHttpClient {
         if !has_content_type {
             req = req.header("Content-Type", "application/json");
         }
-        for (name, value) in headers {
-            req = req.header(*name, *value);
-        }
+        let req = with_headers(req, headers)?;
         Self::send(req.body(body.to_owned())).await
     }
 }

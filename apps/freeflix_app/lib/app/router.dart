@@ -65,6 +65,7 @@ final appRouter = GoRouter(
           kind: query['kind'] ?? 'movie',
           title: query['title'] ?? '',
           image: query['image'] ?? '',
+          match: MatchDetails.fromQuery(query),
           autoplay: query['autoplay'] == '1',
           keepSource: query['keep'] == '1',
         );

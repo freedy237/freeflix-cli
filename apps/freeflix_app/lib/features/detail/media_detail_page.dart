@@ -15,7 +15,9 @@ import '../../core/preload.dart';
 import '../../src/rust/api/elsewhere.dart';
 import '../../src/rust/api/known_pages.dart';
 import '../../core/sizes.dart';
+import '../../src/rust/api/schedule.dart';
 import '../../src/rust/api/search.dart';
+import 'match_header.dart';
 import '../search/search_page.dart' show sameTitle, searchRequest;
 import '../../core/releases.dart';
 import '../../design/ambient.dart';
@@ -30,6 +32,8 @@ import '../../src/rust/api/language.dart';
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/state.dart';
 
+export 'match_header.dart' show MatchDetails;
+
 class MediaDetailPage extends StatefulWidget {
   const MediaDetailPage({
     super.key,
@@ -38,6 +42,7 @@ class MediaDetailPage extends StatefulWidget {
     required this.kind,
     required this.title,
     required this.image,
+    this.match = const MatchDetails(),
     this.autoplay = false,
     this.keepSource = false,
   });
@@ -47,6 +52,7 @@ class MediaDetailPage extends StatefulWidget {
   final String kind;
   final String title;
   final String image;
+  final MatchDetails match;
 
   /// Start the playback as soon as the page is ready.
   final bool autoplay;
@@ -84,11 +90,62 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   bool _showPlayerList = false;
   HistoryEntry? _lastWatched;
   Map<String, ResumeInfo> _progress = const {};
+  late MatchDetails _match;
 
   @override
   void initState() {
     super.initState();
+    _match = widget.match;
+    if (widget.kind == 'live' && _match.isEmpty) {
+      unawaited(_findMatchDetails());
+    }
     _load();
+  }
+
+  /// Opened from the home rail, where a live card only carries one logo:
+  /// look the event up in the schedule so its detail page gets both teams.
+  Future<void> _findMatchDetails() async {
+    Future<MatchDetails?> lookup(bool cached) async {
+      final matches = await sportMatches(cached: cached)
+          .timeout(Duration(seconds: cached ? 3 : 10));
+      final wanted = _url.split(',').where((part) => part.isNotEmpty).toSet();
+      SportMatch? found;
+      for (final match in matches) {
+        final ids = match.url.split(',').where((part) => part.isNotEmpty);
+        if (match.url == _url || ids.any(wanted.contains)) {
+          found = match;
+          break;
+        }
+      }
+      if (found == null) return null;
+      return MatchDetails(
+        homeTeam: found.home,
+        awayTeam: found.away,
+        homeLogo: found.homeLogo,
+        awayLogo: found.awayLogo,
+        championship: found.championship,
+        channels: found.channels.join(' · '),
+        start: found.start,
+        end: found.end,
+      );
+    }
+
+    MatchDetails? found;
+    try {
+      found = await lookup(true);
+    } catch (_) {
+      // The network can still answer.
+    }
+    if (found == null) {
+      try {
+        found = await lookup(false);
+      } catch (_) {
+        return;
+      }
+    }
+    final match = found;
+    if (!mounted || match == null || !_match.isEmpty) return;
+    setState(() => _match = match);
   }
 
   static bool _isEmpty(MediaDetail detail) =>
@@ -389,7 +446,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
   String get _image {
     // The poster of the card is already on screen: do not load another one.
-    return widget.image.isNotEmpty ? widget.image : _detail?.image ?? '';
+    if (widget.image.isNotEmpty) return widget.image;
+    if (_match.homeLogo.isNotEmpty) return _match.homeLogo;
+    return _detail?.image ?? '';
   }
 
   bool get _isSeries {
@@ -434,12 +493,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
   /// "Tracker - Saison 4" is one season of "Tracker". The full title is kept
   /// as the key of the history shared with the terminal.
-  String get _displayTitle => (_detail?.seasons.length ?? 0) > 1
-      ? _title.replaceFirst(
-          RegExp(r'\s*[-–:]\s*Saison\s+\d+\s*$', caseSensitive: false),
-          '',
-        )
-      : _title;
+  String get _displayTitle {
+    if (_kind == 'live' &&
+        _match.homeTeam.isNotEmpty &&
+        _match.awayTeam.isNotEmpty) {
+      return '${_match.homeTeam} - ${_match.awayTeam}';
+    }
+    return (_detail?.seasons.length ?? 0) > 1
+        ? _title.replaceFirst(
+            RegExp(r'\s*[-–:]\s*Saison\s+\d+\s*$', caseSensitive: false),
+            '',
+          )
+        : _title;
+  }
 
   Future<void> _refreshLastWatched() async {
     try {
@@ -725,6 +791,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   Future<void> _playMain() async {
     final detail = _detail;
     if (detail == null || _busy) return;
+    if (_kind == 'live') return _pickQuality(detail);
     if (_isSeries) {
       final episode = _currentEpisode;
       if (episode != null) await _openEpisode(episode);
@@ -735,7 +802,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       _snack(tr('Aucun lecteur disponible pour ce titre.'));
       return;
     }
-    _playAny(players, _title, metadata: _movieMetadata(detail));
+    _playAny(players, _displayTitle, metadata: _movieMetadata(detail));
   }
 
   Future<void> _openEpisode(
@@ -1226,6 +1293,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       ),
       body: _LitPage(
         image: _image,
+        opposite: _isMatch ? _match.awayLogo : '',
         child: _loading
             // Title and poster are already known: show them right away.
             ? Padding(
@@ -1240,17 +1308,21 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _DetailHeader(
-                            title: _title,
-                            image: _image,
-                            source: _source,
-                            kind: _kind,
-                          ),
-                          const SizedBox(height: 24),
-                          const LinearProgressIndicator(
-                            color: AppColors.accent,
-                            backgroundColor: AppColors.surfaceAlt,
-                          ),
+                          if (_isMatch)
+                            MatchHeader(match: _match, busy: true)
+                          else ...[
+                            _DetailHeader(
+                              title: _displayTitle,
+                              image: _image,
+                              source: _source,
+                              kind: _kind,
+                            ),
+                            const SizedBox(height: 24),
+                            const LinearProgressIndicator(
+                              color: AppColors.accent,
+                              backgroundColor: AppColors.surfaceAlt,
+                            ),
+                          ],
                           if (_loadingMessage.isNotEmpty) ...[
                             const SizedBox(height: 12),
                             Text(_loadingMessage),
@@ -1261,9 +1333,18 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                   ),
                 ),
               )
+            : _error != null && _isMatch
+            ? SingleChildScrollView(
+                padding: pagePadding(context, top: 24),
+                child: MatchHeader(
+                  match: _match,
+                  actions: MatchNotice(match: _match, onRetry: _load),
+                ),
+              )
             : _error != null
-            ? Padding(
+            ? Container(
                 padding: const EdgeInsets.all(32),
+                alignment: Alignment.topCenter,
                 child: EmptyState(
                   icon: _kind == 'live'
                       ? Icons.sports_soccer_rounded
@@ -1302,6 +1383,15 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
               )
             : detail == null
             ? const SizedBox.shrink()
+            : _isMatch
+            ? SingleChildScrollView(
+                padding: pagePadding(context, top: 24),
+                child: MatchHeader(
+                  match: _match,
+                  busy: _busy,
+                  actions: _buildMatchActions(detail),
+                ),
+              )
             : SingleChildScrollView(
                 padding: pagePadding(context, top: 24),
                 child: Center(
@@ -1333,7 +1423,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                             detail.kind == 'anime' ||
                             detail.seasons.isNotEmpty)
                           _buildSeries(detail)
-                        else
+                        else if (detail.kind != 'live' ||
+                            detail.players.isEmpty)
                           _buildPlayers(detail),
                         const SizedBox(height: 30),
                         _MediaOverview(info: detail.info, source: _source),
@@ -1375,7 +1466,21 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
   /// Play, download and follow, always visible next to the poster.
   Widget? _buildActions(MediaDetail detail) {
-    if (detail.kind == 'live') return null;
+    if (detail.kind == 'live') {
+      if (detail.players.isEmpty) return null;
+      return Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          FilledButton.icon(
+            autofocus: true,
+            onPressed: _busy ? null : _playMain,
+            icon: const Icon(Icons.play_arrow_rounded, size: 22),
+            label: Text(tr('Regarder')),
+          ),
+        ],
+      );
+    }
     final episode = _isSeries ? _currentEpisode : null;
     if (_isSeries && episode == null && !_seasonLoading) return null;
     if (!_isSeries && detail.players.isEmpty) return null;
@@ -1425,6 +1530,68 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
             ),
           ),
       ],
+    );
+  }
+
+  /// A live stream: the viewer picks one of its real qualities, then it plays.
+  Future<void> _pickQuality(MediaDetail detail) async {
+    final players = detail.players;
+    if (_busy) return;
+    if (players.isEmpty) {
+      _snack(tr('Aucun lecteur disponible pour ce titre.'));
+      return;
+    }
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Text(
+                  tr('Choisis la qualité'),
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              for (final (index, player) in players.indexed)
+                ListTile(
+                  autofocus: index == 0,
+                  leading: const Icon(Icons.play_arrow_rounded),
+                  title: Text(player.name),
+                  onTap: () => Navigator.pop(sheetContext, index),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    await _startPlayback(
+      players,
+      _displayTitle,
+      chosen,
+      metadata: _movieMetadata(detail),
+    );
+  }
+
+  /// A match known by its two teams has a page of its own.
+  bool get _isMatch => _kind == 'live' && _match.hasTeams;
+
+  Widget _buildMatchActions(MediaDetail detail) {
+    final players = detail.players;
+    if (players.isEmpty) return MatchNotice(match: _match, onRetry: _load);
+    return FilledButton.icon(
+      autofocus: true,
+      onPressed: _busy ? null : _playMain,
+      icon: const Icon(Icons.play_arrow_rounded, size: 24),
+      label: Text(tr('Regarder')),
+      style: FilledButton.styleFrom(minimumSize: const Size(190, 52)),
     );
   }
 
@@ -1483,23 +1650,18 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           ),
           const SizedBox(height: 16),
         ],
-        // The streams of a live event are the content itself; the players of
-        // a film are only a fallback, tried automatically.
-        if (detail.kind == 'live')
-          choices
-        else ...[
-          TextButton.icon(
-            onPressed: () => setState(() => _showPlayerList = !_showPlayerList),
-            icon: Icon(
-              _showPlayerList
-                  ? Icons.expand_less_rounded
-                  : Icons.expand_more_rounded,
-              size: 18,
-            ),
-            label: Text(tr('Choisir un lecteur ({0})', [players.length])),
+        // Only a fallback: they are tried automatically.
+        TextButton.icon(
+          onPressed: () => setState(() => _showPlayerList = !_showPlayerList),
+          icon: Icon(
+            _showPlayerList
+                ? Icons.expand_less_rounded
+                : Icons.expand_more_rounded,
+            size: 18,
           ),
-          if (_showPlayerList) ...[const SizedBox(height: 10), choices],
-        ],
+          label: Text(tr('Choisir un lecteur ({0})', [players.length])),
+        ),
+        if (_showPlayerList) ...[const SizedBox(height: 10), choices],
       ],
     );
   }
@@ -1829,6 +1991,7 @@ class _DetailHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final info = this.info;
+    final isLive = kind == 'live';
     final wide = MediaQuery.sizeOf(context).width >= 760;
     final posterWidth = wide ? 250.0 : 124.0;
     final quiet = AppColors.text.withValues(alpha: 0.78);
@@ -1853,6 +2016,8 @@ class _DetailHeader extends StatelessWidget {
             decodeWidth: 640,
             icon: kind == 'series' || kind == 'anime'
                 ? Icons.tv_rounded
+                : isLive
+                ? Icons.sports_soccer_rounded
                 : Icons.movie_rounded,
           ),
         ),
@@ -1860,18 +2025,18 @@ class _DetailHeader extends StatelessWidget {
     );
     final facts = Wrap(
       spacing: 16,
-      runSpacing: 6,
+      runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        for (final fact in [
-          _kindLabel(kind),
-          if (info != null) ...[
-            cleanFact(info.year),
-            cleanFact(info.runtime),
-            info.genres.take(3).join(', '),
-          ],
-        ])
-          if (fact.isNotEmpty) Text(fact, style: factStyle),
+        Text(_kindLabel(kind), style: factStyle),
+        if (info != null) ...[
+          if (cleanFact(info.year).isNotEmpty)
+            Text(cleanFact(info.year), style: factStyle),
+          if (cleanFact(info.runtime).isNotEmpty)
+            Text(cleanFact(info.runtime), style: factStyle),
+          if (info.genres.take(3).join(', ').isNotEmpty)
+            Text(info.genres.take(3).join(', '), style: factStyle),
+        ],
         if (info != null && cleanFact(info.rating).isNotEmpty)
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -1926,7 +2091,7 @@ class _DetailHeader extends StatelessWidget {
         if (kind == 'live') ...[
           const SizedBox(height: 10),
           Text(
-            tr('Choisis un flux live pour lancer la lecture.'),
+            tr('Regarder propose les qualités du direct.'),
             style: factStyle,
           ),
         ],
@@ -1966,9 +2131,16 @@ class _DetailHeader extends StatelessWidget {
 
 /// The page under the light of its poster.
 class _LitPage extends StatelessWidget {
-  const _LitPage({required this.image, required this.child});
+  const _LitPage({
+    required this.image,
+    required this.child,
+    this.opposite = '',
+  });
 
   final String image;
+
+  /// Second light, from the right: the away team of a match.
+  final String opposite;
   final Widget child;
 
   @override
@@ -1979,7 +2151,9 @@ class _LitPage extends StatelessWidget {
         right: 0,
         top: 0,
         height: MediaQuery.sizeOf(context).height * 0.8,
-        child: AmbientLight(image: image),
+        child: opposite.isEmpty
+            ? AmbientLight(image: image)
+            : MatchLight(home: image, away: opposite),
       ),
       Positioned.fill(child: SafeArea(child: child)),
     ],

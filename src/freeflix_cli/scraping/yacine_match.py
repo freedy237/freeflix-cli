@@ -26,6 +26,8 @@ from platformdirs import user_cache_dir
 
 _KEY = b"c!xZj+N9&G@Ev@vw"
 _UA = "okhttp/4.12.0"
+_RC_ANDROID_PACKAGE = "com.ytv.pronew"
+_RC_ANDROID_CERT = "5088D66753061B1B1D7698E91EDADB4DE2C378D7"
 _API_HOSTS = ("def111.ycnapi.com", "def001.ycnapi.com", "def.yacinelive.com")
 _CAMEROON = timezone(timedelta(hours=1))  # Africa/Douala, no DST
 
@@ -191,24 +193,26 @@ _RC_FAILED_AT = 0.0            # epoch of the last failed lookup (in-process)
 _HOST_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{2,80}\.[a-z]{2,12}$")
 
 
-def _remote_config_host() -> str | None:
+def _remote_config_host(force: bool = False) -> str | None:
     """Live API host from Firebase Remote Config (``defaults``).
 
     Cached for 6 h so a normal launch costs nothing; refreshed transparently
-    when the provider rotates the hostname again.
+    when the provider rotates the hostname again. ``force`` skips that cache
+    after every known host failed (the provider rotates hosts frequently).
     """
     cache = _cache_dir() / _RC_CACHE
-    blob = _read_json(cache, {})
-    if isinstance(blob, dict):
-        host = str(blob.get("host") or "")
-        try:
-            fresh = time.time() - float(blob.get("ts") or 0) < _RC_TTL
-        except (TypeError, ValueError):
-            fresh = False
-        if fresh and _HOST_RE.match(host):
-            return host
+    if not force:
+        blob = _read_json(cache, {})
+        if isinstance(blob, dict):
+            host = str(blob.get("host") or "")
+            try:
+                fresh = time.time() - float(blob.get("ts") or 0) < _RC_TTL
+            except (TypeError, ValueError):
+                fresh = False
+            if fresh and _HOST_RE.match(host):
+                return host
     global _RC_FAILED_AT
-    if _RC_FAILED_AT and time.time() - _RC_FAILED_AT < _RC_RETRY_AFTER:
+    if not force and _RC_FAILED_AT and time.time() - _RC_FAILED_AT < _RC_RETRY_AFTER:
         return None
     body = dict(_RC_BODY)
     body["app_instance_id"] = uuid.uuid4().hex
@@ -216,7 +220,14 @@ def _remote_config_host() -> str | None:
     try:
         r = requests.post(
             _RC_URL, json=body, impersonate="chrome", timeout=12,
-            headers={"Content-Type": "application/json", "User-Agent": _UA},
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": _UA,
+                # Firebase API-key restrictions check the calling Android app.
+                # The real YTV PRO client gets these headers from the Firebase SDK.
+                "X-Android-Package": _RC_ANDROID_PACKAGE,
+                "X-Android-Cert": _RC_ANDROID_CERT,
+            },
         )
         if r.status_code != 200:
             _RC_FAILED_AT = time.time()
@@ -371,18 +382,22 @@ def fetch_events(timeout: int = 10) -> tuple[list[MatchEvent], bool]:
     """
     errors: list[str] = []
     empty_host: str | None = None
-    for host in _hosts_to_try():
+    tried: list[str] = []
+
+    def try_host(host: str) -> list[MatchEvent] | None:
+        nonlocal empty_host
+        tried.append(host)
         try:
             data = _request_json(host, "/api/events", timeout=timeout)
         except Exception as exc:  # noqa: BLE001 - one host failing is normal
             errors.append(f"{host}: {exc}")
-            continue
+            return None
         events = _parse_events(data)
         if not events:
             # The host is up and speaks the protocol, it simply publishes no
             # fixture right now (between match days or a backend hiccup).
             empty_host = empty_host or host
-            continue
+            return None
         try:
             (_cache_dir() / _HOST_CACHE).write_text(host, encoding="utf-8")
         except OSError:
@@ -390,7 +405,19 @@ def fetch_events(timeout: int = 10) -> tuple[list[MatchEvent], bool]:
         global _WORKING_HOST
         _WORKING_HOST = host
         _save_events(events)
-        return events, False
+        return events
+
+    for host in _hosts_to_try():
+        events = try_host(host)
+        if events is not None:
+            return events, False
+    # The provider rotates hosts every few minutes. The Remote Config cache
+    # may still point at yesterday's host, so ask again before giving up.
+    fresh = _remote_config_host(force=True)
+    if fresh and fresh not in tried:
+        events = try_host(fresh)
+        if events is not None:
+            return events, False
 
     cached = load_cached_events()
     if cached:
@@ -443,7 +470,11 @@ def _stream_from_dict(raw: dict) -> dict | None:
 def fetch_streams(event_id: str, timeout: int = 10) -> list[dict]:
     """Return playable stream descriptors for one event (fresh tokens)."""
     last_err = None
-    for host in _hosts_to_try():
+    tried: list[str] = []
+
+    def try_host(host: str) -> list[dict] | None:
+        nonlocal last_err
+        tried.append(host)
         try:
             data = _request_json(
                 host, f"/api/event/{urllib.parse.quote(str(event_id))}",
@@ -462,6 +493,17 @@ def fetch_streams(event_id: str, timeout: int = 10) -> list[dict]:
                 return streams
         except Exception as exc:  # noqa: BLE001
             last_err = exc
+        return None
+
+    for host in _hosts_to_try():
+        streams = try_host(host)
+        if streams is not None:
+            return streams
+    fresh = _remote_config_host(force=True)
+    if fresh and fresh not in tried:
+        streams = try_host(fresh)
+        if streams is not None:
+            return streams
     if last_err:
         raise RuntimeError(f"YacineTV stream API unavailable: {last_err}")
     return []

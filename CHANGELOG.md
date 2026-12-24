@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.2 — les matchs tiennent quand le service change d'adresse
+
+- **Matchs** : quand toutes les adresses connues échouent, l'adresse du moment est redemandée au service avant d'abandonner, pour la liste comme pour les flux.
+- **Adresse du service** : la demande, refusée jusqu'ici, aboutit de nouveau.
+
 ## 3.2.1 — mpv se comporte comme le lecteur de l'application
 
 **Les mêmes touches, la même suite d'épisodes et les mêmes choix retenus, dans le terminal et dans l'application.**

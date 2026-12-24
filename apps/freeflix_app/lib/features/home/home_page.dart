@@ -19,6 +19,7 @@ import '../../design/widgets.dart';
 import '../../src/rust/api/for_you.dart';
 import '../../src/rust/api/anilist.dart' as anilist;
 import '../../src/rust/api/media.dart';
+import '../../src/rust/api/schedule.dart';
 import '../../src/rust/api/state.dart';
 
 String _heroImageUrl(String image) {
@@ -70,6 +71,9 @@ class _HomePageState extends State<HomePage> with ShownAware {
       ? _sessionFeed
       : null;
   List<HistoryEntry> _history = const [];
+  Map<String, SportMatch> _matchDetails = const {};
+  bool _loadingMatchDetails = false;
+  DateTime? _matchesAsked;
   List<anilist.AniListContinueEntry> _anilistContinue = const [];
   List<anilist.AniListMediaItem> _anilistTrending = const [];
   bool _loading = true;
@@ -115,6 +119,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
   void initState() {
     super.initState();
     _renewal = Timer.periodic(const Duration(minutes: 1), (_) => _renew());
+    unawaited(_loadMatchDetails());
     final loadedAt = _sessionFeedAt;
     if (loadedAt != null &&
         _feed != null &&
@@ -153,6 +158,20 @@ class _HomePageState extends State<HomePage> with ShownAware {
       _feed = _mergeFeed(part);
       _loading = false;
     });
+    if (_lacksMatchDetails) unawaited(_loadMatchDetails());
+  }
+
+  void _dropMatches() {
+    final feed = _feed;
+    if (!mounted || feed == null) return;
+    setState(() {
+      _feed = HomeFeed(
+        sections: [
+          for (final section in feed.sections)
+            if (section.title != 'Live TV') section,
+        ],
+      );
+    });
   }
 
   /// Replace the rails that were loaded again and keep the others, always in
@@ -181,6 +200,53 @@ class _HomePageState extends State<HomePage> with ShownAware {
     }
   }
 
+  /// The home rail only carries one crest per match; the schedule knows both
+  /// and the broadcast details, kept by event id. What is on disk may be of
+  /// another day: the network is only asked when a match on screen is missing.
+  Future<void> _loadMatchDetails() async {
+    if (_loadingMatchDetails) return;
+    _loadingMatchDetails = true;
+    try {
+      if (_matchDetails.isEmpty) {
+        _keepMatches(
+          await sportMatches(cached: true).timeout(const Duration(seconds: 2)),
+        );
+      }
+      final asked = _matchesAsked;
+      if (!mounted ||
+          !_lacksMatchDetails ||
+          (asked != null &&
+              DateTime.now().difference(asked) < const Duration(minutes: 5))) {
+        return;
+      }
+      _matchesAsked = DateTime.now();
+      _keepMatches(
+        await sportMatches(cached: false).timeout(const Duration(seconds: 14)),
+      );
+    } catch (_) {
+      // The detail page can look it up on its own.
+    } finally {
+      _loadingMatchDetails = false;
+    }
+  }
+
+  bool get _lacksMatchDetails => (_feed?.sections ?? const <HomeSection>[]).any(
+    (section) =>
+        section.title == 'Live TV' &&
+        section.items.any((card) => !_matchDetails.containsKey(card.url)),
+  );
+
+  void _keepMatches(List<SportMatch> matches) {
+    if (!mounted || matches.isEmpty) return;
+    setState(() {
+      _matchDetails = {
+        for (final match in matches)
+          for (final id in match.url.split(','))
+            if (id.isNotEmpty) id: match,
+      };
+    });
+  }
+
   Future<void> _load() async {
     _asked = DateTime.now();
     if (mounted) {
@@ -200,7 +266,11 @@ class _HomePageState extends State<HomePage> with ShownAware {
           homePart(
             name: part,
             language: _language,
-          ).timeout(const Duration(seconds: 40)).then(_addPart),
+          ).timeout(const Duration(seconds: 40)).then((feed) {
+            // Matches taken back by the service must leave the page too.
+            if (part == 'live' && feed.sections.isEmpty) _dropMatches();
+            _addPart(feed);
+          }),
         // Computed once a day; the page does without when it fails.
         forYou(language: _language)
             .timeout(const Duration(seconds: 40))
@@ -377,7 +447,11 @@ class _HomePageState extends State<HomePage> with ShownAware {
                     onTap: _openAniList,
                   ),
                 for (final section in feed.sections)
-                  _Rail(section: section, gutter: gutter),
+                  _Rail(
+                    section: section,
+                    gutter: gutter,
+                    matchDetails: _matchDetails,
+                  ),
                 if (_anilistTrending.isNotEmpty)
                   _AniListRail(
                     title: tr('Tendances AniList'),
@@ -407,6 +481,7 @@ void _openDetail(
   BuildContext context,
   MediaCard card, {
   bool autoplay = false,
+  SportMatch? match,
 }) {
   context.push(
     Uri(
@@ -416,7 +491,19 @@ void _openDetail(
         'url': card.url,
         'kind': card.kind,
         'title': card.title,
-        'image': card.image,
+        'image': match == null || match.homeLogo.isEmpty
+            ? card.image
+            : match.homeLogo,
+        if (match != null) ...{
+          'homeLogo': match.homeLogo,
+          'awayLogo': match.awayLogo,
+          'homeTeam': match.home,
+          'awayTeam': match.away,
+          'championship': match.championship,
+          'channels': match.channels.join(' · '),
+          'start': '${match.start}',
+          'end': '${match.end}',
+        },
         if (autoplay) 'autoplay': '1',
       },
     ).toString(),
@@ -867,10 +954,15 @@ class _Hero extends StatelessWidget {
 }
 
 class _Rail extends StatelessWidget {
-  const _Rail({required this.section, required this.gutter});
+  const _Rail({
+    required this.section,
+    required this.gutter,
+    this.matchDetails = const {},
+  });
 
   final HomeSection section;
   final double gutter;
+  final Map<String, SportMatch> matchDetails;
 
   @override
   Widget build(BuildContext context) {
@@ -888,7 +980,9 @@ class _Rail extends StatelessWidget {
       itemCount: section.items.length,
       itemBuilder: (context, index) {
         final card = section.items[index];
-        if (live) return _LiveCard(card: card);
+        if (live) {
+          return _LiveCard(card: card, match: matchDetails[card.url]);
+        }
         return PosterCard(
           card: card,
           image: card.image,
@@ -907,19 +1001,21 @@ class _Rail extends StatelessWidget {
 }
 
 class _LiveCard extends StatelessWidget {
-  const _LiveCard({required this.card});
+  const _LiveCard({required this.card, this.match});
 
   final MediaCard card;
+  final SportMatch? match;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final isLive = card.subtitle.startsWith(tr('EN DIRECT'));
+    final detail = match;
     return SizedBox(
       width: 270,
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: () => _openDetail(context, card),
+        onTap: () => _openDetail(context, card, match: detail),
         child: Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
@@ -966,7 +1062,26 @@ class _LiveCard extends StatelessWidget {
                 ],
               ),
               const Spacer(),
-              if (card.image.isNotEmpty)
+              if (detail != null)
+                Row(
+                  children: [
+                    _HomeTeamLogo(logo: detail.homeLogo),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        'VS',
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.accent,
+                        ),
+                      ),
+                    ),
+                    _HomeTeamLogo(logo: detail.awayLogo),
+                  ],
+                )
+              else if (card.image.isNotEmpty)
                 SizedBox(
                   width: 52,
                   height: 52,
@@ -1003,6 +1118,32 @@ class _LiveCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _HomeTeamLogo extends StatelessWidget {
+  const _HomeTeamLogo({required this.logo});
+
+  final String logo;
+
+  @override
+  Widget build(BuildContext context) {
+    const fallback = Icon(
+      Icons.shield_rounded,
+      color: AppColors.border,
+      size: 28,
+    );
+    return SizedBox(
+      width: 46,
+      height: 46,
+      child: logo.isEmpty
+          ? fallback
+          : Image(
+              image: ResizeImage(PosterProvider(logo), width: 120),
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) => fallback,
+            ),
     );
   }
 }
