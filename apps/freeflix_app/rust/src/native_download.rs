@@ -641,6 +641,22 @@ async fn hls(
         None
     };
     let whole = request.temp_dir.join("whole.part");
+    // Android reads the times of such a stream wrong (seen on Android 9: one
+    // picture in ten goes back in time, and the video freezes). The stream
+    // itself is right: keep it instead of making an MP4.
+    if cfg!(target_os = "android") && clock::is_stream(&video) {
+        match &sound {
+            None => return finish(&video, request, "ts"),
+            Some(sound) if clock::merge(&video, sound, &whole).is_ok() => {
+                let _ = fs::remove_file(&video);
+                let _ = fs::remove_file(sound);
+                return finish(&whole, request, "ts");
+            }
+            Some(_) => {
+                let _ = fs::remove_file(&whole);
+            }
+        }
+    }
     match android::join(&video, sound.as_deref(), &whole) {
         // A file shorter than announced lost something on the way.
         Ok(written) if written.is_none_or(|time| time > playlist.duration * 0.97 - 5.0) => {

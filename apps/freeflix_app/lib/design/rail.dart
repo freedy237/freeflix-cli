@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/device.dart';
 import '../core/i18n.dart';
 import '../core/preload.dart';
 import '../core/ratings.dart';
@@ -86,6 +88,47 @@ class _PosterCardState extends State<PosterCard> {
     }
   }
 
+  void _focus(bool active) {
+    setState(() => _active = active);
+    if (!active) {
+      _pressed = false;
+      return;
+    }
+    if (!isTv) return;
+    // In the middle: what comes next is seen on every side.
+    unawaited(
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+      ),
+    );
+  }
+
+  bool _pressed = false;
+
+  /// On a remote, OK opens and holding it shows the menu.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final menu = widget.onMenu;
+    if (!isTv || menu == null) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.contextMenu) {
+      if (event is KeyDownEvent) menu();
+      return KeyEventResult.handled;
+    }
+    if (key != LogicalKeyboardKey.select && key != LogicalKeyboardKey.enter) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) {
+      _pressed = true;
+    } else if (_pressed) {
+      _pressed = false;
+      event is KeyRepeatEvent ? menu() : _tap();
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -109,7 +152,7 @@ class _PosterCardState extends State<PosterCard> {
           ),
       ],
     );
-    final picture = Semantics(
+    final button = Semantics(
       button: true,
       label: onTitle == null ? widget.title : tr('Lire {0}', [widget.title]),
       excludeSemantics: true,
@@ -117,7 +160,7 @@ class _PosterCardState extends State<PosterCard> {
         onTap: _tap,
         onLongPress: widget.onMenu,
         onHover: _hover,
-        onFocusChange: (active) => setState(() => _active = active),
+        onFocusChange: _focus,
         splashFactory: NoSplash.splashFactory,
         overlayColor: const WidgetStatePropertyAll(Colors.transparent),
         child: Column(
@@ -184,6 +227,12 @@ class _PosterCardState extends State<PosterCard> {
       ),
     );
     final onMenu = widget.onMenu;
+    final picture = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _onKey,
+      child: button,
+    );
     if (onTitle == null && onMenu == null) return picture;
     final under = onTitle == null
         ? const SizedBox()
@@ -191,6 +240,8 @@ class _PosterCardState extends State<PosterCard> {
             message: tr('Voir la fiche'),
             child: InkWell(
               onTap: onTitle,
+              // One stop for each poster with a remote.
+              canRequestFocus: !isTv,
               borderRadius: BorderRadius.circular(6),
               child: Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -210,16 +261,19 @@ class _PosterCardState extends State<PosterCard> {
               Positioned(
                 right: 2,
                 top: 2,
-                child: IconButton(
-                  tooltip: tr('Options'),
-                  onPressed: onMenu,
-                  iconSize: 18,
-                  visualDensity: VisualDensity.compact,
-                  style: IconButton.styleFrom(
-                    backgroundColor: const Color(0xB30B0B0F),
-                    foregroundColor: AppColors.text,
+                child: ExcludeFocus(
+                  excluding: isTv,
+                  child: IconButton(
+                    tooltip: tr('Options'),
+                    onPressed: onMenu,
+                    iconSize: 18,
+                    visualDensity: VisualDensity.compact,
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xB30B0B0F),
+                      foregroundColor: AppColors.text,
+                    ),
+                    icon: const Icon(Icons.more_vert_rounded),
                   ),
-                  icon: const Icon(Icons.more_vert_rounded),
                 ),
               ),
             ],

@@ -37,7 +37,9 @@ import '../../core/prefs.dart';
 import '../../core/preload.dart';
 import '../../core/watching.dart';
 import '../../core/quality_guard.dart';
+import '../../core/segments.dart';
 import '../../core/series_memory.dart';
+import '../../core/stream_errors.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/media.dart';
@@ -145,7 +147,13 @@ class _PlayerPageState extends State<PlayerPage>
   Timer? _progressTimer;
   bool _savingProgress = false;
   bool _subtitleBusy = false;
-  bool _nextLookup = false;
+
+  /// The search under way, and the episode it is for.
+  (String, Future<void>)? _nextLookup;
+
+  /// The last one was cut, which is not the same as finding nothing.
+  bool _nextFailed = false;
+  DateTime _nextAsked = DateTime(0);
   SubtitleOption? _selectedSubtitle;
   NextEpisode? _nextEpisode;
 
@@ -177,7 +185,10 @@ class _PlayerPageState extends State<PlayerPage>
   StreamSubscription<Duration>? _segmentSub;
 
   /// Opening, recap and credits of the episode, and the one being shown.
-  List<SkipSegment> _segments = const [];
+  final _parts = SegmentFollower();
+
+  /// Length of the video these parts were found for, in seconds.
+  double _partsLength = 0;
   final ValueNotifier<SkipSegment?> _segment = ValueNotifier(null);
   Timer? _countdownTimer;
   String _masterUrl = '';
@@ -195,6 +206,9 @@ class _PlayerPageState extends State<PlayerPage>
   bool _hasPlayed = false;
   bool _watchRecorded = false;
   String? _attemptError;
+
+  /// A decoder that did not open, for the link being tried.
+  String? _codecDoubt;
   Completer<String?>? _attemptWatcher;
   PlaybackMetadata _metadata = emptyPlaybackMetadata;
   late Future<void> _cacheReady;
@@ -568,7 +582,7 @@ class _PlayerPageState extends State<PlayerPage>
         unawaited(_saveLocalPosition());
         unawaited(_syncAniList(completed: true));
         unawaited(_recordWatchOnce());
-        unawaited(_prepareNextEpisode().then((_) => _startCountdown()));
+        unawaited(_leadOn());
       }
     });
     if (session != null) {
@@ -783,6 +797,12 @@ class _PlayerPageState extends State<PlayerPage>
     // Screenshot failures are reported by the capture button and must never
     // tear down a healthy playback.
     if (!_trying && _isNonFatalPlayerError(message)) return;
+    // Whether the video starts is judged on its picture, not on one lost piece.
+    if (isSkippedPiece(message)) return;
+    if (isDecoderTrouble(message)) {
+      _codecDoubt = message;
+      return;
+    }
     _attemptError = message;
     if (_switching) {
       final waiting = _attemptWatcher;
@@ -865,7 +885,9 @@ class _PlayerPageState extends State<PlayerPage>
       }
       stuck += 2;
       if (stuck == 4 && !_isLive) _askRelay();
-      final patience = _isLive ? (cut ? 2 : 10) : (_troubled || cut ? 8 : 24);
+      final patience = _isLive
+          ? (cut ? 2 : 10)
+          : (_troubled || cut ? (isTv ? 16 : 8) : (isTv ? 40 : 24));
       if (stuck < patience) return;
       _stallTimer?.cancel();
       unawaited(_recover(state.position));
@@ -1126,7 +1148,7 @@ class _PlayerPageState extends State<PlayerPage>
       _status = _hasPlayed ? label : tr('Lancement…');
       _error = null;
       _resetQualities();
-      _attemptError = null;
+      _attemptError = _codecDoubt = null;
     });
     String? lastError;
     _trace('start ${_players.length} players');
@@ -1172,13 +1194,43 @@ class _PlayerPageState extends State<PlayerPage>
       search = null;
     }
 
+    // The last link given to mpv, which may start after it was given up.
+    _ResolvedPlayer? opened;
+    Future<void> started(_ResolvedPlayer resolved) async {
+      setState(() {
+        _trying = false;
+        _status = '';
+        _error = null;
+        _hasPlayed = true;
+      });
+      PlayerMemory.remember(
+        _source,
+        _metadata.seriesTitle,
+        _players[resolved.index],
+      );
+      unawaited(_exploreQualities(resolved.variants));
+      unawaited(_restoreSubtitles());
+      unawaited(_restoreSound());
+      await _startTracking(resume);
+      _afterStart();
+      _watchStalls();
+      unawaited(_loadPlaylist());
+      unawaited(_loadSegments());
+    }
+
     while (true) {
       if (waiting.isEmpty && running.isEmpty) {
         await _lookElsewhere(waiting, token);
         if (!mounted || token != _token) return;
         if (waiting.isEmpty) break;
       }
-      while (waiting.isNotEmpty && running.length < (alone ? 1 : 5)) {
+      while (waiting.isNotEmpty &&
+          running.length <
+              (alone
+                  ? 1
+                  : isTv
+                  ? 3
+                  : 5)) {
         final index = waiting.removeAt(0);
         running[index] = _takeAhead(index) ?? _resolvePlayer(index);
       }
@@ -1186,7 +1238,7 @@ class _PlayerPageState extends State<PlayerPage>
       final first = _firstReady(running);
       if (silent) {
         final pending = search ??=
-            Future<void>.delayed(const Duration(seconds: 4)).then((_) {
+            Future<void>.delayed(Duration(seconds: isTv ? 15 : 8)).then((_) {
               if (silent && token == _token) {
                 return _lookElsewhere(waiting, token);
               }
@@ -1201,7 +1253,23 @@ class _PlayerPageState extends State<PlayerPage>
           continue;
         }
       }
-      final resolved = await first;
+      // A slow player may start while the others are asked: it is the one.
+      var asking = true;
+      final slowOne = opened;
+      final (plays, resolved) = await Future.any([
+        first.then((found) => (false, found)),
+        if (slowOne != null)
+          _whenItPlays(() => asking && mounted && token == _token)
+              .then((_) => (true, slowOne)),
+      ]);
+      asking = false;
+      if (!mounted || token != _token) return;
+      if (plays) {
+        _trace('late start of ${resolved.index}');
+        _failedPlayers.remove(resolved.index);
+        await started(resolved);
+        return;
+      }
       if (resolved.stream != null) silent = false;
       _trace(
         'link ${resolved.index} ${resolved.error ?? resolved.stream?.url}',
@@ -1220,7 +1288,7 @@ class _PlayerPageState extends State<PlayerPage>
       setState(() {
         _attemptIndex = resolved.index;
         _error = null;
-        _attemptError = null;
+        _attemptError = _codecDoubt = null;
       });
       try {
         _headers = {
@@ -1239,6 +1307,7 @@ class _PlayerPageState extends State<PlayerPage>
         );
         _currentUrl = choice.url;
         await _applyDecryptionKey(stream.decryptionKey);
+        opened = resolved;
         await _player
             .open(
               Media(
@@ -1249,7 +1318,7 @@ class _PlayerPageState extends State<PlayerPage>
                 httpHeaders: _headers.isEmpty ? null : _headers,
               ),
             )
-            .timeout(const Duration(seconds: 15));
+            .timeout(Duration(seconds: isTv ? 30 : 15));
         if (!mounted || token != _token) return;
         _trace('opened');
         final others = waiting.isNotEmpty || running.isNotEmpty;
@@ -1260,25 +1329,7 @@ class _PlayerPageState extends State<PlayerPage>
         if (!mounted || token != _token) return;
         _trace('outcome ${failure ?? 'playing'}');
         if (failure == null) {
-          setState(() {
-            _trying = false;
-            _status = '';
-            _error = null;
-            _hasPlayed = true;
-          });
-          PlayerMemory.remember(
-            _source,
-            _metadata.seriesTitle,
-            _players[resolved.index],
-          );
-          unawaited(_exploreQualities(resolved.variants));
-          unawaited(_restoreSubtitles());
-          unawaited(_restoreSound());
-          await _startTracking(resume);
-          _afterStart();
-          _watchStalls();
-          unawaited(_loadPlaylist());
-          unawaited(_loadSegments());
+          await started(resolved);
           return;
         }
         lastError = failure;
@@ -1298,6 +1349,16 @@ class _PlayerPageState extends State<PlayerPage>
       }
     }
     if (!mounted || token != _token) return;
+    // Never an error page over a video that plays.
+    final late = opened;
+    if (late != null && await _startedLate()) {
+      if (!mounted || token != _token) return;
+      _failedPlayers.remove(late.index);
+      await started(late);
+      return;
+    }
+    await _silence();
+    if (!mounted || token != _token) return;
     setState(() {
       _trying = false;
       _status = '';
@@ -1305,6 +1366,32 @@ class _PlayerPageState extends State<PlayerPage>
           lastError ??
           tr('Aucun lecteur de cette source ne répond pour le moment.');
     });
+  }
+
+  /// Completes when the video that is open moves; never once [wanted] is false.
+  Future<void> _whenItPlays(bool Function() wanted) async {
+    while (wanted()) {
+      if (await _startedLate() && wanted()) return;
+    }
+    return Completer<void>().future;
+  }
+
+  /// Whether what was given up plays after all.
+  Future<bool> _startedLate() async {
+    final before = _player.state.position;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (!mounted) return false;
+    final state = _player.state;
+    return state.position > before && (state.width ?? 0) > 0;
+  }
+
+  /// An error page must not leave a sound behind it.
+  Future<void> _silence() async {
+    try {
+      await _player.stop().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Nothing was open.
+    }
   }
 
   /// Episode already looked for on the other sources, and that search.
@@ -1557,7 +1644,7 @@ class _PlayerPageState extends State<PlayerPage>
       _status = tr('Ouverture…');
       _error = null;
       _resetQualities();
-      _attemptError = null;
+      _attemptError = _codecDoubt = null;
     });
     try {
       await _cacheReady;
@@ -1575,7 +1662,11 @@ class _PlayerPageState extends State<PlayerPage>
           )
           .timeout(const Duration(seconds: 20));
       if (!mounted || token != _token) return;
-      final failure = await _waitForAttemptOutcome(const Duration(seconds: 15));
+      final failure = await _waitForAttemptOutcome(
+        Duration(seconds: isTv ? 30 : 15),
+      );
+      if (!mounted || token != _token) return;
+      if (failure != null) await _silence();
       if (!mounted || token != _token) return;
       setState(() {
         _trying = false;
@@ -1617,18 +1708,28 @@ class _PlayerPageState extends State<PlayerPage>
     if (_attemptError != null) return _attemptError;
     final watcher = Completer<String?>();
     _attemptWatcher = watcher;
-    final timer = Timer(duration, () {
+    // A slow device, or a slow link: what is loading is not dead.
+    var patient = strict;
+    late Timer timer;
+    void judge() {
       if (!watcher.isCompleted) {
         final state = _player.state;
         final arriving =
             state.buffer > Duration.zero ||
             state.duration > Duration.zero ||
             (state.width ?? 0) > 0;
+        if (patient && arriving) {
+          patient = false;
+          timer = Timer(Duration(seconds: isTv ? 25 : 12), judge);
+          return;
+        }
         watcher.complete(
           strict || !arriving ? tr('Le flux ne démarre pas.') : null,
         );
       }
-    });
+    }
+
+    timer = Timer(duration, judge);
     // Two increasing positions: the first event may be the reset of the
     // previous media, or the start position itself.
     Duration? first;
@@ -1641,9 +1742,18 @@ class _PlayerPageState extends State<PlayerPage>
         watcher.complete(null);
       }
     });
-    final result = await watcher.future;
+    var result = await watcher.future;
     timer.cancel();
     await positions.cancel();
+    // mpv often gets over it with another decoder; a sound without its
+    // picture is a failure.
+    final doubt = _codecDoubt;
+    if (result == null && doubt != null) {
+      for (var i = 0; i < 16 && (_player.state.width ?? 0) == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      if ((_player.state.width ?? 0) == 0) result = doubt;
+    }
     if (identical(_attemptWatcher, watcher)) _attemptWatcher = null;
     return result;
   }
@@ -1864,7 +1974,7 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   Future<String?> _openChoice(_QualityChoice choice, Duration position) async {
-    _attemptError = null;
+    _attemptError = _codecDoubt = null;
     // A live stream only keeps its last seconds: it is joined where it is now,
     // and asking for a position makes it fail.
     final start = _isLive ? Duration.zero : position;
@@ -2283,9 +2393,8 @@ class _PlayerPageState extends State<PlayerPage>
 
   Future<void> _loadSegments() async {
     final about = _local ?? _metadata;
-    if (_segments.isNotEmpty || (_local == null && !_isSeries)) return;
-    String playing() => _local == null ? _metadata.episodeUrl : _file;
-    final episode = playing();
+    if (_isLive || (_local == null && !_metadata.resumable)) return;
+    final episode = _playingEpisode;
     try {
       final duration = _player.state.duration > Duration.zero
           ? _player.state.duration
@@ -2293,6 +2402,12 @@ class _PlayerPageState extends State<PlayerPage>
                 .firstWhere((value) => value > Duration.zero)
                 .timeout(const Duration(seconds: 20));
       final seconds = duration.inMilliseconds / 1000;
+      if (!mounted || episode != _playingEpisode) return;
+      // Another player may have another cut, where everything has moved.
+      if ((seconds - _partsLength).abs() < 2) return;
+      _partsLength = seconds;
+      // Already there if nobody answers.
+      _parts.segments = completeSegments(const [], seconds, series: _isSeries);
       final found = _traceEnabled && _source == 'Test'
           ? testSegments(seconds)
           : await skipSegments(
@@ -2302,13 +2417,10 @@ class _PlayerPageState extends State<PlayerPage>
               episodeTitle: about.episodeTitle,
               duration: seconds,
             );
-      if (!mounted || episode != playing()) return;
-      _segments = [
-        ...found,
-        // Nobody described the credits: offer the next episode at the end.
-        if (seconds > 600 && !found.any((segment) => segment.kind == 'outro'))
-          SkipSegment(kind: 'outro', start: seconds - 35, end: seconds),
-      ];
+      if (!mounted || episode != _playingEpisode || seconds != _partsLength) {
+        return;
+      }
+      _parts.segments = completeSegments(found, seconds, series: _isSeries);
     } catch (_) {
       // Only a convenience.
     }
@@ -2317,36 +2429,53 @@ class _PlayerPageState extends State<PlayerPage>
   void _followSegments(Duration position) {
     _notePosition(position);
     unawaited(_syncAniList());
-    if (_segments.isEmpty) return;
-    final seconds = position.inMilliseconds / 1000;
-    final current = _trying
-        ? null
-        : _segments
-              .where(
-                (segment) =>
-                    seconds >= segment.start && seconds < segment.end - 1,
-              )
-              .firstOrNull;
+    final current = _trying ? null : _parts.at(position.inMilliseconds / 1000);
     if (current == _segment.value) return;
     _segment.value = current;
     if (current?.kind == 'outro') unawaited(_prepareNextEpisode());
   }
 
-  /// After the credits, a scene may remain: only the end of the file leads
-  /// to the next episode by itself.
+  /// What the button of [segment] does: a scene that follows the credits is
+  /// not to be missed.
+  bool _leadsToNext(SkipSegment segment) =>
+      segment.kind == 'outro' &&
+      _hasNextEpisode &&
+      !sceneFollows(segment, _partsLength);
+
+  /// Only the end of the file leads to the next episode by itself.
   Future<void> _skipSegment() async {
     final segment = _segment.value;
     if (segment == null) return;
     _segment.value = null;
-    if (segment.kind == 'outro' && _hasNextEpisode) {
+    if (_leadsToNext(segment)) {
       await _playNext();
-    } else {
-      await _player.seek(Duration(milliseconds: (segment.end * 1000).round()));
+      return;
     }
+    _parts.skip(segment);
+    // Some streams never answer when asked for their very last moment.
+    final last = _partsLength > 0 ? _partsLength - 1 : segment.end;
+    final target = Duration(
+      milliseconds: (math.min(segment.end, last) * 1000).round(),
+    );
+    await (_cast?.screen.seek(target) ?? _player.seek(target));
+  }
+
+  /// The end was reached: find the next episode, even if the connection blinks,
+  /// then count down.
+  Future<void> _leadOn() async {
+    final episode = _playingEpisode;
+    for (final pause in const [0, 3, 8]) {
+      await Future<void>.delayed(Duration(seconds: pause));
+      if (!mounted || episode != _playingEpisode) return;
+      if (!_player.state.completed) return;
+      await _prepareNextEpisode();
+      if (_nextEpisode != null || !_nextFailed) break;
+    }
+    if (mounted && episode == _playingEpisode) _startCountdown();
   }
 
   void _startCountdown() {
-    if (!mounted || _nextEpisode == null || _nextCountdown != null) return;
+    if (!mounted || !_hasNextEpisode || _nextCountdown != null) return;
     if (!prefs.autoNext || _sleepAtEnd) return;
     if (!_player.state.completed || _cutShort) return;
     setState(() => _nextCountdown = 8);
@@ -2357,7 +2486,7 @@ class _PlayerPageState extends State<PlayerPage>
         setState(() => _nextCountdown = left);
       } else {
         setState(_stopCountdown);
-        unawaited(_playNextEpisode());
+        unawaited(_playNext());
       }
     });
   }
@@ -2532,7 +2661,8 @@ class _PlayerPageState extends State<PlayerPage>
       _title = job.title;
       _nextEpisode = null;
       _selectedSubtitle = null;
-      _segments = const [];
+      _parts.clear();
+      _partsLength = 0;
       _segment.value = null;
       _hasPlayed = false;
     });
@@ -2611,7 +2741,22 @@ class _PlayerPageState extends State<PlayerPage>
     );
   }
 
-  Future<void> _prepareNextEpisode() async {
+  String get _playingEpisode => _local == null ? _metadata.episodeUrl : _file;
+
+  /// Whoever asks waits for the search already under way, unless it is for the
+  /// episode before.
+  Future<void> _prepareNextEpisode() {
+    final episode = _playingEpisode;
+    final running = _nextLookup;
+    if (running != null && running.$1 == episode) return running.$2;
+    final lookup = _findNextEpisode();
+    _nextLookup = (episode, lookup);
+    return lookup.whenComplete(() {
+      if (identical(_nextLookup?.$2, lookup)) _nextLookup = null;
+    });
+  }
+
+  Future<void> _findNextEpisode() async {
     if (_local != null) {
       await _loadFiles();
       final entries = _playlistEntries();
@@ -2627,19 +2772,20 @@ class _PlayerPageState extends State<PlayerPage>
       );
       return;
     }
-    if (_nextLookup || _nextEpisode != null || !_metadata.resumable) return;
+    if (_nextEpisode != null || !_metadata.resumable) return;
     final season = _metadata.seasonTitle.toLowerCase();
     if (season == 'movie' || season == 'film') return;
-    _nextLookup = true;
+    final current = _metadata.episodeUrl;
+    _nextFailed = false;
     try {
       // The list keeps the language being watched (VF or VOSTFR).
       await _loadPlaylist();
+      if (!mounted || current != _metadata.episodeUrl) return;
       final entries = _metadata.playlist;
       final index = _currentEntry(entries);
       if (index >= 0) {
         if (index + 1 >= entries.length) return await _findNextSeason();
         final entry = entries[index + 1];
-        final current = _metadata.episodeUrl;
         final players = entry.players.isNotEmpty
             ? entry.players
             : await episodePlayers(
@@ -2669,13 +2815,13 @@ class _PlayerPageState extends State<PlayerPage>
         image: _metadata.image,
         language: _players.firstOrNull?.language ?? '',
       ).timeout(const Duration(seconds: 45));
-      if (!mounted) return;
+      // Another episode was chosen meanwhile: this is the next of the old one.
+      if (!mounted || current != _metadata.episodeUrl) return;
       if (next == null) return await _findNextSeason();
       setState(() => _nextEpisode = next);
     } catch (_) {
-      // No next episode is not an error.
-    } finally {
-      _nextLookup = false;
+      // Playback does not depend on it; the end of the video asks again.
+      if (current == _metadata.episodeUrl) _nextFailed = true;
     }
   }
 
@@ -2778,6 +2924,10 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// Play the next episode from the known lookup or the season playlist.
   Future<bool> _playNext() async {
+    // Pressed twice, it would jump over an episode.
+    final now = DateTime.now();
+    if (now.difference(_nextAsked) < const Duration(seconds: 1)) return true;
+    _nextAsked = now;
     if (_nextEpisode != null) {
       await _playNextEpisode();
       return true;
@@ -2828,7 +2978,8 @@ class _PlayerPageState extends State<PlayerPage>
       _selectedSubtitle = null;
       _nextEpisode = null;
       _nextSeason = null;
-      _segments = const [];
+      _parts.clear();
+      _partsLength = 0;
       _segment.value = null;
       _resetQualities();
     });
@@ -2911,7 +3062,7 @@ class _PlayerPageState extends State<PlayerPage>
         _trying = true;
         _status = trName(entry.title);
         _error = null;
-        _attemptError = null;
+        _attemptError = _codecDoubt = null;
       });
       try {
         players = await episodePlayers(
@@ -3461,6 +3612,7 @@ class _PlayerPageState extends State<PlayerPage>
                               label: Text(tr('Lecteur suivant')),
                             ),
                           FilledButton.icon(
+                            autofocus: isTv,
                             onPressed: _retry,
                             icon: const Icon(Icons.refresh_rounded, size: 18),
                             label: Text(tr('Réessayer')),
@@ -4093,15 +4245,23 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       _seekBy(key == LogicalKeyboardKey.mediaRewind ? -30 : 30);
       return KeyEventResult.handled;
     }
+    // Back puts the buttons away before it leaves the video.
+    if (key == LogicalKeyboardKey.goBack && _visible && _playing) {
+      _hideTimer?.cancel();
+      _remote.requestFocus();
+      setState(() => _visible = false);
+      return KeyEventResult.handled;
+    }
     if (_visible && !_remote.hasPrimaryFocus) {
       _bump();
       return KeyEventResult.ignored;
     }
     switch (key) {
+      // Held down, it goes faster.
       case LogicalKeyboardKey.arrowLeft:
-        _seekBy(-10);
+        _seekBy(event is KeyRepeatEvent ? -30 : -10);
       case LogicalKeyboardKey.arrowRight:
-        _seekBy(10);
+        _seekBy(event is KeyRepeatEvent ? 30 : 10);
       case LogicalKeyboardKey.select || LogicalKeyboardKey.enter:
         if (event is! KeyDownEvent) break;
         if (widget.playerPage._segment.value != null) {
@@ -5173,7 +5333,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             if (segment == null || page._nextCountdown != null) {
               return const SizedBox.shrink();
             }
-            final next = segment.kind == 'outro' && page._hasNextEpisode;
+            final next = page._leadsToNext(segment);
             return FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.white,
@@ -5209,11 +5369,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   }
 
   Widget _buildNextEpisodeBar() {
-    final next = widget.playerPage._nextEpisode;
     final page = widget.playerPage;
     final countdown = page._nextCountdown;
     // Before the end, the button of the credits offers it.
-    if (next == null || countdown == null) return const SizedBox.shrink();
+    if (countdown == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -5233,7 +5392,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                 borderRadius: BorderRadius.circular(14),
               ),
             ),
-            onPressed: () => unawaited(widget.playerPage._playNextEpisode()),
+            onPressed: () => unawaited(page._playNext()),
             icon: const Icon(Icons.skip_next_rounded, size: 20),
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 300),

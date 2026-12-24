@@ -8,10 +8,10 @@ $ErrorActionPreference = "Stop"
 $Work = Join-Path $env:RUNNER_TEMP "arm64-libraries"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
-function Get-Asset($Repository, $Pattern) {
+function Get-Asset($Repository, $Pattern, $Version = "latest") {
   $Headers = @{ "User-Agent" = "build" }
   if ($env:GITHUB_TOKEN) { $Headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
-  $Release = Invoke-RestMethod "https://api.github.com/repos/$Repository/releases/latest" -Headers $Headers
+  $Release = Invoke-RestMethod "https://api.github.com/repos/$Repository/releases/$Version" -Headers $Headers
   $Asset = $Release.assets | Where-Object { $_.name -match $Pattern } | Select-Object -First 1
   if (-not $Asset) { throw "nothing like $Pattern in $Repository" }
   $File = Join-Path $Work $Asset.name
@@ -40,7 +40,17 @@ $Lists = Get-ChildItem (Join-Path $Cache "hosted\pub.dev") -Directory -Filter "m
 if (-not $Lists) { throw "media_kit_libs_windows_video not found: run flutter pub get first" }
 
 $Mpv = Get-Asset "shinchiro/mpv-winbuild-cmake" '^mpv-dev-aarch64-.*\.7z$'
-$Electron = Get-Asset "electron/electron" '^electron-v[0-9.]+-win32-arm64\.zip$'
+# Later versions build libEGL and libGLESv2 inside the program.
+$Electron = Get-Asset "electron/electron" '^electron-v[0-9.]+-win32-arm64\.zip$' "tags/v43.10.1"
+
+# The build unpacks it with CMake, which cannot read the ARM filter of this
+# archive: pack it again without.
+$Unpacked = Join-Path $Work "mpv"
+& 7z x $Mpv "-o$Unpacked" -y | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "7z failed for $Mpv" }
+$Mpv = Join-Path $Work "mpv-plain.7z"
+Push-Location $Unpacked; cmake -E tar cf $Mpv --format=7zip .; $Code = $LASTEXITCODE; Pop-Location
+if ($Code -ne 0) { throw "mpv could not be packed again" }
 
 # Same shape as the archive of media_kit, whose headers are kept.
 $Angle = Join-Path $Work "ANGLE"
