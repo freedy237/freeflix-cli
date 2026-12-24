@@ -1,6 +1,6 @@
-# FreeFlix App (Flutter + Rust)
+# FreeFlix CLI App (Flutter + Rust)
 
-L’application de bureau FreeFlix : une interface Cinéma Noir pour six sources
+FreeFlix CLI App, pour ordinateur et téléphone : une interface Cinéma Noir pour six sources
 sélectionnables du terminal, avec un noyau Rust partagé et un lecteur
 `media_kit`/libmpv. Version actuelle : **3.3.0**.
 

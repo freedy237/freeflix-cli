@@ -1,12 +1,13 @@
 <p align="center">
-  <img src="assets/logo.png" alt="FreeFlix" width="200">
+  <img src="assets/logo.png" alt="FreeFlix CLI" width="200">
 </p>
 
-<h1 align="center">FreeFlix</h1>
+<h1 align="center">FreeFlix CLI App · FreeFlix CLI</h1>
 
 <p align="center">
   <strong>Films, séries, animes et matchs. Sans compte, sans pub, sans abonnement.</strong><br>
-  Une application pour Linux, Windows, macOS, Android et iPhone, et un client terminal.
+  <strong>FreeFlix CLI App</strong>, l’application pour Linux, Windows, macOS, Android et iPhone.<br>
+  <strong>FreeFlix CLI</strong>, la version pour le terminal.
 </p>
 
 <p align="center">
@@ -16,7 +17,10 @@
 
 <p align="center">
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.3.0">
-    <img src="https://img.shields.io/badge/FreeFlix-3.3.0-E8B44A?style=for-the-badge" alt="FreeFlix 3.3.0">
+    <img src="https://img.shields.io/badge/FreeFlix_CLI_App-3.3.0-E8B44A?style=for-the-badge" alt="FreeFlix CLI App 3.3.0">
+  </a>
+  <a href="https://pypi.org/project/freeflix-cli/">
+    <img src="https://img.shields.io/badge/FreeFlix_CLI-3.3.0-E8B44A?style=for-the-badge" alt="FreeFlix CLI 3.3.0">
   </a>
 </p>
 
@@ -45,6 +49,8 @@
 
 ## Installer
 
+**FreeFlix CLI App** se télécharge, **FreeFlix CLI** s’installe avec une commande.
+
 | Système | Fichier à prendre dans la [version 3.3.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.3.0) |
 | --- | --- |
 | Android 7 ou plus récent | `app-release.apk` |
@@ -54,7 +60,7 @@
 | Fedora | `freeflix-app-3.3.0-1.x86_64.rpm` |
 | iPhone, iPad (iOS 15 ou plus récent) | `freeflix-app-3.3.0-ios.ipa` ([mode d’emploi](packaging/app-ios/LIRE-MOI.md)) |
 | Windows 11 ARM, Linux ARM | [version ARM](https://github.com/freedy237/freeflix-cli/releases/tag/arm-v3.3.0) |
-| Terminal | `uv tool install --upgrade freeflix-cli` |
+| Terminal (**FreeFlix CLI**) | `uv tool install --upgrade freeflix-cli` |
 
 ## Sur téléphone
 
@@ -166,7 +172,7 @@ Les deux clients utilisent :
 
 Historique, reprises, séries suivies, réglages, jeton AniList et journal des
 visionnages y sont partagés. Regarder un épisode dans le terminal puis ouvrir
-l’application ne crée pas deux historiques. Aucun compte FreeFlix n’est créé et
+l’application ne crée pas deux historiques. Aucun compte FreeFlix CLI n’est créé et
 aucune télémétrie n’est envoyée.
 
 ## Comment ça marche
@@ -177,8 +183,8 @@ aucune télémétrie n’est envoyée.
   et pont `flutter_rust_bridge` vers le noyau Rust.
 - **CLI Python** : TUI Rich, appels aux mêmes sources, repli Python si
   l’extension Rust n’est pas installée, lancement de mpv ou VLC.
-- **WezTerm** : terminal embarqué dans les paquets natifs pour les posters
-  sixel, les Nerd Fonts et le rendu graphique.
+- **WezTerm** : la fenêtre de FreeFlix CLI avec `freeflix --app`, pour les
+  posters sixel et les Nerd Fonts.
 
 ## Développer
 
@@ -200,11 +206,11 @@ Le guide de l’application est dans
 `media_kit_video` est épinglé sur un correctif EGL Flutter 3.38+ ; cette
 dépendance pourra être retirée quand le correctif sera publié sur pub.dev.
 
-## Ce que FreeFlix défend
+## Ce que FreeFlix CLI défend
 
 - Gratuit, sans publicité, sans compte et sans télémétrie.
 - Le terminal n’est pas un mode dégradé : c’est le client d’origine.
-- FreeFlix ne stocke aucun média : il cherche et lit des liens publics de sites
+- FreeFlix CLI ne stocke aucun média : il cherche et lit des liens publics de sites
   tiers. Une source peut tomber ou bloquer ; `freeflix --doctor` aide à faire la
   différence entre un problème local et un problème amont.
 
@@ -219,7 +225,7 @@ Merci à **WezTerm** (Wez Furlong), **autoflix-cli** (PaulExplorer),
 
 ## Avertissement
 
-FreeFlix est un outil de recherche automatisé, pas un hébergeur. Il affiche des
+FreeFlix CLI est un outil de recherche automatisé, pas un hébergeur. Il affiche des
 liens et des métadonnées provenant de sites tiers indépendants et n’héberge
 aucun média. L’utilisateur reste responsable du respect des lois de son pays.
 Les ayants droit doivent s’adresser aux hébergeurs concernés. Projet proposé à
@@ -232,7 +238,7 @@ GNU General Public License v3.0 — voir [LICENSE](./LICENSE).
 ## Participer
 
 Une idée, une source en panne, un bug ? Ouvre une
-[issue](https://github.com/freedy237/freeflix-cli/issues). Si FreeFlix te sert,
+[issue](https://github.com/freedy237/freeflix-cli/issues). Si FreeFlix CLI te sert,
 une étoile aide les autres à le trouver.
 
 <sub>Film montré dans la démonstration : *Sintel*, © Blender Foundation,

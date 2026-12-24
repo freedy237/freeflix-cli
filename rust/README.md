@@ -1,4 +1,4 @@
-# FreeFlix Rust core — spike + port Anime-Sama
+# FreeFlix CLI Rust core — spike + port Anime-Sama
 
 Ce dossier est le point de départ du **nouveau noyau Rust** de l'app desktop/mobile
 (voir [docs/APP-ARCHITECTURE.md](../docs/APP-ARCHITECTURE.md)).
