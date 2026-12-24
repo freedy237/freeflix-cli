@@ -127,7 +127,7 @@ def announce_new_app(terminal: str | None = None) -> bool:
         from .cli_utils import console, print_info, print_warning
 
         console.print()
-        print_warning(t("FreeFlix now runs as its own application "
+        print_warning(t("FreeFlix CLI App now runs as its own application "
                         "(WezTerm-based): sharper posters, real icons, "
                         "no terminal setup needed."))
         print_info(t("Opening the download for your system…"))
@@ -201,7 +201,7 @@ def warn_about_legacy_install() -> bool:
         from .cli_utils import print_info, print_warning
         from .i18n import t
 
-        print_warning(t("An older FreeFlix installation shadows the app."))
+        print_warning(t("An older FreeFlix CLI installation shadows the app."))
         print_info(t("Remove it with:") + f" {command}")
         tracker.data["legacy_install_notified"] = True
         tracker._save_data()
@@ -235,7 +235,7 @@ def _launch_log_path() -> str:
 
 
 # ─── window title ─────────────────────────────────────────────────────
-def set_window_title(title: str = "FreeFlix") -> bool:
+def set_window_title(title: str = "FreeFlix CLI") -> bool:
     """Name the terminal window "FreeFlix" instead of "python3.x".
 
     Terminals derive their title bar from the running command unless the
@@ -306,7 +306,7 @@ def _foot(bin_path: str, cmd: list) -> list:
 
 
 def _kitty(bin_path: str, cmd: list) -> list:
-    return [bin_path, "--class=freeflix", "--title=FreeFlix", *cmd]
+    return [bin_path, "--class=freeflix", "--title=FreeFlix CLI", *cmd]
 
 
 def _windows_terminal(bin_path: str, cmd: list) -> list:
@@ -579,12 +579,12 @@ def launch(prefer: str | None = None) -> bool:
 
 
 _NO_TERMINAL_MSG = (
-    "FreeFlix needs its WezTerm terminal to display its window.\n\n"
-    "FreeFlix normally downloads WezTerm automatically on first launch.\n"
+    "FreeFlix CLI needs its WezTerm terminal to display its window.\n\n"
+    "FreeFlix CLI normally downloads WezTerm automatically on first launch.\n"
     "If that did not work, install it:\n"
     "  Fedora : sudo dnf install wezterm\n"
     "  Ubuntu : sudo apt install wezterm\n\n"
-    "Then launch FreeFlix again from the menu."
+    "Then launch FreeFlix CLI again from the menu."
 )
 
 

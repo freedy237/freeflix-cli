@@ -580,7 +580,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               runSpacing: 8,
                               children: [
                                 InfoPill(
-                                  label: 'FreeFlix app $appVersionLabel',
+                                  label: 'FreeFlix CLI App $appVersionLabel',
                                 ),
                                 InfoPill(label: tr('Logiciel libre')),
                               ],

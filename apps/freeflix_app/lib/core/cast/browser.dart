@@ -144,7 +144,7 @@ class BrowserScreen implements CastScreen {
 
   /// Written for the oldest browsers: nothing here is younger than 2012.
   static String _page(String invitation) =>
-      '''<!DOCTYPE html><html><head><meta charset="utf-8"><title>FreeFlix</title>
+      '''<!DOCTYPE html><html><head><meta charset="utf-8"><title>FreeFlix CLI App</title>
 <meta name="viewport" content="width=device-width">
 <style>html,body{margin:0;height:100%;background:#0b0b10;color:#fff;font-family:sans-serif;overflow:hidden}
 video{position:absolute;left:0;top:0;width:100%;height:100%;background:#000}

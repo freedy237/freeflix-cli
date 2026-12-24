@@ -94,7 +94,7 @@ CF_HELP = (
     "Cloudflare is challenging this source (often happens under load).\n"
     "  To get past it : open the site in your browser, pass the check, then\n"
     "  copy the 'cf_clearance' cookie value + your browser User-Agent into\n"
-    "  Settings → Cloudflare token. FreeFlix will reuse them for this host."
+    "  Settings → Cloudflare token. FreeFlix CLI will reuse them for this host."
 )
 
 

@@ -17,7 +17,7 @@ esac
 (cd "$APP" && flutter build macos --release)
 BUILT="$(find "$APP/build/macos/Build/Products/Release" -maxdepth 1 -type d -name '*.app' | head -1)"
 [ -n "$BUILT" ] || { echo "macOS .app not found" >&2; exit 1; }
-APP_BUNDLE="$OUT/.build/FreeFlix.app"
+APP_BUNDLE="$OUT/.build/FreeFlix CLI App.app"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$(dirname "$APP_BUNDLE")"
 cp -a "$BUILT" "$APP_BUNDLE"
@@ -26,12 +26,13 @@ cp -a "$BUILT" "$APP_BUNDLE"
 codesign --force --deep --sign - "$APP_BUNDLE"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
-cp -a "$APP_BUNDLE" "$STAGE/FreeFlix.app"
+cp -a "$APP_BUNDLE" "$STAGE/FreeFlix CLI App.app"
 ln -s /Applications "$STAGE/Applications"
 cat > "$STAGE/LIRE-MOI.txt" <<'TXT'
-FreeFlix — macOS
+FreeFlix CLI App — macOS
 ================
-Ouvrez le .dmg, glissez FreeFlix dans Applications, puis lancez-le.
+Ouvrez le .dmg, glissez FreeFlix CLI App dans Applications, puis lancez-le.
+Ancienne version : supprimez « FreeFlix » du dossier Applications ; rien n'est perdu.
 L'application n'est pas notariée par Apple (pas de compte développeur payant) :
 au premier lancement, clic droit -> Ouvrir -> Ouvrir, ou
 Réglages Système -> Confidentialité et sécurité -> Ouvrir quand même.
@@ -39,6 +40,6 @@ Mises à jour : un point apparaît sur Réglages quand une version est sortie.
 TXT
 DMG="$OUT/freeflix-app-${VERSION}-macos-${ARCH_LABEL}.dmg"
 rm -f "$DMG"
-hdiutil create -volname "FreeFlix" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+hdiutil create -volname "FreeFlix CLI App" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 echo "built: $DMG"

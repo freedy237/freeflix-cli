@@ -541,7 +541,7 @@ def handle_match() -> None:
             # nothing and dropped them back on a list that cannot play either.
             print_warning(t("The channel's server refuses to give the stream "
                             "for this match right now."))
-            print_info(t("FreeFlix will try again automatically — pick another "
+            print_info(t("FreeFlix CLI will try again automatically — pick another "
                          "match, or come back in a few minutes."))
             print_info(f"[dim]{e}[/dim]")
             # `pause` is imported inside the other branches of this function;

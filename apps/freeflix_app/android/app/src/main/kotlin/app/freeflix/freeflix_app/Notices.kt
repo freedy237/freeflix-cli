@@ -20,7 +20,7 @@ object Notices {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "FreeFlix", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL, "FreeFlix CLI App", NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
         val open = PendingIntent.getActivity(

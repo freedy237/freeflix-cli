@@ -3108,7 +3108,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (value && !await enterPictureInPicture() && mounted) {
         _message(
           tr(
-            'Active « Image dans l’image » pour FreeFlix dans les réglages du téléphone.',
+            'Active « Image dans l’image » pour FreeFlix CLI App dans les réglages du téléphone.',
           ),
         );
       }

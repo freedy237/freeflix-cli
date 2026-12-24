@@ -117,7 +117,7 @@ def _install_command(url: str) -> str:
     if name.endswith("-setup.exe"):
         return "run the downloaded setup.exe (More info -> Run Anyway)"
     if name.endswith(".dmg"):
-        return "open the .dmg and drag FreeFlix into Applications"
+        return "open the .dmg and drag FreeFlix CLI App into Applications"
     return ""
 
 
@@ -126,8 +126,8 @@ def _print_choices(console) -> None:
     from rich.text import Text
 
     body = Text()
-    body.append("FreeFlix 3.0 has a new application window.\n", style="bold")
-    body.append("FreeFlix 3.0 a une nouvelle fenêtre d'application.\n\n",
+    body.append("FreeFlix CLI App has a new application window.\n", style="bold")
+    body.append("FreeFlix CLI App a une nouvelle fenêtre d'application.\n\n",
                 style="bold")
     body.append("Its own WezTerm window, sharp posters, a menu icon.\n")
     body.append("Your settings, history and downloads are kept — and you can "
@@ -135,7 +135,7 @@ def _print_choices(console) -> None:
     body.append("1  Open the app now\n", style="bold green")
     body.append("2  Download the app for my system\n", style="bold cyan")
     body.append("3  Stay in this terminal\n", style="bold")
-    console.print(Panel(body, title="FreeFlix 3.0", border_style="cyan"))
+    console.print(Panel(body, title="FreeFlix CLI App", border_style="cyan"))
 
 
 def _show_download(console) -> None:
@@ -203,11 +203,11 @@ def run_migration_command() -> int:
 
     console = Console()
     if is_packaged():
-        console.print("[green]FreeFlix est déjà l'application "
+        console.print("[green]FreeFlix CLI App est déjà l'application "
                       "packagée.[/]")
         return 0
     url = _download_url()
-    console.print("[bold]FreeFlix 3.0 — l'application est optionnelle[/]")
+    console.print("[bold]FreeFlix CLI App — l'application est optionnelle[/]")
     console.print(f"  installation   : {migration_status()}")
     console.print(f"  téléchargement : {url}")
     console.print(f"  toutes versions: {app_terminal.release_page_url()}")

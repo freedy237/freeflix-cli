@@ -106,7 +106,7 @@ Future<void> notifySystem(String title, String text, {String page = ''}) async {
       );
     } else if (Platform.isLinux) {
       await Process.run('notify-send', [
-        '--app-name=FreeFlix',
+        '--app-name=FreeFlix CLI App',
         '--icon=freeflix-app',
         '--',
         title,

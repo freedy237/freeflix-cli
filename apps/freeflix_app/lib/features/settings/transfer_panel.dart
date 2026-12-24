@@ -107,7 +107,7 @@ class _TransferPanelState extends State<TransferPanel> {
     final file = await openFile(
       acceptedTypeGroups: [
         const XTypeGroup(
-          label: 'FreeFlix',
+          label: 'FreeFlix CLI App',
           extensions: ['json'],
           mimeTypes: ['application/json', 'text/plain', '*/*'],
           uniformTypeIdentifiers: ['public.json', 'public.text', 'public.data'],

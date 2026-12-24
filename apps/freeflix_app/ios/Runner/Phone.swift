@@ -126,7 +126,7 @@ final class Phone: NSObject, UNUserNotificationCenterDelegate {
 
   // MARK: Files
 
-  /// The videos go where the Files application shows them, under "FreeFlix".
+  /// The videos go where the Files application shows them, under "FreeFlix CLI App".
   private func folders() -> [String: String] {
     let files = FileManager.default
     var videos = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -275,7 +275,7 @@ final class Phone: NSObject, UNUserNotificationCenterDelegate {
     let duration = (about["duration"] as? NSNumber)?.doubleValue ?? 0
     let position = (about["position"] as? NSNumber)?.doubleValue ?? 0
     var now: [String: Any] = [
-      MPMediaItemPropertyTitle: about["title"] as? String ?? "FreeFlix",
+      MPMediaItemPropertyTitle: about["title"] as? String ?? "FreeFlix CLI App",
       MPMediaItemPropertyArtist: about["subtitle"] as? String ?? "",
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
       MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,

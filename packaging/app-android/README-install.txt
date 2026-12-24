@@ -1,11 +1,11 @@
-FreeFlix — Android
+FreeFlix CLI App — Android
 ==================
 
 Installation
 ------------
 1. Ouvrez le fichier .apk depuis le téléphone (Téléchargements ou navigateur).
 2. Si Android le demande, autorisez cette source à installer des applications.
-3. Confirmez. FreeFlix apparaît dans la liste des applications.
+3. Confirmez. FreeFlix CLI App apparaît dans la liste des applications.
 
 Un seul fichier convient à tous les téléphones et à Android TV. Android 7 ou
 plus récent est nécessaire.

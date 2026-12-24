@@ -78,15 +78,31 @@ class _Brand extends StatelessWidget {
       children: [
         BrandMark(size: compact ? 30 : 36),
         const SizedBox(width: 10),
-        Text(
-          'FreeFlix',
-          style: TextStyle(
-            fontFamily: 'Fraunces',
-            fontSize: compact ? 22 : 26,
-            fontWeight: FontWeight.w700,
-            color: AppColors.text,
-            height: 1,
-          ),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'FreeFlix',
+              style: TextStyle(
+                fontFamily: 'Fraunces',
+                fontSize: compact ? 20 : 24,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+                height: 1,
+              ),
+            ),
+            const SizedBox(height: 2),
+            const Text(
+              'CLI App',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.accent,
+                height: 1,
+              ),
+            ),
+          ],
         ),
       ],
     );

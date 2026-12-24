@@ -141,9 +141,9 @@ const english = <String, String>{
   'Appuie encore pour continuer.': 'Press again to continue.',
   'Impossible de vérifier : pas de connexion ?':
       'Could not check: no connection?',
-  'Quitte FreeFlix, puis glisse la nouvelle version dans Applications.':
-      'Quit FreeFlix, then drag the new version into Applications.',
-  'Quitter FreeFlix': 'Quit FreeFlix',
+  'Quitte FreeFlix CLI App, puis glisse la nouvelle version dans Applications.':
+      'Quit FreeFlix CLI App, then drag the new version into Applications.',
+  'Quitter FreeFlix CLI App': 'Quit FreeFlix CLI App',
   'Mettre à jour ({0} Mo)': 'Update ({0} MB)',
   'La source met trop de temps à répondre. Réessaie dans un instant.':
       'The source is taking too long to answer. Try again in a moment.',
@@ -382,11 +382,11 @@ const english = <String, String>{
       'Not found on AniList, add them by hand: {0}',
   'Téléchargement de la mise à jour : {0} %': 'Downloading the update: {0}%',
   'Mettre à jour': 'Update',
-  'Redémarrer FreeFlix': 'Restart FreeFlix',
+  'Redémarrer FreeFlix CLI App': 'Restart FreeFlix CLI App',
   'Mise à jour impossible : {0}': 'Update failed: {0}',
   'La mise à jour n’a pas été installée.': 'The update was not installed.',
   'Mise à jour installée.': 'Update installed.',
-  'Autorise FreeFlix à installer des applications, reviens ici et appuie encore : rien ne sera retéléchargé.': 'Allow FreeFlix to install applications, come back here and press again: nothing will be downloaded twice.',
+  'Autorise FreeFlix CLI App à installer des applications, reviens ici et appuie encore : rien ne sera retéléchargé.': 'Allow FreeFlix CLI App to install applications, come back here and press again: nothing will be downloaded twice.',
   'Suis l’installateur pour terminer.': 'Follow the installer to finish.',
   '{0} titres récupérés.': '{0} titles added.',
   '{0} titre récupéré.': '{0} title added.',
@@ -530,7 +530,7 @@ const english = <String, String>{
   'Langue des films, séries et animes': 'Language of films, series and anime',
   'Les menus et les textes.': 'Menus and texts.',
   'Quel que soit le titre choisi, la lecture se fait dans cette langue, depuis les meilleures sources.': 'Whatever title you pick, it plays in this language, from the best sources.',
-  'Bienvenue sur FreeFlix': 'Welcome to FreeFlix',
+  'Bienvenue sur FreeFlix CLI App': 'Welcome to FreeFlix CLI App',
   'Deux réglages et c’est parti. Tu pourras les changer à tout moment.':
       'Two choices and you are ready. You can change them at any time.',
   'Dans quelle langue veux-tu regarder ?':
@@ -561,8 +561,8 @@ const english = <String, String>{
   'Changement…': 'Switching…',
   'La meilleure qualité du lecteur en cours':
       'Best quality of the current player',
-  'Active « Image dans l’image » pour FreeFlix dans les réglages du téléphone.':
-      'Turn on “Picture-in-picture” for FreeFlix in the phone settings.',
+  'Active « Image dans l’image » pour FreeFlix CLI App dans les réglages du téléphone.':
+      'Turn on “Picture-in-picture” for FreeFlix CLI App in the phone settings.',
   'Glisse à gauche : luminosité. À droite : volume. De côté : avancer.':
       'Slide on the left: brightness. On the right: volume. Sideways: seek.',
   'La vidéo ne répond plus.': 'The video stopped responding.',
@@ -758,8 +758,8 @@ const english = <String, String>{
       'No stream available for this channel.',
   'Effacer': 'Clear',
   '2. Écris ici son « ID », ouvre la page, accepte et copie la clé. Reviens et appuie sur « Coller et connecter ».': '2. Type its "ID" here, open the page, accept and copy the key. Come back and press "Paste and connect".',
-  'Application Fichiers, dossier FreeFlix':
-      'Files application, FreeFlix folder',
+  'Application Fichiers, dossier FreeFlix CLI App':
+      'Files application, FreeFlix CLI App folder',
   'Afficher la suite': 'Show more',
   'Affiches et morceaux gardés pour aller vite : {0}.':
       'Posters and pieces kept to go faster: {0}.',
@@ -831,15 +831,15 @@ const english = <String, String>{
   'Fin de la vidéo': 'End of the video',
   'Fond derrière les sous-titres': 'Background behind subtitles',
   'Fond sombre': 'Dark background',
-  'FreeFlix ne peut pas écrire dans ce dossier.':
-      'FreeFlix cannot write in this folder.',
+  'FreeFlix CLI App ne peut pas écrire dans ce dossier.':
+      'FreeFlix CLI App cannot write in this folder.',
   'Genre': 'Genre',
   'Grande': 'Large',
   'Historique effacé.': 'History cleared.',
   'Il n’y a sûrement pas assez de place : choisis une qualité plus légère ou libère le disque.': 'There is probably not enough room: choose a lighter quality or free some space.',
   'Jamais': 'Never',
   'Jaune': 'Yellow',
-  'Je te conseille « {0} » sur FreeFlix.': 'I recommend "{0}" on FreeFlix.',
+  'Je te conseille « {0} » sur FreeFlix CLI App.': 'I recommend "{0}" on FreeFlix CLI App.',
   'Les reprises et les épisodes vus sont oubliés. Ta liste et tes téléchargements restent.': 'Resume points and watched episodes are forgotten. Your list and your downloads stay.',
   'Les titres déjà cherchés ne seront plus proposés.':
       'Titles already searched will no longer be suggested.',

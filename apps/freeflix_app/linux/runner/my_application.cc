@@ -33,8 +33,8 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "FreeFlix");
-  g_set_application_name("FreeFlix");
+  gtk_window_set_title(window, "FreeFlix CLI App");
+  g_set_application_name("FreeFlix CLI App");
   // XDG/KDE associates the window with its .desktop entry through the
   // application id set in my_application_new(). The icon name matches the
   // icon installed by the packages, while Dart also sets the bundled PNG as

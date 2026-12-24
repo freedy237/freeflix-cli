@@ -200,7 +200,7 @@ _FR = {
     "toggle episode (multi-select)": "cocher un épisode (multi-sélection)",
     "select all (multi-select)": "tout sélectionner (multi-sélection)",
     "cancel a running download": "annuler un téléchargement en cours",
-    "quit FreeFlix": "quitter FreeFlix",
+    "quit FreeFlix CLI": "quitter FreeFlix CLI",
     "show / hide this help": "afficher / masquer cette aide",
     "In the player (mpv)": "Dans le lecteur (mpv)",
     "Anime4K quality (max / light)": "qualité Anime4K (max / légère)",
@@ -335,14 +335,14 @@ _FR = {
     "Next episode": "Épisode suivant",
     "This player is dead, trying the next one:":
         "Ce lecteur est mort, essai du suivant :",
-    "Under proot, Android's 'am' can't launch apps. Run FreeFlix directly in Termux.":
+    "Under proot, Android's 'am' can't launch apps. Run FreeFlix CLI directly in Termux.":
         "Sous proot, l’« am » d’Android ne peut pas lancer d’application. "
-        "Lance FreeFlix directement dans Termux.",
+        "Lance FreeFlix CLI directement dans Termux.",
     "No Android player found — install mpv-android (F-Droid).":
         "Aucun lecteur Android trouvé — installe mpv-android (F-Droid).",
     "Could not launch the Android player.": "Impossible de lancer le lecteur Android.",
-    "Under proot, Android's 'am' can't launch apps. Run FreeFlix directly in Termux (pip install curl_cffi --pre), or use Termux:X11 + mpv.":
-        "Sous proot, le 'am' d'Android ne peut pas lancer d'apps. Lance FreeFlix directement dans Termux (pip install curl_cffi --pre), ou utilise Termux:X11 + mpv.",
+    "Under proot, Android's 'am' can't launch apps. Run FreeFlix CLI directly in Termux (pip install curl_cffi --pre), or use Termux:X11 + mpv.":
+        "Sous proot, le 'am' d'Android ne peut pas lancer d'apps. Lance FreeFlix CLI directement dans Termux (pip install curl_cffi --pre), ou utilise Termux:X11 + mpv.",
     "Playing in": "Lecture dans",
     "Press Enter when the episode is finished": "Appuie sur Entrée quand l'épisode est terminé",
     "source unreachable": "source injoignable",
@@ -359,8 +359,8 @@ _FR = {
         "Pour lire les vidéos, installe mpv-android (F-Droid) :",
     "Then grant storage so downloads land in /sdcard/Download:":
         "Puis autorise le stockage pour que les téléchargements aillent dans /sdcard/Download :",
-    "Heads-up : you're in proot. Android playback needs Termux — run FreeFlix directly in Termux (pip install curl_cffi --pre), or set up Termux:X11 + mpv.":
-        "Attention : tu es sous proot. La lecture Android nécessite Termux — lance FreeFlix directement dans Termux (pip install curl_cffi --pre), ou configure Termux:X11 + mpv.",
+    "Heads-up : you're in proot. Android playback needs Termux — run FreeFlix CLI directly in Termux (pip install curl_cffi --pre), or set up Termux:X11 + mpv.":
+        "Attention : tu es sous proot. La lecture Android nécessite Termux — lance FreeFlix CLI directement dans Termux (pip install curl_cffi --pre), ou configure Termux:X11 + mpv.",
     "Icon Style": "Style d'icônes",
     "Cloudflare token": "Token Cloudflare",
     "Data used": "Données consommées",
@@ -392,8 +392,8 @@ _FR = {
     "Auto-solver (FlareSolverr)": "Solveur auto (FlareSolverr)",
     "Set a network proxy (blocked ISP)":
         "Définir un proxy réseau (FAI bloqué)",
-    "Route FreeFlix's requests through a proxy. Empty = system default.":
-        "Faire passer les requêtes de FreeFlix par un proxy. Vide = réglage "
+    "Route FreeFlix CLI's requests through a proxy. Empty = system default.":
+        "Faire passer les requêtes de FreeFlix CLI par un proxy. Vide = réglage "
         "système.",
     "Useful when a source blocks your network (Match: 'you have been blocked').":
         "Utile quand une source bloque ton réseau (Match : « you have been "
@@ -413,7 +413,7 @@ _FR = {
     "Continue from AniList": "Continuer depuis AniList",
     "Icon Style:": "Style d'icônes :",
     "Nerd Font needs a Nerd Font selected in your terminal.": "Le mode Nerd Font nécessite une Nerd Font sélectionnée dans ton terminal.",
-    "Restart FreeFlix to apply icons everywhere.": "Redémarre FreeFlix pour appliquer les icônes partout.",
+    "Restart FreeFlix CLI to apply icons everywhere.": "Redémarre FreeFlix CLI pour appliquer les icônes partout.",
     "Anime language:": "Langue des animes :",
     "Anime language updated to:": "Langue des animes mise à jour vers :",
     "Choose default Player": "Choisir le lecteur par défaut",
@@ -482,7 +482,7 @@ _FR = {
     "Anime4K shaders by": "Shaders Anime4K par",
 
     # ── Update notifier ─────────────────────────────────────────
-    "A new version of FreeFlix is available!": "Une nouvelle version de FreeFlix est dispo !",
+    "A new version of FreeFlix CLI is available!": "Une nouvelle version de FreeFlix CLI est dispo !",
     "Update available": "Mise à jour disponible",
     "Installed": "Installée",
     "Latest": "Dernière",
@@ -644,7 +644,7 @@ _FR = {
     '480p max': '480p max',
     '720p max': '720p max',
     'An unexpected error occurred:': 'Une erreur inattendue est survenue :',
-    'Android setup complete. Launching FreeFlix…': 'Installation Android terminée. Lancement de FreeFlix…',
+    'Android setup complete. Launching FreeFlix CLI…': 'Installation Android terminée. Lancement de FreeFlix CLI…',
     'AniList API Error:': 'Erreur API AniList :',
     'AniList updated to episode': "AniList mis à jour à l'épisode",
     'Anime posters (ImageMagick + sixel)…': "Pochettes d'anime (ImageMagick + sixel)…",
@@ -671,7 +671,7 @@ _FR = {
     'Download error:': 'Erreur de téléchargement :',
     'Download failed': 'Téléchargement échoué',
     'Something went wrong. The details were saved in:': 'Une erreur est survenue. Les détails sont enregistrés dans :',
-    'Something went wrong on this page. FreeFlix goes back to the start.': "Une erreur est survenue sur cette page. FreeFlix revient à l'accueil.",
+    'Something went wrong on this page. FreeFlix CLI goes back to the start.': "Une erreur est survenue sur cette page. FreeFlix CLI revient à l'accueil.",
     'This player does not give the file: trying the others…': 'Ce lecteur ne donne pas le fichier : essai des autres…',
     'No player gives this file for now. Try again later, or in another language.': 'Aucun lecteur ne donne ce fichier pour le moment. Réessaie plus tard, ou dans une autre langue.',
     'Download interrupted by user.': "Téléchargement interrompu par l'utilisateur.",
@@ -700,17 +700,17 @@ _FR = {
     'This uqload stream is a short placeholder. Choose another player.':
         'Ce flux uqload est un extrait de 30 s. Choisis un autre lecteur.',
     'again to cancel': 'encore pour annuler',
-    "An older FreeFlix installation shadows the app.":
-        "Une ancienne installation de FreeFlix masque l’application.",
+    "An older FreeFlix CLI installation shadows the app.":
+        "Une ancienne installation de FreeFlix CLI masque l’application.",
     "Remove it with:": "Supprime-la avec :",
-    "FreeFlix now runs as its own application (WezTerm-based): sharper posters, real icons, no terminal setup needed.":
-        "FreeFlix est maintenant une application à part entière (basée sur "
+    "FreeFlix CLI App now runs as its own application (WezTerm-based): sharper posters, real icons, no terminal setup needed.":
+        "FreeFlix CLI App est maintenant une application à part entière (basée sur "
         "WezTerm) : pochettes plus nettes, vraies icônes, aucun réglage de "
         "terminal à faire.",
     "Opening the download for your system…":
         "Ouverture du téléchargement pour ton système…",
-    "Downloading WezTerm (the terminal FreeFlix uses)…":
-        "Téléchargement de WezTerm (le terminal utilisé par FreeFlix)…",
+    "Downloading WezTerm (the terminal FreeFlix CLI uses)…":
+        "Téléchargement de WezTerm (le terminal utilisé par FreeFlix CLI)…",
     'Anime posters (ImageMagick + chafa)…':
         "Pochettes d'anime (ImageMagick + chafa)…",
     'Could not find a package manager for chafa. Install it manually to enable posters on terminals without sixel':
@@ -746,7 +746,7 @@ _FR = {
     'Found progress:': 'Progression trouvée :',
     'Found sequel:': 'Suite trouvée :',
     'FreeFlix CLI — Android setup (Termux / proot)': 'FreeFlix CLI — installation Android (Termux / proot)',
-    'FreeFlix: scan history for new anime episodes': "FreeFlix : scan de l'historique (nouveaux épisodes)",
+    'FreeFlix CLI: scan history for new anime episodes': "FreeFlix CLI : scan de l'historique (nouveaux épisodes)",
     'GPUs detected :': 'GPU détectés :',
     'Getting stream URL...': "Récupération de l'URL du flux…",
     'Headers:': 'En-têtes :',
@@ -783,7 +783,7 @@ _FR = {
     'Neither aria2c nor yt-dlp is installed.': 'Ni aria2c ni yt-dlp ne sont installés.',
     'Nerd Font install failed:': 'Installation de la Nerd Font échouée :',
     'Nerd Font install via brew failed:': 'Installation de la Nerd Font via brew échouée :',
-    'New FreeFlix episodes available': 'Nouveaux épisodes FreeFlix dispo',
+    'New FreeFlix CLI episodes available': 'Nouveaux épisodes FreeFlix CLI dispo',
     'Next:': 'Suivant :',
     'No package manager found (pkg/apt). Install ffmpeg/aria2 manually.': 'Aucun gestionnaire de paquets trouvé (pkg/apt). Installe ffmpeg/aria2 manuellement.',
     'No package manager found to install': 'Aucun gestionnaire de paquets pour installer',
@@ -820,7 +820,7 @@ _FR = {
     'Resolving stream for:': 'Résolution du flux pour :',
     'Resume it later by re-selecting the same torrent.': 'Reprends-le plus tard en re-choisissant le même torrent.',
     'Resuming at': 'Reprise à',
-    'Run FreeFlix episode scan once a day': 'Scan quotidien FreeFlix (nouveaux épisodes)',
+    'Run FreeFlix CLI episode scan once a day': 'Scan quotidien FreeFlix CLI (nouveaux épisodes)',
     'Search error:': 'Erreur de recherche :',
     'Search failed (network/source issue):': 'Recherche échouée (problème réseau/source) :',
     'Search failed:': 'Échec de la recherche :',
@@ -838,7 +838,7 @@ _FR = {
     'Set up FlareSolverr via': 'Configurer FlareSolverr via',
     'Set your terminal font to': 'Règle la police de ton terminal sur',
     'Settings → System → Display → Graphics': 'Paramètres → Système → Affichage → Graphiques',
-    'Setup complete. Launching FreeFlix…': 'Installation terminée. Lancement de FreeFlix…',
+    'Setup complete. Launching FreeFlix CLI…': 'Installation terminée. Lancement de FreeFlix CLI…',
     'This entry cannot be resumed automatically.':
         'Cette entrée ne peut pas être reprise automatiquement.',
     'Some mpv files could not be downloaded. Setup will retry on the next launch (network or GitHub may be blocked right now).':
@@ -851,7 +851,7 @@ _FR = {
     'Subtitle saved:': 'Sous-titre enregistré :',
     'Target:': 'Cible :',
     'The': 'Le',
-    'Then in FreeFlix: Settings > Icon Style -> nerd.': "Puis dans FreeFlix : Paramètres > Style d'icônes -> nerd.",
+    'Then in FreeFlix CLI: Settings > Icon Style -> nerd.': "Puis dans FreeFlix CLI : Paramètres > Style d'icônes -> nerd.",
     'Torrent download finished:': 'Téléchargement du torrent terminé :',
     'Trying cleaned Romaji:': 'Essai du romaji nettoyé :',
     'Unicode blocks': 'blocs Unicode',
@@ -872,12 +872,12 @@ _FR = {
     'auto (detect nvidia-smi)': 'auto (détecte nvidia-smi)',
     'blocks (Unicode blocks everywhere)': 'blocs (blocs Unicode partout)',
     'checksum MISMATCH — refusing to install a possibly tampered binary.': 'somme de contrôle INCORRECTE — installation refusée (binaire peut-être altéré).',
-    'checksum mismatch — this config changed upstream after the FreeFlix release.':
-        'somme de contrôle différente — cette config a changé en amont après la sortie de FreeFlix.',
-    'FreeFlix repairs this automatically on the next launch — no action needed.':
-        'FreeFlix corrige ça automatiquement au prochain lancement — rien à faire de ton côté.',
-    'Upgrade FreeFlix (uv tool upgrade freeflix-cli -U), then retry.':
-        'Mets FreeFlix à jour (uv tool upgrade freeflix-cli -U), puis réessaie.',
+    'checksum mismatch — this config changed upstream after the FreeFlix CLI release.':
+        'somme de contrôle différente — cette config a changé en amont après la sortie de FreeFlix CLI.',
+    'FreeFlix CLI repairs this automatically on the next launch — no action needed.':
+        'FreeFlix CLI corrige ça automatiquement au prochain lancement — rien à faire de ton côté.',
+    'Upgrade FreeFlix CLI (uv tool upgrade freeflix-cli -U), then retry.':
+        'Mets FreeFlix CLI à jour (uv tool upgrade freeflix-cli -U), puis réessaie.',
     'dGPU': 'dGPU',
     'dGPU detected': 'dGPU détecté',
     'dead': 'mort',
@@ -943,7 +943,7 @@ _FR = {
     'via': 'via',
     'via Proxy': 'via le proxy',
     'via winget…': 'via winget…',
-    "winget not found. Install 'App Installer' from the Microsoft Store, or install mpv and VLC manually, so FreeFlix can launch them.": 'winget introuvable. Installe « App Installer » depuis le Microsoft Store, ou installe mpv et VLC manuellement, pour que FreeFlix puisse les lancer.',
+    "winget not found. Install 'App Installer' from the Microsoft Store, or install mpv and VLC manually, so FreeFlix CLI can launch them.": 'winget introuvable. Installe « App Installer » depuis le Microsoft Store, ou installe mpv et VLC manuellement, pour que FreeFlix CLI puisse les lancer.',
     'yt-dlp is required for HLS streams but is not installed.': "yt-dlp est requis pour les flux HLS mais n'est pas installé.",
     '↑/↓ navigate · type to filter · Enter · Esc': '↑/↓ naviguer · taper pour filtrer · Entrée · Échap',
     '🌊 Nyaa.si Torrents': '🌊 Torrents Nyaa.si',
@@ -1034,20 +1034,20 @@ _FR = {
         'Les nouvelles dépendances, s’il y en a, sont installées automatiquement.',
     'New tools required by this version will be installed after the restart.':
         'Les nouveaux outils requis par cette version seront installés après le redémarrage.',
-    'Updating FreeFlix…': 'Mise à jour de FreeFlix…',
+    'Updating FreeFlix CLI…': 'Mise à jour de FreeFlix CLI…',
     'Update installed:': 'Mise à jour installée :',
     'Update failed:': 'Échec de la mise à jour :',
-    'FreeFlix is closing so the update can replace it. Start FreeFlix again in a minute: the result is shown at the next launch.':
-        'FreeFlix se ferme pour que la mise à jour puisse remplacer le '
-        'programme. Relance FreeFlix dans une minute : le résultat '
+    'FreeFlix CLI is closing so the update can replace it. Start FreeFlix CLI again in a minute: the result is shown at the next launch.':
+        'FreeFlix CLI se ferme pour que la mise à jour puisse remplacer le '
+        'programme. Relance FreeFlix CLI dans une minute : le résultat '
         's’affiche au prochain lancement.',
-    'Close the other FreeFlix windows first, then update again.':
-        'Ferme les autres fenêtres FreeFlix d’abord, puis relance la mise à jour.',
+    'Close the other FreeFlix CLI windows first, then update again.':
+        'Ferme les autres fenêtres FreeFlix CLI d’abord, puis relance la mise à jour.',
     'The last update was installed.': 'La dernière mise à jour est installée.',
     'The last update failed. Details:':
         'La dernière mise à jour a échoué. Détails :',
     'Update failed.': 'Échec de la mise à jour.',
-    "Update FreeFlix": "Mettre à jour FreeFlix",
+    "Update FreeFlix CLI": "Mettre à jour FreeFlix CLI",
     "uv tool": "outil uv",
     "Python package": "paquet Python",
     "standalone .exe": "exécutable autonome",
@@ -1060,25 +1060,25 @@ _FR = {
 
     'The usual update path failed — trying the fallback.':
         'La mise à jour habituelle a échoué — tentative de secours en cours.',
-    'FreeFlix will retry on the next launch. Nothing else is required from you.':
-        'FreeFlix réessaiera au prochain lancement. Rien d’autre n’est à faire '
+    'FreeFlix CLI will retry on the next launch. Nothing else is required from you.':
+        'FreeFlix CLI réessaiera au prochain lancement. Rien d’autre n’est à faire '
         'de ton côté.',
     'automatic (dependency package)': 'automatique (paquet de dépendances)',
     'Update failed. You can retry manually:':
         'La mise à jour a échoué. Tu peux réessayer manuellement :',
-    'Could not find how FreeFlix was installed.':
-        "Impossible de déterminer comment FreeFlix a été installé.",
+    'Could not find how FreeFlix CLI was installed.':
+        "Impossible de déterminer comment FreeFlix CLI a été installé.",
     'Running from a source checkout — nothing to install.':
         'Lancement depuis le code source — rien à installer.',
-    'FreeFlix is up to date:': 'FreeFlix est à jour :',
+    'FreeFlix CLI is up to date:': 'FreeFlix CLI est à jour :',
     'Download the latest version here:':
         'Télécharge la dernière version ici :',
     'This standalone FreeFlix.exe cannot update itself.':
         'Ce FreeFlix.exe autonome ne peut pas se mettre à jour lui-même.',
     'Download the new .exe here, then replace the old one:':
         'Télécharge le nouvel .exe ici, puis remplace l’ancien :',
-    'Press Enter to restart FreeFlix with the new version.':
-        "Appuie sur Entrée pour relancer FreeFlix avec la nouvelle version.",
+    'Press Enter to restart FreeFlix CLI with the new version.':
+        "Appuie sur Entrée pour relancer FreeFlix CLI avec la nouvelle version.",
     # ── Anime-Sama weekly planning ──
     'Weekly planning': 'Planning de la semaine',
     'Search an anime': 'Rechercher un anime',
@@ -1141,8 +1141,8 @@ _FR = {
     "The channel's server refuses to give the stream for this match right now.":
         'Le serveur de la chaîne refuse de fournir le flux de ce match pour '
         'le moment.',
-    'FreeFlix will try again automatically — pick another match, or come back in a few minutes.':
-        'FreeFlix réessaiera automatiquement — choisis un autre match ou '
+    'FreeFlix CLI will try again automatically — pick another match, or come back in a few minutes.':
+        'FreeFlix CLI réessaiera automatiquement — choisis un autre match ou '
         'reviens dans quelques minutes.',
     'Streams unavailable:': 'Flux indisponibles :',
     'No stream available for this match.':

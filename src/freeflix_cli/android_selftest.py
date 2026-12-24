@@ -47,7 +47,7 @@ def _check_environment(pa) -> list:
             out.append(_entry(
                 "android", "proot limitation", WARN,
                 "Android's 'am' cannot start apps under proot",
-                "run FreeFlix directly in Termux for playback"))
+                "run FreeFlix CLI directly in Termux for playback"))
     except Exception as exc:  # noqa: BLE001
         out.append(_entry("android", "userland", ERROR,
                           f"{type(exc).__name__}: {exc}"))
@@ -93,7 +93,7 @@ def _check_players(pa) -> list:
     out.append(_entry("android", "playback target",
                       PASS if found else FAIL,
                       ", ".join(found) or "none",
-                      None if found else "FreeFlix needs mpv-android or VLC"))
+                      None if found else "FreeFlix CLI needs mpv-android or VLC"))
     return out
 
 

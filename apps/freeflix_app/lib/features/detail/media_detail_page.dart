@@ -1395,7 +1395,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   Future<void> _share() async {
     final year = cleanFact(_detail?.info.year ?? '');
     final said = await shareText(
-      tr('Je te conseille « {0} » sur FreeFlix.', [
+      tr('Je te conseille « {0} » sur FreeFlix CLI App.', [
         year.isEmpty ? _displayTitle : '$_displayTitle ($year)',
       ]),
     );

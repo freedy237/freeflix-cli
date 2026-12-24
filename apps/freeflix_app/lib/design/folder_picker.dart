@@ -164,7 +164,7 @@ class _FolderPickerState extends State<_FolderPicker> {
                 child: Text(
                   _notice.isNotEmpty
                       ? _notice
-                      : tr('FreeFlix ne peut pas écrire dans ce dossier.'),
+                      : tr('FreeFlix CLI App ne peut pas écrire dans ce dossier.'),
                   style: const TextStyle(color: AppColors.warning),
                 ),
               ),

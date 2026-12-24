@@ -52,8 +52,8 @@ Priority: optional
 Architecture: ${ARCH}
 Maintainer: freedy237 <joresdomche@gmail.com>
 Homepage: https://github.com/freedy237/freeflix-cli
-Description: FreeFlix desktop app for films, series and anime
- FreeFlix brings free streaming sources into a native desktop application:
+Description: FreeFlix CLI App, desktop app for films, series and anime
+ FreeFlix CLI App brings free streaming sources into a native desktop application:
  Anime-Sama, French-Stream, Coflix, HiAnime, French-Manga and GoldenMS are queried by a Rust core, and playback
  uses media_kit/libmpv. No ads, no subscription, no account. The terminal client
  remains available as a separate package.

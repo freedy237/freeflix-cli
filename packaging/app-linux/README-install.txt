@@ -1,4 +1,4 @@
-FreeFlix — application de bureau
+FreeFlix CLI App — application de bureau
 ===============================
 
 Installation (Ubuntu / Debian)
@@ -8,7 +8,7 @@ logiciels. Le paquet installe aussi
 les bibliothèques système nécessaires, dont libmpv2.
 
 Une fois installée, l'application apparaît dans le menu des applications sous
-le nom « FreeFlix ». Aucune commande n'est nécessaire pour l'utilisateur.
+le nom « FreeFlix CLI App ». Aucune commande n'est nécessaire pour l'utilisateur.
 
 L'application se lance dans la session graphique. Sur GNOME, préférez la
 session Wayland (celle par défaut) : le rendu de l'app a été validé dans ce
@@ -17,7 +17,7 @@ mode.
 Désinstallation
 ---------------
 Le désinstalleur du système (Applications installées, ou Gestionnaire de
-logiciels) retire FreeFlix et ses fichiers. L'historique et les réglages restent
+logiciels) retire FreeFlix CLI App et ses fichiers. L'historique et les réglages restent
 dans ~/.local/share/AutoFlixCLI : ils sont partagés avec la version terminal.
 
 Mises à jour

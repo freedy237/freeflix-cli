@@ -74,8 +74,8 @@ TECHNICAL = {
     # load its language) and CLI option labels, not translatable UI prose.
     "freeflix --migrate show the app migration status + download link",
     "freeflix --cli     keep the classic terminal UI (servers/SSH)",
-    "[bold]FreeFlix 3.0 — migration vers l'application[/]",
-    "[green]FreeFlix est déjà l'application packagée.[/]",
+    "[bold]FreeFlix CLI App — l'application est optionnelle[/]",
+    "[green]FreeFlix CLI App est déjà l'application packagée.[/]",
     "installation   :",
     "téléchargement :",
     "toutes versions:",

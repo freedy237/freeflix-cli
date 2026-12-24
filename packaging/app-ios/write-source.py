@@ -17,13 +17,13 @@ TARGET = Path(__file__).with_name("source.json")
 def source(version: str, size: int, date: str, news: str) -> dict:
     icon = f"{RAW}/packaging/icons/freeflix-1024.png"
     return {
-        "name": "FreeFlix",
+        "name": "FreeFlix CLI App",
         "identifier": "app.freeflix.source",
         "website": REPOSITORY,
         "iconURL": icon,
         "tintColor": "#E5B25D",
         "apps": [{
-            "name": "FreeFlix",
+            "name": "FreeFlix CLI App",
             "bundleIdentifier": "app.freeflix.freeflixApp",
             "developerName": "freedy237",
             "subtitle": "Films, séries et animes",
@@ -43,7 +43,7 @@ def source(version: str, size: int, date: str, news: str) -> dict:
                 "entitlements": [],
                 "privacy": {
                     "NSLocalNetworkUsageDescription":
-                        "FreeFlix cherche les télévisions du réseau.",
+                        "FreeFlix CLI App cherche les télévisions du réseau.",
                 },
             },
         }],

@@ -867,7 +867,7 @@ def _set_cloudflare_token():
         pause()
         return
     if key == "__proxy__":
-        print_info(t("Route FreeFlix's requests through a proxy. Empty = "
+        print_info(t("Route FreeFlix CLI's requests through a proxy. Empty = "
                      "system default."))
         print_info(t("Useful when a source blocks your network (Match: "
                      "'you have been blocked')."))
@@ -1301,7 +1301,7 @@ def _settings_menu(version: str):
             tracker.data["icon_style_explicit"] = True
             tracker._save_data()
             print_success(f"{t('Icon Style')}: {picked}")
-            print_info(t("Restart FreeFlix to apply icons everywhere."))
+            print_info(t("Restart FreeFlix CLI to apply icons everywhere."))
             pause()
 
         def _a_analyze():
@@ -1366,7 +1366,7 @@ def _settings_menu(version: str):
             (ACC, f"{t('OpenSubtitles API Key')} ({t('Set') if os_key else t('Not Set')})", _a_ossub),
             (ACC, f"{t('Cloudflare token')}", _set_cloudflare_token),
             (ACC, f"{t('Daily New-Episode Notifications')} ({'ON' if notif_on else 'OFF'})", _a_notif),
-            (AB, f"{t('Update FreeFlix')} (v{version})", _a_update),
+            (AB, f"{t('Update FreeFlix CLI')} (v{version})", _a_update),
             (AB, f"{t('About')}", lambda: (_show_about(version), pause())),
         ]
 
@@ -1401,7 +1401,7 @@ def _main():
         if _verbose:
             os.environ["FREEFLIX_VERBOSE"] = "1"
         logsetup.setup(verbose=_verbose)
-        logsetup.log("FreeFlix starting")
+        logsetup.log("FreeFlix CLI starting")
     except Exception:
         pass
 
@@ -1815,7 +1815,7 @@ def main():
             try:
                 leave_alt_screen()
                 print_warning(t("Something went wrong on this page. "
-                                "FreeFlix goes back to the start."))
+                                "FreeFlix CLI goes back to the start."))
                 pause()
             except (KeyboardInterrupt, EOFError):
                 _clean_exit(0)

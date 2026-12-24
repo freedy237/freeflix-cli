@@ -964,9 +964,9 @@ fn tell_failed(id: &str) {
         .and_then(|all| all.iter().find(|job| job.id == id).map(|job| job.title.clone()))
         .unwrap_or_default();
     let text = if super::language::language_prefs().interface == "en" {
-        "Download failed: open FreeFlix to see why"
+        "Download failed: open FreeFlix CLI App to see why"
     } else {
-        "Téléchargement échoué : ouvre FreeFlix pour voir pourquoi"
+        "Téléchargement échoué : ouvre FreeFlix CLI App pour voir pourquoi"
     };
     android::tell_finished(&title, text);
 }
