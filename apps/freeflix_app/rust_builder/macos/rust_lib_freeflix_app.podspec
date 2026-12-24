@@ -23,6 +23,8 @@ A new Flutter FFI plugin project.
   # BoringSSL (through wreq) is C++: Cargokit links its static archive into
   # the app, so libc++ must be linked too.
   s.libraries = 'c++'
+  # The media keys and the system's "now playing" panel.
+  s.frameworks = 'MediaPlayer'
 
   s.platform = :osx, '10.11'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }

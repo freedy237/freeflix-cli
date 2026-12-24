@@ -805,7 +805,8 @@ def test_ts_relay_streams_ffmpeg_ts_over_http():
         thread.start()
         relay.feed(b"G" * 1024)
         relay.feed(b"G" * 2048)
-        thread.join(timeout=5)
+        # The answer only ends here: waiting before would race the client's
+        # own timeout.
         relay.finish()
         thread.join(timeout=5)
     finally:
@@ -851,8 +852,9 @@ def test_play_vlc_http_ts_feeds_ffmpeg_output_to_vlc_over_http(monkeypatch):
         r"C:\vlc\vlc.exe", "http://cdn/x.m3u8",
         {"Referer": "r"}, "T") is True
 
-    ff_cmd = calls[0][0]
-    vlc_cmd = calls[1][0]
+    # Looking for the graphics card may start another program first.
+    ff_cmd = next(cmd for cmd, _ in calls if "ffmpeg" in cmd[0])
+    vlc_cmd = next(cmd for cmd, _ in calls if "vlc" in cmd[0])
     assert "-headers" in ff_cmd
     assert vlc_cmd[0] == r"C:\vlc\vlc.exe"
     assert "--demux=ts" in vlc_cmd
