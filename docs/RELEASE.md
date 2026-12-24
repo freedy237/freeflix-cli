@@ -10,6 +10,7 @@ tagged commit passes the suite, the lint, and `pyproject.version == tag`.
    - `pyproject.toml` → `[project].version`
    - `src/freeflix_cli/install_health.py` → `CODE_VERSION`
    - `uv.lock` → the `freeflix-cli` package entry
+   - `apps/freeflix_app/pubspec.yaml` and `lib/core/demo.dart` (same number)
 2. Add a `CHANGELOG.md` section. The GitHub release notes are generated from
    the git log, so keep commit subjects readable.
 3. Run the full gate:
@@ -29,31 +30,26 @@ freeflix --doctor
 
 ## 2. Tag and publish
 
+The application and the terminal version share one number and one tag:
+
 ```bash
-git add -A
-git commit -m "release 3.1.3: <one-line summary>"
-git tag -a v3.1.3 -m "FreeFlix 3.1.3"
-git push origin main
-git push origin v2.1.0
+git tag -a app-v3.3.0 -m "FreeFlix 3.3.0"
+git push origin main app-v3.3.0
 ```
 
-The tag starts `Release`:
+- `release.yml` tests, checks that both versions match the tag, then publishes
+  the terminal version to PyPI (OIDC, no token).
+- `app-installers.yml` builds the application for every system and attaches the
+  files to the release `app-v3.3.0`; those for ARM computers go to `arm-v3.3.0`.
 
-1. `test` job — ruff, version check, pytest.
-2. build sdist/wheel, `twine check`, publish to PyPI (OIDC, no token).
-3. create the GitHub Release with the wheel + sdist attached.
-4. dispatch `Binaries` (`workflow_dispatch`, tag input) to build
-   Linux/Windows/macOS executables and attach them to the same release.
-
-Why the dispatch step: a `release: published` event created with
-`GITHUB_TOKEN` does **not** start another workflow. `workflow_dispatch` is
-explicitly allowed with that token, so `binaries.yml` is now triggered from
-`release.yml` instead of listening to `release.published` alone.
+The prefix `app-v` stays: the applications already installed look for it.
+The terminal version is installed with a command only: no package is built.
+`Binaries` and `Standalone binaries` stay available, by hand.
 
 ## 3. Verify
 
 ```bash
-# GitHub Actions: Release + Binaries green
+# GitHub Actions: Release green
 curl -s https://pypi.org/pypi/freeflix-cli/json | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['version'])"
 uv tool upgrade freeflix-cli
 freeflix --version
@@ -74,7 +70,7 @@ freeflix
 `freeflix --doctor` shows the module path and confirms the code version matches
 the package metadata, which catches a stale mirror install.
 
-## Installable packages (no bare executables)
+## Installable packages (by hand only)
 
 `binaries.yml` builds with PyInstaller on Linux (x86_64 + arm64), Windows
 (x86_64 + arm64) and macOS (arm64 + Intel). Only installable packages are

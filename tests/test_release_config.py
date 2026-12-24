@@ -23,14 +23,17 @@ def test_release_requires_tests_and_version_match():
     assert "Version matches the tag" in yml
     assert "GITHUB_REF_NAME" in yml and "pyproject" in yml
     assert "twine check" in yml
-    assert "SHA256SUMS" in yml
+    assert "app-v*" in yml and "pubspec.yaml" in yml
 
 
-def test_release_dispatches_binaries_explicitly():
-    yml = _read(".github/workflows/release.yml")
-    # `release: published` created with GITHUB_TOKEN does not start a workflow.
-    assert "gh workflow run binaries.yml" in yml
-    assert "actions: write" in yml
+def test_a_release_builds_no_package():
+    """The terminal version is installed with a command only."""
+    assert "binaries.yml" not in _read(".github/workflows/release.yml")
+    for name in ("binaries", "standalone-binaries"):
+        triggers = _read(f".github/workflows/{name}.yml").split("permissions:")[0]
+        assert "workflow_dispatch:" in triggers
+        for automatic in ("\n  push:", "\n  pull_request:", "\n  release:"):
+            assert automatic not in triggers
 
 
 def test_binaries_workflow_is_reachable_and_bundles_data():

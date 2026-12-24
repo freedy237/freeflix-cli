@@ -71,7 +71,7 @@ def _app_version() -> str:
 
 def _release_tag() -> str:
     """The exact tag for this build (prereleases are not GitHub 'latest')."""
-    return f"v{_app_version()}"
+    return f"app-v{_app_version()}"
 
 
 def release_page_url() -> str:
@@ -99,36 +99,12 @@ def _linux_package_family() -> str:
 
 
 def _system_download_url() -> str:
-    """The release asset that matches this machine (best effort).
+    """Where the FreeFlix application is downloaded.
 
-    Asset names are stable: freeflix-<ver>-1.<arch>.rpm, _<arch>.deb,
-    freeflix-<ver>-<arch>.AppImage / .dmg, and on Windows ONE installer:
-    freeflix-<ver>-windows-<arch>-setup.exe. The URL uses the EXACT tag:
-    `/releases/latest` skips prereleases (rc/beta), so it would 404.
+    The terminal version is only installed with a command: no package is built
+    for it any more, so there is no file of its own to link to.
     """
-    try:
-        machine = (os.uname().machine if hasattr(os, "uname")
-                   else os.environ.get("PROCESSOR_ARCHITECTURE", ""))
-    except Exception:
-        machine = ""
-    arch = "arm64" if str(machine).lower() in ("aarch64", "arm64") else "x86_64"
-    version = _app_version()
-    base = f"{_REPO_URL}/releases/download/{_release_tag()}"
-    if sys.platform == "win32":
-        # A single .exe: WezTerm + the engine + ImageMagick + FreeFlix's icon.
-        return f"{base}/freeflix-{version}-windows-{arch}-setup.exe"
-    if sys.platform == "darwin":
-        return f"{base}/freeflix-{version}-{arch}.dmg"
-    family = _linux_package_family()
-    if family == "deb":
-        deb_arch = "arm64" if arch == "arm64" else "amd64"
-        return f"{base}/freeflix_{version}_{deb_arch}.deb"
-    if family == "rpm":
-        return f"{base}/freeflix-{version}-1.{arch}.rpm"
-    if arch == "arm64":
-        # No arm64 AppImage upstream: the native .deb is the safest asset.
-        return f"{base}/freeflix_{version}_arm64.deb"
-    return f"{base}/freeflix-{version}-{arch}.AppImage"
+    return f"{_REPO_URL}#installer"
 
 
 def announce_new_app(terminal: str | None = None) -> bool:
