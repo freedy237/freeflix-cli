@@ -55,9 +55,21 @@ class _Engine extends FakeEngine {
       ]);
     }
     if (name.contains('MediaOpenMedia"')) {
-      final args = invocation.positionalArguments;
-      final url = args.length > 1 ? '${args[1]}' : '';
+      // flutter_rust_bridge passes source and url as named arguments.
+      final url = '${invocation.namedArguments[#url] ?? ''}';
       final guide = url.startsWith('guide:');
+      final names = !guide
+          ? ['beIN 1 · 1080p', 'beIN 1 · 720p', 'Canal+']
+          : url.contains('single')
+          ? ['beIN Sports EN 1 (Moyen-Orient) · 720p']
+          // A match without an announced channel has no stream yet.
+          : url.contains('football')
+          ? <String>[]
+          : [
+              'beIN Sports 1 (France) · 1080p',
+              'beIN Sports 1 (France) · 720p',
+              'beIN Sports EN 1 (Moyen-Orient) · 1080p',
+            ];
       return Future.value(
         MediaDetail(
           source: guide ? guideSource : 'FreeFlix Sports',
@@ -80,15 +92,7 @@ class _Engine extends FakeEngine {
             languages: [],
           ),
           players: [
-            for (final name in guide
-                ? (url.contains('single')
-                    ? ['beIN Sports EN 1 (Moyen-Orient) · 720p']
-                    : [
-                        'beIN Sports 1 (France) · 1080p',
-                        'beIN Sports 1 (France) · 720p',
-                        'beIN Sports EN 1 (Moyen-Orient) · 1080p',
-                      ])
-                : ['beIN 1 · 1080p', 'beIN 1 · 720p', 'Canal+'])
+            for (final name in names)
               PlayOption(
                 name: name,
                 url: name,

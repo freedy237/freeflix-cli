@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.3 — les installateurs de la 3.3.2
+
+- **Tests de l’application** : le test du guide des matchs lit à nouveau les chaînes et les flux comme le fait l’application ; la validation Flutter repasse et les installateurs sont publiés.
+- **FreeFlix CLI** : même numéro que l’application, sans autre changement.
+
 ## 3.3.2 — les matchs beIN et les chaînes du direct
 
 ### FreeFlix CLI App
