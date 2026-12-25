@@ -39,6 +39,8 @@
   var lang = l || ((navigator.language || 'en').toLowerCase().indexOf('fr') === 0 ? 'fr' : 'en');
   r.lang = lang === 'en' ? 'en' : 'fr';
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) r.classList.add('motion-paused');
+  // Nothing stays hidden when the script is late or lost.
+  setTimeout(function () { if (!r.dataset.ready) r.classList.remove('js'); }, 2500);
 })();
 </script>
 <script type="application/ld+json">
@@ -533,6 +535,5 @@
 </dialog>
 
 <script src="site/site.js" defer></script>
-<script type="module" src="site/hero3d.js"></script>
 </body>
 </html>

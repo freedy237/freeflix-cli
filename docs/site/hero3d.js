@@ -1,4 +1,4 @@
-import * as THREE from '../assets/three.module.js';
+import * as THREE from '../assets/three.module.min.js';
 
 const stage = document.getElementById('hero-stage');
 const ringEl = document.getElementById('poster-ring');

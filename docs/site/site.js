@@ -556,7 +556,9 @@
     return legacyCopy(text);
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
+  const start = () => {
+    root.dataset.ready = '1';
+    root.classList.add('js');
     const header = $('#site-header'); const menuBtn = $('#menu-toggle'); const mobileNav = $('#mobile-nav');
     const themeBtn = $('#theme-toggle'); const langBtn = $('#lang-toggle');
     const back = $('#back-to-top'); const motionBtn = $('#motion-toggle');
@@ -712,6 +714,22 @@
       })
       .catch(() => {});
 
+    // The links always lead to the last version whose files are online: a new
+    // number is written here before its files are built.
+    fetch('https://api.github.com/repos/freedy237/freeflix-cli/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error('GitHub API')))
+      .then((data) => {
+        const online = (/^app-v(\d+\.\d+\.\d+)$/.exec(data.tag_name || '') || [])[1];
+        const label = $('.platform-version b');
+        const written = label && label.textContent.trim();
+        if (!online || !written || online === written) return;
+        $$('a[href*="/releases/"]').forEach((link) => { link.href = link.href.split(written).join(online); });
+        $$('.platform-version b, .meta-item').forEach((el) => {
+          if (el.textContent.trim() === written) el.textContent = online;
+        });
+      })
+      .catch(() => {});
+
     // One page of the application, on a computer and on a phone.
     let screen = 'home';
     const screenTabs = $$('.screens__tab');
@@ -763,5 +781,15 @@
       dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });
       dialog.addEventListener('close', () => { lightboxKey = ''; image.src = ''; });
     }
-  });
+
+    // The posters in 3D weigh more than all the rest: they come last.
+    const loadStage = () => import('./hero3d.js').catch(() => {});
+    if (document.readyState === 'complete') loadStage();
+    else window.addEventListener('load', loadStage, { once: true });
+  };
+
+  // The script is deferred: the page is already there. DOMContentLoaded would
+  // come later.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
 })();
