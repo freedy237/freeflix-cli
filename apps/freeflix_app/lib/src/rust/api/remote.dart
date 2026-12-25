@@ -15,7 +15,7 @@ Future<void> refreshAddresses() =>
     RustLib.instance.api.crateApiRemoteRefreshAddresses();
 
 /// A version newer than `current`, with the file for `system` ("linux",
-/// "windows", "macos" or "android").
+/// "windows", "macos", "ios" or "android").
 /// Fails when nobody can tell, which is not the same as having the last one.
 Future<AppUpdate?> appUpdate({
   required String current,

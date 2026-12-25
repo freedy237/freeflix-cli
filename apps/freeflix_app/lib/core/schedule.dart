@@ -44,6 +44,9 @@ String dayLabel(DateTime time, DateTime now) {
   };
 }
 
+/// How long a finished match stays on the page.
+const endedShown = Duration(days: 1);
+
 /// Matches under their heading: on air, then to come day by day, then the
 /// finished ones, the latest first.
 List<(String, List<SportMatch>)> groupMatches(
@@ -65,7 +68,8 @@ List<(String, List<SportMatch>)> groupMatches(
             )
             .add(match);
       case MatchState.ended:
-        ended.add(match);
+        final since = now.difference(unixTime(match.end));
+        if (since < endedShown) ended.add(match);
     }
   }
   return [
@@ -74,6 +78,86 @@ List<(String, List<SportMatch>)> groupMatches(
       ('${tr('À venir')} · ${entry.key}', entry.value),
     if (ended.isNotEmpty)
       (tr('Terminés'), ended..sort((a, b) => b.start.compareTo(a.start))),
+  ];
+}
+
+/// Sports of the page, in this order.
+const sports = [
+  'Football',
+  'Basket',
+  'Football américain',
+  'Hockey',
+  'Handball',
+  'Volley',
+  'Rugby',
+  'Tennis',
+  'Baseball',
+  'Autres sports',
+];
+
+/// The guide writes the sport in its addresses; the other calendars only name
+/// the championship, nearly always of football.
+String sportOf(SportMatch match) {
+  final parts = match.url.split(':');
+  if (parts.length > 2 && parts.first == 'guide') {
+    return switch (parts[1]) {
+      'basket' => 'Basket',
+      'nfl' => 'Football américain',
+      'hockey' => 'Hockey',
+      'handball' => 'Handball',
+      'volley' => 'Volley',
+      'rugby' => 'Rugby',
+      'tennis' => 'Tennis',
+      'baseball' => 'Baseball',
+      'other' => 'Autres sports',
+      _ => 'Football',
+    };
+  }
+  final name = match.championship.toLowerCase();
+  for (final (word, sport) in const [
+    ('nba', 'Basket'),
+    ('basket', 'Basket'),
+    ('euroleague', 'Basket'),
+    ('euroligue', 'Basket'),
+    ('nfl', 'Football américain'),
+    ('nhl', 'Hockey'),
+    ('hockey', 'Hockey'),
+    ('handball', 'Handball'),
+    ('volley', 'Volley'),
+    ('rugby', 'Rugby'),
+    ('tennis', 'Tennis'),
+    ('baseball', 'Baseball'),
+  ]) {
+    if (name.contains(word)) return sport;
+  }
+  return 'Football';
+}
+
+/// Matches of every sport: on air, then to come sport by sport, then the
+/// finished ones.
+List<(String, List<SportMatch>)> groupBySport(
+  List<SportMatch> matches,
+  DateTime now,
+) {
+  final upcoming = <SportMatch>[];
+  final others = <SportMatch>[];
+  for (final match in matches) {
+    (matchState(match, now) == MatchState.upcoming ? upcoming : others).add(
+      match,
+    );
+  }
+  final around = groupMatches(others, now);
+  final live = others.any((match) => matchState(match, now) == MatchState.live);
+  return [
+    if (live) around.first,
+    for (final sport in sports)
+      if ([
+            for (final match in upcoming)
+              if (sportOf(match) == sport) match,
+          ]
+          case final found when found.isNotEmpty)
+        (tr(sport), found),
+    ...around.skip(live ? 1 : 0),
   ];
 }
 
@@ -98,6 +182,19 @@ List<(String, String, List<AnimeRelease>)> groupReleases(
         }),
       ),
   ];
+}
+
+/// The players of a match under the channel they belong to: "beIN 1 · 1080p"
+/// and "beIN 1 · 720p" are one channel. Each with its place in [names].
+List<(String, List<int>)> groupChannels(List<String> names) {
+  final channels = <String, List<int>>{};
+  for (final (index, name) in names.indexed) {
+    final cut = name.lastIndexOf(' · ');
+    channels
+        .putIfAbsent(cut > 0 ? name.substring(0, cut) : name, () => [])
+        .add(index);
+  }
+  return [for (final entry in channels.entries) (entry.key, entry.value)];
 }
 
 /// Place of today among the published days, or the first one.

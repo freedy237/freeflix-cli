@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n.dart';
-import '../../core/poster_provider.dart';
 import '../../core/schedule.dart'
     show cameroonTime, dayLabel, hourLabel, matchTime, unixTime;
 import '../../design/ambient.dart';
+import '../../design/team_badge.dart';
 import '../../design/tokens.dart';
 
 /// Everything the schedule already knows about a match, handed to its detail
@@ -231,27 +231,9 @@ class _Side extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fallback = Icon(
-      Icons.shield_rounded,
-      size: size * 0.8,
-      color: AppColors.border,
-    );
     return Column(
       children: [
-        SizedBox.square(
-          dimension: size,
-          child: logo.isEmpty
-              ? fallback
-              : Image(
-                  image: ResizeImage(
-                    PosterProvider(logo),
-                    width: (size * 2).round(),
-                  ),
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.medium,
-                  errorBuilder: (context, error, stackTrace) => fallback,
-                ),
-        ),
+        TeamBadge(name: name, logo: logo, size: size),
         const SizedBox(height: 18),
         Text(
           name,

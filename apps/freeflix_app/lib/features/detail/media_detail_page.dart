@@ -27,6 +27,9 @@ import '../../core/sizes.dart';
 import '../../core/titles.dart' show plain;
 import '../../src/rust/api/schedule.dart';
 import '../../src/rust/api/search.dart';
+import '../../core/schedule.dart';
+import '../../core/broadcasters.dart';
+import '../schedule/match_reminder.dart';
 import 'match_header.dart';
 import '../search/search_page.dart' show sameTitle, searchRequest;
 import '../../core/releases.dart';
@@ -1596,7 +1599,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                 padding: pagePadding(context, top: 24),
                 child: MatchHeader(
                   match: _match,
-                  actions: MatchNotice(match: _match, onRetry: _load),
+                  actions: _withBell(
+                    MatchNotice(match: _match, onRetry: _load),
+                  ),
                 ),
               )
             : _error != null
@@ -1854,12 +1859,20 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     );
   }
 
-  /// A live stream: the viewer picks one of its real qualities, then it plays.
-  Future<void> _pickQuality(MediaDetail detail) async {
+  /// A live stream: the viewer picks one of its real streams, then it plays.
+  /// [only]: the places of the players of one channel. Even a single stream is
+  /// shown, and only the streams of that channel are handed to the player so a
+  /// failure can never jump to another channel of the match.
+  Future<void> _pickQuality(MediaDetail detail, {List<int>? only}) async {
     final players = detail.players;
     if (_busy) return;
     if (players.isEmpty) {
       _snack(tr('Aucun lecteur disponible pour ce titre.'));
+      return;
+    }
+    final places = only ?? [for (var i = 0; i < players.length; i++) i];
+    if (places.isEmpty) {
+      _snack(tr('Aucun flux disponible pour cette chaîne.'));
       return;
     }
     final chosen = await showModalBottomSheet<int>(
@@ -1876,16 +1889,18 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
                 child: Text(
-                  tr('Choisis la qualité'),
+                  tr('Choisis le flux'),
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
-              for (final (index, player) in players.indexed)
+              for (final index in places)
                 ListTile(
-                  autofocus: index == 0,
+                  autofocus: index == places.first,
                   leading: const Icon(Icons.play_arrow_rounded),
-                  title: Text(player.name),
-                  subtitle: Text(aboutQuality(heightInName(player.name))),
+                  title: Text(players[index].name),
+                  subtitle: Text(
+                    aboutQuality(heightInName(players[index].name)),
+                  ),
                   onTap: () => Navigator.pop(sheetContext, index),
                 ),
             ],
@@ -1894,10 +1909,14 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       ),
     );
     if (chosen == null || !mounted) return;
+    final selected = only == null
+        ? players
+        : [for (final place in places) players[place]];
+    final start = only == null ? chosen : places.indexOf(chosen);
     await _startPlayback(
-      players,
+      selected,
       _displayTitle,
-      chosen,
+      start,
       metadata: _movieMetadata(detail),
     );
   }
@@ -1905,15 +1924,88 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   /// A match known by its two teams has a page of its own.
   bool get _isMatch => _kind == 'live' && _match.hasTeams;
 
+  /// Before the kick-off: be told, the notification comes back to this page.
+  Widget? get _matchBell {
+    final reminder = matchReminder(
+      home: _match.homeTeam,
+      away: _match.awayTeam,
+      channels: _match.channels,
+      start: _match.start,
+      page: matchPage(
+        SportMatch(
+          home: _match.homeTeam,
+          away: _match.awayTeam,
+          homeLogo: _match.homeLogo,
+          awayLogo: _match.awayLogo,
+          championship: _match.championship,
+          channels: [if (_match.channels.isNotEmpty) _match.channels],
+          start: _match.start,
+          end: _match.end,
+          source: _source,
+          url: _url,
+        ),
+      ),
+      now: DateTime.now(),
+    );
+    return reminder == null ? null : ReminderBell(reminder, wide: true);
+  }
+
+  Widget _withBell(Widget actions) {
+    final bell = _matchBell;
+    if (bell == null) return actions;
+    return Column(children: [actions, const SizedBox(height: 14), bell]);
+  }
+
+  /// One button for each channel that broadcasts the match.
   Widget _buildMatchActions(MediaDetail detail) {
     final players = detail.players;
-    if (players.isEmpty) return MatchNotice(match: _match, onRetry: _load);
-    return FilledButton.icon(
-      autofocus: true,
-      onPressed: _busy ? null : _playMain,
-      icon: const Icon(Icons.play_arrow_rounded, size: 24),
-      label: Text(tr('Regarder')),
-      style: FilledButton.styleFrom(minimumSize: const Size(190, 52)),
+    if (players.isEmpty) {
+      if (_source == guideSource && _match.channels.trim().isEmpty) {
+        return _withBell(
+          Column(
+            children: [
+              Text(
+                tr('Chaîne à confirmer'),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                tr('beIN ne l’annonce pas pour l’instant.'),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: AppColors.text.withValues(alpha: 0.72)),
+              ),
+            ],
+          ),
+        );
+      }
+      return _withBell(MatchNotice(match: _match, onRetry: _load));
+    }
+    final channels = groupChannels([for (final one in players) one.name]);
+    return _withBell(
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          for (final (index, (name, places)) in channels.indexed)
+            FilledButton.icon(
+              autofocus: index == 0,
+              onPressed: _busy
+                  ? null
+                  : () => _pickQuality(detail, only: places),
+              icon: const Icon(Icons.play_arrow_rounded, size: 24),
+              label: Text(
+                channels.length == 1 && _source != guideSource
+                    ? tr('Regarder')
+                    : name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              style: FilledButton.styleFrom(minimumSize: const Size(190, 52)),
+            ),
+        ],
+      ),
     );
   }
 

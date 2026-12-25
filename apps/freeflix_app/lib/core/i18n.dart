@@ -65,7 +65,7 @@ const english = <String, String>{
   'débit min. {0} Mb/s': 'min. {0} Mb/s',
   '{0} Go/h': '{0} GB/h',
   'Direct': 'Live',
-  'Les matchs du jour': 'Matches of the day',
+  'Le sport en direct et à venir': 'Sport, live and coming up',
   'Les chaînes du monde': 'Channels of the world',
   'Chaînes': 'Channels',
   'Voir les chaînes': 'See the channels',
@@ -87,6 +87,17 @@ const english = <String, String>{
   'en cours': 'playing',
   'Autre lecteur': 'Other player',
   'Sport': 'Sport',
+  'Autres sports': 'Other sports',
+  'beIN ne l’annonce pas pour l’instant.': 'beIN does not list it for now.',
+  'Football': 'Football',
+  'Basket': 'Basketball',
+  'Football américain': 'American football',
+  'Hockey': 'Ice hockey',
+  'Handball': 'Handball',
+  'Volley': 'Volleyball',
+  'Rugby': 'Rugby',
+  'Tennis': 'Tennis',
+  'Baseball': 'Baseball',
   'Info': 'News',
   'Films et séries': 'Films and series',
   'Enfants': 'Kids',
@@ -399,7 +410,14 @@ const english = <String, String>{
   'Enregistrer dans un fichier': 'Save to a file',
   'Reprends sur le PC ce que tu as commencé sur le téléphone, et l’inverse. Les deux historiques sont réunis, rien n’est perdu. Le fichier ne contient pas ton compte AniList.': 'Pick up on the computer what you started on the phone, and the other way round. Both histories are put together, nothing is lost. The file does not hold your AniList account.',
   'Historique sur plusieurs appareils': 'History on several devices',
-  'Le match commence à {0}.': 'The match starts at {0}.',
+  'Le direct commence à {0}.': 'The match starts at {0}.',
+  'Le direct commence.': 'The match is starting.',
+  'Sur {0}.': 'On {0}.',
+  'Tu seras prévenu': 'You will be told',
+  'Chaîne à confirmer': 'Channel to be confirmed',
+  'Diffusé en direct par': 'Broadcast live by',
+  'Ce match est passé sur': 'This match was shown on',
+  'S’ouvre sur le site ou l’application de la chaîne. Un abonnement peut être nécessaire.': 'Opens the site or the application of the channel. A subscription may be needed.',
   '{0} : sortie prévue maintenant.': '{0}: due now.',
   'Ne plus me prévenir': 'Stop the reminder',
   'Me prévenir': 'Remind me',
@@ -561,8 +579,7 @@ const english = <String, String>{
   'Changement…': 'Switching…',
   'La meilleure qualité du lecteur en cours':
       'Best quality of the current player',
-  'Active « Image dans l’image » pour FreeFlix CLI App dans les réglages du téléphone.':
-      'Turn on “Picture-in-picture” for FreeFlix CLI App in the phone settings.',
+  'Active « Image dans l’image » pour FreeFlix CLI App dans les réglages du téléphone.': 'Turn on “Picture-in-picture” for FreeFlix CLI App in the phone settings.',
   'Glisse à gauche : luminosité. À droite : volume. De côté : avancer.':
       'Slide on the left: brightness. On the right: volume. Sideways: seek.',
   'La vidéo ne répond plus.': 'The video stopped responding.',
@@ -577,7 +594,6 @@ const english = <String, String>{
   'Le sport en direct': 'Live sport',
   'Téléchargés': 'Downloaded',
   'Les sorties de la semaine': 'This week’s releases',
-  'Matchs': 'Matches',
   'Pas de connexion : dernier programme connu.':
       'No connection: last known schedule.',
   'Service des matchs injoignable': 'Match service unreachable',
@@ -628,6 +644,7 @@ const english = <String, String>{
   'Regarder propose les qualités du direct.':
       'Watch offers the qualities of the live stream.',
   'Choisis la qualité': 'Choose the quality',
+  'Choisis le flux': 'Choose the stream',
   'Qualité détectée': 'Detected quality',
   'Aucun match aujourd’hui': 'No match today',
   'Rien n’est annoncé pour l’instant. Les matchs s’afficheront ici dès leur publication.':
@@ -846,7 +863,8 @@ const english = <String, String>{
   'Il n’y a sûrement pas assez de place : choisis une qualité plus légère ou libère le disque.': 'There is probably not enough room: choose a lighter quality or free some space.',
   'Jamais': 'Never',
   'Jaune': 'Yellow',
-  'Je te conseille « {0} » sur FreeFlix CLI App.': 'I recommend "{0}" on FreeFlix CLI App.',
+  'Je te conseille « {0} » sur FreeFlix CLI App.':
+      'I recommend "{0}" on FreeFlix CLI App.',
   'Les reprises et les épisodes vus sont oubliés. Ta liste et tes téléchargements restent.': 'Resume points and watched episodes are forgotten. Your list and your downloads stay.',
   'Les titres déjà cherchés ne seront plus proposés.':
       'Titles already searched will no longer be suggested.',
@@ -969,4 +987,22 @@ const english = <String, String>{
   'le lien ne mène pas à une vidéo': 'The link does not lead to a video.',
   'le serveur ne répond pas': 'The server is not answering.',
   'lien vidéo invalide': 'Invalid video link.',
+  'Chaînes chiffrées': 'Encrypted channels',
+  'Les chaînes chiffrées en ClearKey restent masquées sans clé valide. Colle ici la clé ClearKey (32 caractères hexadécimaux ou 16 octets en base64). Elle reste sur cet appareil, dans les réglages ou un fichier .env local ignoré par Git, et n’est envoyée nulle part.': 'ClearKey-encrypted channels stay hidden without a valid key. Paste the ClearKey here (32 hexadecimal characters or 16 bytes in base64). It stays on this device, in the settings or a local .env file ignored by Git, and is never sent anywhere.',
+  'Clé ClearKey': 'ClearKey key',
+  'Colle ici la clé ClearKey': 'Paste the ClearKey here',
+  'Clé enregistrée sur cet appareil : les chaînes chiffrées compatibles ClearKey sont affichées.': 'Key saved on this device: ClearKey-compatible encrypted channels are shown.',
+  'Aucune clé enregistrée : les chaînes chiffrées compatibles ClearKey restent masquées.':
+      'No key saved: ClearKey-compatible encrypted channels stay hidden.',
+  'Coller et enregistrer': 'Paste and save',
+  'Enregistrer la clé': 'Save key',
+  'Effacer la clé': 'Clear key',
+  'Colle d’abord une clé ClearKey.': 'Paste a ClearKey first.',
+  'Clé ClearKey invalide : 32 chiffres hexadécimaux ou 16 octets en base64.':
+      'Invalid ClearKey: 32 hexadecimal characters or 16 bytes in base64.',
+  'Clé ClearKey enregistrée sur cet appareil.':
+      'ClearKey saved on this device.',
+  'Presse-papiers vide : colle d’abord une clé ClearKey.':
+      'Clipboard is empty: paste a ClearKey first.',
+  'Clé ClearKey effacée de cet appareil.': 'ClearKey removed from this device.',
 };

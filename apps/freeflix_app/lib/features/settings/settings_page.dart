@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../design/smooth_scroll.dart';
 import '../../core/i18n.dart';
+import '../../core/channels.dart';
 import '../../core/error_text.dart';
 import '../../core/demo.dart';
 import '../../core/anilist_link.dart';
@@ -31,11 +32,13 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final TextEditingController _tokenController = TextEditingController();
+  final TextEditingController _clearKeyController = TextEditingController();
   AppSettings? _settings;
   AniListStatus? _anilistStatus;
   bool _loading = true;
   bool _saving = false;
   bool _anilistBusy = false;
+  bool _clearKeyBusy = false;
   bool _anilistAsked = false;
   String? _error;
 
@@ -54,6 +57,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     newVersion.removeListener(_onVersion);
     _tokenController.dispose();
+    _clearKeyController.dispose();
     super.dispose();
   }
 
@@ -200,6 +204,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final next = AppSettings(
       animeLanguage: contentLanguage.value,
       downloadQuality: downloadQuality ?? current.downloadQuality,
+      clearKey: current.clearKey,
     );
     setState(() {
       _settings = next;
@@ -222,6 +227,87 @@ class _SettingsPageState extends State<SettingsPage> {
       await _load();
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveClearKey({String? raw}) async {
+    if (_clearKeyBusy) return;
+    final current = _settings;
+    if (current == null) return;
+    final input = (raw ?? _clearKeyController.text).trim();
+    if (input.isEmpty) {
+      _message(tr('Colle d’abord une clé ClearKey.'));
+      return;
+    }
+    final key = normalizeClearKey(input);
+    if (key.isEmpty) {
+      _message(
+        tr(
+          'Clé ClearKey invalide : 32 chiffres hexadécimaux ou 16 octets en base64.',
+        ),
+      );
+      return;
+    }
+    final next = AppSettings(
+      animeLanguage: contentLanguage.value,
+      downloadQuality: current.downloadQuality,
+      clearKey: key,
+    );
+    setState(() => _clearKeyBusy = true);
+    try {
+      await saveAppSettings(settings: next)
+          .timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      _clearKeyController.clear();
+      setState(() {
+        _settings = next;
+        _clearKeyBusy = false;
+      });
+      _message(tr('Clé ClearKey enregistrée sur cet appareil.'));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _clearKeyBusy = false);
+      _message(tr('Réglage non enregistré : {0}', [errorText(error)]));
+    }
+  }
+
+  Future<void> _pasteAndSaveClearKey() async {
+    if (_clearKeyBusy) return;
+    final copied = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = copied?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (text.isEmpty) {
+      _message(tr('Presse-papiers vide : colle d’abord une clé ClearKey.'));
+      return;
+    }
+    _clearKeyController.text = text;
+    await _saveClearKey(raw: text);
+  }
+
+  Future<void> _clearClearKey() async {
+    if (_clearKeyBusy) return;
+    final current = _settings;
+    if (current == null) return;
+    final next = AppSettings(
+      animeLanguage: contentLanguage.value,
+      downloadQuality: current.downloadQuality,
+      clearKey: '',
+    );
+    setState(() => _clearKeyBusy = true);
+    try {
+      await saveAppSettings(settings: next)
+          .timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      _clearKeyController.clear();
+      setState(() {
+        _settings = next;
+        _clearKeyBusy = false;
+      });
+      _message(tr('Clé ClearKey effacée de cet appareil.'));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _clearKeyBusy = false);
+      _message(tr('Réglage non enregistré : {0}', [errorText(error)]));
     }
   }
 
@@ -315,6 +401,96 @@ class _SettingsPageState extends State<SettingsPage> {
                       _SettingsPanel(
                         title: tr('Lecteur'),
                         child: const PlaybackPanel(),
+                      ),
+                      _SettingsPanel(
+                        title: tr('Chaînes chiffrées'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tr(
+                                'Les chaînes chiffrées en ClearKey restent masquées sans clé valide. Colle ici la clé ClearKey (32 caractères hexadécimaux ou 16 octets en base64). Elle reste sur cet appareil, dans les réglages ou un fichier .env local ignoré par Git, et n’est envoyée nulle part.',
+                              ),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: AppColors.muted),
+                            ),
+                            const SizedBox(height: 14),
+                            TextField(
+                              controller: _clearKeyController,
+                              obscureText: true,
+                              enableSuggestions: false,
+                              autocorrect: false,
+                              onSubmitted: (_) => _saveClearKey(),
+                              decoration: InputDecoration(
+                                labelText: tr('Clé ClearKey'),
+                                hintText: settings.clearKey.isNotEmpty
+                                    ? tr(
+                                        'Clé enregistrée : colle une autre clé pour la remplacer',
+                                      )
+                                    : tr('Colle ici la clé ClearKey'),
+                                prefixIcon: const Icon(Icons.key_rounded),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              settings.clearKey.isNotEmpty
+                                  ? tr(
+                                      'Clé enregistrée sur cet appareil : les chaînes chiffrées compatibles ClearKey sont affichées.',
+                                    )
+                                  : tr(
+                                      'Aucune clé enregistrée : les chaînes chiffrées compatibles ClearKey restent masquées.',
+                                    ),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: AppColors.muted),
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _clearKeyBusy
+                                      ? null
+                                      : _pasteAndSaveClearKey,
+                                  icon: const Icon(
+                                    Icons.content_paste_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(tr('Coller et enregistrer')),
+                                ),
+                                FilledButton.icon(
+                                  onPressed: _clearKeyBusy
+                                      ? null
+                                      : _saveClearKey,
+                                  icon: _clearKeyBusy
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.check_rounded,
+                                          size: 18,
+                                        ),
+                                  label: Text(tr('Enregistrer la clé')),
+                                ),
+                                if (settings.clearKey.isNotEmpty)
+                                  TextButton.icon(
+                                    onPressed: _clearKeyBusy
+                                        ? null
+                                        : _clearClearKey,
+                                    icon: const Icon(
+                                      Icons.key_off_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(tr('Effacer la clé')),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                       _SettingsPanel(
                         title: tr('Connexion et téléchargements'),

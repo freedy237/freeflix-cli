@@ -25,7 +25,7 @@ class LiveHeader extends StatelessWidget {
       PageHeader(
         title: tr('Direct'),
         subtitle: matches
-            ? tr('Les matchs du jour')
+            ? tr('Le sport en direct et à venir')
             : tr('Les chaînes du monde'),
         trailing: busy
             ? const Padding(
@@ -55,8 +55,8 @@ class LiveHeader extends StatelessWidget {
           ),
           ButtonSegment(
             value: true,
-            icon: const Icon(Icons.sports_soccer_rounded),
-            label: Text(tr('Matchs')),
+            icon: const Icon(Icons.emoji_events_rounded),
+            label: Text(tr('Sport')),
           ),
         ],
         selected: {matches},

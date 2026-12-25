@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeflix_app/core/reminders.dart';
 import 'package:freeflix_app/core/schedule.dart';
+import 'package:freeflix_app/features/schedule/match_reminder.dart';
 import 'package:freeflix_app/src/rust/api/schedule.dart';
 
 SportMatch _match(String home, DateTime start, DateTime end) => SportMatch(
@@ -11,6 +13,7 @@ SportMatch _match(String home, DateTime start, DateTime end) => SportMatch(
   channels: const [],
   start: start.millisecondsSinceEpoch ~/ 1000,
   end: end.millisecondsSinceEpoch ~/ 1000,
+  source: 'FreeFlix Sports',
   url: home,
 );
 
@@ -50,7 +53,8 @@ void main() {
         'À venir · Aujourd’hui: Soir',
         'À venir · Demain: Demain',
         'À venir · 03/01: Loin',
-        'Terminés: Fini, Ancien',
+        // The one of the day before yesterday is gone.
+        'Terminés: Fini',
       ],
     );
   });
@@ -98,5 +102,72 @@ void main() {
     final dates = [for (final (_, date, _) in days) date];
     expect(todayIndex(dates, DateTime(2026, 12, 22)), 1);
     expect(todayIndex(dates, DateTime(2026, 11, 2)), 0);
+  });
+
+  test('the players of a match are grouped by channel', () {
+    expect(
+      [
+        for (final (name, places) in groupChannels([
+          'beIN 1 · 1080p',
+          'beIN 1 · 720p',
+          'Canal+',
+          'beIN 1 · 480p',
+        ]))
+          '$name $places',
+      ],
+      ['beIN 1 [0, 1, 3]', 'Canal+ [2]'],
+    );
+  });
+
+  test('a reminder opens the match itself, and names its channel', () {
+    final kickOff = DateTime.utc(2026, 12, 24, 20);
+    final match = _match('Paris', kickOff, kickOff);
+    Reminder? told(DateTime now) => matchReminder(
+      home: match.home,
+      away: match.away,
+      channels: 'beIN 1',
+      start: match.start,
+      page: matchPage(match),
+      now: now,
+    );
+    final early = told(kickOff.subtract(const Duration(hours: 1)))!;
+    expect(early.at, match.start - 600);
+    expect(early.text, 'Le direct commence à 21:00. Sur beIN 1.');
+    final page = Uri.parse(early.page);
+    expect(page.path, '/detail');
+    expect(page.queryParameters['url'], 'Paris');
+    expect(page.queryParameters['source'], 'FreeFlix Sports');
+    expect(page.queryParameters['awayTeam'], 'Lens');
+    // Too late for ten minutes early: at the kick-off.
+    final late = told(kickOff.subtract(const Duration(minutes: 5)))!;
+    expect(late.at, match.start);
+    expect(told(kickOff), isNull);
+  });
+
+  test('matches are sorted by sport', () {
+    final now = DateTime.fromMillisecondsSinceEpoch(1000 * 100000);
+    SportMatch match(String url, String championship, int start) => SportMatch(
+      home: url,
+      away: 'B',
+      homeLogo: '',
+      awayLogo: '',
+      championship: championship,
+      channels: const [],
+      start: start,
+      end: start + 7200,
+      source: '',
+      url: url,
+    );
+    final groups = groupBySport([
+      match('guide:nfl:20261226:a', 'NFL', 99000),
+      match('guide:basket:20261226:a', 'NBA', 110000),
+      match('12', 'Botola Pro', 120000),
+      match('guide:football:20261226:a', 'Premier League', 130000),
+      match('guide:volley:20261226:a', 'Alterna Volstar', 80000),
+    ], now);
+    expect(
+      [for (final (title, found) in groups) (title, found.length)],
+      [('En direct', 1), ('Football', 2), ('Basket', 1), ('Terminés', 1)],
+    );
   });
 }

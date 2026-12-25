@@ -400,26 +400,36 @@ String plain(String text) {
   return '$out';
 }
 
-/// Whether a ClearKey value is valid: 32 hex digits or base64 of 16 bytes.
-bool _validClearKey(String raw) {
+/// Normalize a ClearKey AES-128 value to 32 lowercase hex characters.
+/// Accepts 32 hex digits (with an optional `0x` prefix) or base64 of 16 bytes,
+/// standard or URL-safe, padded or not. Returns an empty string when invalid.
+String normalizeClearKey(String raw) {
   final value = raw.trim().replaceAll(RegExp(r'\s+'), '');
-  if (value.isEmpty) return false;
+  if (value.isEmpty) return '';
   final hex = value.startsWith('0x') || value.startsWith('0X')
       ? value.substring(2)
       : value;
-  if (RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(hex)) return true;
+  if (RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(hex)) {
+    return hex.toLowerCase();
+  }
   var normalized = value.replaceAll('-', '+').replaceAll('_', '/');
-  if (normalized.length % 4 == 1) return false;
+  if (normalized.length % 4 == 1) return '';
   normalized = normalized.padRight(
     normalized.length + (4 - normalized.length % 4) % 4,
     '=',
   );
   try {
-    return base64.decode(normalized).length == 16;
+    final bytes = base64.decode(normalized);
+    if (bytes.length != 16) return '';
+    return [for (final byte in bytes) byte.toRadixString(16).padLeft(2, '0')]
+        .join();
   } catch (_) {
-    return false;
+    return '';
   }
 }
+
+/// Whether a ClearKey value is valid: 32 hex digits or base64 of 16 bytes.
+bool validClearKey(String raw) => normalizeClearKey(raw).isNotEmpty;
 
 /// DRM that this player can never decrypt: Widevine/PlayReady (`wv-pr`) and
 /// `cbcs`. A channel that only has such sources is removed from the catalogue;
@@ -439,27 +449,35 @@ bool _unsupportedDrm(String url) {
 }
 
 /// Whether something can be played. ClearKey-encrypted DASH sources are
-/// offered again when their key is valid; malformed keys and unsupported DRM
-/// stay hidden. Sources without any protection metadata remain open.
-bool isOpen(LiveTvChannel channel) => channel.sources.any((source) {
-  if (_unsupportedDrm(source.url)) return false;
-  final protected =
-      source.clearKeyId.trim().isNotEmpty ||
-      source.clearKeyVal.trim().isNotEmpty ||
-      channel.clearKeyId.trim().isNotEmpty ||
-      channel.clearKeyVal.trim().isNotEmpty;
-  if (!protected) return true;
-  return _validClearKey(source.clearKeyVal) ||
-      _validClearKey(channel.clearKeyVal);
-});
+/// offered again when their key is valid, or when the viewer saved a valid
+/// ClearKey in the settings; malformed keys and unsupported DRM stay hidden.
+/// Sources without any protection metadata remain open.
+bool isOpen(LiveTvChannel channel, {String clearKey = ''}) {
+  final hasClearKey = validClearKey(clearKey);
+  return channel.sources.any((source) {
+    if (_unsupportedDrm(source.url)) return false;
+    final protected =
+        source.clearKeyId.trim().isNotEmpty ||
+        source.clearKeyVal.trim().isNotEmpty ||
+        channel.clearKeyId.trim().isNotEmpty ||
+        channel.clearKeyVal.trim().isNotEmpty;
+    if (!protected) return true;
+    return validClearKey(source.clearKeyVal) ||
+        validClearKey(channel.clearKeyVal) ||
+        hasClearKey;
+  });
+}
 
 /// Sorted once: thousands of channels must not be looked at for each letter.
 class ChannelShelf {
-  ChannelShelf(List<LiveTvChannel> all, {required this.english})
-    : channels = [
-        for (final channel in all)
-          if (isOpen(channel)) channel,
-      ] {
+  ChannelShelf(
+    List<LiveTvChannel> all, {
+    required this.english,
+    String clearKey = '',
+  }) : channels = [
+         for (final channel in all)
+           if (isOpen(channel, clearKey: clearKey)) channel,
+       ] {
     final ranks = {
       for (final channel in channels)
         channel.id: _rank(channel.origin, english),

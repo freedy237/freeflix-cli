@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeflix_app/core/broadcasters.dart';
+import 'package:freeflix_app/core/playback_session.dart';
 import 'package:freeflix_app/core/quality_guard.dart';
+import 'package:freeflix_app/src/rust/api/media.dart';
 import 'package:freeflix_app/core/series_memory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,6 +28,43 @@ void main() {
     expect(guard.mayRaise(at(300), const Duration(seconds: 5)), isFalse);
     expect(guard.mayRaise(at(300), good), isTrue);
     expect(guard.mayRaise(at(900), good), isFalse, reason: 'only once');
+  });
+
+  test('a guide live stream keeps the quality and channel picked', () {
+    SharedPreferences.setMockInitialValues({});
+    PlayOption option(String name) => PlayOption(
+      name: name,
+      url: name,
+      headers: const [],
+      language: '',
+      slotJson: '',
+      decryptionKey: '',
+    );
+    final players = [
+      option('beIN Sports EN 1 (Moyen-Orient) · 1080p'),
+      option('beIN Sports EN 1 (Moyen-Orient) · 720p'),
+    ];
+    // Even a remembered player must not reorder a guide channel.
+    PlayerMemory.remember(guideSource, '', players.last);
+    final id = PlaybackSessionStore.create(
+      source: guideSource,
+      title: 'Crystal Palace - Arsenal',
+      players: players,
+      startIndex: 0,
+    );
+    final session = PlaybackSessionStore.take(id)!;
+    expect(session.startIndex, 0);
+    expect(
+      [for (final player in session.players) player.name],
+      [
+        'beIN Sports EN 1 (Moyen-Orient) · 1080p',
+        'beIN Sports EN 1 (Moyen-Orient) · 720p',
+      ],
+    );
+    expect(
+      channelOfPlayer('beIN Sports EN 1 (Moyen-Orient) · 1080p'),
+      'beIN Sports EN 1 (Moyen-Orient)',
+    );
   });
 
   test('choices belong to one series of one source', () async {

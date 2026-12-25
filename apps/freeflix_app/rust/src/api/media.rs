@@ -1156,7 +1156,7 @@ async fn home_part_inner(part: &str, language: &str) -> HomeFeed {
     let mut catalogue = (Vec::new(), Vec::new(), Vec::new());
     let mut anime_planning = None;
     let mut hianime_popular = None;
-    let mut live_events = None;
+    let mut live_matches: Option<Vec<super::schedule::SportMatch>> = None;
     match part {
         "catalogue" => {
             let french = FrenchStream::new(http.clone(), super::remote::address("French-Stream"));
@@ -1179,11 +1179,7 @@ async fn home_part_inner(part: &str, language: &str) -> HomeFeed {
             hianime_popular = home_source(hianime.popular(HOME_LIMIT)).await;
         }
         "live" => {
-            live_events = home_source(live::events(&http)).await;
-            if let Some(events) = &mut live_events {
-                let french = super::language::language_prefs().interface != "en";
-                crate::team_names::localize(events, french, Some(&http)).await;
-            }
+            live_matches = home_source(super::schedule::known_matches()).await;
         }
         _ => {}
     }
@@ -1254,27 +1250,32 @@ async fn home_part_inner(part: &str, language: &str) -> HomeFeed {
         }
     }
 
-    if let Some(mut events) = live_events {
-        events.retain(|event| event.is_live() || event.is_upcoming());
-        events.sort_by_key(|event| (!event.is_live(), event.start));
-        let cards: Vec<MediaCard> = events
+    if let Some(mut matches) = live_matches {
+        let now = crate::live::unix_now() as i64;
+        let is_live = |event: &super::schedule::SportMatch| {
+            event.start <= now && now < event.end.max(event.start + 60)
+        };
+        matches.retain(|event| is_live(event) || event.start > now);
+        matches.sort_by_key(|event| (!is_live(event), event.start));
+        let cards: Vec<MediaCard> = matches
             .into_iter()
             .take(HOME_LIMIT)
             .map(|event| {
-                let status = if event.is_live() {
+                let status = if is_live(&event) {
                     "EN DIRECT"
                 } else {
                     "À VENIR"
                 };
-                let right = if event.channel.is_empty() {
+                let channels = event.channels.join(" · ");
+                let right = if channels.is_empty() {
                     event.championship.clone()
                 } else {
-                    format!("{} · {}", event.championship, event.channel)
+                    format!("{} · {}", event.championship, channels)
                 };
                 MediaCard {
-                    source: "Live TV".to_string(),
+                    source: event.source,
                     title: format!("{} vs {}", event.home, event.away),
-                    url: event.id,
+                    url: event.url,
                     image: event.home_logo.clone(),
                     kind: "live".to_string(),
                     subtitle: format!("{status} · {right}"),
@@ -1371,7 +1372,10 @@ pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
     let pages = PAGES.get_or_init(Default::default);
     let key = (source.clone(), url.clone());
     // The links of a match expire within minutes.
-    let live = matches!(source.as_str(), "Live TV" | "live" | "Reezn Live");
+    let live = matches!(
+        source.as_str(),
+        "Live TV" | "live" | "FreeFlix Live" | "FreeFlix Sports" | super::schedule::GUIDE_SOURCE
+    );
     if let Some(page) = cached_page(pages, &key).filter(|_| !live) {
         return Ok(page);
     }
@@ -1394,7 +1398,194 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
     let url = super::state::current_address(&source, &url);
     let http = client()?;
     match source.as_str() {
-        "Reezn Live" => {
+        super::schedule::GUIDE_SOURCE => {
+            // The channels announced by beIN, matched with those of the Live
+            // TV catalogue. Only streams whose picture can be measured are
+            // kept; all equivalent streams of a channel are proposed, then
+            // French feeds come first, then the Qatar ones.
+            let labels = match super::schedule::guide_match(&url).await {
+                Ok(found) => found.channels,
+                Err(_) => Vec::new(),
+            };
+            let candidates = crate::reezn_live::guide_channels(&labels).await;
+            let with_height = |name: &str| {
+                name.split('p')
+                    .next()
+                    .is_some_and(|height| {
+                        !height.is_empty()
+                            && height.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            };
+            let resolved = futures::future::join_all(candidates.into_iter().map(
+                |(label, channels)| {
+                    let http = http.clone();
+                    async move {
+                        let found = futures::future::join_all(channels.into_iter().map(
+                            |channel| {
+                                let http = http.clone();
+                                async move {
+                                    let qualities =
+                                        crate::reezn_live::qualities(&http, &channel)
+                                            .await;
+                                    let known: Vec<_> = qualities
+                                        .into_iter()
+                                        .filter(|quality| with_height(&quality.name))
+                                        .collect();
+                                    if known.is_empty() {
+                                        None
+                                    } else {
+                                        Some((channel, known))
+                                    }
+                                }
+                            },
+                        ))
+                        .await;
+                        let found: Vec<_> = found.into_iter().flatten().collect();
+                        if found.is_empty() {
+                            None
+                        } else {
+                            Some((label, found))
+                        }
+                    }
+                },
+            ))
+            .await;
+            let mut resolved: Vec<(
+                String,
+                Vec<(
+                    crate::api::live_tv::LiveTvChannel,
+                    Vec<crate::reezn_live::Quality>,
+                )>,
+            )> = resolved.into_iter().flatten().collect();
+            resolved.sort_by_key(|(label, _)| {
+                let lower = label.to_lowercase();
+                if lower.contains("(france)") {
+                    0
+                } else if lower.contains("moyen-orient")
+                    || lower.contains("moyen orient")
+                    || lower.contains("middle east")
+                {
+                    1
+                } else {
+                    2
+                }
+            });
+            let height_of = |name: &str| -> u32 {
+                name.split('p')
+                    .next()
+                    .and_then(|height| height.parse().ok())
+                    .unwrap_or(0)
+            };
+            let mut players = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for (label, found) in resolved {
+                let mut entries = Vec::new();
+                for (channel, qualities) in found {
+                    // Two labels of the guide can point at the same catalogue
+                    // feed: show it once.
+                    if !seen.insert(channel.id.clone()) {
+                        continue;
+                    }
+                    for quality in qualities {
+                        entries.push((channel.clone(), quality));
+                    }
+                }
+                if entries.is_empty() {
+                    continue;
+                }
+                // Best definition first among the equivalent streams of the
+                // selected channel.
+                entries.sort_by(|left, right| {
+                    height_of(&right.1.name).cmp(&height_of(&left.1.name))
+                });
+                let mut counts: HashMap<String, usize> = HashMap::new();
+                let mut seen_urls = std::collections::HashSet::new();
+                for (channel, quality) in entries {
+                    if !seen_urls.insert(quality.source.url.clone()) {
+                        continue;
+                    }
+                    let base = quality
+                        .name
+                        .split(" (")
+                        .next()
+                        .unwrap_or(&quality.name)
+                        .to_string();
+                    let count = counts.entry(base.clone()).or_insert(0);
+                    *count += 1;
+                    let name = if *count == 1 {
+                        base
+                    } else {
+                        format!("{base} ({count})")
+                    };
+                    players.push(PlayOption {
+                        name: format!("{} · {}", label, name),
+                        headers: header_list(crate::reezn_live::source_headers(
+                            &channel,
+                            &quality.source,
+                        )),
+                        url: quality.source.url,
+                        language: String::new(),
+                        slot_json: String::new(),
+                        decryption_key: quality.decryption_key,
+                    });
+                }
+            }
+            Ok(MediaDetail {
+                source,
+                title: String::new(),
+                url,
+                image: String::new(),
+                kind: "live".to_string(),
+                info: MediaInfo::default(),
+                players,
+                seasons: Vec::new(),
+            })
+        }
+        "FreeFlix Sports" => {
+            let ids = super::schedule::match_channels(&url).await?;
+            let found = crate::reezn_live::find_channels(&ids).await;
+            if found.is_empty() {
+                bail!("aucune chaîne disponible pour ce match");
+            }
+            let resolved = futures::future::join_all(found.into_iter().map(|channel| {
+                let http = http.clone();
+                async move {
+                    let qualities = crate::reezn_live::qualities(&http, &channel).await;
+                    (channel, qualities)
+                }
+            }))
+            .await;
+            let mut players = Vec::new();
+            for (channel, qualities) in resolved {
+                for quality in qualities {
+                    players.push(PlayOption {
+                        name: format!("{} · {}", channel.name, quality.name),
+                        headers: header_list(crate::reezn_live::source_headers(
+                            &channel,
+                            &quality.source,
+                        )),
+                        url: quality.source.url,
+                        language: String::new(),
+                        slot_json: String::new(),
+                        decryption_key: quality.decryption_key,
+                    });
+                }
+            }
+            if players.is_empty() {
+                bail!("aucune chaîne du match ne répond");
+            }
+            Ok(MediaDetail {
+                source,
+                title: String::new(),
+                url,
+                image: String::new(),
+                kind: "live".to_string(),
+                info: MediaInfo::default(),
+                players,
+                seasons: Vec::new(),
+            })
+        }
+        "FreeFlix Live" => {
             let channel = crate::reezn_live::find_channel(&url).await?;
             let players = crate::reezn_live::qualities(&http, &channel)
                 .await
@@ -2738,14 +2929,19 @@ pub async fn resolve_play(source: String, option: PlayOption) -> Result<StreamRe
 }
 
 pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Result<StreamResult> {
-    if source == "Reezn Live" {
+    if source == "FreeFlix Live"
+        || source == "FreeFlix Sports"
+        || source == super::schedule::GUIDE_SOURCE
+    {
         let http = client()?;
         let base_headers: Vec<(String, String)> = option
             .headers
             .iter()
             .map(|header| (header.name.clone(), header.value.clone()))
             .collect();
-        let resolved = crate::reezn_live::resolve_stream(&http, &option.url, &base_headers).await?;
+        let resolved = crate::reezn_live::resolve_stream(&http, &option.url, &base_headers)
+            .await
+            .map_err(|_| anyhow::anyhow!("flux FreeFlix indisponible"))?;
         if resolved.dash {
             let decryption_key = if option.decryption_key.trim().is_empty() {
                 String::new()
@@ -2756,7 +2952,8 @@ pub(crate) async fn resolve_play_inner(source: String, option: PlayOption) -> Re
                     &resolved.headers,
                     &option.decryption_key,
                 )
-                .await?
+                .await
+                .map_err(|_| anyhow::anyhow!("flux FreeFlix protégé indisponible"))?
             };
             return Ok(StreamResult {
                 url: resolved.url,

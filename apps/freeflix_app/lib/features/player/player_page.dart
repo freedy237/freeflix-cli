@@ -20,6 +20,7 @@ import '../../core/download_names.dart';
 import '../../core/local_episodes.dart';
 import '../../core/error_text.dart';
 import '../../core/picture_in_picture.dart';
+import '../../core/broadcasters.dart';
 import '../../core/playback_session.dart';
 import '../../core/poster_provider.dart';
 import '../../core/screen_controls.dart';
@@ -199,6 +200,9 @@ class _PlayerPageState extends State<PlayerPage>
   String _title = '';
   List<PlayOption> _players = const [];
   String _source = '';
+
+  /// The channel of a live session: refreshed links stay on that channel.
+  String _liveLabel = '';
   int _attemptIndex = -1;
   final Set<int> _failedPlayers = {};
   int _token = 0;
@@ -593,7 +597,12 @@ class _PlayerPageState extends State<PlayerPage>
     if (session != null) {
       _players = session.players;
       _source = session.source;
-      if (_isLive) _cacheReady = _cacheReady.then((_) => _tuneForLive());
+      if (_isLive) {
+        _liveLabel = _players.isEmpty
+            ? ''
+            : channelOfPlayer(_players.first.name);
+        _cacheReady = _cacheReady.then((_) => _tuneForLive());
+      }
       _metadata = session.metadata;
       _playSession(start: session.startIndex);
     } else if (widget.sessionId.isNotEmpty) {
@@ -1099,16 +1108,23 @@ class _PlayerPageState extends State<PlayerPage>
         source: _source,
         url: _metadata.seriesUrl,
       ).timeout(const Duration(seconds: 12));
-      if (!mounted || detail.players.isEmpty) return;
+      // Keep only the streams of the channel being watched: a refreshed
+      // match must never bring the streams of another channel back.
+      final refreshed = [
+        for (final player in detail.players)
+          if (_liveLabel.isEmpty || channelOfPlayer(player.name) == _liveLabel)
+            player,
+      ];
+      if (!mounted || refreshed.isEmpty) return;
       // Nothing was tried yet when the first links are all dead (-1).
       final current = _attemptIndex < 0
           ? null
           : _players.elementAtOrNull(_attemptIndex)?.name;
       setState(() {
-        _players = detail.players;
+        _players = refreshed;
         _attemptIndex = math.max(
           0,
-          detail.players.indexWhere((player) => player.name == current),
+          refreshed.indexWhere((player) => player.name == current),
         );
         // Those listed point to the old links.
         _resetQualities();
@@ -1151,17 +1167,10 @@ class _PlayerPageState extends State<PlayerPage>
       return;
     }
     final token = ++_token;
-    var startIndex = start.clamp(0, _players.length - 1);
+    final startIndex = start.clamp(0, _players.length - 1);
     if (_isLive) {
-      // Each link is a quality, and the viewer picked one.
-      final picked = _players.indexWhere(
-        (player) => heightInName(player.name) == _preferredHeight,
-      );
-      if (_preferredHeight != 0 &&
-          picked >= 0 &&
-          heightInName(_players[startIndex].name) != _preferredHeight) {
-        startIndex = picked;
-      }
+      // Each link belongs to a channel and the viewer picked both. Never
+      // replace that stream by another one from memory or by its height.
       _preferredHeight = heightInName(_players[startIndex].name);
     }
     _advanceTimer?.cancel();
@@ -2682,7 +2691,11 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// Sport and channels: no beginning, no end, nothing to resume.
   bool get _isLive =>
-      _source == 'Live TV' || _source == 'live' || _source == 'Reezn Live';
+      _source == 'Live TV' ||
+      _source == 'live' ||
+      _source == 'FreeFlix Live' ||
+      _source == 'FreeFlix Sports' ||
+      _source == guideSource;
 
   bool get _isSeries {
     if (_local != null) return _files.length > 1;

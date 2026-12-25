@@ -17,6 +17,7 @@ import '../../design/tokens.dart';
 import '../../core/history_actions.dart';
 import '../../core/poster_provider.dart';
 import '../../design/widgets.dart';
+import 'match_tile.dart';
 import '../../src/rust/api/for_you.dart';
 import '../../src/rust/api/anilist.dart' as anilist;
 import '../../src/rust/api/media.dart';
@@ -1156,123 +1157,84 @@ class _LiveCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: AppColors.borderSoft),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: (isLive ? AppColors.error : AppColors.warning)
-                          .withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      isLive ? tr('EN DIRECT') : tr('À VENIR'),
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.8,
-                        color: isLive ? AppColors.error : AppColors.warning,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  const Icon(
-                    Icons.sports_soccer_rounded,
-                    color: AppColors.accent,
-                    size: 20,
-                  ),
-                ],
-              ),
-              const Spacer(),
-              if (detail != null)
-                Row(
+          child: detail != null
+              ? MatchTile(match: detail)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _HomeTeamLogo(logo: detail.homeLogo),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text(
-                        'VS',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color:
+                                (isLive ? AppColors.error : AppColors.warning)
+                                    .withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            isLive ? tr('EN DIRECT') : tr('À VENIR'),
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: isLive
+                                  ? AppColors.error
+                                  : AppColors.warning,
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        const Icon(
+                          Icons.sports_soccer_rounded,
                           color: AppColors.accent,
+                          size: 20,
+                        ),
+                      ],
+                    ),
+                    const Spacer(),
+                    if (card.image.isNotEmpty)
+                      SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: ClipOval(
+                          child: Image(
+                            image: ResizeImage(
+                              PosterProvider(card.image),
+                              width: 104,
+                            ),
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) =>
+                                const Icon(
+                                  Icons.sports_soccer_rounded,
+                                  color: AppColors.border,
+                                  size: 36,
+                                ),
+                          ),
                         ),
                       ),
+                    const SizedBox(height: 10),
+                    Text(
+                      card.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleSmall,
                     ),
-                    _HomeTeamLogo(logo: detail.awayLogo),
+                    const SizedBox(height: 4),
+                    Text(
+                      card.subtitle.replaceFirst('EN DIRECT', tr('EN DIRECT')),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelMedium,
+                    ),
                   ],
-                )
-              else if (card.image.isNotEmpty)
-                SizedBox(
-                  width: 52,
-                  height: 52,
-                  child: ClipOval(
-                    child: Image(
-                      image: ResizeImage(
-                        PosterProvider(card.image),
-                        width: 104,
-                      ),
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => const Icon(
-                        Icons.sports_soccer_rounded,
-                        color: AppColors.border,
-                        size: 36,
-                      ),
-                    ),
-                  ),
                 ),
-              const SizedBox(height: 10),
-              Text(
-                card.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.titleSmall,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                card.subtitle.replaceFirst('EN DIRECT', tr('EN DIRECT')),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.labelMedium,
-              ),
-            ],
-          ),
         ),
       ),
-    );
-  }
-}
-
-class _HomeTeamLogo extends StatelessWidget {
-  const _HomeTeamLogo({required this.logo});
-
-  final String logo;
-
-  @override
-  Widget build(BuildContext context) {
-    const fallback = Icon(
-      Icons.shield_rounded,
-      color: AppColors.border,
-      size: 28,
-    );
-    return SizedBox(
-      width: 46,
-      height: 46,
-      child: logo.isEmpty
-          ? fallback
-          : Image(
-              image: ResizeImage(PosterProvider(logo), width: 120),
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) => fallback,
-            ),
     );
   }
 }

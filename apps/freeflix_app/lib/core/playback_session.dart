@@ -1,7 +1,15 @@
 import 'dart:async';
 
 import '../src/rust/api/media.dart';
+import 'broadcasters.dart';
 import 'series_memory.dart';
+
+/// The channel part of a player name: "beIN Sports EN 1 · 1080p" belongs to
+/// "beIN Sports EN 1". A name without quality stays whole.
+String channelOfPlayer(String name) {
+  final cut = name.lastIndexOf(' · ');
+  return cut > 0 ? name.substring(0, cut) : name;
+}
 
 /// One episode of the season playlist carried from the detail page to the
 /// player. [players] may be empty for sources that resolve them lazily.
@@ -188,7 +196,11 @@ class PlaybackSessionStore {
       title: title,
       players: List<PlayOption>.unmodifiable(
         // The quality of a live stream was just picked by hand.
-        startIndex == 0 && source != 'Live TV' && source != 'Reezn Live'
+        startIndex == 0 &&
+                source != 'Live TV' &&
+                source != 'FreeFlix Live' &&
+                source != 'FreeFlix Sports' &&
+                source != guideSource
             ? PlayerMemory.sort(source, metadata.seriesTitle, players)
             : players,
       ),

@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use chrono::Local;
 use md5::{Digest, Md5};
 use serde_json::{json, Value};
@@ -65,6 +65,8 @@ pub struct AppSettings {
     pub anime_language: String,
     /// "auto" or a height in px ("1080", "720"…).
     pub download_quality: String,
+    /// ClearKey AES-128 value, stored only on this device. Empty when unset.
+    pub clear_key: String,
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +151,65 @@ fn shared_lock() -> Option<fs::File> {
             return Some(file);
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    None
+}
+
+const CLEAR_KEY_ENV: &str = "FREEFLIX_CLEAR_KEY";
+
+/// ClearKey entered in the app settings, or from the environment / a local
+/// `.env` file when no key is stored. Never part of the source tree.
+pub(crate) fn active_clear_key() -> String {
+    let progress = load_progress();
+    let saved = progress
+        .get("clear_key")
+        .and_then(Value::as_str)
+        .map(crate::reezn_live::parse_clear_key)
+        .unwrap_or_default();
+    if !saved.is_empty() {
+        return saved;
+    }
+    if let Ok(raw) = std::env::var(CLEAR_KEY_ENV) {
+        let key = crate::reezn_live::parse_clear_key(&raw);
+        if !key.is_empty() {
+            return key;
+        }
+    }
+    dotenv_clear_key().unwrap_or_default()
+}
+
+fn dotenv_clear_key() -> Option<String> {
+    let mut candidates = vec![PathBuf::from(".env")];
+    if let Ok(directory) = state_dir() {
+        candidates.push(directory.join(".env"));
+    }
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(directory) = executable.parent() {
+            candidates.push(directory.join(".env"));
+        }
+    }
+    for path in candidates {
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let line = line.strip_prefix("export ").unwrap_or(line).trim();
+            let Some((name, value)) = line.split_once('=') else {
+                continue;
+            };
+            if name.trim() != CLEAR_KEY_ENV {
+                continue;
+            }
+            let value = value.trim().trim_matches(['"', '\'']);
+            let key = crate::reezn_live::parse_clear_key(value);
+            if !key.is_empty() {
+                return Some(key);
+            }
+        }
     }
     None
 }
@@ -666,9 +727,15 @@ pub fn app_settings() -> AppSettings {
         .and_then(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| "auto".to_string());
+    let clear_key = progress
+        .get("clear_key")
+        .and_then(Value::as_str)
+        .map(crate::reezn_live::parse_clear_key)
+        .unwrap_or_default();
     AppSettings {
         anime_language,
         download_quality,
+        clear_key,
     }
 }
 
@@ -695,6 +762,16 @@ pub fn save_app_settings(settings: AppSettings) -> Result<()> {
     } else {
         "auto".to_string()
     };
+    let raw_clear_key = settings.clear_key.trim();
+    let clear_key = if raw_clear_key.is_empty() {
+        String::new()
+    } else {
+        let key = crate::reezn_live::parse_clear_key(raw_clear_key);
+        if key.is_empty() {
+            bail!("clé ClearKey invalide");
+        }
+        key
+    };
     let _guard = progress_lock();
     let mut progress = load_progress();
     let object = progress
@@ -702,6 +779,7 @@ pub fn save_app_settings(settings: AppSettings) -> Result<()> {
         .ok_or_else(|| anyhow!("progress.json n'est pas un objet"))?;
     object.insert("anime_language".to_string(), json!(language));
     object.insert("download_quality".to_string(), json!(quality));
+    object.insert("clear_key".to_string(), json!(clear_key));
     save_progress(&progress)
 }
 
@@ -949,19 +1027,23 @@ mod tests {
         save_app_settings(AppSettings {
             anime_language: "fr".to_string(),
             download_quality: "720p".to_string(),
+            clear_key: "00112233445566778899AABBCCDDEEFF".to_string(),
         })
         .expect("save settings");
         let settings = app_settings();
         assert_eq!(settings.anime_language, "fr");
         assert_eq!(settings.download_quality, "720");
+        assert_eq!(settings.clear_key, "00112233445566778899aabbccddeeff");
         save_app_settings(AppSettings {
             anime_language: "xx".to_string(),
             download_quality: "bogus".to_string(),
+            clear_key: String::new(),
         })
         .expect("invalid settings should normalize");
         let settings = app_settings();
         assert_eq!(settings.anime_language, "en");
         assert_eq!(settings.download_quality, "auto");
+        assert_eq!(settings.clear_key, "");
     }
 
     #[test]

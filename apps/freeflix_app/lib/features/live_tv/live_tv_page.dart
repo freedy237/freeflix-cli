@@ -17,6 +17,7 @@ import '../../design/tokens.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/live_tv.dart';
 import '../../src/rust/api/media.dart';
+import '../../src/rust/api/state.dart';
 import 'live_tabs.dart';
 
 const _favoritesKey = 'freeflix.live.favorites';
@@ -49,6 +50,8 @@ class LiveTvPage extends StatefulWidget {
 class _LiveTvPageState extends State<LiveTvPage> with ShownAware {
   final _search = TextEditingController();
   ChannelShelf? _shelf;
+  List<LiveTvChannel> _all = const [];
+  String _clearKey = '';
   Object? _error;
   bool _busy = false;
   DateTime? _updated;
@@ -79,21 +82,40 @@ class _LiveTvPageState extends State<LiveTvPage> with ShownAware {
         DateTime.now().difference(updated) > const Duration(hours: 6)) {
       unawaited(_refresh());
     }
+    unawaited(_syncClearKey());
   }
 
   void _sortAgain() {
-    final shelf = _shelf;
-    if (shelf != null) _apply(shelf.channels);
+    if (_all.isNotEmpty) _apply(_all);
   }
 
   void _apply(List<LiveTvChannel> channels) {
     if (!mounted) return;
     setState(() {
-      _shelf = ChannelShelf(channels, english: contentLanguage.value == 'en');
+      _all = channels;
+      _shelf = ChannelShelf(
+        channels,
+        english: contentLanguage.value == 'en',
+        clearKey: _clearKey,
+      );
     });
   }
 
+  Future<void> _syncClearKey() async {
+    try {
+      final settings = await appSettings().timeout(const Duration(seconds: 5));
+      if (!mounted) return;
+      final key = normalizeClearKey(settings.clearKey);
+      if (key == _clearKey) return;
+      _clearKey = key;
+      if (_all.isNotEmpty) _apply(_all);
+    } catch (_) {
+      // The catalogue stays usable without the local key.
+    }
+  }
+
   Future<void> _start() async {
+    await _syncClearKey();
     try {
       final store = await SharedPreferences.getInstance();
       if (mounted) {
@@ -632,7 +654,7 @@ class _ChannelSheetState extends State<ChannelSheet> {
     try {
       players =
           (await widget
-                  .open(source: 'Reezn Live', url: widget.channel.id)
+                  .open(source: 'FreeFlix Live', url: widget.channel.id)
                   .timeout(const Duration(seconds: 25)))
               .players;
     } catch (_) {
@@ -644,7 +666,7 @@ class _ChannelSheetState extends State<ChannelSheet> {
   void _watch(int index) => Navigator.pop(
     context,
     PlaybackSessionStore.create(
-      source: 'Reezn Live',
+      source: 'FreeFlix Live',
       title: widget.channel.name,
       players: _players!,
       startIndex: index,

@@ -292,11 +292,13 @@ pub(crate) struct LiveEvent {
 }
 
 impl LiveEvent {
+    #[allow(dead_code)]
     pub fn is_live(&self) -> bool {
         let now = unix_now() as i64;
         self.start <= now && now < self.end.max(self.start + 60)
     }
 
+    #[allow(dead_code)]
     pub fn is_upcoming(&self) -> bool {
         self.start > unix_now() as i64
     }

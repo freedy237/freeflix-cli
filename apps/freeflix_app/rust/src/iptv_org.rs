@@ -571,7 +571,7 @@ mod tests {
             sources: urls
                 .iter()
                 .map(|url| LiveTvSource {
-                    label: "Reezn".to_string(),
+                    label: "FreeFlix".to_string(),
                     url: (*url).to_string(),
                     ua: String::new(),
                     referer: String::new(),
@@ -849,7 +849,7 @@ mod tests {
         ];
         let mut working = 0;
         for id in candidates {
-            let opened = match open_media("Reezn Live".to_string(), id.to_string()).await {
+            let opened = match open_media("FreeFlix Live".to_string(), id.to_string()).await {
                 Ok(detail) => detail,
                 Err(error) => {
                     println!("{id}: open failed: {error:#}");
@@ -860,7 +860,7 @@ mod tests {
                 println!("{id}: no working quality");
                 continue;
             };
-            let resolved = match resolve_play("Reezn Live".to_string(), player.clone()).await {
+            let resolved = match resolve_play("FreeFlix Live".to_string(), player.clone()).await {
                 Ok(stream) => stream,
                 Err(error) => {
                     println!("{id}: resolve failed: {error:#}");

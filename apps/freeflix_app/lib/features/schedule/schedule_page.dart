@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/smooth_scroll.dart';
+import '../../core/broadcasters.dart';
 import '../../core/error_text.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
@@ -11,15 +12,21 @@ import '../../core/poster_provider.dart';
 import '../../core/reminders.dart';
 import '../../core/schedule.dart';
 import '../../design/rail.dart';
+import '../../design/team_badge.dart';
 import '../../design/tokens.dart';
 import '../../src/rust/api/media.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/schedule.dart';
 import '../live_tv/live_tabs.dart';
+import 'match_reminder.dart';
 
 /// One list of the page: shown at once from the disk, then refreshed.
 class _Feed<T> {
-  _Feed(this.load, this.lifetime, {this.keepFor});
+  _Feed(this.load, this.lifetime, {this.keepFor, this.unfinished});
+
+  /// Whether the list is still being completed: it is asked again soon.
+  final bool Function(List<T> items)? unfinished;
+  int _soon = 0;
 
   final Future<List<T>> Function(bool cached) load;
   final Duration lifetime;
@@ -34,7 +41,9 @@ class _Feed<T> {
   DateTime? updated;
 
   bool get stale =>
-      updated == null || DateTime.now().difference(updated!) > lifetime;
+      updated == null ||
+      DateTime.now().difference(updated!) >
+          (_soon > 0 ? const Duration(seconds: 15) : lifetime);
 
   Future<void> refresh(void Function() changed, {bool force = false}) async {
     if (loading || (!force && !stale)) return;
@@ -51,6 +60,10 @@ class _Feed<T> {
     try {
       items = await load(false);
       updated = DateTime.now();
+      // A few times only: some crests exist nowhere.
+      final more = unfinished?.call(items) ?? false;
+      _soon = !more ? 0 : (_soon == 0 ? 8 : _soon - 1);
+      if (_soon == 1) _soon = 0;
       error = null;
     } catch (failure) {
       error = failure;
@@ -78,9 +91,16 @@ final _animes = _Feed<AnimeRelease>(
 );
 final _matches = _Feed<SportMatch>(
   (cached) => sportMatches(cached: cached),
-  const Duration(minutes: 5),
+  const Duration(minutes: 2),
   // The service takes matches back: an old list would announce ghosts.
   keepFor: const Duration(minutes: 30),
+  // The crests come after the programme.
+  unfinished: (matches) => matches.any(
+    (match) =>
+        match.source == guideSource &&
+        match.homeLogo.isEmpty &&
+        sportOf(match) == 'Football',
+  ),
 );
 
 class SchedulePage extends StatefulWidget {
@@ -98,6 +118,7 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
   bool get _showMatches => widget.matches;
   int? _day;
   String _language = '';
+  String _sport = '';
   String _championship = '';
   Timer? _clock;
 
@@ -129,9 +150,11 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
     if (mounted) setState(() {});
   }
 
-  Future<void> _refresh({bool force = false}) => _showMatches
-      ? _matches.refresh(_changed, force: force)
-      : _animes.refresh(_changed, force: force);
+  Future<void> _refresh({bool force = false}) async {
+    if (!_showMatches) return _animes.refresh(_changed, force: force);
+    await _matches.refresh(_changed, force: force);
+    await followMatches(_matches.items);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -273,7 +296,7 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
       itemBuilder: (context, index) {
         final name = index == 0 ? '' : names[index - 1];
         return ChoiceChip(
-          label: Text(name.isEmpty ? tr('Tous') : name),
+          label: Text(tr(name.isEmpty ? 'Tous' : name)),
           selected: selected == name,
           showCheckmark: false,
           onSelected: (_) => onSelected(name),
@@ -355,18 +378,50 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
     if (shown.isEmpty) {
       return [SliverToBoxAdapter(child: _noMatch())];
     }
-    final championships = {
-      for (final match in shown)
-        if (match.championship.isNotEmpty) match.championship,
-    }.toList();
+    final present = {for (final match in shown) sportOf(match)};
+    final names = [
+      for (final sport in sports)
+        if (present.contains(sport)) sport,
+    ];
+    final sport = names.contains(_sport) ? _sport : '';
+    // Inside a sport, the championships that are announced.
+    final counts = <String, int>{};
+    for (final match in shown) {
+      if (match.championship.isNotEmpty &&
+          sportOf(match) == (sport.isEmpty ? names.first : sport)) {
+        counts.update(match.championship, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    final championships = sport.isEmpty && names.length > 1
+        ? const <String>[]
+        : (counts.keys.toList()
+            ..sort((a, b) => counts[b]!.compareTo(counts[a]!)));
     final championship = championships.contains(_championship)
         ? _championship
         : '';
-    final groups = groupMatches([
-      for (final match in shown)
-        if (championship.isEmpty || match.championship == championship) match,
-    ], now);
+    final groups = sport.isEmpty && names.length > 1
+        ? groupBySport(shown, now)
+        : groupMatches([
+            for (final match in shown)
+              if ((sport.isEmpty || sportOf(match) == sport) &&
+                  (championship.isEmpty || match.championship == championship))
+                match,
+          ], now);
     return [
+      if (names.length > 1)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 18),
+            child: _buildFilter(
+              names,
+              sport,
+              (name) => setState(() {
+                _sport = name;
+                _championship = '';
+              }),
+            ),
+          ),
+        ),
       if (championships.length > 1)
         SliverToBoxAdapter(
           child: Padding(
@@ -414,23 +469,7 @@ class _SchedulePageState extends State<SchedulePage> with ShownAware {
     'image': release.image,
   });
 
-  void _openMatch(SportMatch match) {
-    _open({
-      'source': 'Live TV',
-      'url': match.url,
-      'kind': 'live',
-      'title': '${match.home} - ${match.away}',
-      'image': match.homeLogo,
-      'homeLogo': match.homeLogo,
-      'awayLogo': match.awayLogo,
-      'homeTeam': match.home,
-      'awayTeam': match.away,
-      'championship': match.championship,
-      'channels': match.channels.join(' · '),
-      'start': '${match.start}',
-      'end': '${match.end}',
-    });
-  }
+  void _openMatch(SportMatch match) => context.push(matchPage(match));
 
   void _open(Map<String, String> query) =>
       context.push(Uri(path: '/detail', queryParameters: query).toString());
@@ -664,7 +703,7 @@ class _ReleaseCard extends StatelessWidget {
                       const SizedBox(width: 10),
                       if (release.time > DateTime.now().unix &&
                           release.state.isEmpty)
-                        _Bell(
+                        ReminderBell(
                           Reminder(
                             title: release.title,
                             text: tr('{0} : sortie prévue maintenant.', [
@@ -691,42 +730,8 @@ class _ReleaseCard extends StatelessWidget {
   }
 }
 
-/// Told ten minutes before a match: time to find a channel.
-const _early = 600;
-
 extension on DateTime {
   int get unix => millisecondsSinceEpoch ~/ 1000;
-}
-
-/// Asks to be told when it starts.
-class _Bell extends StatelessWidget {
-  const _Bell(this.reminder);
-
-  final Reminder reminder;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: reminders,
-    builder: (context, _) {
-      final on = reminders.has(reminder);
-      return SizedBox.square(
-        dimension: 32,
-        child: IconButton(
-          padding: EdgeInsets.zero,
-          iconSize: 20,
-          tooltip: on ? tr('Ne plus me prévenir') : tr('Me prévenir'),
-          isSelected: on,
-          color: on ? AppColors.accent : AppColors.muted,
-          onPressed: () => reminders.toggle(reminder),
-          icon: Icon(
-            on
-                ? Icons.notifications_active_rounded
-                : Icons.notification_add_outlined,
-          ),
-        ),
-      );
-    },
-  );
 }
 
 class _NoPicture extends StatelessWidget {
@@ -757,6 +762,16 @@ class _MatchCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final live = state == MatchState.live;
     final start = matchTime(match.start);
+    final now = DateTime.now();
+    final channels = match.channels.join(' · ');
+    final reminder = matchReminder(
+      home: match.home,
+      away: match.away,
+      channels: channels,
+      start: match.start,
+      page: matchPage(match),
+      now: now,
+    );
     return _CardFrame(
       onTap: onTap,
       border: live ? AppColors.error.withValues(alpha: 0.6) : null,
@@ -768,7 +783,10 @@ class _MatchCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    match.championship,
+                    [
+                      tr(sportOf(match)),
+                      if (match.championship.isNotEmpty) match.championship,
+                    ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textTheme.labelMedium,
@@ -778,15 +796,8 @@ class _MatchCard extends StatelessWidget {
                   _Tag(tr('EN DIRECT'), AppColors.error)
                 else if (state == MatchState.ended)
                   _Tag(tr('Match terminé'), AppColors.muted)
-                else if (match.start - _early > DateTime.now().unix)
-                  _Bell(
-                    Reminder(
-                      title: '${match.home} - ${match.away}',
-                      text: tr('Le match commence à {0}.', [hourLabel(start)]),
-                      at: match.start - _early,
-                      page: '/live?tab=matches',
-                    ),
-                  ),
+                else if (reminder != null)
+                  ReminderBell(reminder),
               ],
             ),
             Expanded(
@@ -819,11 +830,36 @@ class _MatchCard extends StatelessWidget {
                 ],
               ),
             ),
-            Text(
-              match.channels.join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.labelMedium,
+            // How far the match is.
+            if (live) ...[
+              LinearProgressIndicator(
+                value: ((now.unix - match.start) / (match.end - match.start))
+                    .clamp(0.0, 1.0),
+                minHeight: 3,
+                color: AppColors.error,
+                backgroundColor: AppColors.surfaceAlt,
+                borderRadius: BorderRadius.circular(2),
+              ),
+              const SizedBox(height: 6),
+            ],
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.live_tv_rounded,
+                  size: 14,
+                  color: channels.isEmpty ? AppColors.muted : AppColors.accent,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    channels.isEmpty ? tr('Chaîne à confirmer') : channels,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelMedium,
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -840,24 +876,10 @@ class _Team extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const fallback = Icon(
-      Icons.shield_rounded,
-      size: 38,
-      color: AppColors.border,
-    );
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        SizedBox.square(
-          dimension: 40,
-          child: logo.isEmpty
-              ? fallback
-              : Image(
-                  image: ResizeImage(PosterProvider(logo), width: 120),
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) => fallback,
-                ),
-        ),
+        TeamBadge(name: name, logo: logo, size: 40),
         const SizedBox(height: 6),
         Text(
           name,

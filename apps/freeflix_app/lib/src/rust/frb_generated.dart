@@ -3715,11 +3715,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSettings dco_decode_app_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return AppSettings(
       animeLanguage: dco_decode_String(arr[0]),
       downloadQuality: dco_decode_String(arr[1]),
+      clearKey: dco_decode_String(arr[2]),
     );
   }
 
@@ -4476,8 +4477,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SportMatch dco_decode_sport_match(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return SportMatch(
       home: dco_decode_String(arr[0]),
       away: dco_decode_String(arr[1]),
@@ -4487,7 +4488,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       channels: dco_decode_list_String(arr[5]),
       start: dco_decode_i_64(arr[6]),
       end: dco_decode_i_64(arr[7]),
-      url: dco_decode_String(arr[8]),
+      source: dco_decode_String(arr[8]),
+      url: dco_decode_String(arr[9]),
     );
   }
 
@@ -4740,9 +4742,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_animeLanguage = sse_decode_String(deserializer);
     var var_downloadQuality = sse_decode_String(deserializer);
+    var var_clearKey = sse_decode_String(deserializer);
     return AppSettings(
       animeLanguage: var_animeLanguage,
       downloadQuality: var_downloadQuality,
+      clearKey: var_clearKey,
     );
   }
 
@@ -5778,6 +5782,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_channels = sse_decode_list_String(deserializer);
     var var_start = sse_decode_i_64(deserializer);
     var var_end = sse_decode_i_64(deserializer);
+    var var_source = sse_decode_String(deserializer);
     var var_url = sse_decode_String(deserializer);
     return SportMatch(
       home: var_home,
@@ -5788,6 +5793,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       channels: var_channels,
       start: var_start,
       end: var_end,
+      source: var_source,
       url: var_url,
     );
   }
@@ -6015,6 +6021,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.animeLanguage, serializer);
     sse_encode_String(self.downloadQuality, serializer);
+    sse_encode_String(self.clearKey, serializer);
   }
 
   @protected
@@ -6855,6 +6862,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.channels, serializer);
     sse_encode_i_64(self.start, serializer);
     sse_encode_i_64(self.end, serializer);
+    sse_encode_String(self.source, serializer);
     sse_encode_String(self.url, serializer);
   }
 

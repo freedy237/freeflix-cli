@@ -3806,9 +3806,11 @@ impl SseDecode for crate::api::state::AppSettings {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_animeLanguage = <String>::sse_decode(deserializer);
         let mut var_downloadQuality = <String>::sse_decode(deserializer);
+        let mut var_clearKey = <String>::sse_decode(deserializer);
         return crate::api::state::AppSettings {
             anime_language: var_animeLanguage,
             download_quality: var_downloadQuality,
+            clear_key: var_clearKey,
         };
     }
 }
@@ -4846,6 +4848,7 @@ impl SseDecode for crate::api::schedule::SportMatch {
         let mut var_channels = <Vec<String>>::sse_decode(deserializer);
         let mut var_start = <i64>::sse_decode(deserializer);
         let mut var_end = <i64>::sse_decode(deserializer);
+        let mut var_source = <String>::sse_decode(deserializer);
         let mut var_url = <String>::sse_decode(deserializer);
         return crate::api::schedule::SportMatch {
             home: var_home,
@@ -4856,6 +4859,7 @@ impl SseDecode for crate::api::schedule::SportMatch {
             channels: var_channels,
             start: var_start,
             end: var_end,
+            source: var_source,
             url: var_url,
         };
     }
@@ -5295,6 +5299,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::state::AppSettings {
         [
             self.anime_language.into_into_dart().into_dart(),
             self.download_quality.into_into_dart().into_dart(),
+            self.clear_key.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6026,6 +6031,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::schedule::SportMatch {
             self.channels.into_into_dart().into_dart(),
             self.start.into_into_dart().into_dart(),
             self.end.into_into_dart().into_dart(),
+            self.source.into_into_dart().into_dart(),
             self.url.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -6270,6 +6276,7 @@ impl SseEncode for crate::api::state::AppSettings {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.anime_language, serializer);
         <String>::sse_encode(self.download_quality, serializer);
+        <String>::sse_encode(self.clear_key, serializer);
     }
 }
 
@@ -6989,6 +6996,7 @@ impl SseEncode for crate::api::schedule::SportMatch {
         <Vec<String>>::sse_encode(self.channels, serializer);
         <i64>::sse_encode(self.start, serializer);
         <i64>::sse_encode(self.end, serializer);
+        <String>::sse_encode(self.source, serializer);
         <String>::sse_encode(self.url, serializer);
     }
 }

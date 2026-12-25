@@ -15,10 +15,13 @@ use serde::Serialize;
 
 use super::media::anime_origin;
 use crate::live::{self, LiveEvent};
+use crate::reezn_sports::ReeznMatch;
 use crate::team_names;
+use crate::tv_guide::{self, Broadcast, Crest, Fixture, GuideMatch};
 
 const ANIME_FILE: &str = "schedule_anime.json";
 const MATCH_FILE: &str = "schedule_matches.json";
+const SPORTS_MATCH_FILE: &str = "schedule_freeflix_matches.json";
 
 #[derive(Clone, Debug)]
 pub struct AnimeRelease {
@@ -50,7 +53,10 @@ pub struct SportMatch {
     /// Unix times.
     pub start: i64,
     pub end: i64,
-    /// Address for the detail page: every broadcast of this match.
+    /// "FreeFlix Sports" or "Live TV".
+    pub source: String,
+    /// Address for the detail page: the match id for FreeFlix Sports, every
+    /// broadcast event id for Live TV.
     pub url: String,
 }
 
@@ -68,9 +74,232 @@ pub async fn anime_schedule(cached: bool) -> Result<Vec<AnimeRelease>> {
     Ok(cards.into_iter().map(release).collect())
 }
 
+/// Source of the matches that come from the guide of beIN: they are watched at
+/// the broadcaster, not here.
+pub(crate) const GUIDE_SOURCE: &str = "Programme TV";
+/// beIN corrects its hours during the day: asked often, it weighs 60 KB.
+const GUIDE_LIFETIME: i64 = 2 * 60;
+/// Crests and kick-offs of its matches.
+const CALENDAR_FILE: &str = "schedule_calendar.json";
+const CALENDAR_LIFETIME: i64 = 3 * 3600;
+/// Those that the calendar does not have, found elsewhere.
+const CREST_FILE: &str = "schedule_crests.json";
+
 /// Every match announced; the page sorts those on air, to come and finished.
+///
+/// The guide of beIN and the other calendars fill each other: one that is
+/// silent never hides the other.
 pub async fn sport_matches(cached: bool) -> Result<Vec<SportMatch>> {
+    let (others, guide) = futures::join!(announced(cached), async {
+        if !cached {
+            refresh_guide(20).await;
+        }
+        guide_matches()
+    });
+    with_guide(others, guide)
+}
+
+/// For the home page, which does not wait long.
+pub(crate) async fn known_matches() -> Result<Vec<SportMatch>> {
+    let (others, ()) = futures::join!(announced(false), refresh_guide(5));
+    with_guide(others, guide_matches())
+}
+
+fn with_guide(others: Result<Vec<SportMatch>>, guide: Vec<SportMatch>) -> Result<Vec<SportMatch>> {
+    if guide.is_empty() {
+        return others;
+    }
+    let mut all = guide;
+    let mut added: Vec<SportMatch> = others.unwrap_or_default();
+    // By the teams and the hour, never by the number of a channel.
+    let same = |one: &SportMatch, other: &SportMatch| {
+        (one.start - other.start).abs() <= 45 * 60
+            && tv_guide::same_team(&one.home, &other.home)
+            && tv_guide::same_team(&one.away, &other.away)
+    };
+    // A match without a channel never hides one that has some.
+    all.retain(|one| !one.channels.is_empty() || !added.iter().any(|other| same(one, other)));
+    added.retain(|other| !all.iter().any(|one| same(one, other)));
+    all.extend(added);
+    all.sort_by_key(|one| one.start);
+    Ok(all)
+}
+
+fn announced_by_bein() -> Vec<GuideMatch> {
+    tv_guide::matches(
+        tv_guide::REGIONS
+            .iter()
+            .flat_map(|(_, file, _)| read::<Broadcast>(file))
+            .collect(),
+    )
+}
+
+/// Seconds since a list was written.
+fn age(name: &str) -> i64 {
+    path(name)
+        .and_then(|path| fs::metadata(path).ok()?.modified().ok()?.elapsed().ok())
+        .map_or(i64::MAX, |age| age.as_secs() as i64)
+}
+
+fn guide_matches() -> Vec<SportMatch> {
+    let now = live::unix_now() as i64;
     let french = super::language::language_prefs().interface != "en";
+    let mut all = announced_by_bein();
+    let calendar = read::<Fixture>(CALENDAR_FILE);
+    tv_guide::complete(&mut all, &calendar);
+    tv_guide::add_crests(&mut all, &read::<Crest>(CREST_FILE));
+    all.into_iter()
+        .filter(|one| one.end > now - tv_guide::ENDED_SHOWN)
+        .map(|one| SportMatch {
+            url: tv_guide::address(&one),
+            home: one.home,
+            away: one.away,
+            home_logo: one.home_logo,
+            away_logo: one.away_logo,
+            championship: tv_guide::translated(&one.championship, french),
+            channels: one
+                .channels
+                .iter()
+                .map(|name| tv_guide::translated(name, french))
+                .collect(),
+            start: one.start,
+            end: one.end,
+            source: GUIDE_SOURCE.to_string(),
+        })
+        .collect()
+}
+
+/// A match of the guide, by the address that its page carries. The guide is
+/// looked at again when it is old; a service that fails keeps what it said.
+pub(crate) async fn guide_match(url: &str) -> Result<SportMatch> {
+    let fresh = tv_guide::REGIONS
+        .iter()
+        .all(|(_, file, _)| age(file) < GUIDE_LIFETIME);
+    let find = || guide_matches().into_iter().find(|one| one.url == url);
+    let cached = find();
+    if fresh && cached.is_some() {
+        return Ok(cached.expect("trouvé juste avant"));
+    }
+    refresh_guide(8).await;
+    if let Some(found) = find() {
+        return Ok(found);
+    }
+    cached.ok_or_else(|| anyhow!("match du programme introuvable"))
+}
+
+/// Asked again when it is old. On a slow connection the work goes on after
+/// [wait] seconds, by itself, and the next look finds it.
+async fn refresh_guide(wait: u64) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let (done, finished) = futures::channel::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        struct Free;
+        impl Drop for Free {
+            fn drop(&mut self) {
+                BUSY.store(false, Ordering::Release);
+            }
+        }
+        let _free = Free;
+        if let Err(error) = block_on_io(ask_guide()) {
+            log::warn!("programme du sport: {error:#}");
+        }
+        let _ = done.send(());
+    });
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(wait), finished).await;
+}
+
+/// A region that does not answer keeps what it last said, and hides nothing of
+/// the other.
+async fn ask_guide() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    /// Some days of the calendar did not answer.
+    static PARTIAL: AtomicBool = AtomicBool::new(false);
+    // Left by the first versions of this guide.
+    for old in ["schedule_tv_guide.json", "schedule_bein_calendar.json"] {
+        if let Some(old) = path(old) {
+            let _ = fs::remove_file(old);
+        }
+    }
+    let now = live::unix_now() as i64;
+    let asked = tv_guide::REGIONS.iter().map(|&(region, file, country)| async move {
+        if age(file) < GUIDE_LIFETIME {
+            return;
+        }
+        match tv_guide::fetch(region, country, now).await {
+            Ok(found) => write_cache(file, &found),
+            Err(error) => log::warn!("programme beIN {country}: {error:#}"),
+        }
+    });
+    futures::future::join_all(asked).await;
+    let asked = path(CREST_FILE).is_some_and(|path| path.exists());
+    if age(CALENDAR_FILE) < CALENDAR_LIFETIME && asked && !PARTIAL.load(Ordering::Relaxed) {
+        return;
+    }
+    match tv_guide::calendar(&announced_by_bein()).await {
+        Ok((mut found, whole)) => {
+            if !whole {
+                // What the missing days last said.
+                for known in read::<Fixture>(CALENDAR_FILE) {
+                    if !found.contains(&known) {
+                        found.push(known);
+                    }
+                }
+            }
+            PARTIAL.store(!whole, Ordering::Relaxed);
+            write_cache(CALENDAR_FILE, &found);
+            let mut all = announced_by_bein();
+            let mut crests = read::<Crest>(CREST_FILE);
+            tv_guide::complete(&mut all, &found);
+            tv_guide::add_crests(&mut all, &crests);
+            let more = tv_guide::find_crests(&all, now).await;
+            crests.extend(more);
+            write_cache(CREST_FILE, &crests);
+        }
+        Err(error) => log::warn!("calendrier des matchs: {error:#}"),
+    }
+}
+
+async fn announced(cached: bool) -> Result<Vec<SportMatch>> {
+    let french = super::language::language_prefs().interface != "en";
+    if cached {
+        let raw: Vec<ReeznMatch> = read(SPORTS_MATCH_FILE);
+        if !raw.is_empty() {
+            return Ok(freeflix_sport_matches(raw, french, true).await);
+        }
+        return yacine_matches(true, french).await;
+    }
+    let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new()?);
+    let raw = match crate::reezn_sports::fetch(&http).await {
+        Ok(raw) => raw,
+        Err(sports_error) => {
+            // The old catalogue remains a fallback when the sports service is unreachable.
+            return match yacine_matches(false, french).await {
+                Ok(matches) => Ok(matches),
+                Err(yacine_error) => Err(anyhow!(
+                    "FreeFlix Sports: {sports_error:#} ; Live TV: {yacine_error:#}"
+                )),
+            };
+        }
+    };
+    if raw.is_empty() {
+        // A quiet day is a real answer: drop the old catalogues too so the
+        // cached path cannot bring back ghosts from another source.
+        for name in [SPORTS_MATCH_FILE, MATCH_FILE] {
+            if let Some(path) = path(name) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        return Err(anyhow!("le programme reçu est vide"));
+    }
+    write_cache(SPORTS_MATCH_FILE, &raw);
+    Ok(freeflix_sport_matches(raw, french, false).await)
+}
+
+async fn yacine_matches(cached: bool, french: bool) -> Result<Vec<SportMatch>> {
     let events: Vec<LiveEvent> = if cached {
         let mut events = read(MATCH_FILE);
         team_names::localize(&mut events, french, None).await;
@@ -86,6 +315,78 @@ pub async fn sport_matches(cached: bool) -> Result<Vec<SportMatch>> {
         .await?
     };
     Ok(merge_broadcasts(events))
+}
+
+async fn freeflix_sport_matches(
+    raw: Vec<ReeznMatch>,
+    french: bool,
+    cached: bool,
+) -> Vec<SportMatch> {
+    let ids: Vec<String> = raw
+        .iter()
+        .flat_map(|entry| entry.channels.iter().cloned())
+        .collect();
+    let names = crate::reezn_live::channel_names(&ids, cached).await;
+    let mut matches: Vec<SportMatch> = raw
+        .into_iter()
+        .filter_map(|entry| {
+            let (home, away) = entry.teams(french);
+            if home.is_empty() {
+                return None;
+            }
+            let championship = entry.league_for(french);
+            let channels = entry
+                .channels
+                .iter()
+                .map(|id| {
+                    names
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| crate::reezn_live::visible_brand(id))
+                })
+                .collect();
+            Some(SportMatch {
+                home,
+                away,
+                home_logo: entry.home_logo,
+                away_logo: entry.away_logo,
+                championship,
+                channels,
+                start: entry.start,
+                end: entry.start + crate::reezn_sports::MATCH_DURATION,
+                source: "FreeFlix Sports".to_string(),
+                url: entry.id,
+            })
+        })
+        .collect();
+    matches.sort_by_key(|entry| entry.start);
+    matches
+}
+
+/// Channels of one match, from the raw cache or a fresh request. The
+/// detail page opens a match by its id, never by a channel id.
+pub(crate) async fn match_channels(id: &str) -> Result<Vec<String>> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err(anyhow!("match FreeFlix sans identifiant"));
+    }
+    let cached: Vec<ReeznMatch> = read(SPORTS_MATCH_FILE);
+    if let Some(found) = cached.into_iter().find(|entry| entry.id == id) {
+        return Ok(found.channels);
+    }
+    let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new()?);
+    let raw = crate::reezn_sports::fetch(&http).await?;
+    if raw.is_empty() {
+        if let Some(path) = path(SPORTS_MATCH_FILE) {
+            let _ = fs::remove_file(path);
+        }
+        return Err(anyhow!("match FreeFlix introuvable"));
+    }
+    write_cache(SPORTS_MATCH_FILE, &raw);
+    raw.into_iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.channels)
+        .ok_or_else(|| anyhow!("match FreeFlix introuvable"))
 }
 
 fn release(card: ScheduleCard) -> AnimeRelease {
@@ -130,6 +431,7 @@ fn merge_broadcasts(mut events: Vec<LiveEvent>) -> Vec<SportMatch> {
                 channels: Some(event.channel).filter(|name| !name.is_empty()).into_iter().collect(),
                 start: event.start,
                 end: event.end,
+                source: "Live TV".to_string(),
                 url: event.id,
             });
             continue;
@@ -175,16 +477,20 @@ where
             }
             return Err(anyhow!("le programme reçu est vide"));
         }
-        if let (Some(path), Ok(body)) = (path(name), serde_json::to_vec(&kept)) {
-            // Written beside then renamed: never half a file.
-            let partial = path.with_extension("part");
-            if fs::write(&partial, body).is_ok() {
-                let _ = fs::rename(partial, path);
-            }
-        }
+        write_cache(name, &kept);
         Ok(found)
     })
     .await?
+}
+
+/// Written beside then renamed: never half a file.
+fn write_cache<T: Serialize>(name: &str, items: &[T]) {
+    if let (Some(path), Ok(body)) = (path(name), serde_json::to_vec(items)) {
+        let partial = path.with_extension("part");
+        if fs::write(&partial, body).is_ok() {
+            let _ = fs::rename(partial, path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -226,7 +532,143 @@ mod tests {
         );
         assert_eq!(found[1].channels, ["beIN 1", "Canal+"]);
         assert_eq!(found[1].end, now + 7_000);
+        assert_eq!(found[1].source, "Live TV");
         assert!(found[2].channels.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_match_keeps_its_id_for_the_detail_page() {
+        use std::collections::BTreeMap;
+        let raw = vec![ReeznMatch {
+            id: "17777869".into(),
+            title: BTreeMap::from([("fr".to_string(), "Raja vs Wydad".to_string())]),
+            league: BTreeMap::from([("fr".to_string(), "Botola".to_string())]),
+            home_logo: "https://example.test/home.png".into(),
+            away_logo: "https://example.test/away.png".into(),
+            start: 1_798_135_200,
+            channels: Vec::new(),
+        }];
+        let found = freeflix_sport_matches(raw, true, true).await;
+        assert_eq!(found.len(), 1);
+        let found = &found[0];
+        assert_eq!(found.source, "FreeFlix Sports");
+        assert_eq!(found.url, "17777869");
+        assert_eq!(found.home, "Raja");
+        assert_eq!(found.away, "Wydad");
+        assert_eq!(found.championship, "Botola");
+        assert_eq!(found.end, 1_798_135_200 + 7_200);
+    }
+
+    #[test]
+    fn the_guide_and_the_other_calendars_fill_each_other() {
+        let one = |source: &str, home: &str, away: &str, channel: &str, start: i64| SportMatch {
+            home: home.into(),
+            away: away.into(),
+            home_logo: String::new(),
+            away_logo: String::new(),
+            championship: String::new(),
+            channels: vec![channel.into()],
+            start,
+            end: start + 7_200,
+            source: source.into(),
+            url: home.into(),
+        };
+        let guide = || vec![one(GUIDE_SOURCE, "Crystal Palace", "Arsenal", "Canal+ Foot", 1_000)];
+        let others = vec![
+            // The same match on an Arabic channel, and another one on the
+            // channel that carries the same number.
+            one("Live TV", "Crystal Palace", "Arsenal FC", "beIN 1", 1_000),
+            one("Live TV", "Raja", "Wydad", "beIN 1", 500),
+            // The same teams, months later.
+            one("Live TV", "Crystal Palace", "Arsenal", "beIN 2", 9_000_000),
+        ];
+        let found = with_guide(Ok(others), guide()).unwrap();
+        let shown: Vec<_> =
+            found.iter().map(|one| (one.home.as_str(), one.channels[0].as_str())).collect();
+        assert_eq!(
+            shown,
+            [("Raja", "beIN 1"), ("Crystal Palace", "Canal+ Foot"), ("Crystal Palace", "beIN 2")]
+        );
+        // Without a channel, it leaves its place.
+        let mut bare = guide();
+        bare[0].channels.clear();
+        let known = vec![one("Live TV", "Crystal Palace", "Arsenal", "beIN 1", 1_000)];
+        assert_eq!(with_guide(Ok(known), bare).unwrap()[0].source, "Live TV");
+        // One of the two is silent.
+        assert_eq!(with_guide(Err(anyhow!("vide")), guide()).unwrap().len(), 1);
+        assert!(with_guide(Err(anyhow!("vide")), Vec::new()).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "live network: the channels of the guide in the Live TV catalogue"]
+    async fn live_guide_channels_coverage() {
+        use crate::reezn_live;
+        let _ = refresh_guide(8).await;
+        let matches = guide_matches();
+        let mut labels: Vec<String> = Vec::new();
+        for one in &matches {
+            for label in &one.channels {
+                if !labels.contains(label) {
+                    labels.push(label.clone());
+                }
+            }
+        }
+        let mapped = reezn_live::guide_channels(&labels).await;
+        let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().unwrap());
+        let probes = futures::future::join_all(mapped.iter().map(|(label, channels)| {
+            let http = http.clone();
+            let label = label.clone();
+            let channels = channels.clone();
+            async move {
+                for channel in channels {
+                    let qualities = reezn_live::qualities(&http, &channel).await;
+                    let names: Vec<String> = qualities
+                        .into_iter()
+                        .filter(|quality| {
+                            quality.name.split('p').next().is_some_and(|height| {
+                                !height.is_empty()
+                                    && height.bytes().all(|byte| byte.is_ascii_digit())
+                            })
+                        })
+                        .map(|quality| quality.name)
+                        .take(4)
+                        .collect();
+                    if !names.is_empty() {
+                        return (label, Some(channel.id), names);
+                    }
+                }
+                (label, None, Vec::new())
+            }
+        }))
+        .await;
+        let mut found = 0;
+        for (label, id, names) in &probes {
+            println!(
+                "GUIDE CHANNEL {label} -> {} {}",
+                id.as_deref().unwrap_or("AUCUNE"),
+                names.join(" ")
+            );
+            if !names.is_empty() {
+                found += 1;
+            }
+        }
+        let covered = matches
+            .iter()
+            .filter(|one| {
+                one.channels.iter().any(|label| {
+                    probes
+                        .iter()
+                        .any(|(known, _, names)| known == label && !names.is_empty())
+                })
+            })
+            .count();
+        println!(
+            "GUIDE COVERAGE matched {} / {} matches, readable {} / {} channels",
+            covered,
+            matches.len(),
+            found,
+            labels.len()
+        );
     }
 
     #[test]

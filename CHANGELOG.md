@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.3.2 — les matchs beIN et les chaînes du direct
+
+### FreeFlix CLI App
+
+- **Matchs** : le programme beIN Sports France et Moyen-Orient arrive dans l’application, avec les heures, les affiches, les logos des équipes et le classement par sport.
+- **Rappels de match** : une notification prévient avant le coup d’envoi.
+- **Télé** : les chaînes `beIN Sports EN 1/2` pointent vers les feeds qataris, les chaînes françaises et du Moyen-Orient sont reconnues, et une chaîne choisie charge ses flux sans jamais basculer vers une autre.
+- **Choix du flux** : les flux sont toujours proposés, même quand il n’y en a qu’un, et la lecture démarre sur la chaîne demandée.
+- **Chaînes ClearKey** : une clé peut être enregistrée localement dans les Réglages pour afficher les chaînes chiffrées compatibles.
+- **Accueil et télé** : cartes de matchs, badges d’équipes et listes de chaînes améliorées.
+
+### FreeFlix CLI
+
+- Même numéro que l’application, sans autre changement.
+
 ## 3.3.1 — les vidéos sur iPhone et Mac, et tout plus fluide
 
 ### FreeFlix CLI App

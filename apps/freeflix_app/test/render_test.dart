@@ -204,6 +204,7 @@ class FakeEngine implements RustLibApi {
         const AppSettings(
           animeLanguage: 'fr',
           downloadQuality: 'auto',
+          clearKey: '',
         ),
       );
     }

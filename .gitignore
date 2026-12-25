@@ -41,3 +41,7 @@ Thumbs.db
 
 # Test scratch (download fixtures)
 .tmp/
+
+# Local secrets (ClearKey and other credentials): never commit
+.env
+.env.*

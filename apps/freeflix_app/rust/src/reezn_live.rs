@@ -29,6 +29,7 @@ const CACHE_FILE: &str = "live_tv_channels.json";
 const SIGNATURE_KEY: &[u8] = b"fb674c0686ec14c0fc271e93663ac7cc1189036a4ef57ab6444b7957cf63dc72f1a36b12dec96da4907740916ba36926fede34cde3f2a0785eb2c70996b4276b";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(28);
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(12);
+const SIGNED_TIMEOUT: Duration = Duration::from_secs(10);
 
 static MEMORY: OnceLock<Mutex<Option<Arc<LiveTvCatalogue>>>> = OnceLock::new();
 
@@ -113,6 +114,40 @@ pub(crate) fn decode_field(raw: &str) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
+/// Present a field to the viewer without revealing the upstream service.
+pub(crate) fn visible_brand(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    static BRAND: OnceLock<Regex> = OnceLock::new();
+    let pattern = BRAND
+        .get_or_init(|| Regex::new(r"(?i)reezn|rezn|rzn").expect("brand regex"));
+    pattern.replace_all(text, "FreeFlix").into_owned()
+}
+
+/// Apply the FreeFlix brand to every text the channel browser can show.
+fn sanitize_catalogue(catalogue: &mut LiveTvCatalogue) {
+    let brand = |text: &mut String| {
+        if !text.is_empty() {
+            *text = visible_brand(text);
+        }
+    };
+    for category in &mut catalogue.categories {
+        brand(category);
+    }
+    for network in &mut catalogue.network_order {
+        brand(network);
+    }
+    for channel in &mut catalogue.channels {
+        brand(&mut channel.name);
+        brand(&mut channel.category);
+        brand(&mut channel.network);
+        for source in &mut channel.sources {
+            brand(&mut source.label);
+        }
+    }
+}
+
 fn text_field(value: &Value) -> String {
     value
         .as_str()
@@ -159,13 +194,29 @@ pub(crate) fn parse_clear_key(raw: &str) -> String {
         .unwrap_or_default()
 }
 
-/// ClearKey associated with a source: source value first, then channel value.
+/// ClearKey associated with a source: source value first, then channel value,
+/// then the key entered in the settings (or given by the environment).
 pub(crate) fn effective_clear_key(channel: &LiveTvChannel, source: &LiveTvSource) -> String {
+    let fallback = crate::api::state::active_clear_key();
+    effective_clear_key_with(channel, source, &fallback)
+}
+
+/// Same choice with an explicit fallback, so tests do not depend on the
+/// settings or environment of the machine running them.
+pub(crate) fn effective_clear_key_with(
+    channel: &LiveTvChannel,
+    source: &LiveTvSource,
+    fallback: &str,
+) -> String {
     let from_source = parse_clear_key(&source.clear_key_val);
     if !from_source.is_empty() {
         return from_source;
     }
-    parse_clear_key(&channel.clear_key_val)
+    let from_channel = parse_clear_key(&channel.clear_key_val);
+    if !from_channel.is_empty() {
+        return from_channel;
+    }
+    parse_clear_key(fallback)
 }
 
 fn bool_field(value: &Value, key: &str) -> bool {
@@ -221,11 +272,7 @@ fn parse_source(value: &Value) -> Option<LiveTvSource> {
 
 fn parse_catalogue(root: &Value) -> Result<LiveTvCatalogue> {
     if root.get("success").and_then(Value::as_bool) == Some(false) {
-        let message = root
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("réponse en erreur");
-        bail!("catalogue Live TV refusé: {message}");
+        bail!("catalogue Live TV refusé");
     }
     let data = root
         .get("data")
@@ -324,7 +371,7 @@ fn parse_catalogue(root: &Value) -> Result<LiveTvCatalogue> {
     countries.sort();
     country_order.extend(countries);
 
-    Ok(LiveTvCatalogue {
+    let mut catalogue = LiveTvCatalogue {
         updated: meta
             .get("updated")
             .and_then(Value::as_str)
@@ -336,7 +383,9 @@ fn parse_catalogue(root: &Value) -> Result<LiveTvCatalogue> {
         network_order,
         country_order,
         channels,
-    })
+    };
+    sanitize_catalogue(&mut catalogue);
+    Ok(catalogue)
 }
 
 async fn fetch_once(http: &Arc<dyn HttpClient>, base: &str) -> Result<LiveTvCatalogue> {
@@ -363,18 +412,51 @@ async fn fetch_once(http: &Arc<dyn HttpClient>, base: &str) -> Result<LiveTvCata
     parse_catalogue(&root)
 }
 
+/// Signed POST shared by the Reezn services: primary host first, then its
+/// mirror. The body is returned as JSON; callers validate `success` and shape.
+pub(crate) async fn post_signed_json(
+    http: &Arc<dyn HttpClient>,
+    path: &str,
+    body: &str,
+) -> Result<Value> {
+    for base in [PRIMARY_BASE, FALLBACK_BASE] {
+        let timestamp = unix_seconds();
+        let signature = request_signature("POST", path, timestamp, body);
+        let time = timestamp.to_string();
+        let url = format!("{base}{path}");
+        let headers = [
+            ("User-Agent", API_UA),
+            ("Accept", "application/json"),
+            ("Content-Type", "application/json"),
+            ("X-Request-Time", time.as_str()),
+            ("X-Request-Signature", signature.as_str()),
+        ];
+        let response = match tokio::time::timeout(
+            SIGNED_TIMEOUT,
+            http.post_json(&url, &headers, body),
+        )
+        .await
+        {
+            Ok(Ok(response)) => response,
+            Ok(Err(_)) | Err(_) => continue,
+        };
+        if response.status != 200 {
+            continue;
+        }
+        if let Ok(root) = serde_json::from_str::<Value>(&response.body) {
+            return Ok(root);
+        }
+    }
+    bail!("service FreeFlix indisponible")
+}
+
 async fn fetch_catalogue() -> Result<LiveTvCatalogue> {
     let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().map_err(|e| anyhow!("{e}"))?);
-    let mut failures = Vec::new();
     for base in [PRIMARY_BASE, FALLBACK_BASE] {
         match fetch_once(&http, base).await {
             Ok(mut catalogue) => {
                 if catalogue.channels.is_empty() {
-                    failures.push(format!("{base}: catalogue vide"));
                     continue;
-                }
-                if let Err(error) = write_cache(&catalogue) {
-                    log::warn!("cache Live TV non enregistré: {error}");
                 }
                 let playlist = match crate::iptv_org::fetch(&http).await {
                     Ok(body) => {
@@ -392,13 +474,17 @@ async fn fetch_catalogue() -> Result<LiveTvCatalogue> {
                     crate::iptv_org::merge_into(&mut catalogue, &playlist);
                 }
                 crate::iptv_org::refresh_taxonomy(&mut catalogue);
+                sanitize_catalogue(&mut catalogue);
+                if let Err(error) = write_cache(&catalogue) {
+                    log::warn!("cache Live TV non enregistré: {error}");
+                }
                 memory_set(Arc::new(catalogue.clone()));
                 return Ok(catalogue);
             }
-            Err(error) => failures.push(format!("{base}: {error:#}")),
+            Err(_) => {}
         }
     }
-    bail!("catalogue Live TV indisponible ({})", failures.join(" ; "))
+    bail!("catalogue Live TV indisponible")
 }
 
 fn cache_path() -> Option<PathBuf> {
@@ -432,6 +518,7 @@ fn read_cache() -> Result<Arc<LiveTvCatalogue>> {
         crate::iptv_org::merge_into(&mut catalogue, &playlist);
         crate::iptv_org::refresh_taxonomy(&mut catalogue);
     }
+    sanitize_catalogue(&mut catalogue);
     let catalogue = Arc::new(catalogue);
     memory_set(catalogue.clone());
     Ok(catalogue)
@@ -458,6 +545,328 @@ pub(crate) async fn find_channel(id: &str) -> Result<LiveTvChannel> {
         .into_iter()
         .find(|channel| channel.id == id)
         .ok_or_else(|| anyhow!("chaîne Live TV introuvable: {id}"))
+}
+
+/// Find several channels in one catalogue read. Missing ids are skipped; the
+/// catalogue is fetched once only when the cache has none of them or is empty.
+pub(crate) async fn find_channels(ids: &[String]) -> Vec<LiveTvChannel> {
+    let wanted: Vec<&str> = ids
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let lookup = |catalogue: &LiveTvCatalogue| -> Vec<LiveTvChannel> {
+        wanted
+            .iter()
+            .filter_map(|id| {
+                catalogue
+                    .channels
+                    .iter()
+                    .find(|channel| channel.id == *id)
+                    .cloned()
+            })
+            .collect()
+    };
+    if let Ok(catalogue) = read_cache() {
+        let found = lookup(&catalogue);
+        if !found.is_empty() && found.len() == wanted.len() {
+            return found;
+        }
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    fetch_catalogue()
+        .await
+        .map(|catalogue| lookup(&catalogue))
+        .unwrap_or_default()
+}
+
+/// ASCII words used to compare channel names from the beIN guide with the
+/// names of the Live TV catalogue.
+fn channel_key(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|letter| {
+            if letter.is_ascii_alphanumeric() {
+                letter.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_channel_number(part: &str) -> bool {
+    !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// True when the label names the French guide, whose channels are the French
+/// feeds (not the Qatari ones of the same number).
+fn guide_is_france(label: &str) -> bool {
+    label.to_lowercase().contains("(france)")
+}
+
+/// True when the label names the Middle East guide. The service speaks of
+/// "Moyen-Orient" (or "Moyen Orient") in French and "Middle East" in English.
+fn guide_is_middle(label: &str) -> bool {
+    let lower = label.to_lowercase();
+    lower.contains("moyen-orient")
+        || lower.contains("moyen orient")
+        || lower.contains("middle east")
+}
+
+/// True for the `beIN Sports EN n` feed of the Middle East guide. Those are
+/// the Qatar `beIN Sports English n` channels, never `beIN ENGLISH n`, the
+/// French feeds or the Australian `beIN SPORTS AU n` channels.
+fn guide_is_english_feed(label: &str) -> bool {
+    let base = channel_key(label.split('(').next().unwrap_or(label));
+    let words: Vec<&str> = base.split_whitespace().collect();
+    matches!(
+        words.as_slice(),
+        ["bein", "sports", "en", number] if is_channel_number(number)
+    )
+}
+
+/// True for the `beIN Sports FR n` feed of the Middle East guide: it carries
+/// the French-language audio of that number, i.e. the French catalogue feed.
+fn guide_is_french_feed(label: &str) -> bool {
+    let base = channel_key(label.split('(').next().unwrap_or(label));
+    let words: Vec<&str> = base.split_whitespace().collect();
+    matches!(
+        words.as_slice(),
+        ["bein", "sports", "fr", number] if is_channel_number(number)
+    )
+}
+
+/// Names in the catalogue that can carry one channel of the guide:
+/// - `beIN Sports 1 (France)` -> "beIN Sports 1 France";
+/// - `beIN Sports 1 (Moyen-Orient)` -> "beIN SPORTS 1" (Qatar);
+/// - `beIN Sports EN 1 (Moyen-Orient)` -> "beIN Sports English 1" (Qatar),
+///   never "beIN ENGLISH 1" which gives no usable stream;
+/// - `beIN Sports FR 1 (Moyen-Orient)` -> the French feed "beIN Sports 1 France";
+/// - `beIN Sports 4K HDR (Moyen-Orient)` -> "beIN 4K".
+///
+/// Only equivalent feeds are listed. In particular an English feed must never
+/// be matched with a French channel, with "beIN ENGLISH n", or with an
+/// Australian `beIN SPORTS AU n` whose catalogue id is `beIN SPORTS EN n`.
+fn guide_channel_keys(label: &str) -> Vec<String> {
+    let text = label.trim();
+    let france = guide_is_france(text);
+    let middle = guide_is_middle(text);
+    let base = channel_key(text.split('(').next().unwrap_or(text));
+    let words: Vec<&str> = base.split_whitespace().collect();
+    let mut names = Vec::new();
+    let mut add = |name: String| {
+        let key = channel_key(&name);
+        if !key.is_empty() && !names.contains(&key) {
+            names.push(key);
+        }
+    };
+    if france {
+        match words.as_slice() {
+            ["bein", "4k"] => add("bein 4k".into()),
+            ["bein", "sports", "fr", number] if is_channel_number(number) => {
+                add(format!("bein sports {number} france"));
+                add(format!("bein sports {number} fr"));
+            }
+            _ if base.starts_with("bein sports") => {
+                add(format!("{base} france"));
+                add(format!("{base} fr"));
+                if base.ends_with(" france") {
+                    add(base.clone());
+                }
+            }
+            _ => add(base.clone()),
+        }
+    } else if middle {
+        match words.as_slice() {
+            ["bein", "sports"] => {
+                add("bein sports qatar".into());
+                add("bein sports".into());
+            }
+            ["bein", "sports", number] if is_channel_number(number) => {
+                add(format!("bein sports {number}"));
+            }
+            ["bein", "sports", "max", number] if is_channel_number(number) => {
+                add(format!("bein sports max {number}"));
+            }
+            ["bein", "sports", "en", number] if is_channel_number(number) => {
+                // The Qatar channel is "beIN Sports English n". "beIN
+                // ENGLISH n" is another catalogue entry that gives no
+                // readable picture, and `beIN SPORTS EN n` ids belong to
+                // Australian channels today: neither must be used here.
+                add(format!("bein sports english {number}"));
+            }
+            ["bein", "sports", "fr", number] if is_channel_number(number) => {
+                add(format!("bein sports {number} france"));
+                add(format!("bein sports {number} fr"));
+                add(format!("bein sports fr {number}"));
+            }
+            ["bein", "sports", "xtra", number] if is_channel_number(number) => {
+                add(format!("bein sports xtra {number}"));
+            }
+            ["bein", "4k"] => add("bein 4k".into()),
+            ["bein", "sports", "4k", "hdr"] => {
+                add("bein sports 4k hdr".into());
+                add("bein 4k".into());
+            }
+            ["bein", "sports", "nba"] => {
+                add("bein sports nba".into());
+                add("bein nba".into());
+            }
+            ["bein", "sports", number, "afc"] if is_channel_number(number) => {
+                add(format!("bein sports {number} afc"));
+                add(format!("bein sports afc {number}"));
+            }
+            ["bein", "sports", "afc"] => {
+                add("bein sports afc".into());
+            }
+            _ => add(base.clone()),
+        }
+    } else {
+        add(base.clone());
+    }
+    names
+}
+
+/// Whether a catalogue channel (name, id, origin) may answer a guide key for
+/// this label. Name and id are both tried because the catalogue sometimes
+/// abbreviates the country in one and writes it in full in the other.
+fn guide_channel_accepts(
+    label: &str,
+    name: &str,
+    id: &str,
+    origin: &str,
+    key: &str,
+) -> bool {
+    let name_key = channel_key(name);
+    let id_key = channel_key(id);
+    if name_key != key && id_key != key {
+        return false;
+    }
+    let origin = origin.to_ascii_lowercase();
+    let name_words: Vec<&str> = name_key.split_whitespace().collect();
+    let id_words: Vec<&str> = id_key.split_whitespace().collect();
+    if guide_is_middle(label) {
+        // The catalogue has Australian channels (`beIN SPORTS AU n`, origin
+        // `au`) whose ids are `beIN SPORTS EN n`. They are not the Middle East
+        // English feeds the guide announces.
+        if origin == "au"
+            || name_words.contains(&"au")
+            || name_words.contains(&"australia")
+        {
+            return false;
+        }
+    }
+    if guide_is_english_feed(label) {
+        // An EN label is the Qatar "beIN Sports English n": never the plain
+        // "beIN ENGLISH n" entry (which gives no readable stream), never
+        // French, even if a catalogue entry abbreviates it oddly.
+        if matches!(name_words.as_slice(), ["bein", "english", ..])
+            || matches!(id_words.as_slice(), ["bein", "english", ..])
+            || origin == "fr"
+            || name_words.contains(&"france")
+            || name_words.contains(&"fr")
+            || id_words.contains(&"france")
+            || id_words.contains(&"fr")
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Channels of the Live TV catalogue for each channel named by the guide.
+/// Only channels already present in the catalogue are returned; a label and
+/// its candidates keep the order of the guide.
+pub(crate) async fn guide_channels(
+    labels: &[String],
+) -> Vec<(String, Vec<LiveTvChannel>)> {
+    if labels.is_empty() {
+        return Vec::new();
+    }
+    let catalogue = match read_cache() {
+        Ok(catalogue) => catalogue,
+        Err(_) => match fetch_catalogue().await {
+            Ok(catalogue) => Arc::new(catalogue),
+            Err(_) => {
+                return labels.iter().map(|label| (label.clone(), Vec::new())).collect();
+            }
+        },
+    };
+    labels
+        .iter()
+        .map(|label| {
+            let preferred = if guide_is_france(label) || guide_is_french_feed(label) {
+                "fr"
+            } else {
+                "qa"
+            };
+            let mut found: Vec<LiveTvChannel> = Vec::new();
+            for key in guide_channel_keys(label) {
+                let mut matches: Vec<&LiveTvChannel> = catalogue
+                    .channels
+                    .iter()
+                    .filter(|channel| {
+                        guide_channel_accepts(
+                            label,
+                            &channel.name,
+                            &channel.id,
+                            &channel.origin,
+                            &key,
+                        )
+                    })
+                    .collect();
+                matches.sort_by_key(|channel| {
+                    (
+                        channel.origin != preferred,
+                        channel.id.starts_with("iptv:"),
+                    )
+                });
+                for channel in matches {
+                    if !found.iter().any(|known| known.id == channel.id) {
+                        found.push(channel.clone());
+                    }
+                }
+            }
+            (label.clone(), found)
+        })
+        .collect()
+}
+
+/// Names of the given channel ids, from the catalogue already in memory or on
+/// disk. When no catalogue is kept yet, a fresh load may fetch it once with a
+/// short limit; without an answer the ids themselves remain usable.
+pub(crate) async fn channel_names(ids: &[String], cached: bool) -> HashMap<String, String> {
+    if ids.is_empty() {
+        return HashMap::new();
+    }
+    let catalogue = match catalogue(true).await {
+        Ok(catalogue) => Some(catalogue),
+        Err(_) if !cached => tokio::time::timeout(Duration::from_secs(8), catalogue(false))
+            .await
+            .ok()
+            .and_then(|result| result.ok()),
+        Err(_) => None,
+    };
+    let Some(catalogue) = catalogue else {
+        return HashMap::new();
+    };
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut names = HashMap::new();
+    for channel in &catalogue.channels {
+        if wanted.contains(channel.id.as_str()) {
+            names
+                .entry(channel.id.clone())
+                .or_insert_with(|| channel.name.clone());
+        }
+    }
+    names
 }
 
 /// Headers needed to play a source. Source values win over channel defaults.
@@ -789,13 +1198,6 @@ fn format_of_url(url: &str) -> Option<bool> {
     }
 }
 
-fn host_of(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|parsed| parsed.host_str().map(str::to_string))
-        .unwrap_or_else(|| url.to_string())
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DashProtection {
     Clear,
@@ -929,8 +1331,8 @@ pub(crate) async fn verified_dash_key(
         .collect();
     let list = tokio::time::timeout(RESOLVE_TIMEOUT, http.get_with_headers(url, &pairs))
         .await
-        .map_err(|_| anyhow!("{} ne répond pas", host_of(url)))?
-        .map_err(|error| anyhow!("{}: {error}", host_of(url)))?;
+        .map_err(|_| anyhow!("le serveur ne répond pas"))?
+        .map_err(|_| anyhow!("le serveur est injoignable"))?;
     if list.status != 200 || !list.body.contains("<MPD") {
         bail!("manifeste DASH illisible: HTTP {}", list.status);
     }
@@ -963,7 +1365,7 @@ pub(crate) async fn resolve_stream(
             bail!("source Live TV vide");
         }
         if !seen.insert(url.clone()) {
-            bail!("boucle de résolution sur {}", host_of(&url));
+            bail!("boucle de résolution");
         }
         if let Some(dash) = format_of_url(&url) {
             return Ok(ResolvedStream { url, headers, dash });
@@ -974,10 +1376,10 @@ pub(crate) async fn resolve_stream(
             .collect();
         let response = tokio::time::timeout(RESOLVE_TIMEOUT, http.get_with_headers(&url, &pairs))
             .await
-            .map_err(|_| anyhow!("{} ne répond pas", host_of(&url)))?
-            .map_err(|error| anyhow!("{}: {error}", host_of(&url)))?;
+            .map_err(|_| anyhow!("le serveur ne répond pas"))?
+            .map_err(|_| anyhow!("le serveur est injoignable"))?;
         if response.status >= 400 {
-            bail!("{}: HTTP {}", host_of(&url), response.status);
+            bail!("le serveur refuse la lecture (HTTP {})", response.status);
         }
         let final_url = if response.final_url.trim().is_empty() {
             url.clone()
@@ -1009,7 +1411,7 @@ pub(crate) async fn resolve_stream(
                 });
             }
             if clean_url(&next) == url {
-                bail!("{} redirige vers la même page", host_of(&url));
+                bail!("le serveur redirige vers la même page");
             }
             url = next;
             continue;
@@ -1045,9 +1447,9 @@ pub(crate) async fn resolve_stream(
                 }
             }
         }
-        bail!("aucun flux vidéo lisible sur {}", host_of(&url));
+        bail!("aucun flux vidéo lisible");
     }
-    bail!("trop de redirections pour {}", host_of(&url))
+    bail!("trop de redirections")
 }
 
 async fn post_resolver(
@@ -1267,6 +1669,135 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_channel_of_the_guide_finds_its_catalogue_name() {
+        let keys = |label: &str| guide_channel_keys(label);
+        assert_eq!(
+            keys("beIN Sports 1 (France)"),
+            ["bein sports 1 france", "bein sports 1 fr"]
+        );
+        assert_eq!(
+            keys("beIN Sports MAX 4 (France)"),
+            ["bein sports max 4 france", "bein sports max 4 fr"]
+        );
+        assert_eq!(keys("beIN Sports 1 (Moyen-Orient)"), ["bein sports 1"]);
+        assert_eq!(keys("beIN Sports 1 (Middle East)"), ["bein sports 1"]);
+        assert_eq!(keys("beIN Sports 1 (Moyen Orient)"), ["bein sports 1"]);
+        assert_eq!(keys("beIN Sports (Moyen-Orient)"), ["bein sports qatar", "bein sports"]);
+        assert_eq!(
+            keys("beIN Sports EN 2 (Moyen-Orient)"),
+            ["bein sports english 2"]
+        );
+        assert_eq!(
+            keys("beIN Sports FR 1 (Moyen-Orient)"),
+            ["bein sports 1 france", "bein sports 1 fr", "bein sports fr 1"]
+        );
+        assert_eq!(keys("beIN Sports XTRA 7 (Moyen-Orient)"), ["bein sports xtra 7"]);
+        assert_eq!(keys("beIN 4K (Moyen-Orient)"), ["bein 4k"]);
+        assert_eq!(
+            keys("beIN SPORTS 4K HDR (Moyen-Orient)"),
+            ["bein sports 4k hdr", "bein 4k"]
+        );
+        assert_eq!(
+            keys("beIN Sports MAX 1 (Moyen-Orient)"),
+            ["bein sports max 1"]
+        );
+        assert_eq!(
+            keys("beIN Sports 1 AFC (Moyen-Orient)"),
+            ["bein sports 1 afc", "bein sports afc 1"]
+        );
+        assert_eq!(
+            keys("beIN Sports AFC (Moyen-Orient)"),
+            ["bein sports afc"]
+        );
+        assert_eq!(
+            keys("beIN Sports NBA (Moyen-Orient)"),
+            ["bein sports nba", "bein nba"]
+        );
+        assert_eq!(
+            keys("beIN Sports EN 1 (Moyen-Orient)"),
+            ["bein sports english 1"]
+        );
+        // English labels must never produce a French key.
+        for label in [
+            "beIN Sports EN 1 (Moyen-Orient)",
+            "beIN Sports EN 2 (Middle East)",
+        ] {
+            assert!(keys(label).iter().all(|key| {
+                !key.contains("france")
+                    && !key.contains(" fr")
+                    && !key.contains("fr ")
+            }));
+        }
+    }
+
+    #[test]
+    fn an_english_feed_takes_the_qatar_english_channel_only() {
+        let label = "beIN Sports EN 1 (Moyen-Orient)";
+        let accepts = |name: &str, id: &str, origin: &str, key: &str| {
+            guide_channel_accepts(label, name, id, origin, key)
+        };
+        // The Qatar English feed the guide means.
+        assert!(accepts(
+            "beIN Sports English 1",
+            "iptv:beinsportsenglish1.qa",
+            "qa",
+            "bein sports english 1"
+        ));
+        // "beIN ENGLISH 1/2" is another catalogue entry with no usable
+        // stream: it must not replace the Qatar English feed.
+        assert!(!accepts(
+            "beIN ENGLISH 1",
+            "beIN ENGLISH 1",
+            "qa",
+            "bein english 1"
+        ));
+        assert!(!accepts(
+            "beIN ENGLISH 1",
+            "beIN ENGLISH 1",
+            "qa",
+            "bein sports english 1"
+        ));
+        // The Australian channel using the id beIN SPORTS EN 1.
+        assert!(!accepts(
+            "beIN SPORTS AU 3",
+            "beIN SPORTS EN 1",
+            "au",
+            "bein sports en 1"
+        ));
+        // French channels must never answer an English label.
+        assert!(!accepts(
+            "beIN SPORTS 1 France",
+            "beIN Sports 1 France",
+            "fr",
+            "bein sports 1 france"
+        ));
+        assert!(!accepts(
+            "beIN Sports 1 France",
+            "beIN Sports 1 France",
+            "fr",
+            "bein english 1"
+        ));
+        // FR n keeps the French feed and the Qatar main guide keeps Qatar.
+        assert!(guide_channel_accepts(
+            "beIN Sports FR 1 (Moyen-Orient)",
+            "beIN SPORTS 1 France",
+            "beIN Sports 1 France",
+            "fr",
+            "bein sports 1 france"
+        ));
+        assert!(guide_channel_keys("beIN Sports FR 1 (Moyen-Orient)")
+            .iter()
+            .all(|key| !key.contains("english") && key != "bein sports 1"));
+        assert!(guide_channel_accepts(
+            "beIN Sports 1 (Moyen-Orient)",
+            "beIN SPORTS 1",
+            "bein.sports.1",
+            "qa",
+            "bein sports 1"
+        ));
+    }
+
+    #[test]
     fn a_channel_offers_pictures_and_not_sources() {
         let source = |label: &str| LiveTvSource {
             label: label.into(),
@@ -1299,15 +1830,15 @@ mod tests {
 
     #[test]
     fn parses_clear_keys_from_hex_and_base64() {
-        let hex_key = "433ffba670963e70857859a9dff4be04";
+        let hex_key = "00112233445566778899aabbccddeeff";
         assert_eq!(parse_clear_key(hex_key), hex_key);
-        assert_eq!(parse_clear_key(" 433FFBA670963E70857859A9DFF4BE04 "), hex_key);
+        assert_eq!(parse_clear_key(" 00112233445566778899AABBCCDDEEFF "), hex_key);
         let base64_key = base64::engine::general_purpose::STANDARD
             .encode(hex_to_bytes(hex_key));
         assert_eq!(parse_clear_key(&base64_key), hex_key);
         assert_eq!(parse_clear_key(base64_key.trim_end_matches('=')), hex_key);
         assert_eq!(parse_clear_key("abc"), "");
-        assert_eq!(parse_clear_key("7b2322a273843921a43e2c61dac7cae"), "");
+        assert_eq!(parse_clear_key("00112233445566778899aabbccddeef"), "");
         assert_eq!(parse_clear_key(""), "");
     }
 
@@ -1346,29 +1877,34 @@ mod tests {
             clear_key_id: String::new(),
             clear_key_val: "ffeeddccbbaa99887766554433221100".into(),
         };
+        let global = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
         assert_eq!(
-            effective_clear_key(&channel, &source),
+            effective_clear_key_with(&channel, &source, global),
             "ffeeddccbbaa99887766554433221100"
         );
         source.clear_key_val.clear();
         assert_eq!(
-            effective_clear_key(&channel, &source),
+            effective_clear_key_with(&channel, &source, global),
             "00112233445566778899aabbccddeeff"
         );
         source.clear_key_val = "broken".into();
         assert_eq!(
-            effective_clear_key(&channel, &source),
+            effective_clear_key_with(&channel, &source, global),
             "00112233445566778899aabbccddeeff"
         );
         channel.clear_key_val.clear();
-        assert_eq!(effective_clear_key(&channel, &source), "");
+        assert_eq!(effective_clear_key_with(&channel, &source, global), global);
+        assert_eq!(
+            effective_clear_key_with(&channel, &source, "invalid"),
+            ""
+        );
     }
 
     #[test]
     fn classifies_dash_protection_and_ignores_other_cenc_mentions() {
         let clear = r#"<MPD><Period><AdaptationSet mimeType="video/mp4"></AdaptationSet></Period></MPD>"#;
         assert_eq!(dash_protection(clear), DashProtection::Clear);
-        let cenc = r#"<MPD><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc" cenc:default_KID="433FFBA6-7096-3E70-8578-59A9DFF4BE04"/></MPD>"#;
+        let cenc = r#"<MPD><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc" cenc:default_KID="00112233-4455-6677-8899-AABBCCDDEEFF"/></MPD>"#;
         assert_eq!(dash_protection(cenc), DashProtection::Cenc);
         let cbcs = r#"<MPD><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cbcs"/></MPD>"#;
         assert_eq!(dash_protection(cbcs), DashProtection::Unsupported);
@@ -1412,7 +1948,7 @@ mod tests {
             clear_key_val: String::new(),
         };
         let found = named(vec![
-            (source("ClearKey"), vec![1080], "433ffba670963e70857859a9dff4be04".into()),
+            (source("ClearKey"), vec![1080], "00112233445566778899aabbccddeeff".into()),
             (source("Clair"), vec![720], String::new()),
         ]);
         assert_eq!(found[0].source.label, "Clair");
@@ -1582,11 +2118,68 @@ mod tests {
         assert_eq!(catalogue.categories, vec!["News"]);
     }
 
+    #[test]
+    fn displayed_channel_fields_carry_the_freeflix_brand() {
+        assert_eq!(visible_brand("Reezn Live 1"), "FreeFlix Live 1");
+        assert_eq!(visible_brand("rezn HD"), "FreeFlix HD");
+        assert_eq!(visible_brand("RZN SD"), "FreeFlix SD");
+        assert_eq!(visible_brand("beIN SPORTS 1"), "beIN SPORTS 1");
+        let mut catalogue = LiveTvCatalogue {
+            updated: String::new(),
+            updated_at: 0,
+            revision: 0,
+            categories: vec!["reezntv.com".into()],
+            network_order: vec!["Reezn Live".into()],
+            country_order: Vec::new(),
+            channels: vec![LiveTvChannel {
+                id: "one".into(),
+                name: "Reezn Live 1".into(),
+                category: "reezntv.com".into(),
+                logo: String::new(),
+                origin: String::new(),
+                network: "Reezn Live".into(),
+                network_logo: String::new(),
+                ua: String::new(),
+                referer: String::new(),
+                epg_id: String::new(),
+                iptv_org_id: String::new(),
+                clear_key_id: String::new(),
+                clear_key_val: String::new(),
+                is_radio: false,
+                sources: vec![LiveTvSource {
+                    label: "REEZN HD".into(),
+                    url: "https://example/one.m3u8".into(),
+                    ua: String::new(),
+                    referer: String::new(),
+                    cookies: String::new(),
+                    clear_key_id: String::new(),
+                    clear_key_val: String::new(),
+                }],
+            }],
+        };
+        sanitize_catalogue(&mut catalogue);
+        assert_eq!(catalogue.categories, vec!["FreeFlixtv.com"]);
+        assert_eq!(catalogue.network_order, vec!["FreeFlix Live"]);
+        assert_eq!(catalogue.channels[0].name, "FreeFlix Live 1");
+        assert_eq!(catalogue.channels[0].category, "FreeFlixtv.com");
+        assert_eq!(catalogue.channels[0].network, "FreeFlix Live");
+        assert_eq!(catalogue.channels[0].sources[0].label, "FreeFlix HD");
+        let shown = format!(
+            "{} {} {} {}",
+            catalogue.channels[0].name,
+            catalogue.channels[0].category,
+            catalogue.channels[0].network,
+            catalogue.channels[0].sources[0].label
+        );
+        assert!(!shown.to_lowercase().contains("reezn"));
+        assert!(!shown.to_lowercase().contains("rzn"));
+    }
+
     #[tokio::test]
     #[ignore = "live: M6 ClearKey DASH playback resolution"]
     async fn live_m6_clearkey_play_option() {
         let detail = crate::api::media::open_media_inner(
-            "Reezn Live".to_string(),
+            "FreeFlix Live".to_string(),
             "m6".to_string(),
         )
         .await
@@ -1606,7 +2199,7 @@ mod tests {
             .expect("at least one CENC DASH option with a ClearKey")
             .clone();
         let stream = crate::api::media::resolve_play_inner(
-            "Reezn Live".to_string(),
+            "FreeFlix Live".to_string(),
             option,
         )
         .await
@@ -1666,14 +2259,14 @@ mod tests {
         let http: Arc<dyn HttpClient> =
             Arc::new(WreqHttpClient::new().map_err(|e| anyhow!("{e}")).unwrap());
         let detail =
-            crate::api::media::open_media("Reezn Live".to_string(), "bein.sports.1".to_string())
+            crate::api::media::open_media("FreeFlix Live".to_string(), "bein.sports.1".to_string())
                 .await
                 .unwrap();
         assert_eq!(detail.title, "beIN SPORTS 1");
         assert_eq!(detail.kind, "live");
         assert!(detail.players.len() >= 3);
         let stream =
-            crate::api::media::resolve_play("Reezn Live".to_string(), detail.players[0].clone())
+            crate::api::media::resolve_play("FreeFlix Live".to_string(), detail.players[0].clone())
                 .await
                 .unwrap();
         let local = http.get(&stream.url).await.unwrap();

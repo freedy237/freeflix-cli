@@ -52,7 +52,7 @@ void main() {
   test('a channel finds its shelf, whatever the service says', () {
     ChannelTheme shelf(String name, [String category = '']) =>
         themeOf(channel(name, category: category));
-    expect(shelf('beIN SPORTS 1', 'reezntv.com'), ChannelTheme.sport);
+    expect(shelf('beIN SPORTS 1', 'freeflixtv.com'), ChannelTheme.sport);
     expect(shelf('TF1 Series Films', 'Movies'), ChannelTheme.cinema);
     expect(shelf('LCI', 'News'), ChannelTheme.news);
     expect(shelf('Gulli', 'Uncategorized'), ChannelTheme.kids);
@@ -82,26 +82,93 @@ void main() {
   test('clear-key channels are offered again when the key is usable', () {
     final hex = channel(
       'Chiffrée hex',
-      key: '433ffba670963e70857859a9dff4be04',
-      keyValue: '51ede3a821229fe81e71282c8eff80e3',
+      key: '00112233445566778899AABBCCDDEEFF',
+      keyValue: 'ffeeddccbbaa99887766554433221100',
     );
     final base64 = channel(
       'Chiffrée base64',
-      key: '433ffba670963e70857859a9dff4be04',
-      keyValue: 'Ue3jqCEin+gecSgsjv+A4w==',
+      key: '00112233445566778899AABBCCDDEEFF',
+      keyValue: '/+7dzLuqmYh3ZlVEMyIRAA==',
     );
     final broken = channel(
       'Clé cassée',
-      key: '433ffba670963e70857859a9dff4be04',
-      keyValue: '7b2322a273843921a43e2c61dac7cae',
+      key: '00112233445566778899AABBCCDDEEFF',
+      keyValue: '00112233445566778899aabbccddeef',
     );
     expect(isOpen(hex), isTrue);
     expect(isOpen(base64), isTrue);
     expect(isOpen(broken), isFalse);
   });
 
+  test(
+    'a valid ClearKey from the settings opens protected channels, not DRM',
+    () {
+      const key = '00112233445566778899aabbccddeeff';
+      const base64Key = '/+7dzLuqmYh3ZlVEMyIRAA==';
+      final broken = channel(
+        'Clé cassée',
+        key: '00112233445566778899AABBCCDDEEFF',
+        keyValue: 'broken',
+      );
+      final missing = channel(
+        'Sans clé',
+        key: '00112233445566778899AABBCCDDEEFF',
+      );
+      final widevine = channel(
+        'Widevine',
+        keyValue: base64Key,
+        url: 'https://host.example/bpk-tv/DCF/wv-pr/manifest.mpd',
+      );
+      final cbcs = channel(
+        'cbcs',
+        keyValue: base64Key,
+        url: 'https://host.example/live/cbcs/manifest.mpd',
+      );
+      expect(isOpen(broken), isFalse);
+      expect(isOpen(broken, clearKey: key), isTrue);
+      expect(
+        isOpen(missing, clearKey: ' 00112233445566778899AABBCCDDEEFF '),
+        isTrue,
+      );
+      expect(isOpen(missing, clearKey: base64Key), isTrue);
+      expect(isOpen(missing, clearKey: 'not-a-key'), isFalse);
+      expect(isOpen(widevine, clearKey: key), isFalse);
+      expect(isOpen(cbcs, clearKey: key), isFalse);
+      final shelf = ChannelShelf(
+        [broken, missing, widevine, cbcs],
+        english: false,
+        clearKey: key,
+      );
+      expect([
+        for (final one in shelf.channels) one.name,
+      ], containsAll(['Clé cassée', 'Sans clé']));
+      expect(shelf.channels, hasLength(2));
+    },
+  );
+
+  test('ClearKey values normalize to 32 lowercase hex digits', () {
+    expect(
+      normalizeClearKey(' 00112233445566778899AABBCCDDEEFF '),
+      '00112233445566778899aabbccddeeff',
+    );
+    expect(
+      normalizeClearKey('0x00112233445566778899AABBCCDDEEFF'),
+      '00112233445566778899aabbccddeeff',
+    );
+    expect(
+      normalizeClearKey('/+7dzLuqmYh3ZlVEMyIRAA=='),
+      'ffeeddccbbaa99887766554433221100',
+    );
+    expect(
+      normalizeClearKey('_-7dzLuqmYh3ZlVEMyIRAA'),
+      'ffeeddccbbaa99887766554433221100',
+    );
+    expect(normalizeClearKey('00112233445566778899aabbccddeef'), '');
+    expect(validClearKey(''), isFalse);
+  });
+
   test('unsupported DRM is removed, temporarily offline links stay', () {
-    const key = '51ede3a821229fe81e71282c8eff80e3';
+    const key = 'ffeeddccbbaa99887766554433221100';
     final widevine = channel(
       'Widevine',
       keyValue: key,

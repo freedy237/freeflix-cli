@@ -88,6 +88,17 @@ class Reminders extends ChangeNotifier {
     await _plan();
   }
 
+  /// The hour of a match may change: what was asked for follows it. [fresh]
+  /// gives, by the address of a match, what would be told today.
+  Future<void> follow(Map<String, Reminder> fresh) async {
+    final followed = followReminders(_all, fresh);
+    if (followed == null) return;
+    _all = followed;
+    notifyListeners();
+    await _save();
+    await _plan();
+  }
+
   Future<void> _save() async {
     try {
       await (await SharedPreferences.getInstance()).setString(
@@ -138,6 +149,34 @@ class Reminders extends ChangeNotifier {
     await _plan();
   }
 }
+
+/// Address of the match that a reminder opens, or nothing.
+String? _matchOf(Reminder one) =>
+    Uri.tryParse(one.page)?.queryParameters['url'];
+
+/// [all] with the hours of [fresh]; null when nothing moved.
+List<Reminder>? followReminders(
+  List<Reminder> all,
+  Map<String, Reminder> fresh,
+) {
+  var moved = false;
+  final followed = [
+    for (final one in all)
+      if (fresh[_matchOf(one)] case final now?
+          when _start(now) != null && _start(now) != _start(one))
+        () {
+          moved = true;
+          return now;
+        }()
+      else
+        one,
+  ];
+  return moved ? followed : null;
+}
+
+/// Hour of the match itself: a reminder comes ten minutes before, or not.
+String? _start(Reminder one) =>
+    Uri.tryParse(one.page)?.queryParameters['start'];
 
 /// Those still to come.
 List<Reminder> readReminders(String text, int now) {

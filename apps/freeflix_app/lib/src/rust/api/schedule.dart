@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `fetch`, `merge_broadcasts`, `path`, `read`, `release`
+// These functions are ignored because they are not marked as `pub`: `fetch`, `freeflix_sport_matches`, `match_channels`, `merge_broadcasts`, `path`, `read`, `release`, `write_cache`, `yacine_matches`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`
 
 /// `cached`: what was last seen, without any network access.
@@ -95,7 +95,11 @@ class SportMatch {
   final PlatformInt64 start;
   final PlatformInt64 end;
 
-  /// Address for the detail page: every broadcast of this match.
+  /// "FreeFlix Sports" or "Live TV".
+  final String source;
+
+  /// Address for the detail page: the match id for FreeFlix Sports, every
+  /// broadcast event id for Live TV.
   final String url;
 
   const SportMatch({
@@ -107,6 +111,7 @@ class SportMatch {
     required this.channels,
     required this.start,
     required this.end,
+    required this.source,
     required this.url,
   });
 
@@ -120,6 +125,7 @@ class SportMatch {
       channels.hashCode ^
       start.hashCode ^
       end.hashCode ^
+      source.hashCode ^
       url.hashCode;
 
   @override
@@ -135,5 +141,6 @@ class SportMatch {
           channels == other.channels &&
           start == other.start &&
           end == other.end &&
+          source == other.source &&
           url == other.url;
 }
