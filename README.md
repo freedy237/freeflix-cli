@@ -16,6 +16,10 @@
 </p>
 
 <p align="center">
+  <a href="https://freedy237.github.io/freeflix-cli/"><strong>Site web · Website</strong></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.3.0">
     <img src="https://img.shields.io/badge/FreeFlix_CLI_App-3.3.0-E8B44A?style=for-the-badge" alt="FreeFlix CLI App 3.3.0">
   </a>
@@ -28,7 +32,7 @@
   <a href="https://github.com/freedy237/freeflix-cli/actions/workflows/ci.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/freedy237/freeflix-cli/ci.yml?style=flat-square" alt="CI">
   </a>
-  <a href="https://github.com/freedy237/freeflix-cli/stargazers">
+  <a href="https://github.com/freedy237/freeflix-cli">
     <img src="https://img.shields.io/github/stars/freedy237/freeflix-cli?style=flat-square&color=E8B44A" alt="Étoiles">
   </a>
   <a href="https://github.com/freedy237/freeflix-cli/releases">
