@@ -4948,12 +4948,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       onOpened: () => _hideTimer?.cancel(),
       onCanceled: _scheduleHide,
       onSelected: (value) {
-        unawaited(
-          _player.setRate(value).then((_) {
-            unawaited(prefs.set('play.speed', value, quietly: true));
-            if (mounted) setState(() {});
-          }),
-        );
+        _setSpeed(value);
         _scheduleHide();
       },
       itemBuilder: (context) => [
@@ -5407,9 +5402,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   Widget _buildSkipButton() {
     final page = widget.playerPage;
     return Positioned(
-      right: 24,
+      right: _inHand ? 16 : 24,
       // One place only: a button that moves with the controls is missed.
-      bottom: 128,
+      bottom: _inHand ? 104 : 128,
       child: SafeArea(
         child: ValueListenableBuilder<SkipSegment?>(
           valueListenable: page._segment,
@@ -5422,10 +5417,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.white,
                 foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 14,
-                ),
+                padding: _inHand
+                    ? const EdgeInsets.symmetric(horizontal: 14, vertical: 9)
+                    : const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
                 ),
@@ -5495,6 +5489,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
 
   bool get _onPhone => !widget.playerPage._supportsMiniWindow;
 
+  /// Held in the hand: small buttons on one line, the rest behind "Plus". A
+  /// television keeps large ones, seen from the sofa.
+  bool get _inHand => _onPhone && !isTv;
+
   /// On a phone the main buttons are in the middle of the picture, under the
   /// thumbs, away from the small ones.
   Widget _buildCenterTransport() {
@@ -5502,8 +5500,8 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         IconButton(
           tooltip: tooltip,
           onPressed: onPressed,
-          iconSize: 38,
-          padding: const EdgeInsets.all(12),
+          iconSize: _inHand ? 28 : 38,
+          padding: EdgeInsets.all(_inHand ? 10 : 12),
           color: Colors.white,
           style: IconButton.styleFrom(backgroundColor: Colors.black38),
           icon: Icon(icon),
@@ -5517,10 +5515,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
               _seekBy(-10);
               _scheduleHide();
             }),
-            const SizedBox(width: 34),
+            SizedBox(width: _inHand ? 28 : 34),
           ],
           SizedBox.square(
-            dimension: 76,
+            dimension: _inHand ? 58 : 76,
             child: IconButton(
               tooltip: _playing ? tr('Pause') : tr('Lecture'),
               focusNode: _playFocus,
@@ -5539,21 +5537,21 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     ),
                   ),
               icon: _buffering && _playing
-                  ? const SizedBox.square(
-                      dimension: 30,
-                      child: CircularProgressIndicator(
+                  ? SizedBox.square(
+                      dimension: _inHand ? 24 : 30,
+                      child: const CircularProgressIndicator(
                         strokeWidth: 3,
                         color: Colors.black,
                       ),
                     )
                   : Icon(
                       _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      size: 44,
+                      size: _inHand ? 34 : 44,
                     ),
             ),
           ),
           if (!_isLive) ...[
-            const SizedBox(width: 34),
+            SizedBox(width: _inHand ? 28 : 34),
             skip(Icons.forward_10_rounded, tr('Avancer de 10 s'), () {
               _seekBy(10);
               _scheduleHide();
@@ -5720,9 +5718,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   List<Widget> _buildRightUtilities(bool showVolumeSlider) {
     final page = widget.playerPage;
     final fullscreen = _isFullscreen;
-    final subtitlesOn =
-        page._selectedSubtitle != null ||
-        (_track.subtitle.id != 'no' && _track.subtitle.id != 'auto');
+    final subtitlesOn = _subtitlesOn;
     return [
       _PlayerIconButton(
         icon: _volumeIcon,
@@ -5744,12 +5740,6 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         active: page._sleeping,
         onPressed: () => unawaited(_showSleepTimer()),
       ),
-      if (_onPhone && !isTv)
-        _PlayerIconButton(
-          icon: Icons.lock_outline_rounded,
-          tooltip: tr('Verrouiller l’écran'),
-          onPressed: () => setState(() => _locked = true),
-        ),
       if (!isTv)
         _PlayerIconButton(
           icon: Icons.cast_rounded,
@@ -5774,17 +5764,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             ? null
             : () => unawaited(page._chooseSubtitle(host: context)),
       ),
-      if (isTv)
-        const SizedBox.shrink()
-      else if (_onPhone)
-        _PlayerIconButton(
-          icon: Icons.screen_rotation_rounded,
-          tooltip: page._portrait
-              ? tr('Passer en paysage')
-              : tr('Passer en portrait'),
-          onPressed: () => unawaited(page._rotate()),
-        )
-      else
+      if (!isTv)
         _PlayerIconButton(
           icon: fullscreen
               ? Icons.fullscreen_exit_rounded
@@ -5797,11 +5777,210 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     ];
   }
 
+  /// One thin line under the bar of the time: what is used while watching.
+  Widget _buildHandRow(double width) {
+    final page = widget.playerPage;
+    // Upright, the least used ones are only behind "Plus".
+    final roomy = width >= 520;
+    final subtitlesOn = _subtitlesOn;
+    return Row(
+      children: [
+        if (page._isSeries)
+          _PlayerIconButton(
+            icon: Icons.format_list_bulleted_rounded,
+            tooltip: tr('Épisodes'),
+            small: true,
+            onPressed: _showPlaylist,
+          ),
+        if (roomy && page._hasPreviousEpisode)
+          _PlayerIconButton(
+            icon: Icons.skip_previous_rounded,
+            tooltip: tr('Épisode précédent'),
+            small: true,
+            onPressed: () => unawaited(_playPreviousFromShortcut()),
+          ),
+        if (page._hasNextEpisode)
+          _PlayerIconButton(
+            icon: Icons.skip_next_rounded,
+            tooltip: tr('Épisode suivant'),
+            small: true,
+            onPressed: () => unawaited(_playNextFromShortcut()),
+          ),
+        const Spacer(),
+        _buildQualityText(),
+        if (roomy && !_isLive) _buildSpeedButton(),
+        _PlayerIconButton(
+          icon: Icons.graphic_eq_rounded,
+          tooltip: tr('Piste audio'),
+          small: true,
+          onPressed: _showAudioTracks,
+        ),
+        _PlayerIconButton(
+          icon: subtitlesOn
+              ? Icons.subtitles_rounded
+              : Icons.subtitles_off_rounded,
+          tooltip: tr('Sous-titres'),
+          active: subtitlesOn,
+          small: true,
+          onPressed: page._subtitleBusy
+              ? null
+              : () => unawaited(page._chooseSubtitle(host: context)),
+        ),
+        _PlayerIconButton(
+          icon: Icons.screen_rotation_rounded,
+          tooltip: page._portrait
+              ? tr('Passer en paysage')
+              : tr('Passer en portrait'),
+          small: true,
+          onPressed: () => unawaited(page._rotate()),
+        ),
+      ],
+    );
+  }
+
+  /// "1080p", without a box around it.
+  Widget _buildQualityText() {
+    final page = widget.playerPage;
+    final chosen = page._choice?.height ?? 0;
+    final height = chosen > 0 ? chosen : _player.state.height ?? 0;
+    return TextButton(
+      onPressed: _showQuality,
+      style: TextButton.styleFrom(
+        foregroundColor: Colors.white,
+        minimumSize: const Size(42, 42),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      child: Text(
+        page._switching
+            ? '…'
+            : height > 0
+            ? '${height}p'
+            : 'Auto',
+      ),
+    );
+  }
+
+  /// What is seldom used, away from the picture.
+  Future<void> _showMore() async {
+    final page = widget.playerPage;
+    _hideTimer?.cancel();
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        Widget line(IconData icon, String title, VoidCallback onTap) =>
+            ListTile(
+              dense: true,
+              leading: Icon(icon, size: 22),
+              title: Text(title),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                onTap();
+              },
+            );
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!_isLive)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(tr('Vitesse de lecture')),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final speed in _speeds)
+                                ChoiceChip(
+                                  label: Text(
+                                    speed == 1 ? tr('Normale') : '$speed×',
+                                  ),
+                                  showCheckmark: false,
+                                  selected: _player.state.rate == speed,
+                                  onSelected: (_) {
+                                    Navigator.pop(sheetContext);
+                                    _setSpeed(speed);
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (page._hasPreviousEpisode)
+                    line(
+                      Icons.skip_previous_rounded,
+                      tr('Épisode précédent'),
+                      () => unawaited(_playPreviousFromShortcut()),
+                    ),
+                  line(
+                    Icons.bedtime_outlined,
+                    tr('Minuterie de sommeil'),
+                    () => unawaited(_showSleepTimer()),
+                  ),
+                  line(
+                    _volumeIcon,
+                    // The tooltip talks about the keys of a keyboard.
+                    _volumeTooltip.split(' (').first,
+                    _toggleMute,
+                  ),
+                  if (page._canMini)
+                    line(
+                      Icons.picture_in_picture_rounded,
+                      tr('Réduire en miniature'),
+                      () => page._setMini(!page._mini),
+                    ),
+                  line(
+                    Icons.info_outline_rounded,
+                    tr('État de la lecture'),
+                    () async => _showNotice(await page._pictureReport()),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    _scheduleHide();
+  }
+
+  void _setSpeed(double value) => unawaited(
+    _player.setRate(value).then((_) {
+      unawaited(prefs.set('play.speed', value, quietly: true));
+      if (mounted) setState(() {});
+    }),
+  );
+
+  bool get _subtitlesOn =>
+      widget.playerPage._selectedSubtitle != null ||
+      (_track.subtitle.id != 'no' && _track.subtitle.id != 'auto');
+
   Widget _buildControlsRow(double width) {
     final compact = width < 980;
     final showVolumeSlider = width >= 1180;
     final left = _buildLeftUtilities();
     final right = _buildRightUtilities(showVolumeSlider);
+    if (_inHand) return _buildHandRow(width);
     if (_onPhone) {
       return Wrap(
         alignment: WrapAlignment.center,
@@ -5909,7 +6088,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                             ?.copyWith(
                               color: Colors.white,
                               fontWeight: FontWeight.w700,
-                              fontSize: 18,
+                              fontSize: _inHand ? 15 : 18,
                             ),
                       ),
                       if (subtitleParts.isNotEmpty)
@@ -5933,6 +6112,27 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     size: 20,
                     onPressed: _showKeyboardShortcuts,
                   ),
+                if (_inHand) ...[
+                  _PlayerIconButton(
+                    icon: Icons.cast_rounded,
+                    tooltip: tr('Regarder sur la télé'),
+                    small: true,
+                    onPressed: () => unawaited(page._chooseTelevision()),
+                  ),
+                  _PlayerIconButton(
+                    icon: Icons.lock_outline_rounded,
+                    tooltip: tr('Verrouiller l’écran'),
+                    small: true,
+                    onPressed: () => setState(() => _locked = true),
+                  ),
+                  _PlayerIconButton(
+                    icon: Icons.more_vert_rounded,
+                    tooltip: tr('Plus'),
+                    small: true,
+                    active: page._sleeping,
+                    onPressed: () => unawaited(_showMore()),
+                  ),
+                ],
               ],
             ),
           ),
@@ -5958,11 +6158,13 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             ],
           ),
         ),
-        padding: const EdgeInsets.only(top: 44),
+        padding: EdgeInsets.only(top: _inHand ? 28 : 44),
         child: SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            padding: _inHand
+                ? const EdgeInsets.fromLTRB(12, 0, 12, 4)
+                : const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -6141,7 +6343,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                   Positioned(
                     left: 16,
                     right: 16,
-                    top: 84,
+                    // Under the title, below the notch of a phone.
+                    top:
+                        MediaQuery.paddingOf(context).top + (_inHand ? 58 : 84),
                     child: IgnorePointer(
                       child: Center(
                         child: Container(
@@ -6371,6 +6575,7 @@ class _PlayerIconButton extends StatelessWidget {
     this.onPressed,
     this.active = false,
     this.size = 22,
+    this.small = false,
   });
 
   final IconData icon;
@@ -6378,6 +6583,9 @@ class _PlayerIconButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool active;
   final double size;
+
+  /// On a phone: still wide enough for a thumb, without the extra margin.
+  final bool small;
 
   @override
   Widget build(BuildContext context) {
@@ -6390,7 +6598,8 @@ class _PlayerIconButton extends StatelessWidget {
           IconButton.styleFrom(
             foregroundColor: foreground,
             disabledForegroundColor: Colors.white30,
-            minimumSize: const Size(46, 46),
+            minimumSize: small ? const Size(42, 42) : const Size(46, 46),
+            tapTargetSize: small ? MaterialTapTargetSize.shrinkWrap : null,
             padding: EdgeInsets.zero,
             shape: const CircleBorder(),
           ).copyWith(

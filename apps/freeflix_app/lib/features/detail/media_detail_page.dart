@@ -1654,14 +1654,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                 color: AppColors.accent,
                 backgroundColor: AppColors.surface,
                 onRefresh: _refresh,
-                child: PageScroll(
+                child: PageSlivers(
                   padding: pagePadding(context, top: 24),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minWidth: double.infinity,
-                      ),
-                      child: Column(
+                  slivers: [
+                    _still(
+                      Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _DetailHeader(
@@ -1681,13 +1678,19 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                             ),
                           ],
                           const SizedBox(height: 30),
-                          if (detail.kind == 'series' ||
-                              detail.kind == 'anime' ||
-                              detail.seasons.isNotEmpty)
-                            _buildSeries(detail)
-                          else if (detail.kind != 'live' ||
-                              detail.players.isEmpty)
-                            _buildPlayers(detail),
+                        ],
+                      ),
+                    ),
+                    if (detail.kind == 'series' ||
+                        detail.kind == 'anime' ||
+                        detail.seasons.isNotEmpty)
+                      ..._buildSeries(detail)
+                    else if (detail.kind != 'live' || detail.players.isEmpty)
+                      _still(_buildPlayers(detail)),
+                    _still(
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           const SizedBox(height: 30),
                           _MediaOverview(info: detail.info, source: _source),
                           if (_similar.isNotEmpty) ...[
@@ -1721,12 +1724,16 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                         ],
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
       ),
     );
   }
+
+  /// A part of the page, drawn once and then moved.
+  static Widget _still(Widget child) =>
+      SliverToBoxAdapter(child: RepaintBoundary(child: child));
 
   List<String> _movieLanguages(MediaDetail detail) => <String>{
     for (final player in detail.players)
@@ -1981,28 +1988,84 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     );
   }
 
-  Widget _buildSeries(MediaDetail detail) {
+  List<Widget> _buildSeries(MediaDetail detail) {
     if (detail.seasons.isEmpty) {
-      return EmptyState(
-        icon: Icons.tv_off_rounded,
-        title: tr('Aucune saison'),
-        message: tr('Cette série ne contient pas de saison accessible.'),
-      );
+      return [
+        _still(
+          EmptyState(
+            icon: Icons.tv_off_rounded,
+            title: tr('Aucune saison'),
+            message: tr('Cette série ne contient pas de saison accessible.'),
+          ),
+        ),
+      ];
     }
+    final season = _season;
+    return [
+      _still(_buildSeasonChoice(detail)),
+      if (season != null)
+        ..._buildSeason(season)
+      else
+        _still(
+          // As tall as a list: the page does not jump when it arrives.
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: MediaQuery.sizeOf(context).height * 0.6,
+            ),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: _seasonError == null
+                  ? const Padding(
+                      padding: EdgeInsets.all(28),
+                      child: CircularProgressIndicator(),
+                    )
+                  : EmptyState(
+                      icon: Icons.cloud_off_rounded,
+                      title: tr('Saison indisponible'),
+                      message: _seasonError!,
+                      action: FilledButton.icon(
+                        onPressed: () {
+                          final season = _selectedSeason;
+                          if (season != null) _loadSeason(season);
+                        },
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(tr('Réessayer')),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Widget _buildSeasonChoice(MediaDetail detail) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(child: SectionHeader(title: tr('Épisodes'))),
-            if (_episodes.length > 1)
-              TextButton.icon(
-                onPressed: _busy ? null : _downloadWholeSeason,
-                icon: const Icon(Icons.download_for_offline_rounded, size: 18),
-                label: Text(tr('Télécharger la saison')),
+        // On two lines when large letters leave no room beside the title.
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                tr('Épisodes'),
+                style: Theme.of(context).textTheme.titleLarge,
               ),
-          ],
+              if (_episodes.length > 1)
+                TextButton.icon(
+                  onPressed: _busy ? null : _downloadWholeSeason,
+                  icon: const Icon(
+                    Icons.download_for_offline_rounded,
+                    size: 18,
+                  ),
+                  label: Text(tr('Télécharger la saison')),
+                ),
+            ],
+          ),
         ),
+        const SizedBox(height: 14),
         if (detail.seasons.length > 1) ...[
           Wrap(
             spacing: 8,
@@ -2024,27 +2087,6 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           ),
           const SizedBox(height: 16),
         ],
-        if (_season != null)
-          _buildSeason(_season!)
-        else if (_seasonError != null)
-          EmptyState(
-            icon: Icons.cloud_off_rounded,
-            title: tr('Saison indisponible'),
-            message: _seasonError!,
-            action: FilledButton.icon(
-              onPressed: () {
-                final season = _selectedSeason;
-                if (season != null) _loadSeason(season);
-              },
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(tr('Réessayer')),
-            ),
-          )
-        else
-          const Padding(
-            padding: EdgeInsets.all(28),
-            child: Center(child: CircularProgressIndicator()),
-          ),
       ],
     );
   }
@@ -2064,7 +2106,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     return trName(short);
   }
 
-  Widget _buildSeason(SeasonDetail season) {
+  List<Widget> _buildSeason(SeasonDetail season) {
     final groups = season.groups;
     final groupIndex = groups.isEmpty
         ? 0
@@ -2087,98 +2129,101 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         : long
         ? episodes.skip(slice * _slice).take(_slice).toList()
         : episodes;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (groups.length > 1) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (var index = 0; index < groups.length; index++)
-                ChoiceChip(
-                  label: Text(_languageLabel(groups[index].language)),
-                  selected: index == groupIndex,
-                  onSelected: (_) =>
-                      _pickVersion(index, groups[index].language),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (episodes.isEmpty)
-          Text(tr('Aucun épisode trouvé pour cette saison.'))
-        else ...[
-          if (episodes.length > 24) ...[
-            TextField(
-              controller: _episodeSearch,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                hintText: tr('Numéro ou nom de l’épisode'),
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _episodeSearch.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: tr('Effacer'),
-                        onPressed: () => setState(_episodeSearch.clear),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (long && wanted.isEmpty) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var part = 0; part < slices; part++)
-                  ChoiceChip(
-                    label: Text(
-                      '${part * _slice + 1}-'
-                      '${((part + 1) * _slice).clamp(0, episodes.length)}',
+    return [
+      _still(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (groups.length > 1) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var index = 0; index < groups.length; index++)
+                    ChoiceChip(
+                      label: Text(_languageLabel(groups[index].language)),
+                      selected: index == groupIndex,
+                      onSelected: (_) =>
+                          _pickVersion(index, groups[index].language),
                     ),
-                    showCheckmark: false,
-                    selected: part == slice,
-                    onSelected: (_) => setState(() => _sliceShown = part),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-          ],
-          if (visible.isEmpty) Text(tr('Aucun résultat')),
-          ColumnsLayout(
-            minWidth: 420,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              for (final episode in visible)
-                _EpisodeTile(
-                  title: _episodeLabel(episode.title),
-                  progress: _progress[episode.title],
-                  current: identical(episode, current),
-                  enabled: !_busy,
-                  onAction: (action) => switch (action) {
-                    _EpisodeAction.markWatched => _mark([
-                      episode.title,
-                    ], watched: true),
-                    _EpisodeAction.markUnwatched => _mark([
-                      episode.title,
-                    ], watched: false),
-                    _EpisodeAction.markUntilHere => _mark([
-                      for (final one in episodes.take(
-                        episodes.indexOf(episode) + 1,
-                      ))
-                        one.title,
-                    ], watched: true),
-                    _ => _openEpisode(episode, action: action),
-                  },
-                ),
+                ],
+              ),
+              const SizedBox(height: 16),
             ],
-          ),
-        ],
-      ],
-    );
+            if (episodes.isEmpty)
+              Text(tr('Aucun épisode trouvé pour cette saison.'))
+            else ...[
+              if (episodes.length > 24) ...[
+                TextField(
+                  controller: _episodeSearch,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: tr('Numéro ou nom de l’épisode'),
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _episodeSearch.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: tr('Effacer'),
+                            onPressed: () => setState(_episodeSearch.clear),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (long && wanted.isEmpty) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var part = 0; part < slices; part++)
+                      ChoiceChip(
+                        label: Text(
+                          '${part * _slice + 1}-'
+                          '${((part + 1) * _slice).clamp(0, episodes.length)}',
+                        ),
+                        showCheckmark: false,
+                        selected: part == slice,
+                        onSelected: (_) => setState(() => _sliceShown = part),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (visible.isEmpty) Text(tr('Aucun résultat')),
+            ],
+          ],
+        ),
+      ),
+      SliverColumns(
+        itemCount: visible.length,
+        minWidth: 420,
+        spacing: 12,
+        runSpacing: 8,
+        itemBuilder: (context, index) {
+          final episode = visible[index];
+          return _EpisodeTile(
+            title: _episodeLabel(episode.title),
+            progress: _progress[episode.title],
+            current: identical(episode, current),
+            enabled: !_busy,
+            onAction: (action) => switch (action) {
+              _EpisodeAction.markWatched => _mark([
+                episode.title,
+              ], watched: true),
+              _EpisodeAction.markUnwatched => _mark([
+                episode.title,
+              ], watched: false),
+              _EpisodeAction.markUntilHere => _mark([
+                for (final one in episodes.take(episodes.indexOf(episode) + 1))
+                  one.title,
+              ], watched: true),
+              _ => _openEpisode(episode, action: action),
+            },
+          );
+        },
+      ),
+    ];
   }
 }
 
@@ -2256,8 +2301,10 @@ class _EpisodeTile extends StatelessWidget {
           color: current ? AppColors.accent : AppColors.borderSoft,
         ),
       ),
-      clipBehavior: Clip.antiAlias,
+      // Cutting the corners is slow: only the progress bar needs it.
+      clipBehavior: ratio > 0 ? Clip.antiAlias : Clip.none,
       child: InkWell(
+        borderRadius: BorderRadius.circular(14),
         onTap: enabled ? () => onAction(_EpisodeAction.play) : null,
         child: Column(
           children: [

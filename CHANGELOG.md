@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.3.1 — les vidéos sur iPhone et Mac, et tout plus fluide
+
+### FreeFlix CLI App
+
+- **iPhone et Mac** : le module vidéo était vide dans la 3.3.0. Il est maintenant dans l'application, et la fabrication s'arrête s'il manque.
+- **iPhone** : l'affiche de l'accueil monte jusqu'en haut de l'écran.
+- **Lecteur sur téléphone** : des boutons plus petits, sur une seule ligne. Le reste est dans « Plus ».
+- **Séries** : une fiche ne construit que les épisodes visibles. Les longues saisons s'ouvrent et changent plus vite.
+- **Télé** : la télécommande atteint tous les boutons, menus et recherche compris. Les images sont plus légères.
+- **Réglages** : un bouton « Faire un don ».
+
+### FreeFlix CLI
+
+- Même numéro que l'application, sans autre changement.
+
 ## 3.3.0 — l'application et le terminal, un seul numéro
 
 **FreeFlix CLI App** (l'application, qui passe de 1.0.2 à 3.3.0) et **FreeFlix CLI** (le terminal) sortent maintenant ensemble. Le terminal s'installe seulement par commande : `uv tool install --upgrade freeflix-cli`.

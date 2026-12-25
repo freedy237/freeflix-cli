@@ -201,7 +201,10 @@ class FakeEngine implements RustLibApi {
     }
     if (isIt('StateAppSettings')) {
       return Future.value(
-        const AppSettings(animeLanguage: 'fr', downloadQuality: 'auto'),
+        const AppSettings(
+          animeLanguage: 'fr',
+          downloadQuality: 'auto',
+        ),
       );
     }
     if (isIt('AnilistAnilistStatus')) {
@@ -348,9 +351,45 @@ void main() {
     await show(tester, detail, const Size(1280, 900));
     expect(find.text('Continuer · Saison 2'), findsOneWidget);
     // The part of the season that holds the last episode is open.
-    expect(find.text('Épisode 60'), findsOneWidget);
-    expect(find.text('Épisode 3'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Épisode 60'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Épisode 3', skipOffstage: false), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 4));
   });
+
+  for (final (device, size) in [
+    ('phone', const Size(360, 760)),
+    ('pc', const Size(1280, 760)),
+  ]) {
+    testWidgets('a long season only builds what is seen on a $device', (
+      tester,
+    ) async {
+      await show(tester, detail, size);
+      final rows = find.byIcon(Icons.more_vert_rounded, skipOffstage: false);
+      await tester.scrollUntilVisible(
+        find.text('1-50'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('1-50'));
+      await tester.pump();
+      await tester.tap(find.text('1-50'));
+      await tester.pump();
+      expect(rows.evaluate().length, lessThan(40));
+      // Every episode is still within reach, to the last one.
+      await tester.scrollUntilVisible(
+        find.text('Épisode 50'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Épisode 50'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 4));
+    });
+  }
 }

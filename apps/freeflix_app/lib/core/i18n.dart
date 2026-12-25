@@ -720,6 +720,7 @@ const english = <String, String>{
   'Voir les nouveautés': 'See what is new',
   'Chercher une mise à jour': 'Look for an update',
   'Signaler un problème': 'Report a problem',
+  'État de la lecture': 'Playback details',
   'Soutenir FreeFlix': 'Support FreeFlix',
   'Faire un don': 'Donate',
   'FreeFlix est gratuit et sans publicité. Pour soutenir le projet, contacte l’administrateur du groupe WhatsApp.':

@@ -48,6 +48,28 @@ class PageScroll extends StatelessWidget {
   );
 }
 
+/// A page whose long lists only build what is on the screen.
+class PageSlivers extends StatelessWidget {
+  const PageSlivers({super.key, required this.padding, required this.slivers});
+
+  final EdgeInsetsGeometry padding;
+  final List<Widget> slivers;
+
+  @override
+  Widget build(BuildContext context) => SmoothScroll(
+    builder: (context, controller) => CustomScrollView(
+      controller: controller,
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding: padding,
+          sliver: SliverMainAxisGroup(slivers: slivers),
+        ),
+      ],
+    ),
+  );
+}
+
 class SmoothScrollController extends ScrollController {
   @override
   ScrollPosition createScrollPosition(

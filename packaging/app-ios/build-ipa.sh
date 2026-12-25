@@ -16,7 +16,8 @@ BUILT="$APP/build/ios/iphoneos/Runner.app"
 
 # media_kit_video builds an empty module when it does not find its libraries:
 # the application opens, and no video ever plays.
-if ! grep -rqa VideoOutputManager "$BUILT"; then
+# Dart names the manager too: only the texture proves the native part is there.
+if ! grep -rqa TextureHW "$BUILT"; then
   echo "the video module is empty: no video would play" >&2
   exit 1
 fi
