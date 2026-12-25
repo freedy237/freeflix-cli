@@ -17,6 +17,13 @@ esac
 (cd "$APP" && flutter build macos --release)
 BUILT="$(find "$APP/build/macos/Build/Products/Release" -maxdepth 1 -type d -name '*.app' | head -1)"
 [ -n "$BUILT" ] || { echo "macOS .app not found" >&2; exit 1; }
+
+# media_kit_video builds an empty module when it does not find its libraries:
+# the application opens, and no video ever plays.
+if ! grep -rqa VideoOutputManager "$BUILT"; then
+  echo "the video module is empty: no video would play" >&2
+  exit 1
+fi
 APP_BUNDLE="$OUT/.build/FreeFlix CLI App.app"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$(dirname "$APP_BUNDLE")"

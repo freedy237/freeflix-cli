@@ -655,7 +655,24 @@ class _PlayerPageState extends State<PlayerPage>
           '${PosterProvider.cacheRoot}${Platform.pathSeparator}video',
         );
         await folder.create(recursive: true);
-        properties['demuxer-cache-dir'] = folder.path;
+        // The second name is the one of mpv 0.36, on iPhone and Mac.
+        for (final name in ['demuxer-cache-dir', 'cache-dir']) {
+          await platform.setProperty(name, folder.path);
+        }
+        final taken = [
+          await platform.getProperty('demuxer-cache-dir'),
+          await platform.getProperty('cache-dir'),
+        ];
+        // Two gigabytes kept in memory would get the application closed.
+        if (!taken.contains(folder.path)) {
+          properties.addAll({
+            'cache-on-disk': 'no',
+            'cache-secs': '900',
+            'demuxer-readahead-secs': '900',
+            'demuxer-max-bytes': '${inMemory}MiB',
+            'demuxer-max-back-bytes': '${inMemory ~/ 4}MiB',
+          });
+        }
       }
       for (final entry in properties.entries) {
         await platform.setProperty(entry.key, entry.value);

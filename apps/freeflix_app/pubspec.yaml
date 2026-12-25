@@ -28,10 +28,17 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
   flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
+  # The libraries of media_kit only exist for CocoaPods. With both managers,
+  # media_kit_video does not find them and builds an empty module: iPhone and
+  # Mac wait for ever for a picture (3.3.0).
+  config:
+    enable-swift-package-manager: false
   assets:
     - assets/app_icon.png
   fonts:

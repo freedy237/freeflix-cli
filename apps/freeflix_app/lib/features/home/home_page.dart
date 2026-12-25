@@ -445,7 +445,9 @@ class _HomePageState extends State<HomePage> with ShownAware {
               const SliverToBoxAdapter(child: _HomeLoading())
             else if (_error != null)
               SliverPadding(
-                padding: pagePadding(context),
+                padding:
+                    pagePadding(context) +
+                    EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
                 sliver: SliverToBoxAdapter(
                   child: EmptyState(
                     icon: Icons.cloud_off_rounded,
@@ -461,7 +463,9 @@ class _HomePageState extends State<HomePage> with ShownAware {
               )
             else if (feed == null || feed.sections.isEmpty)
               SliverPadding(
-                padding: pagePadding(context),
+                padding:
+                    pagePadding(context) +
+                    EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
                 sliver: SliverToBoxAdapter(
                   child: EmptyState(
                     icon: Icons.movie_filter_rounded,
@@ -570,6 +574,10 @@ class _HomePageState extends State<HomePage> with ShownAware {
                       onTap: _openAniList,
                     ),
                 ],
+              ),
+              // The end of the page stops above the menu.
+              SliverToBoxAdapter(
+                child: SizedBox(height: MediaQuery.paddingOf(context).bottom),
               ),
             ],
           ],
@@ -729,7 +737,8 @@ class _HomeLoading extends StatelessWidget {
 double _heroHeight(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
   return size.width < 760
-      ? (size.height * 0.62).clamp(380, 620)
+      // Behind the clock and the title of the application too.
+      ? (size.height * 0.55).clamp(360, 560) + MediaQuery.paddingOf(context).top
       : (size.height * 0.68).clamp(400, 680);
 }
 
@@ -1023,7 +1032,7 @@ class _Hero extends StatelessWidget {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: [0.3, 0.72, 0.98],
+                  stops: [0.4, 0.76, 0.98],
                   colors: [Color(0x000B0B0F), Color(0xD90B0B0F), AppColors.bg],
                 ),
               ),
