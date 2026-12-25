@@ -174,9 +174,9 @@
             <div class="stage-orbit" aria-hidden="true"></div>
             <div class="screen-frame">
               <div class="screen-bar"><i></i><i></i><i></i><span>FreeFlix</span></div>
-              <img src="screenshots/home.webp" alt="Accueil de l’application FreeFlix" data-i18n-alt="experience.alt" loading="lazy">
+              <img src="screenshots/desk-home.webp" alt="Accueil de l’application FreeFlix" data-i18n-alt="experience.alt" loading="lazy">
             </div>
-            <div class="phone-float"><img src="assets/phone-freeflix.png" alt="FreeFlix sur téléphone" data-i18n-alt="experience.phone_alt" loading="lazy"></div>
+            <div class="phone-float"><img src="screenshots/phone-home.webp" alt="FreeFlix sur téléphone" data-i18n-alt="experience.phone_alt" loading="lazy"></div>
             <div class="float-chip float-chip--one"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-play"></use></svg><span data-i18n="experience.chip1">Reprendre</span></div>
             <div class="float-chip float-chip--two"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-subtitles"></use></svg><span data-i18n="experience.chip2">VF · VOSTFR</span></div>
           </div>
@@ -214,7 +214,7 @@
 
       <div class="bento">
         <article class="bento__item bento__item--catalog reveal" data-tilt>
-          <img class="bento__bg" src="assets/bento-search.webp" alt="" loading="lazy">
+          <img class="bento__bg" src="screenshots/desk-search.webp" alt="" loading="lazy">
           <div class="bento__veil"></div>
           <div class="bento__content">
             <div class="bento__tag"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-search"></use></svg><span data-i18n="bento.catalog.tag">Catalogue</span></div>
@@ -250,7 +250,7 @@
         </article>
 
         <article class="bento__item bento__item--schedule reveal reveal-delay-1" data-tilt>
-          <img class="bento__bg" src="assets/bento-schedule.webp" alt="Programme des animes et matchs" data-i18n-alt="bento.schedule.alt" loading="lazy">
+          <img class="bento__bg" src="screenshots/desk-schedule.webp" alt="Programme des animes et matchs" data-i18n-alt="bento.schedule.alt" loading="lazy">
           <div class="bento__veil"></div>
           <div class="bento__content">
             <div class="bento__tag"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-calendar-event"></use></svg><span data-i18n="bento.schedule.tag">Programme</span></div>
@@ -264,7 +264,7 @@
             <h3 data-i18n="bento.mobile.title">Sur tous les écrans.</h3>
             <p data-i18n="bento.mobile.text">Windows, macOS, Linux, Android, iPhone. Un seul profil de regard.</p>
           </div>
-          <img class="bento__mini-phone" src="assets/phone-freeflix.png" alt="" loading="lazy">
+          <img class="bento__mini-phone" src="screenshots/phone-home.webp" alt="" loading="lazy">
         </article>
 
         <article class="bento__item bento__item--open reveal" data-tilt>
@@ -303,26 +303,18 @@
         <p class="showreel__caption" id="showreel-caption" data-i18n="showcase.app.caption">L’application : accueil, recherche, programme, téléchargements.</p>
       </div>
 
-      <div class="filmstrip-head reveal">
-        <span class="section-kicker" data-i18n="showcase.film_kicker">Galerie</span>
-        <span data-i18n="showcase.film_hint">Glisse pour parcourir</span>
-      </div>
-      <div class="filmstrip reveal" role="group" aria-label="Galerie" data-i18n-aria="showcase.film_kicker">
-        <button class="filmstrip__frame" type="button" data-lightbox="screenshots/home.webp" data-caption-key="film.cap.home" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/home.webp" alt="Accueil de l’application FreeFlix" data-i18n-alt="film.alt.home" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.home">Accueil</b></span>
-        </button>
-        <button class="filmstrip__frame" type="button" data-lightbox="screenshots/search_results.webp" data-caption-key="film.cap.search" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/search_results.webp" alt="Recherche multi-sources avec filtres et affiches" data-i18n-alt="film.alt.search" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.search">Recherche</b></span>
-        </button>
-        <button class="filmstrip__frame" type="button" data-lightbox="screenshots/phone.webp" data-caption-key="film.cap.phone" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/phone.webp" alt="FreeFlix sur téléphone" data-i18n-alt="film.alt.phone" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.phone">Téléphone</b></span>
-        </button>
-        <button class="filmstrip__frame" type="button" data-lightbox="screenshots/cli.webp" data-caption-key="film.cap.cli" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/cli.webp" alt="Interface terminal FreeFlix" data-i18n-alt="film.alt.cli" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.cli">Terminal</b></span>
-        </button>
-        <button class="filmstrip__frame" type="button" data-lightbox="screenshots/schedule.webp" data-caption-key="film.cap.schedule" data-i18n-aria="gallery.zoom">
-          <img src="assets/bento-schedule.webp" alt="Programme des animes et matchs" data-i18n-alt="film.alt.schedule" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.schedule">Programme</b></span>
-        </button>
+      <div class="screens reveal">
+        <div class="screens__tabs" role="tablist" aria-label="Pages de l’application" data-i18n-aria="screens.aria">
+          <button class="screens__tab is-active" id="screen-home" type="button" role="tab" aria-selected="true" aria-controls="screens-view" data-screen="home"><b data-i18n="screens.home.title">Accueil</b><span data-i18n="screens.home.text">L’affiche du moment, puis tes reprises.</span></button>
+          <button class="screens__tab" id="screen-detail" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="screens-view" data-screen="detail"><b data-i18n="screens.detail.title">Fiche</b><span data-i18n="screens.detail.text">Synopsis, note, langues et lecture, au même endroit.</span></button>
+          <button class="screens__tab" id="screen-search" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="screens-view" data-screen="search"><b data-i18n="screens.search.title">Recherche</b><span data-i18n="screens.search.text">Tape un titre : les résultats arrivent pendant que tu écris.</span></button>
+          <button class="screens__tab" id="screen-schedule" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="screens-view" data-screen="schedule"><b data-i18n="screens.schedule.title">Programme</b><span data-i18n="screens.schedule.text">Les animes de la semaine, jour par jour.</span></button>
+          <button class="screens__tab" id="screen-sport" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="screens-view" data-screen="sport"><b data-i18n="screens.sport.title">Sport</b><span data-i18n="screens.sport.text">Les matchs à venir, avec l’heure et la chaîne.</span></button>
+        </div>
+        <div class="screens__view" id="screens-view" role="tabpanel" aria-labelledby="screen-home">
+          <button class="screens__desk" id="screens-desk" type="button" aria-label="Agrandir" data-i18n-aria="gallery.zoom"><img src="screenshots/desk-home.webp" width="1920" height="1080" alt="" loading="lazy"></button>
+          <button class="screens__phone" id="screens-phone" type="button" aria-label="Agrandir" data-i18n-aria="gallery.zoom"><img src="screenshots/phone-home.webp" width="786" height="1704" alt="" loading="lazy"></button>
+        </div>
       </div>
     </div>
   </section>
@@ -358,7 +350,7 @@
               </div>
               <p class="panel-note" data-i18n="platform.windows.note">Installateur non signé : SmartScreen peut demander une confirmation.</p>
             </div>
-            <div class="panel-art" data-tilt><div class="panel-screen"><div class="screen-bar"><i></i><i></i><i></i><span>FreeFlix</span></div><img src="screenshots/home.webp" alt="FreeFlix sur ordinateur" data-i18n-alt="platform.windows.alt" loading="lazy"></div></div>
+            <div class="panel-art" data-tilt><div class="panel-screen"><div class="screen-bar"><i></i><i></i><i></i><span>FreeFlix</span></div><img src="screenshots/desk-home.webp" alt="FreeFlix sur ordinateur" data-i18n-alt="platform.windows.alt" loading="lazy"></div></div>
           </section>
 
           <section class="platform-panel" id="panel-macos" role="tabpanel" aria-labelledby="tab-macos" data-platform="macos">
@@ -371,7 +363,7 @@
               </div>
               <p class="panel-note" data-i18n="platform.macos.note">Non signé : Gatekeeper peut demander une confirmation.</p>
             </div>
-            <div class="panel-art" data-tilt><div class="panel-screen"><div class="screen-bar"><i></i><i></i><i></i><span>FreeFlix</span></div><img src="screenshots/home.webp" alt="FreeFlix sur Mac" data-i18n-alt="platform.macos.alt" loading="lazy"></div></div>
+            <div class="panel-art" data-tilt><div class="panel-screen"><div class="screen-bar"><i></i><i></i><i></i><span>FreeFlix</span></div><img src="screenshots/desk-home.webp" alt="FreeFlix sur Mac" data-i18n-alt="platform.macos.alt" loading="lazy"></div></div>
           </section>
 
           <section class="platform-panel" id="panel-linux" role="tabpanel" aria-labelledby="tab-linux" data-platform="linux">
@@ -386,7 +378,7 @@
               <div class="panel-links"><a href="https://github.com/freedy237/freeflix-cli/releases/download/arm-v3.3.0/freeflix-app_3.3.0-1_arm64.deb" target="_blank" rel="noopener" data-i18n="platform.linux.arm">Linux ARM64</a></div>
               <p class="panel-note" data-i18n="platform.linux.note">Le RPM dépend de gtk3, mpv-libs, ffmpeg et yt-dlp (RPM Fusion).</p>
             </div>
-            <div class="panel-art" data-tilt><div class="panel-screen"><div class="screen-bar"><i></i><i></i><i></i><span>FreeFlix</span></div><img src="screenshots/home.webp" alt="FreeFlix sur Linux" data-i18n-alt="platform.linux.alt" loading="lazy"></div></div>
+            <div class="panel-art" data-tilt><div class="panel-screen"><div class="screen-bar"><i></i><i></i><i></i><span>FreeFlix</span></div><img src="screenshots/desk-home.webp" alt="FreeFlix sur Linux" data-i18n-alt="platform.linux.alt" loading="lazy"></div></div>
           </section>
 
           <section class="platform-panel" id="panel-android" role="tabpanel" aria-labelledby="tab-android" data-platform="android">
@@ -399,7 +391,7 @@
               </div>
               <p class="panel-note" data-i18n="platform.android.note">APK de préversion signé debug.</p>
             </div>
-            <div class="panel-art panel-art--phone" data-tilt><img src="assets/phone-freeflix.png" alt="FreeFlix sur Android" data-i18n-alt="platform.android.alt" loading="lazy"></div>
+            <div class="panel-art panel-art--phone" data-tilt><img src="screenshots/phone-home.webp" alt="FreeFlix sur Android" data-i18n-alt="platform.android.alt" loading="lazy"></div>
           </section>
 
           <section class="platform-panel" id="panel-ios" role="tabpanel" aria-labelledby="tab-ios" data-platform="ios">
@@ -413,7 +405,7 @@
               </div>
               <p class="panel-note panel-note--warn"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-refresh"></use></svg><span data-i18n="platform.ios.note">Apple ID gratuit : l’app expire après 7 jours. Re-signez-la avec iloader avant expiration.</span></p>
             </div>
-            <div class="panel-art panel-art--phone" data-tilt><img src="assets/phone-freeflix.png" alt="FreeFlix sur iPhone" data-i18n-alt="platform.ios.alt" loading="lazy"></div>
+            <div class="panel-art panel-art--phone" data-tilt><img src="screenshots/phone-home.webp" alt="FreeFlix sur iPhone" data-i18n-alt="platform.ios.alt" loading="lazy"></div>
           </section>
 
           <section class="platform-panel" id="panel-terminal" role="tabpanel" aria-labelledby="tab-terminal" data-platform="terminal">

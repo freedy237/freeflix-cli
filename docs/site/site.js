@@ -76,6 +76,17 @@
     'bento.download.tag': 'Téléchargements',
     'bento.download.title': 'Emporter ses films.',
     'bento.download.text': 'Saisons entières, reprise après coupure, fichiers rangés. Le hors-ligne qui tient ses promesses.',
+    'screens.aria': 'Pages de l’application',
+    'screens.home.title': 'Accueil',
+    'screens.home.text': 'L’affiche du moment, puis tes reprises.',
+    'screens.detail.title': 'Fiche',
+    'screens.detail.text': 'Synopsis, note, langues et lecture, au même endroit.',
+    'screens.search.title': 'Recherche',
+    'screens.search.text': 'Tape un titre : les résultats arrivent pendant que tu écris.',
+    'screens.schedule.title': 'Programme',
+    'screens.schedule.text': 'Les animes de la semaine, jour par jour.',
+    'screens.sport.title': 'Sport',
+    'screens.sport.text': 'Les matchs à venir, avec l’heure et la chaîne.',
     'bento.live.tag': 'Direct',
     'bento.live.title': 'Le direct, sans attendre.',
     'bento.live.text': 'Matchs en direct, TV du monde et chaînes favorites.',
@@ -103,19 +114,6 @@
     'showcase.video_aria': 'Démo de FreeFlix',
     'showcase.app.caption': 'L’application : accueil, recherche, programme, téléchargements.',
     'showcase.cli.caption': 'Le terminal : 10 sources, TUI, mpv, Anime4K.',
-    'showcase.film_kicker': 'Galerie',
-    'showcase.film_hint': 'Glisse pour parcourir',
-    'film.tag.home': 'Accueil', 'film.tag.search': 'Recherche', 'film.tag.phone': 'Téléphone', 'film.tag.cli': 'Terminal', 'film.tag.schedule': 'Programme',
-    'film.alt.home': 'Accueil de l’application FreeFlix',
-    'film.alt.search': 'Recherche multi-sources avec filtres et affiches',
-    'film.alt.phone': 'FreeFlix sur téléphone',
-    'film.alt.cli': 'Interface terminal FreeFlix',
-    'film.alt.schedule': 'Programme des animes et matchs',
-    'film.cap.home': 'Accueil de l’application FreeFlix',
-    'film.cap.search': 'Recherche multi-sources avec filtres et affiches',
-    'film.cap.phone': 'FreeFlix sur téléphone',
-    'film.cap.cli': 'Interface terminal FreeFlix',
-    'film.cap.schedule': 'Programme : animes de la semaine et matchs',
     'gallery.zoom': 'Agrandir l’image',
     'gallery.close': 'Fermer',
     'download.kicker': 'Prêt à regarder ?',
@@ -266,6 +264,17 @@
     'bento.download.tag': 'Downloads',
     'bento.download.title': 'Take them with you.',
     'bento.download.text': 'Whole seasons, resume after a cut, tidy files. Offline that keeps its promises.',
+    'screens.aria': 'Pages of the application',
+    'screens.home.title': 'Home',
+    'screens.home.text': 'The poster of the day, then what you left off.',
+    'screens.detail.title': 'Title page',
+    'screens.detail.text': 'Synopsis, rating, languages and playback, in one place.',
+    'screens.search.title': 'Search',
+    'screens.search.text': 'Type a title: results come while you write.',
+    'screens.schedule.title': 'Schedule',
+    'screens.schedule.text': 'The anime of the week, day by day.',
+    'screens.sport.title': 'Sport',
+    'screens.sport.text': 'Upcoming matches, with the time and the channel.',
     'bento.live.tag': 'Live',
     'bento.live.title': 'Live, without waiting.',
     'bento.live.text': 'Live matches, TV from around the world and favourite channels.',
@@ -293,19 +302,6 @@
     'showcase.video_aria': 'FreeFlix demo',
     'showcase.app.caption': 'The app: home, search, schedule, downloads.',
     'showcase.cli.caption': 'The terminal: 10 sources, TUI, mpv, Anime4K.',
-    'showcase.film_kicker': 'Gallery',
-    'showcase.film_hint': 'Scroll to explore',
-    'film.tag.home': 'Home', 'film.tag.search': 'Search', 'film.tag.phone': 'Phone', 'film.tag.cli': 'Terminal', 'film.tag.schedule': 'Schedule',
-    'film.alt.home': 'FreeFlix app home',
-    'film.alt.search': 'Multi-source search with filters and posters',
-    'film.alt.phone': 'FreeFlix on a phone',
-    'film.alt.cli': 'FreeFlix terminal interface',
-    'film.alt.schedule': 'Anime and matches schedule',
-    'film.cap.home': 'FreeFlix app home',
-    'film.cap.search': 'Multi-source search with filters and posters',
-    'film.cap.phone': 'FreeFlix on a phone',
-    'film.cap.cli': 'FreeFlix terminal interface',
-    'film.cap.schedule': 'Schedule: anime of the week and matches',
     'gallery.zoom': 'Enlarge image',
     'gallery.close': 'Close',
     'download.kicker': 'Ready to watch?',
@@ -716,20 +712,53 @@
       })
       .catch(() => {});
 
+    // One page of the application, on a computer and on a phone.
+    let screen = 'home';
+    const screenTabs = $$('.screens__tab');
+    const showScreen = (name, focus) => {
+      screen = name;
+      screenTabs.forEach((tab) => {
+        const on = tab.dataset.screen === name;
+        tab.classList.toggle('is-active', on);
+        tab.setAttribute('aria-selected', String(on));
+        tab.tabIndex = on ? 0 : -1;
+        if (on && focus) tab.focus();
+      });
+      $('#screens-view').setAttribute('aria-labelledby', `screen-${name}`);
+      ['desk', 'phone'].forEach((kind) => {
+        const picture = $(`#screens-${kind} img`);
+        const next = new Image();
+        next.onload = () => {
+          if (screen !== name) return;
+          picture.src = next.src;
+          if (!reduceMotion && picture.animate) picture.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+        };
+        next.src = `screenshots/${kind}-${name}.webp`;
+      });
+    };
+    screenTabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => showScreen(tab.dataset.screen));
+      tab.addEventListener('keydown', (event) => {
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        showScreen(screenTabs[(index + step + screenTabs.length) % screenTabs.length].dataset.screen, true);
+      });
+    });
+
     // Gallery lightbox.
     const dialog = $('#lightbox'); const image = $('#lightbox-image'); const caption = $('#lightbox-caption'); const closeBtn = $('#lightbox-close');
     if (dialog && image && caption) {
       const close = () => { if (dialog.open) dialog.close(); };
-      $$('.filmstrip__frame').forEach((frame) => {
-        frame.addEventListener('click', () => {
-          image.src = frame.dataset.lightbox;
-          lightboxKey = frame.dataset.captionKey || '';
-          image.alt = t(lightboxKey);
-          caption.textContent = t(lightboxKey);
-          if (typeof dialog.showModal === 'function') dialog.showModal();
-          else dialog.setAttribute('open', '');
-        });
-      });
+      const open = (button) => {
+        lightboxKey = `screens.${screen}.text`;
+        image.src = $('img', button).src;
+        image.alt = t(lightboxKey);
+        caption.textContent = t(lightboxKey);
+        if (typeof dialog.showModal === 'function') dialog.showModal();
+        else dialog.setAttribute('open', '');
+      };
+      $$('#screens-desk, #screens-phone').forEach((button) => button.addEventListener('click', () => open(button)));
       if (closeBtn) closeBtn.addEventListener('click', close);
       dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });
       dialog.addEventListener('close', () => { lightboxKey = ''; image.src = ''; });
