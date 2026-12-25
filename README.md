@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://freedy237.github.io/freeflix-cli/"><strong>Site web · Website</strong></a>
+  <a href="https://markitchi.github.io/freeflix-cli/"><strong>Site web · Website</strong></a>
 </p>
 
 <p align="center">
