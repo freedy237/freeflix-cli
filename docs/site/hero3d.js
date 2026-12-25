@@ -42,24 +42,25 @@ if (stage && ringEl && canvas) {
 
     const loader = new THREE.TextureLoader(manager);
     const ring = new THREE.Group();
-    ring.rotation.x = -0.055;
+    ring.rotation.x = 0.17;
     ring.rotation.z = 0.015;
     scene.add(ring);
 
-    const radius = 2.9;
-    const cardW = 1.3;
-    const cardH = 1.95;
+    const radius = 3.15;
+    const cardW = 1.78;
+    const cardH = 2.67;
     const cardD = 0.075;
     const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const cardGeometry = new THREE.BoxGeometry(cardW, cardH, cardD);
     const sideMaterial = new THREE.MeshBasicMaterial({ color: 0x1B1309 });
-    const backMaterial = new THREE.MeshBasicMaterial({ color: 0x0C0905 });
 
     posters.forEach((url, index) => {
       const texture = loader.load(url);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = maxAniso;
       const front = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+      // Seen from behind, a poster stays a poster, only darker.
+      const backMaterial = new THREE.MeshBasicMaterial({ map: texture, color: 0x5C5650, toneMapped: false });
       const mesh = new THREE.Mesh(cardGeometry, [sideMaterial, sideMaterial, sideMaterial, sideMaterial, front, backMaterial]);
       const theta = (index / posters.length) * Math.PI * 2;
       mesh.position.set(Math.sin(theta) * radius, Math.sin(theta * 2.0) * 0.1, Math.cos(theta) * radius);
@@ -116,7 +117,7 @@ if (stage && ringEl && canvas) {
       const height = Math.max(1, stage.clientHeight);
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
-      camera.position.z = camera.aspect < 0.95 ? 12.6 : 10.9;
+      camera.position.z = Math.max(9.4, Math.hypot(3.65, 3.65 / (Math.tan(THREE.MathUtils.degToRad(18.5)) * camera.aspect)));
       camera.lookAt(0, 0, 0);
       camera.updateProjectionMatrix();
     };
@@ -145,7 +146,7 @@ if (stage && ringEl && canvas) {
       pointer.x += (pointerTarget.x - pointer.x) * 0.08;
       pointer.y += (pointerTarget.y - pointer.y) * 0.08;
       ring.rotation.y = angle + pointer.x * 0.28;
-      ring.rotation.x = -0.055 - pointer.y * 0.14;
+      ring.rotation.x = 0.17 - pointer.y * 0.14;
       ring.position.y = Math.sin(angle * 0.7) * 0.045;
       renderer.render(scene, camera);
     };

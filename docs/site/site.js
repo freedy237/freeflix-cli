@@ -38,6 +38,7 @@
     'hero.title': 'Tout l’écran.<br><em>Sans billet.</em>',
     'hero.sub': 'FreeFlix réunit films, séries, animes et matchs en direct dans une seule expérience. Deux clients, une mémoire, zéro compte.',
     'hero.download': 'Installer FreeFlix',
+    'hero.download_for': 'Installer sur ',
     'hero.demos': 'Voir les démos',
     'hero.stars_label': 'sur GitHub',
     'hero.license': 'GPLv3',
@@ -45,7 +46,6 @@
     'hero.platforms': 'Windows · macOS · Linux · Android · iPhone · Terminal',
     'hero.scroll': 'Découvrir',
     'hero.ring_aria': 'Sélection d’affiches FreeFlix en rotation',
-    'hero.ring_caption': 'Une sélection qui tourne',
     'hero.pause': 'Pause',
     'hero.pause_aria': 'Mettre le mouvement en pause',
     'hero.play': 'Lecture',
@@ -79,7 +79,9 @@
     'bento.live.tag': 'Direct',
     'bento.live.title': 'Le direct, sans attendre.',
     'bento.live.text': 'Matchs en direct, TV du monde et chaînes favorites.',
-    'bento.live.note': 'En direct',
+    'bento.live.row1': 'Football',
+    'bento.live.row2': 'Tennis',
+    'bento.live.row3': 'Info en continu',
     'bento.schedule.tag': 'Programme',
     'bento.schedule.title': 'Le programme, jour par jour.',
     'bento.schedule.text': 'Animes de la semaine et matchs à venir, servis au bon moment.',
@@ -181,23 +183,23 @@
     'faq.kicker': 'Questions',
     'faq.title': 'Tout ce qu’il faut savoir.',
     'faq.sub': 'FreeFlix est un projet indépendant. Voici les réponses aux questions qu’on nous pose le plus.',
-    'faq.q1': 'FreeFlix est-il vraiment gratuit ?',
+    'faq.q1': 'FreeFlix est-il vraiment gratuit ?',
     'faq.a1': 'Oui. Pas de compte, pas de publicité, pas d’abonnement. Les dons restent facultatifs, via l’administrateur du groupe WhatsApp.',
-    'faq.q2': 'D’où viennent les films et séries ?',
+    'faq.q2': 'D’où viennent les films et séries ?',
     'faq.a2': 'FreeFlix cherche des liens publics sur des sites tiers indépendants et n’héberge aucun média. L’utilisateur reste responsable du respect des lois de son pays.',
-    'faq.q3': 'Pourquoi l’app iPhone expire-t-elle après 7 jours ?',
+    'faq.q3': 'Pourquoi l’app iPhone expire-t-elle après 7 jours ?',
     'faq.a3': 'Avec un Apple ID gratuit, le certificat de développement dure 7 jours. L’app doit être re-signée avec iloader avant expiration. Le <a href="FreeFlix-iPhone-Install-Guide.pdf">guide PDF</a> détaille la procédure.',
-    'faq.q4': 'Pourquoi Windows ou macOS demandent-ils une confirmation ?',
+    'faq.q4': 'Pourquoi Windows ou macOS demandent-ils une confirmation ?',
     'faq.a4': 'Les installateurs ne sont pas signés. SmartScreen et Gatekeeper demandent une confirmation. Le code reste ouvert et vérifiable sur GitHub.',
-    'faq.q5': 'Quels sont les deux clients ?',
+    'faq.q5': 'Quels sont les deux clients ?',
     'faq.a5': '<strong>FreeFlix CLI App</strong> est l’application desktop/mobile. <strong>FreeFlix CLI</strong> est le client terminal, avec les mêmes sources et la même mémoire.',
-    'faq.q6': 'Puis-je contribuer ?',
+    'faq.q6': 'Puis-je contribuer ?',
     'faq.a6': 'Oui. Ouvre une issue ou une pull request sur GitHub, mets une étoile au projet, ou rejoins le groupe WhatsApp pour en parler.',
     'footer.tagline': 'Films, séries, animes et matchs. Gratuit, ouvert, sans compte.',
     'footer.releases': 'Versions',
     'footer.license': 'Licence',
     'footer.disclaimer': '<strong>FreeFlix n’héberge aucun média.</strong> Il affiche des liens et des métadonnées provenant de sites tiers indépendants. L’utilisateur reste responsable du respect des lois de son pays.',
-    'footer.rights': 'FreeFlix · 2025',
+    'footer.rights': 'FreeFlix · 2026',
     'footer.made': 'GPLv3 · Fait avec soin.',
     'footer.top': 'Retour en haut',
     'backtotop': 'Revenir en haut'
@@ -226,6 +228,7 @@
     'hero.title': 'Every screen.<br><em>No ticket.</em>',
     'hero.sub': 'FreeFlix brings movies, series, anime and live matches into one experience. Two clients, one memory, zero account.',
     'hero.download': 'Install FreeFlix',
+    'hero.download_for': 'Install on ',
     'hero.demos': 'Watch the demos',
     'hero.stars_label': 'on GitHub',
     'hero.license': 'GPLv3',
@@ -233,7 +236,6 @@
     'hero.platforms': 'Windows · macOS · Linux · Android · iPhone · Terminal',
     'hero.scroll': 'Discover',
     'hero.ring_aria': 'A rotating selection of FreeFlix posters',
-    'hero.ring_caption': 'A selection in motion',
     'hero.pause': 'Pause',
     'hero.pause_aria': 'Pause motion',
     'hero.play': 'Play',
@@ -267,7 +269,9 @@
     'bento.live.tag': 'Live',
     'bento.live.title': 'Live, without waiting.',
     'bento.live.text': 'Live matches, TV from around the world and favourite channels.',
-    'bento.live.note': 'Live',
+    'bento.live.row1': 'Football',
+    'bento.live.row2': 'Tennis',
+    'bento.live.row3': 'Rolling news',
     'bento.schedule.tag': 'Schedule',
     'bento.schedule.title': 'The schedule, day by day.',
     'bento.schedule.text': 'Anime of the week and upcoming matches, right on time.',
@@ -385,7 +389,7 @@
     'footer.releases': 'Releases',
     'footer.license': 'License',
     'footer.disclaimer': '<strong>FreeFlix hosts no media.</strong> It displays links and metadata from independent third-party sites. You remain responsible for complying with the laws of your country.',
-    'footer.rights': 'FreeFlix · 2025',
+    'footer.rights': 'FreeFlix · 2026',
     'footer.made': 'GPLv3 · Made with care.',
     'footer.top': 'Back to top',
     'backtotop': 'Back to top'
@@ -489,6 +493,14 @@
     updateMenuLabel();
   }
 
+  // The first button names the device the visitor is on.
+  let device = '';
+  function renderInstall() {
+    const label = $('.hero__actions .btn-primary span');
+    const tab = device && $(`.platform-tab[data-platform="${device}"] span`);
+    if (label && tab) label.textContent = t('hero.download_for') + tab.textContent;
+  }
+
   function selectPlatform(key, focus) {
     const tabs = $$('.platform-tab');
     const panels = $$('.platform-panel');
@@ -560,7 +572,7 @@
     if (reduceMotion) setPaused(true);
 
     if (themeBtn) themeBtn.addEventListener('click', () => setTheme(root.dataset.theme === 'light' ? 'dark' : 'light', true));
-    if (langBtn) langBtn.addEventListener('click', () => applyLanguage(currentLang === 'fr' ? 'en' : 'fr', true));
+    if (langBtn) langBtn.addEventListener('click', () => { applyLanguage(currentLang === 'fr' ? 'en' : 'fr', true); renderInstall(); });
     if (menuBtn) menuBtn.addEventListener('click', () => setMenu(!menuOpen));
     if (mobileNav) $$('a', mobileNav).forEach((a) => a.addEventListener('click', () => setMenu(false)));
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && menuOpen) setMenu(false); });
@@ -603,6 +615,8 @@
     else if (/windows/i.test(ua)) detected = 'windows';
     else if (/macintosh|mac os x/i.test(ua)) detected = 'macos';
     else if (/linux/i.test(ua)) detected = 'linux';
+    device = detected;
+    renderInstall();
     if (detected) selectPlatform(detected);
     else selectPlatform('windows');
 

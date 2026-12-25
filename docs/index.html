@@ -129,7 +129,6 @@
             <img src="assets/posters/mario.webp" alt="">
           </div>
         </div>
-        <div class="stage-topline"><span data-i18n="hero.ring_caption">Une sélection qui tourne</span></div>
         <button class="motion-toggle" id="motion-toggle" type="button" aria-label="Mettre le mouvement en pause" data-i18n-aria="hero.pause_aria">
           <svg class="ico ico-pause" aria-hidden="true"><use href="assets/icons.svg#i-pause"></use></svg>
           <svg class="ico ico-play" aria-hidden="true"><use href="assets/icons.svg#i-play"></use></svg>
@@ -239,11 +238,15 @@
         <article class="bento__item bento__item--live reveal" data-tilt>
           <div class="bento__tag"><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-broadcast"></use></svg><span data-i18n="bento.live.tag">Direct</span></div>
           <div class="live-rings" aria-hidden="true"><i></i><i></i><i></i></div>
+          <ul class="live-list" aria-hidden="true">
+            <li><i></i><span data-i18n="bento.live.row1">Football</span><b>67’</b></li>
+            <li><i></i><span data-i18n="bento.live.row2">Tennis</span><b>6-4, 3-2</b></li>
+            <li><i></i><span data-i18n="bento.live.row3">Info en continu</span><b>24/7</b></li>
+          </ul>
           <div class="bento__content">
             <h3 data-i18n="bento.live.title">Le direct, sans attendre.</h3>
             <p data-i18n="bento.live.text">Matchs en direct, TV du monde et chaînes favorites.</p>
           </div>
-          <div class="live-note"><i></i><span data-i18n="bento.live.note">En direct</span></div>
         </article>
 
         <article class="bento__item bento__item--schedule reveal reveal-delay-1" data-tilt>
@@ -306,19 +309,19 @@
       </div>
       <div class="filmstrip reveal" role="group" aria-label="Galerie" data-i18n-aria="showcase.film_kicker">
         <button class="filmstrip__frame" type="button" data-lightbox="screenshots/home.webp" data-caption-key="film.cap.home" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/home.webp" alt="Accueil de l’application FreeFlix" data-i18n-alt="film.alt.home" loading="lazy"><span><i class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></i><b data-i18n="film.tag.home">Accueil</b></span>
+          <img src="screenshots/home.webp" alt="Accueil de l’application FreeFlix" data-i18n-alt="film.alt.home" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.home">Accueil</b></span>
         </button>
         <button class="filmstrip__frame" type="button" data-lightbox="screenshots/search_results.webp" data-caption-key="film.cap.search" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/search_results.webp" alt="Recherche multi-sources avec filtres et affiches" data-i18n-alt="film.alt.search" loading="lazy"><span><i class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></i><b data-i18n="film.tag.search">Recherche</b></span>
+          <img src="screenshots/search_results.webp" alt="Recherche multi-sources avec filtres et affiches" data-i18n-alt="film.alt.search" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.search">Recherche</b></span>
         </button>
         <button class="filmstrip__frame" type="button" data-lightbox="screenshots/phone.webp" data-caption-key="film.cap.phone" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/phone.webp" alt="FreeFlix sur téléphone" data-i18n-alt="film.alt.phone" loading="lazy"><span><i class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></i><b data-i18n="film.tag.phone">Téléphone</b></span>
+          <img src="screenshots/phone.webp" alt="FreeFlix sur téléphone" data-i18n-alt="film.alt.phone" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.phone">Téléphone</b></span>
         </button>
         <button class="filmstrip__frame" type="button" data-lightbox="screenshots/cli.webp" data-caption-key="film.cap.cli" data-i18n-aria="gallery.zoom">
-          <img src="screenshots/cli.webp" alt="Interface terminal FreeFlix" data-i18n-alt="film.alt.cli" loading="lazy"><span><i class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></i><b data-i18n="film.tag.cli">Terminal</b></span>
+          <img src="screenshots/cli.webp" alt="Interface terminal FreeFlix" data-i18n-alt="film.alt.cli" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.cli">Terminal</b></span>
         </button>
         <button class="filmstrip__frame" type="button" data-lightbox="screenshots/schedule.webp" data-caption-key="film.cap.schedule" data-i18n-aria="gallery.zoom">
-          <img src="assets/bento-schedule.webp" alt="Programme des animes et matchs" data-i18n-alt="film.alt.schedule" loading="lazy"><span><i class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></i><b data-i18n="film.tag.schedule">Programme</b></span>
+          <img src="assets/bento-schedule.webp" alt="Programme des animes et matchs" data-i18n-alt="film.alt.schedule" loading="lazy"><span><svg class="ico" aria-hidden="true"><use href="assets/icons.svg#i-maximize"></use></svg><b data-i18n="film.tag.schedule">Programme</b></span>
         </button>
       </div>
     </div>
@@ -471,27 +474,27 @@
       </div>
       <div class="faq__list reveal reveal-delay-1">
         <details>
-          <summary data-i18n="faq.q1">FreeFlix est-il vraiment gratuit ?</summary>
+          <summary data-i18n="faq.q1">FreeFlix est-il vraiment gratuit ?</summary>
           <div class="faq__answer" data-i18n-html="faq.a1">Oui. Pas de compte, pas de publicité, pas d’abonnement. Les dons restent facultatifs, via l’administrateur du groupe WhatsApp.</div>
         </details>
         <details>
-          <summary data-i18n="faq.q2">D’où viennent les films et séries ?</summary>
+          <summary data-i18n="faq.q2">D’où viennent les films et séries ?</summary>
           <div class="faq__answer" data-i18n-html="faq.a2">FreeFlix cherche des liens publics sur des sites tiers indépendants et n’héberge aucun média. L’utilisateur reste responsable du respect des lois de son pays.</div>
         </details>
         <details>
-          <summary data-i18n="faq.q3">Pourquoi l’app iPhone expire-t-elle après 7 jours ?</summary>
+          <summary data-i18n="faq.q3">Pourquoi l’app iPhone expire-t-elle après 7 jours ?</summary>
           <div class="faq__answer" data-i18n-html="faq.a3">Avec un Apple ID gratuit, le certificat de développement dure 7 jours. L’app doit être re-signée avec iloader avant expiration. Le <a href="FreeFlix-iPhone-Install-Guide.pdf">guide PDF</a> détaille la procédure.</div>
         </details>
         <details>
-          <summary data-i18n="faq.q4">Pourquoi Windows ou macOS demandent-ils une confirmation ?</summary>
+          <summary data-i18n="faq.q4">Pourquoi Windows ou macOS demandent-ils une confirmation ?</summary>
           <div class="faq__answer" data-i18n-html="faq.a4">Les installateurs ne sont pas signés. SmartScreen et Gatekeeper demandent une confirmation. Le code reste ouvert et vérifiable sur GitHub.</div>
         </details>
         <details>
-          <summary data-i18n="faq.q5">Quels sont les deux clients ?</summary>
+          <summary data-i18n="faq.q5">Quels sont les deux clients ?</summary>
           <div class="faq__answer" data-i18n-html="faq.a5"><strong>FreeFlix CLI App</strong> est l’application desktop/mobile. <strong>FreeFlix CLI</strong> est le client terminal, avec les mêmes sources et la même mémoire.</div>
         </details>
         <details>
-          <summary data-i18n="faq.q6">Puis-je contribuer ?</summary>
+          <summary data-i18n="faq.q6">Puis-je contribuer ?</summary>
           <div class="faq__answer" data-i18n-html="faq.a6">Oui. Ouvre une issue ou une pull request sur GitHub, mets une étoile au projet, ou rejoins le groupe WhatsApp pour en parler.</div>
         </details>
       </div>
@@ -515,7 +518,7 @@
       </div>
     </div>
     <div class="footer__bottom">
-      <span data-i18n="footer.rights">FreeFlix · 2025</span>
+      <span data-i18n="footer.rights">FreeFlix · 2026</span>
       <span data-i18n="footer.made">GPLv3 · Fait avec soin.</span>
       <a href="#top" data-i18n="footer.top">Retour en haut</a>
     </div>
