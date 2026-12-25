@@ -1,0 +1,907 @@
+{
+  "width": 24,
+  "height": 24,
+  "icons": {
+    "play": {
+      "body": "<path d=\"M5 5v14a2 2 0 0 0 2.75 1.84L20 13.74a2 2 0 0 0 0-3.5L7.75 3.14A2 2 0 0 0 5 4.89\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+    },
+    "pause": {
+      "body": "<g class=\"icon-tabler\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"4\" y=\"4\" width=\"6\" height=\"16\" rx=\"2\"/><rect x=\"14\" y=\"4\" width=\"6\" height=\"16\" rx=\"2\"/></g>"
+    },
+    "star": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m12 17.75l-6.172 3.245l1.179-6.873l-5-4.867l6.9-1l3.086-6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873z\"/>"
+    },
+    "brand-github": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2c2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2a4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6c-.6.6-.6 1.2-.5 2V21\"/>"
+    },
+    "brand-whatsapp": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"m3 21l1.65-3.8a9 9 0 1 1 3.4 2.9z\"/><path d=\"M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0za5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1\"/></g>"
+    },
+    "brand-apple": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M8.286 7.008C5.07 7.008 4 10.238 4 12.928C4 16.157 6.143 21 8.286 21c1.165-.05 1.799-.538 3.214-.538c1.406 0 1.607.538 3.214.538S19 17.771 19 15.619c-.03-.011-2.649-.434-2.679-3.23c-.02-2.335 2.589-3.179 2.679-3.228c-1.096-1.606-3.162-2.113-3.75-2.153c-1.535-.12-3.032 1.077-3.75 1.077c-.729 0-2.036-1.077-3.214-1.077M12 4a2 2 0 0 0 2-2a2 2 0 0 0-2 2\"/>"
+    },
+    "brand-android": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 10v6m16-6v6M7 9h10v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1za5 5 0 0 1 10 0M8 3l1 2m7-2l-1 2M9 18v3m6-3v3\"/>"
+    },
+    "brand-windows": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m17.8 20l-12-1.5c-1-.1-1.8-.9-1.8-1.9V7.4c0-1 .8-1.8 1.8-1.9l12-1.5c1.2-.1 2.2.8 2.2 1.9V18c0 1.2-1.1 2.1-2.2 1.9zM12 5v14m-8-7h16\"/>"
+    },
+    "brand-linux": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M8.5 7a3.5 3.5 0 0 1 7 0c0 2 1.1 3.8 2 5l3 4l-1.5-1c0 3.5-3 6-7 6s-7-2.5-7-6l-1.5 1l3-4c.9-1.2 2-3 2-5\"/><path d=\"m11.25 10l.75-.5l.75.5l-.75.5z\"/></g>"
+    },
+    "device-desktop": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M3 5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm4 15h10m-8-4v4m6-4v4\"/>"
+    },
+    "device-mobile": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zm5-1h2m-1 13v.01\"/>"
+    },
+    "terminal-2": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"m8 9l3 3l-3 3m5 0h3\"/><path d=\"M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/></g>"
+    },
+    "movie": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm4-2v16m8-16v16M4 8h4m-4 8h4m-4-4h16m-4-4h4m-4 8h4\"/>"
+    },
+    "sparkles": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2-2a2 2 0 0 1-2-2a2 2 0 0 1-2 2m0-12a2 2 0 0 1 2 2a2 2 0 0 1 2-2a2 2 0 0 1-2-2a2 2 0 0 1-2 2M9 18a6 6 0 0 1 6-6a6 6 0 0 1-6-6a6 6 0 0 1-6 6a6 6 0 0 1 6 6\"/>"
+    },
+    "download": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5l5-5m-5-7v12\"/>"
+    },
+    "search": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0m18 11l-6-6\"/>"
+    },
+    "calendar-event": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm12-4v4M8 3v4m-4 4h16\"/><path d=\"M8 15h2v2H8z\"/></g>"
+    },
+    "world": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0m.6-3h16.8M3.6 15h16.8\"/><path d=\"M11.5 3a17 17 0 0 0 0 18m1-18a17 17 0 0 1 0 18\"/></g>"
+    },
+    "arrow-up-right": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M17 7L7 17M8 7h9v9\"/>"
+    },
+    "arrow-down": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 5v14m6-6l-6 6m-6-6l6 6\"/>"
+    },
+    "arrow-right": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 12h14m-6 6l6-6m-6-6l6 6\"/>"
+    },
+    "sun": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0m-5 0h1m8-9v1m8 8h1m-9 8v1M5.6 5.6l.7.7m12.1-.7l-.7.7m0 11.4l.7.7m-12.1-.7l-.7.7\"/>"
+    },
+    "moon": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 3h.393a7.5 7.5 0 0 0 7.92 12.446A9 9 0 1 1 12 2.992z\"/>"
+    },
+    "menu-2": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 6h16M4 12h16M4 18h16\"/>"
+    },
+    "x": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 6L6 18M6 6l12 12\"/>"
+    },
+    "copy": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z\"/><path d=\"M4.012 16.737A2 2 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1\"/></g>"
+    },
+    "check": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m5 12l5 5L20 7\"/>"
+    },
+    "chevron-right": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m9 6l6 6l-6 6\"/>"
+    },
+    "chevron-left": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m15 6l-6 6l6 6\"/>"
+    },
+    "external-link": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6m-7 1l9-9m-5 0h5v5\"/>"
+    },
+    "refresh": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4\"/>"
+    },
+    "shield-check": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M11.46 20.846A12 12 0 0 1 3.5 6A12 12 0 0 0 12 3a12 12 0 0 0 8.5 3a12 12 0 0 1-.09 7.06M15 19l2 2l4-4\"/>"
+    },
+    "heart": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M19.5 12.572L12 20l-7.5-7.428A5 5 0 1 1 12 6.006a5 5 0 1 1 7.5 6.572\"/>"
+    },
+    "ticket": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15 5v2m0 4v2m0 4v2M5 5h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7a2 2 0 0 1 2-2\"/>"
+    },
+    "bolt": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M13 3v7h6l-8 11v-7H5z\"/>"
+    },
+    "subtitles": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 5a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM7 15h5m3 0h2m0-3h-3m-3 0h-1\"/>"
+    },
+    "broadcast": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M18.364 19.364a9 9 0 1 0-12.728 0\"/><path d=\"M15.536 16.536a5 5 0 1 0-7.072 0\"/><path d=\"M11 13a1 1 0 1 0 2 0a1 1 0 1 0-2 0\"/></g>"
+    },
+    "device-tv": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm13-6l-4 4l-4-4\"/>"
+    },
+    "player-play": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M7 4v16l13-8z\"/>"
+    },
+    "headphones": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M4 15a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm11 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z\"/><path d=\"M4 15v-3a8 8 0 0 1 16 0v3\"/></g>"
+    },
+    "clock": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0\"/><path d=\"M12 7v5l3 3\"/></g>"
+    },
+    "user": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M8 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2\"/>"
+    },
+    "code": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m7 8l-4 4l4 4m10-8l4 4l-4 4M14 4l-4 16\"/>"
+    },
+    "layout-grid": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zm10 0a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM4 15a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zm10 0a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z\"/>"
+    },
+    "devices": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M13 9a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1z\"/><path d=\"M18 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h9m3-9h2\"/></g>"
+    },
+    "maximize": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 8V6a2 2 0 0 1 2-2h2M4 16v2a2 2 0 0 0 2 2h2m8-16h2a2 2 0 0 1 2 2v2m-4 12h2a2 2 0 0 0 2-2v-2\"/>"
+    },
+    "volume": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15 8a5 5 0 0 1 0 8m2.7-11a9 9 0 0 1 0 14M6 15H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h2l3.5-4.5A.8.8 0 0 1 11 5v14a.8.8 0 0 1-1.5.5z\"/>"
+    },
+    "gift": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M3 9a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm9-1v13\"/><path d=\"M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7m2.5-4a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5a2.5 2.5 0 0 1 0 5\"/></g>"
+    },
+    "close": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M18 6L6 18M6 6l12 12\"/>"
+    },
+    "external": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6m-7 1l9-9m-5 0h5v5\"/>"
+    },
+    "chevron": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"m9 6l6 6l-6 6\"/>"
+    },
+    "tv": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm13-6l-4 4l-4-4\"/>"
+    },
+    "community": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M19.5 12.572L12 20l-7.5-7.428A5 5 0 1 1 12 6.006a5 5 0 1 1 7.5 6.572\"/>"
+    },
+    "donate": {
+      "body": "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\"><path d=\"M3 9a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm9-1v13\"/><path d=\"M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7m2.5-4a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5a2.5 2.5 0 0 1 0 5\"/></g>"
+    },
+    "pypi": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M17 7L7 17M8 7h9v9\"/>"
+    },
+    "reload": {
+      "body": "<path fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4m-4 4a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4\"/>"
+    }
+  },
+  "lastModified": 1798175033,
+  "updatedAt": "2026-12-25T05:03:53.361Z",
+  "metadata": {
+    "play": {
+      "rule": "Lancer la vidéo ou la démo. Ne pas utiliser pour ouvrir un menu ou naviguer.",
+      "source": "tabler",
+      "origin": "tabler:play",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "pause": {
+      "rule": "Mettre en pause l’animation ou la lecture. Ne pas utiliser pour arrêter définitivement.",
+      "source": "tabler",
+      "origin": "tabler:pause",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "star": {
+      "rule": "GitHub, favoris et mises en avant. Utiliser pour une étoile réelle, pas pour une note de film.",
+      "source": "tabler",
+      "origin": "tabler:star",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "brand-github": {
+      "rule": "Lien ou action vers GitHub (dépôt, étoiles, code source). Ne pas utiliser pour un autre réseau ou pour un simple bouton de partage.",
+      "source": "tabler",
+      "origin": "tabler:brand-github",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.272Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "brand-whatsapp": {
+      "rule": "Lien ou action vers WhatsApp, groupe ou contact. Ne pas utiliser pour le support par e-mail.",
+      "source": "tabler",
+      "origin": "tabler:brand-whatsapp",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.284Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "brand-apple": {
+      "rule": "Téléchargement ou plateforme Apple (iPhone, iPad, macOS). Ne pas utiliser pour un autre système.",
+      "source": "tabler",
+      "origin": "tabler:brand-apple",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.295Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "brand-android": {
+      "rule": "Téléchargement ou plateforme Android. Ne pas utiliser pour iOS ou pour un autre système.",
+      "source": "tabler",
+      "origin": "tabler:brand-android",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.306Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "brand-windows": {
+      "rule": "Téléchargement ou plateforme Windows. Ne pas utiliser pour un autre système.",
+      "source": "tabler",
+      "origin": "tabler:brand-windows",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.316Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "brand-linux": {
+      "rule": "Téléchargement ou plateforme Linux. Ne pas utiliser pour macOS ou Windows.",
+      "source": "tabler",
+      "origin": "tabler:brand-linux",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.327Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "device-desktop": {
+      "rule": "Application de bureau ou affichage desktop. Ne pas utiliser pour un téléphone ou un téléviseur.",
+      "source": "tabler",
+      "origin": "tabler:device-desktop",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.338Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "device-mobile": {
+      "rule": "Téléphone ou interface mobile. Ne pas utiliser pour un écran de bureau.",
+      "source": "tabler",
+      "origin": "tabler:device-mobile",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.350Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "terminal-2": {
+      "rule": "Client terminal, commandes et copie CLI. Ne pas utiliser pour l’application graphique.",
+      "source": "tabler",
+      "origin": "tabler:terminal-2",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T05:03:53.361Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "movie": {
+      "rule": "Films, catalogue et lecture. Ne pas utiliser pour les séries ou les réglages.",
+      "source": "tabler",
+      "origin": "tabler:movie",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "sparkles": {
+      "rule": "Nouveautés, sélection ou effet décoratif. Ne pas utiliser comme action principale.",
+      "source": "tabler",
+      "origin": "tabler:sparkles",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "download": {
+      "rule": "Téléchargement d’un paquet ou d’un fichier. Ne pas utiliser pour la lecture en streaming.",
+      "source": "tabler",
+      "origin": "tabler:download",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "search": {
+      "rule": "Recherche dans le catalogue ou le site. Ne pas utiliser pour un filtre.",
+      "source": "tabler",
+      "origin": "tabler:search",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "calendar-event": {
+      "rule": "Programme, calendrier ou sortie hebdomadaire. Ne pas utiliser pour l’historique.",
+      "source": "tabler",
+      "origin": "tabler:calendar-event",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "world": {
+      "rule": "Langue, pays ou sources internationales. Ne pas utiliser pour un réglage de réseau.",
+      "source": "tabler",
+      "origin": "tabler:world",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "arrow-up-right": {
+      "rule": "Ouvrir un lien externe ou monter. Ne pas utiliser pour la navigation interne.",
+      "source": "tabler",
+      "origin": "tabler:arrow-up-right",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "arrow-down": {
+      "rule": "Aller vers le contenu ou télécharger. Ne pas utiliser pour un lien externe.",
+      "source": "tabler",
+      "origin": "tabler:arrow-down",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "arrow-right": {
+      "rule": "Continuer ou étape suivante. Ne pas utiliser pour un retour.",
+      "source": "tabler",
+      "origin": "tabler:arrow-right",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "sun": {
+      "rule": "Thème clair. Ne pas utiliser comme étoile ou météo.",
+      "source": "tabler",
+      "origin": "tabler:sun",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "moon": {
+      "rule": "Thème sombre. Ne pas utiliser comme étoile ou météo.",
+      "source": "tabler",
+      "origin": "tabler:moon",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "menu-2": {
+      "rule": "Ouvrir le menu mobile. Ne pas utiliser pour un lien unique.",
+      "source": "tabler",
+      "origin": "tabler:menu-2",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "x": {
+      "rule": "Fermer un panneau, une lightbox ou un menu. Ne pas utiliser pour supprimer une donnée.",
+      "source": "tabler",
+      "origin": "tabler:x",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "copy": {
+      "rule": "Copier une commande ou un lien. Ne pas utiliser pour un téléchargement.",
+      "source": "tabler",
+      "origin": "tabler:copy",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "check": {
+      "rule": "Confirmation ou état validé. Ne pas utiliser pour une action à venir.",
+      "source": "tabler",
+      "origin": "tabler:check",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "chevron-right": {
+      "rule": "Ouvrir une carte ou une section. Ne pas utiliser pour un lien externe.",
+      "source": "tabler",
+      "origin": "tabler:chevron-right",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "chevron-left": {
+      "rule": "Revenir en arrière ou image précédente. Ne pas utiliser pour un lien externe.",
+      "source": "tabler",
+      "origin": "tabler:chevron-left",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "external-link": {
+      "rule": "Ouvrir une ressource externe. Ne pas utiliser pour la navigation interne.",
+      "source": "tabler",
+      "origin": "tabler:external-link",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "refresh": {
+      "rule": "Re-signer, actualiser ou relancer. Ne pas utiliser pour un simple rechargement visuel.",
+      "source": "tabler",
+      "origin": "tabler:refresh",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "shield-check": {
+      "rule": "Confiance, sécurité ou certificat. Ne pas utiliser comme bouclier décoratif.",
+      "source": "tabler",
+      "origin": "tabler:shield-check",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "heart": {
+      "rule": "Soutenir, remercier ou favoris. Ne pas utiliser pour un don financier seul.",
+      "source": "tabler",
+      "origin": "tabler:heart",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "ticket": {
+      "rule": "Accès, billet ou support. Ne pas utiliser pour un abonnement inexistant.",
+      "source": "tabler",
+      "origin": "tabler:ticket",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "bolt": {
+      "rule": "Performance, rapidité ou live. Ne pas utiliser comme action de lecture.",
+      "source": "tabler",
+      "origin": "tabler:bolt",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "subtitles": {
+      "rule": "Sous-titres ou langues de contenu. Ne pas utiliser pour la langue de l’interface.",
+      "source": "tabler",
+      "origin": "tabler:subtitles",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "broadcast": {
+      "rule": "Matchs en direct, TV ou diffusion. Ne pas utiliser pour un film à la demande.",
+      "source": "tabler",
+      "origin": "tabler:broadcast",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "device-tv": {
+      "rule": "Android TV, Chromecast ou téléviseur. Ne pas utiliser pour un moniteur de bureau.",
+      "source": "tabler",
+      "origin": "tabler:device-tv",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "player-play": {
+      "rule": "Lire un média ou une démo. Ne pas utiliser pour un menu.",
+      "source": "tabler",
+      "origin": "tabler:player-play",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "headphones": {
+      "rule": "Audio, musique ou casque. Ne pas utiliser pour le support.",
+      "source": "tabler",
+      "origin": "tabler:headphones",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "clock": {
+      "rule": "Temps, durée ou 7 jours. Ne pas utiliser pour un historique.",
+      "source": "tabler",
+      "origin": "tabler:clock",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "user": {
+      "rule": "Compte, profil ou utilisateur. Ne pas utiliser pour un personnage de film.",
+      "source": "tabler",
+      "origin": "tabler:user",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "code": {
+      "rule": "Code source, GPLv3 ou développement. Ne pas utiliser pour un terminal.",
+      "source": "tabler",
+      "origin": "tabler:code",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "layout-grid": {
+      "rule": "Grille de fonctionnalités ou catalogue. Ne pas utiliser pour une liste de téléchargements.",
+      "source": "tabler",
+      "origin": "tabler:layout-grid",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "devices": {
+      "rule": "Multi-plateforme ou plusieurs écrans. Ne pas utiliser pour un appareil unique.",
+      "source": "tabler",
+      "origin": "tabler:devices",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "maximize": {
+      "rule": "Agrandir une image ou une démo. Ne pas utiliser pour un téléchargement.",
+      "source": "tabler",
+      "origin": "tabler:maximize",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "volume": {
+      "rule": "Son de la démo ou volume. Ne pas utiliser pour les sous-titres.",
+      "source": "tabler",
+      "origin": "tabler:volume",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "gift": {
+      "rule": "Don, soutien ou cadeau. Ne pas utiliser pour un téléchargement payant.",
+      "source": "tabler",
+      "origin": "tabler:gift",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "close": {
+      "rule": "Fermer un panneau, une lightbox ou un menu. Ne pas utiliser pour supprimer une donnée.",
+      "source": "tabler",
+      "origin": "tabler:x",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "external": {
+      "rule": "Ouvrir une ressource externe. Ne pas utiliser pour la navigation interne.",
+      "source": "tabler",
+      "origin": "tabler:external-link",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "chevron": {
+      "rule": "Ouvrir une carte ou une section. Ne pas utiliser pour un lien externe.",
+      "source": "tabler",
+      "origin": "tabler:chevron-right",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "tv": {
+      "rule": "Android TV, Chromecast ou téléviseur. Ne pas utiliser pour un moniteur de bureau.",
+      "source": "tabler",
+      "origin": "tabler:device-tv",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "community": {
+      "rule": "Soutenir, remercier ou favoris. Ne pas utiliser pour un don financier seul.",
+      "source": "tabler",
+      "origin": "tabler:heart",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "donate": {
+      "rule": "Don, soutien ou cadeau. Ne pas utiliser pour un téléchargement payant.",
+      "source": "tabler",
+      "origin": "tabler:gift",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "pypi": {
+      "rule": "Ouvrir un lien externe ou monter. Ne pas utiliser pour la navigation interne.",
+      "source": "tabler",
+      "origin": "tabler:arrow-up-right",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    },
+    "reload": {
+      "rule": "Re-signer, actualiser ou relancer. Ne pas utiliser pour un simple rechargement visuel.",
+      "source": "tabler",
+      "origin": "tabler:refresh",
+      "license": "MIT",
+      "palette": [
+        "currentColor"
+      ],
+      "createdAt": "2026-12-25T04:49:38.553752Z",
+      "updatedAt": "2026-12-25T04:49:38.553752Z",
+      "version": 1,
+      "pushed": 1
+    }
+  },
+  "formatVersion": 12
+}

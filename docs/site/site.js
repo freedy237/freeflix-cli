@@ -4,331 +4,403 @@
   const root = document.documentElement;
   const $ = (sel, scope = document) => scope.querySelector(sel);
   const $$ = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
-  const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const finePointer = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   let currentLang = root.lang === 'en' ? 'en' : 'fr';
   let menuOpen = false;
+  let paused = root.classList.contains('motion-paused');
   let starTotal = null;
+  let activePlatform = 'windows';
+  let activeShowreel = 'app';
   let lightboxKey = '';
+  let copyTimer = null;
 
-  const translations = {
-    fr: {
-      'meta.title': 'FreeFlix — Films, séries, animes et matchs. Gratuit, sans compte.',
-      'meta.description': 'FreeFlix : films, séries, animes et matchs en direct. Application desktop/mobile et terminal, gratuite, sans compte, sans pub, sans abonnement.',
-      'skip': 'Aller au contenu',
-      'nav.features': 'Fonctionnalités',
-      'nav.showcase': 'En images',
-      'nav.download': 'Télécharger',
-      'nav.community': 'Communauté',
-      'nav.faq': 'FAQ',
-      'nav.download_mobile': 'Télécharger FreeFlix',
-      'nav.star': 'Étoile',
-      'nav.star_aria': 'Mettre une étoile à FreeFlix sur GitHub',
-      'nav.lang_aria': 'Changer de langue',
-      'nav.main_aria': 'Navigation',
-      'nav.mobile_aria': 'Navigation mobile',
-      'nav.menu_open': 'Ouvrir le menu',
-      'nav.menu_close': 'Fermer le menu',
-      'theme.to_light': 'Activer le thème clair',
-      'theme.to_dark': 'Activer le thème sombre',
-      'hero.eyebrow': 'Open source · Gratuit · Sans compte',
-      'hero.title': 'Tout ce que tu aimes regarder,<br><em>sans compte, sans pub.</em>',
-      'hero.lead': 'Films, séries, animes et matchs en direct. FreeFlix réunit l’application desktop/mobile et le terminal, avec tes sources, ton historique et tes téléchargements.',
-      'hero.download': 'Télécharger FreeFlix',
-      'hero.whatsapp': 'Rejoindre WhatsApp',
-      'hero.badge1': 'GPLv3',
-      'hero.badge2': 'Sans télémétrie',
-      'hero.badge3': 'Sans inscription',
-      'hero.note': 'Windows, macOS, Linux, Android, iPhone et terminal.',
-      'hero.visual_aria': 'Aperçu de FreeFlix',
-      'hero.chip': '2 clients, une seule mémoire',
-      'hero.window': 'FreeFlix · accueil',
-      'hero.image_alt': 'Accueil de l’application FreeFlix',
-      'hero.phone_alt': 'FreeFlix sur téléphone',
-      'stats.clients': 'clients · app + terminal',
-      'stats.platforms': 'systèmes couverts',
-      'stats.ads': 'pub, compte, abonnement',
-      'stats.sources': 'sources dans le terminal',
-      'features.kicker': 'Pourquoi FreeFlix',
-      'features.title': 'Une app pensée pour regarder, pas pour te vendre.',
-      'features.sub': 'Deux clients, une seule expérience. Le même historique, la même reprise, les mêmes réglages.',
-      'features.f1.title': 'Deux clients, une mémoire',
-      'features.f1.text': 'L’application et le terminal partagent l’historique, la reprise de lecture, les réglages et les téléchargements.',
-      'features.f2.title': 'Sans compte, sans pub',
-      'features.f2.text': 'Pas d’inscription, pas de publicité, pas d’abonnement. Tu ouvres, tu regardes.',
-      'features.f3.title': 'Fiches complètes',
-      'features.f3.text': 'Synopsis, genres, année, casting, saisons et langues : tout ce qu’il faut pour choisir.',
-      'features.f4.title': 'Téléchargements',
-      'features.f4.text': 'Télécharge un film, un épisode ou une saison entière. Reprise après coupure, fichiers rangés, lecture hors ligne.',
-      'features.f5.title': 'Live, programme et TV',
-      'features.f5.text': 'Animes de la semaine, matchs en direct, chaînes du monde, Chromecast et DLNA.',
-      'features.f6.title': 'Ouvert, pour toujours',
-      'features.f6.text': 'Code source sous GPLv3, sans télémétrie. Les sources et les lecteurs évoluent avec la communauté.',
-      'showcase.kicker': 'En images',
-      'showcase.title': 'Regarde FreeFlix en action.',
-      'showcase.sub': 'Des vidéos et des captures réelles de l’application et du terminal.',
-      'showcase.app.tag': 'Application',
-      'showcase.app.title': 'L’application',
-      'showcase.app.desc': 'Desktop, Android, iPhone : fiches complètes, lecteur, programme, téléchargements.',
-      'showcase.app.aria': 'Démo de l’application FreeFlix',
-      'showcase.cli.tag': 'Terminal',
-      'showcase.cli.title': 'Le terminal',
-      'showcase.cli.desc': 'La TUI historique : 10 sources, torrents, Live TV, Anime4K et diagnostic.',
-      'showcase.cli.aria': 'Démo du terminal FreeFlix',
-      'gallery.title': 'Galerie',
-      'gallery.sub': 'Clique sur une image pour l’agrandir.',
-      'gallery.zoom': 'Agrandir l’image',
-      'gallery.close': 'Fermer',
-      'gallery.tag.home': 'Accueil',
-      'gallery.tag.search': 'Recherche',
-      'gallery.tag.schedule': 'Programme',
-      'gallery.tag.cli': 'Terminal',
-      'gallery.tag.phone': 'Téléphone',
-      'gallery.alt.home': 'Accueil de l’application FreeFlix',
-      'gallery.alt.search': 'Recherche multi-sources avec filtres et affiches',
-      'gallery.alt.schedule': 'Programme des animes et matchs',
-      'gallery.alt.cli': 'Interface terminal FreeFlix',
-      'gallery.alt.phone': 'FreeFlix sur téléphone',
-      'gallery.cap.home': 'Accueil de l’application FreeFlix',
-      'gallery.cap.search': 'Recherche multi-sources avec filtres et affiches',
-      'gallery.cap.schedule': 'Programme : animes de la semaine et matchs',
-      'gallery.cap.cli': 'Interface terminal FreeFlix',
-      'gallery.cap.phone': 'FreeFlix sur téléphone : accueil, fiche, programme et téléchargements',
-      'download.kicker': 'Télécharger',
-      'download.title': 'Ton prochain film commence ici.',
-      'download.sub': 'Choisis ta plateforme. Aucun compte, aucun paiement.',
-      'download.version': 'Dernière version publiée :',
-      'download.recommended': 'Recommandé pour ton appareil',
-      'download.more': 'Toutes les versions',
-      'download.signature': 'Les installateurs Windows et macOS ne sont pas signés. SmartScreen ou Gatekeeper demandent une confirmation. Les versions ARM sont disponibles dans la release ARM.',
-      'download.windows.desc': 'Windows 10/11 · x64',
-      'download.windows.primary': 'Installer Windows (x64)',
-      'download.windows.secondary': 'Windows 11 ARM64',
-      'download.windows.note': 'Installateur non signé : SmartScreen peut demander une confirmation.',
-      'download.mac.desc': 'Apple Silicon',
-      'download.mac.primary': 'Télécharger le DMG',
-      'download.mac.note': 'Non signé : Gatekeeper peut demander une confirmation.',
-      'download.linux.desc': 'Debian, Ubuntu, Fedora',
-      'download.linux.primary': '.deb amd64',
-      'download.linux.secondary': '.rpm x86_64',
-      'download.linux.arm': 'Linux ARM64',
-      'download.linux.note': 'Le RPM dépend de gtk3, mpv-libs, ffmpeg et yt-dlp (RPM Fusion).',
-      'download.android.desc': 'Android 7 ou plus récent',
-      'download.android.primary': 'Télécharger l’APK',
-      'download.android.note': 'APK de préversion signé debug.',
-      'download.ios.desc': 'iOS 15 ou plus récent',
-      'download.ios.primary': 'Télécharger l’IPA',
-      'download.ios.guide': 'Guide d’installation iPhone (PDF)',
-      'download.ios.note': 'Avec un Apple ID gratuit, l’app expire après 7 jours. Re-signez-la avec iloader avant expiration.',
-      'download.cli.title': 'FreeFlix CLI',
-      'download.cli.desc': 'Le client historique : 10 sources, torrents, Live TV, Anime4K et notifications.',
-      'download.cli.desc2': 'Le client historique, complet : 10 sources, torrents, Live TV, Anime4K et notifications.',
-      'download.cli.link': 'Voir sur PyPI',
-      'download.cli.install': 'Installer avec uv :',
-      'download.cli.note': 'Nécessite Python 3.9+ et uv. Une seule commande installe le CLI.',
-      'download.cli.note2': 'Le CLI s’installe avec une seule commande.',
-      'download.cli.copy': 'Copier',
-      'download.cli.copied': 'Copié !',
-      'community.kicker': 'Communauté',
-      'community.title': 'FreeFlix grandit avec vous.',
-      'community.sub': 'Un bug, une idée, un retour ? Le groupe WhatsApp est le point de rencontre.',
-      'community.whatsapp.title': 'Groupe WhatsApp',
-      'community.whatsapp.text': 'Entraide, retours, annonces et nouvelles versions. Rejoins la communauté.',
-      'community.whatsapp.button': 'Rejoindre le groupe',
-      'community.github.title': 'GitHub',
-      'community.github.text': 'Le code est ouvert. Une étoile aide le projet à être visible.',
-      'community.github.button': 'Mettre une étoile',
-      'community.github.aria': 'Mettre une étoile au projet FreeFlix sur GitHub',
-      'community.donate.title': 'Faire un don',
-      'community.donate.text': 'FreeFlix est gratuit et le restera. Pour soutenir le projet, contacte l’administrateur du groupe WhatsApp.',
-      'community.donate.button': 'Contacter l’admin',
-      'community.donate.note': 'Aucun paiement n’est demandé sur ce site.',
-      'faq.kicker': 'Questions fréquentes',
-      'faq.title': 'Tout ce qu’il faut savoir.',
-      'faq.q1': 'FreeFlix est-il vraiment gratuit ?',
-      'faq.a1': 'Oui. Pas de compte, pas de publicité, pas d’abonnement. Tu peux soutenir le projet par un don facultatif en contactant l’administrateur du groupe WhatsApp.',
-      'faq.q2': 'Ai-je besoin d’un compte ou d’un abonnement ?',
-      'faq.a2': 'Non. FreeFlix s’utilise sans inscription. Les seules données conservées sont celles de ton historique et de tes réglages, sur ta machine.',
-      'faq.q3': 'FreeFlix héberge-t-il des films ou des séries ?',
-      'faq.a3': 'Non. FreeFlix est un outil de recherche qui affiche des liens et des métadonnées provenant de sites tiers indépendants. Il n’héberge aucun média.',
-      'faq.q4': 'Pourquoi l’app iPhone expire-t-elle après 7 jours ?',
-      'faq.a4': 'Avec un Apple ID gratuit, le certificat de développement est valable 7 jours. L’app doit être re-signée avec iloader avant expiration. Le <a href="FreeFlix-iPhone-Install-Guide.pdf">guide PDF</a> détaille la procédure.',
-      'faq.q5': 'Pourquoi Windows ou macOS affiche-t-il un avertissement ?',
-      'faq.a5': 'Les installateurs ne sont pas signés. SmartScreen et Gatekeeper demandent une confirmation. Le code reste ouvert et vérifiable sur GitHub.',
-      'faq.q6': 'Puis-je contribuer ?',
-      'faq.a6': 'Oui. Ouvre une issue ou une pull request sur GitHub, mets une étoile au projet, ou rejoins le groupe WhatsApp pour en parler.',
-      'footer.tagline': 'Films, séries, animes et matchs. Gratuit, ouvert, sans compte.',
-      'footer.releases': 'Versions',
-      'footer.license': 'Licence',
-      'footer.disclaimer': '<strong>FreeFlix n’héberge aucun média.</strong> Il affiche des liens et des métadonnées provenant de sites tiers indépendants. L’utilisateur reste responsable du respect des lois de son pays.',
-      'footer.rights': 'FreeFlix · 2025',
-      'footer.made': 'GPLv3 · Fait avec soin.',
-      'backtotop': 'Revenir en haut'
-    },
-    en: {
-      'meta.title': 'FreeFlix — Movies, series, anime and matches. Free, no account.',
-      'meta.description': 'FreeFlix: movies, series, anime and live matches. Desktop/mobile app and terminal, free, no account, no ads, no subscription.',
-      'skip': 'Skip to content',
-      'nav.features': 'Features',
-      'nav.showcase': 'See it',
-      'nav.download': 'Download',
-      'nav.community': 'Community',
-      'nav.faq': 'FAQ',
-      'nav.download_mobile': 'Download FreeFlix',
-      'nav.star': 'Star',
-      'nav.star_aria': 'Star FreeFlix on GitHub',
-      'nav.lang_aria': 'Switch language',
-      'nav.main_aria': 'Navigation',
-      'nav.mobile_aria': 'Mobile navigation',
-      'nav.menu_open': 'Open menu',
-      'nav.menu_close': 'Close menu',
-      'theme.to_light': 'Switch to light theme',
-      'theme.to_dark': 'Switch to dark theme',
-      'hero.eyebrow': 'Open source · Free · No account',
-      'hero.title': 'Everything you love to watch,<br><em>no account, no ads.</em>',
-      'hero.lead': 'Movies, series, anime and live matches. FreeFlix brings together the desktop/mobile app and the terminal, with your sources, history and downloads.',
-      'hero.download': 'Download FreeFlix',
-      'hero.whatsapp': 'Join WhatsApp',
-      'hero.badge1': 'GPLv3',
-      'hero.badge2': 'No telemetry',
-      'hero.badge3': 'No sign-up',
-      'hero.note': 'Windows, macOS, Linux, Android, iPhone and terminal.',
-      'hero.visual_aria': 'FreeFlix preview',
-      'hero.chip': '2 clients, one memory',
-      'hero.window': 'FreeFlix · home',
-      'hero.image_alt': 'FreeFlix app home',
-      'hero.phone_alt': 'FreeFlix on a phone',
-      'stats.clients': 'clients · app + terminal',
-      'stats.platforms': 'platforms covered',
-      'stats.ads': 'ads, account, subscription',
-      'stats.sources': 'sources in the terminal',
-      'features.kicker': 'Why FreeFlix',
-      'features.title': 'An app made for watching, not for selling you.',
-      'features.sub': 'Two clients, one experience. The same history, the same resume point, the same settings.',
-      'features.f1.title': 'Two clients, one memory',
-      'features.f1.text': 'The app and the terminal share history, playback position, settings and downloads.',
-      'features.f2.title': 'No account, no ads',
-      'features.f2.text': 'No sign-up, no advertising, no subscription. Open it and watch.',
-      'features.f3.title': 'Complete pages',
-      'features.f3.text': 'Synopsis, genres, year, cast, seasons and languages: everything you need to choose.',
-      'features.f4.title': 'Downloads',
-      'features.f4.text': 'Download a movie, an episode or a whole season. Resume after a cut, organised files, offline playback.',
-      'features.f5.title': 'Live, schedule and TV',
-      'features.f5.text': 'Anime of the week, live matches, channels from around the world, Chromecast and DLNA.',
-      'features.f6.title': 'Open, forever',
-      'features.f6.text': 'GPLv3 source code, no telemetry. Sources and players evolve with the community.',
-      'showcase.kicker': 'See it in action',
-      'showcase.title': 'See FreeFlix in action.',
-      'showcase.sub': 'Videos and real captures of the app and the terminal.',
-      'showcase.app.tag': 'App',
-      'showcase.app.title': 'The app',
-      'showcase.app.desc': 'Desktop, Android, iPhone: complete pages, player, schedule, downloads.',
-      'showcase.app.aria': 'FreeFlix app demo',
-      'showcase.cli.tag': 'Terminal',
-      'showcase.cli.title': 'The terminal',
-      'showcase.cli.desc': 'The historic TUI: 10 sources, torrents, Live TV, Anime4K and diagnostics.',
-      'showcase.cli.aria': 'FreeFlix terminal demo',
-      'gallery.title': 'Gallery',
-      'gallery.sub': 'Click an image to enlarge it.',
-      'gallery.zoom': 'Enlarge image',
-      'gallery.close': 'Close',
-      'gallery.tag.home': 'Home',
-      'gallery.tag.search': 'Search',
-      'gallery.tag.schedule': 'Schedule',
-      'gallery.tag.cli': 'Terminal',
-      'gallery.tag.phone': 'Phone',
-      'gallery.alt.home': 'FreeFlix app home',
-      'gallery.alt.search': 'Multi-source search with filters and posters',
-      'gallery.alt.schedule': 'Anime and matches schedule',
-      'gallery.alt.cli': 'FreeFlix terminal interface',
-      'gallery.alt.phone': 'FreeFlix on a phone',
-      'gallery.cap.home': 'FreeFlix app home',
-      'gallery.cap.search': 'Multi-source search with filters and posters',
-      'gallery.cap.schedule': 'Schedule: anime of the week and matches',
-      'gallery.cap.cli': 'FreeFlix terminal interface',
-      'gallery.cap.phone': 'FreeFlix on a phone: home, details, schedule and downloads',
-      'download.kicker': 'Download',
-      'download.title': 'Your next movie starts here.',
-      'download.sub': 'Choose your platform. No account, no payment.',
-      'download.version': 'Latest published version:',
-      'download.recommended': 'Recommended for your device',
-      'download.more': 'All releases',
-      'download.signature': 'The Windows and macOS installers are not signed. SmartScreen or Gatekeeper will ask for confirmation. ARM builds are in the ARM release.',
-      'download.windows.desc': 'Windows 10/11 · x64',
-      'download.windows.primary': 'Install Windows (x64)',
-      'download.windows.secondary': 'Windows 11 ARM64',
-      'download.windows.note': 'Unsigned installer: SmartScreen may ask for confirmation.',
-      'download.mac.desc': 'Apple Silicon',
-      'download.mac.primary': 'Download DMG',
-      'download.mac.note': 'Unsigned: Gatekeeper may ask for confirmation.',
-      'download.linux.desc': 'Debian, Ubuntu, Fedora',
-      'download.linux.primary': '.deb amd64',
-      'download.linux.secondary': '.rpm x86_64',
-      'download.linux.arm': 'Linux ARM64',
-      'download.linux.note': 'The RPM package depends on gtk3, mpv-libs, ffmpeg and yt-dlp (RPM Fusion).',
-      'download.android.desc': 'Android 7 or newer',
-      'download.android.primary': 'Download APK',
-      'download.android.note': 'Preview APK signed with a debug key.',
-      'download.ios.desc': 'iOS 15 or newer',
-      'download.ios.primary': 'Download IPA',
-      'download.ios.guide': 'iPhone installation guide (PDF)',
-      'download.ios.note': 'With a free Apple ID, the app expires after 7 days. Re-sign it with iloader before it expires.',
-      'download.cli.title': 'FreeFlix CLI',
-      'download.cli.desc': 'The historic client: 10 sources, torrents, Live TV, Anime4K and notifications.',
-      'download.cli.desc2': 'The full historic client: 10 sources, torrents, Live TV, Anime4K and notifications.',
-      'download.cli.link': 'View on PyPI',
-      'download.cli.install': 'Install with uv:',
-      'download.cli.note': 'Requires Python 3.9+ and uv. One command installs the CLI.',
-      'download.cli.note2': 'The CLI installs with a single command.',
-      'download.cli.copy': 'Copy',
-      'download.cli.copied': 'Copied!',
-      'community.kicker': 'Community',
-      'community.title': 'FreeFlix grows with you.',
-      'community.sub': 'A bug, an idea, feedback? The WhatsApp group is where we meet.',
-      'community.whatsapp.title': 'WhatsApp group',
-      'community.whatsapp.text': 'Help, feedback, announcements and new versions. Join the community.',
-      'community.whatsapp.button': 'Join the group',
-      'community.github.title': 'GitHub',
-      'community.github.text': 'The code is open. A star helps the project get noticed.',
-      'community.github.button': 'Star the project',
-      'community.github.aria': 'Star the FreeFlix project on GitHub',
-      'community.donate.title': 'Donate',
-      'community.donate.text': 'FreeFlix is free and will stay free. To support the project, contact the WhatsApp group admin.',
-      'community.donate.button': 'Contact the admin',
-      'community.donate.note': 'No payment is requested on this site.',
-      'faq.kicker': 'Frequently asked questions',
-      'faq.title': 'Everything you need to know.',
-      'faq.q1': 'Is FreeFlix really free?',
-      'faq.a1': 'Yes. No account, no advertising, no subscription. You can support the project with an optional donation by contacting the WhatsApp group admin.',
-      'faq.q2': 'Do I need an account or a subscription?',
-      'faq.a2': 'No. FreeFlix works without sign-up. The only data kept is your history and settings, on your machine.',
-      'faq.q3': 'Does FreeFlix host movies or series?',
-      'faq.a3': 'No. FreeFlix is a search tool that shows links and metadata from independent third-party sites. It hosts no media.',
-      'faq.q4': 'Why does the iPhone app expire after 7 days?',
-      'faq.a4': 'With a free Apple ID, the development certificate is valid for 7 days. The app must be re-signed with iloader before it expires. The <a href="FreeFlix-iPhone-Install-Guide.pdf">PDF guide</a> explains the procedure.',
-      'faq.q5': 'Why do Windows or macOS show a warning?',
-      'faq.a5': 'The installers are not signed. SmartScreen and Gatekeeper ask for confirmation. The source remains open and verifiable on GitHub.',
-      'faq.q6': 'Can I contribute?',
-      'faq.a6': 'Yes. Open an issue or a pull request on GitHub, star the project, or join the WhatsApp group to talk about it.',
-      'footer.tagline': 'Movies, series, anime and matches. Free, open, no account.',
-      'footer.releases': 'Releases',
-      'footer.license': 'License',
-      'footer.disclaimer': '<strong>FreeFlix hosts no media.</strong> It displays links and metadata from independent third-party sites. You remain responsible for complying with the laws of your country.',
-      'footer.rights': 'FreeFlix · 2025',
-      'footer.made': 'GPLv3 · Made with care.',
-      'backtotop': 'Back to top'
-    }
+  const fr = {
+    'meta.title': 'FreeFlix — Tout l’écran. Sans billet.',
+    'meta.description': 'FreeFlix : films, séries, animes et matchs en direct. Application desktop/mobile et terminal, gratuite, sans compte, sans publicité, sans abonnement.',
+    'skip': 'Aller au contenu',
+    'nav.aria': 'Navigation',
+    'nav.mobile_aria': 'Navigation mobile',
+    'nav.experience': 'L’expérience',
+    'nav.features': 'Fonctionnalités',
+    'nav.showcase': 'En mouvement',
+    'nav.download': 'Télécharger',
+    'nav.community': 'Communauté',
+    'nav.faq': 'FAQ',
+    'nav.download_cta': 'Installer',
+    'nav.star_aria': 'Mettre une étoile à FreeFlix sur GitHub',
+    'nav.lang_aria': 'Changer de langue',
+    'nav.menu_open': 'Ouvrir le menu',
+    'nav.menu_close': 'Fermer le menu',
+    'theme.to_light': 'Activer le thème clair',
+    'theme.to_dark': 'Activer le thème sombre',
+    'hero.kicker': 'Films · Séries · Animes · Matchs',
+    'hero.title': 'Tout l’écran.<br><em>Sans billet.</em>',
+    'hero.sub': 'FreeFlix réunit films, séries, animes et matchs en direct dans une seule expérience. Deux clients, une mémoire, zéro compte.',
+    'hero.download': 'Installer FreeFlix',
+    'hero.demos': 'Voir les démos',
+    'hero.stars_label': 'sur GitHub',
+    'hero.license': 'GPLv3',
+    'hero.free': 'Sans pub · sans compte',
+    'hero.platforms': 'Windows · macOS · Linux · Android · iPhone · Terminal',
+    'hero.scroll': 'Découvrir',
+    'hero.ring_aria': 'Sélection d’affiches FreeFlix en rotation',
+    'hero.ring_caption': 'Une sélection qui tourne',
+    'hero.pause': 'Pause',
+    'hero.pause_aria': 'Mettre le mouvement en pause',
+    'hero.play': 'Lecture',
+    'hero.play_aria': 'Reprendre le mouvement',
+    'marquee.1': 'Sans compte', 'marquee.2': 'Sans pub', 'marquee.3': 'Sans abonnement',
+    'marquee.4': '10 sources CLI', 'marquee.5': 'GPLv3', 'marquee.6': 'Fait pour regarder',
+    'experience.kicker': 'L’expérience',
+    'experience.title': 'Un seul endroit.<br><em>Tous tes écrans.</em>',
+    'experience.sub': 'Le même film, la même série, le même anime — sur ton ordinateur, ton téléphone et dans ton terminal.',
+    'experience.alt': 'Accueil de l’application FreeFlix',
+    'experience.phone_alt': 'FreeFlix sur téléphone',
+    'experience.chip1': 'Reprendre',
+    'experience.chip2': 'VF · VOSTFR',
+    'experience.stat': 'clients, une seule mémoire',
+    'experience.p1.title': 'Un lecteur qui ne lâche pas.',
+    'experience.p1.text': 'Qualités, sous-titres, reprise, épisode suivant. Quand une source tombe, FreeFlix cherche ailleurs.',
+    'experience.p2.title': 'Une mémoire, deux clients.',
+    'experience.p2.text': 'L’application et le terminal partagent l’historique, la reprise, les réglages et les téléchargements.',
+    'experience.p3.title': 'Des fiches qui donnent envie.',
+    'experience.p3.text': 'Synopsis, genres, casting, saisons, langues : tout est là avant de lancer la lecture.',
+    'experience.cta': 'Explorer les fonctionnalités',
+    'features.kicker': 'Tout y est',
+    'features.title': 'Tout ce qu’il faut,<br><em>rien de plus.</em>',
+    'features.sub': 'Des fiches complètes au direct, du téléchargement à AniList. L’essentiel est là, sans gadget.',
+    'bento.catalog.tag': 'Catalogue',
+    'bento.catalog.title': 'Trouver, puis regarder.',
+    'bento.catalog.text': 'Recherche multi-sources, filtres, affiches. Une fiche complète, puis la lecture.',
+    'bento.download.tag': 'Téléchargements',
+    'bento.download.title': 'Emporter ses films.',
+    'bento.download.text': 'Saisons entières, reprise après coupure, fichiers rangés. Le hors-ligne qui tient ses promesses.',
+    'bento.live.tag': 'Direct',
+    'bento.live.title': 'Le direct, sans attendre.',
+    'bento.live.text': 'Matchs en direct, TV du monde et chaînes favorites.',
+    'bento.live.note': 'En direct',
+    'bento.schedule.tag': 'Programme',
+    'bento.schedule.title': 'Le programme, jour par jour.',
+    'bento.schedule.text': 'Animes de la semaine et matchs à venir, servis au bon moment.',
+    'bento.schedule.alt': 'Programme des animes et matchs',
+    'bento.mobile.tag': 'Partout',
+    'bento.mobile.title': 'Sur tous les écrans.',
+    'bento.mobile.text': 'Windows, macOS, Linux, Android, iPhone. Un seul profil de regard.',
+    'bento.open.tag': 'Open source',
+    'bento.open.title': 'Ouvert, par construction.',
+    'bento.open.text': 'Code GPLv3, zéro télémétrie. Un projet qui se répare et s’améliore avec sa communauté.',
+    'bento.open.stars_label': 'étoiles sur GitHub',
+    'bento.open.cta': 'Voir le code',
+    'showcase.kicker': 'En mouvement',
+    'showcase.title': 'Regarde-le<br><em>bouger.</em>',
+    'showcase.sub': 'Deux démos. Un seul écosystème : l’application et le terminal.',
+    'showcase.tab.app': 'Application',
+    'showcase.tab.cli': 'Terminal',
+    'showcase.tabs_aria': 'Choisir une démo',
+    'showcase.video_aria': 'Démo de FreeFlix',
+    'showcase.app.caption': 'L’application : accueil, recherche, programme, téléchargements.',
+    'showcase.cli.caption': 'Le terminal : 10 sources, TUI, mpv, Anime4K.',
+    'showcase.film_kicker': 'Galerie',
+    'showcase.film_hint': 'Glisse pour parcourir',
+    'film.tag.home': 'Accueil', 'film.tag.search': 'Recherche', 'film.tag.phone': 'Téléphone', 'film.tag.cli': 'Terminal', 'film.tag.schedule': 'Programme',
+    'film.alt.home': 'Accueil de l’application FreeFlix',
+    'film.alt.search': 'Recherche multi-sources avec filtres et affiches',
+    'film.alt.phone': 'FreeFlix sur téléphone',
+    'film.alt.cli': 'Interface terminal FreeFlix',
+    'film.alt.schedule': 'Programme des animes et matchs',
+    'film.cap.home': 'Accueil de l’application FreeFlix',
+    'film.cap.search': 'Recherche multi-sources avec filtres et affiches',
+    'film.cap.phone': 'FreeFlix sur téléphone',
+    'film.cap.cli': 'Interface terminal FreeFlix',
+    'film.cap.schedule': 'Programme : animes de la semaine et matchs',
+    'gallery.zoom': 'Agrandir l’image',
+    'gallery.close': 'Fermer',
+    'download.kicker': 'Prêt à regarder ?',
+    'download.title': 'Télécharge.<br><em>Regarde.</em>',
+    'download.sub': 'Choisis ta plateforme. Aucun compte, aucun paiement.',
+    'download.version_label': 'Version',
+    'download.all': 'Toutes les versions',
+    'download.platforms_aria': 'Plateformes',
+    'platform.windows.kicker': 'Windows · x64',
+    'platform.windows.title': 'Windows',
+    'platform.windows.text': 'L’application complète, pour regarder sur ton PC.',
+    'platform.windows.primary': 'Installer Windows',
+    'platform.windows.secondary': 'Windows 11 ARM64',
+    'platform.windows.note': 'Installateur non signé : SmartScreen peut demander une confirmation.',
+    'platform.windows.alt': 'FreeFlix sur ordinateur',
+    'platform.macos.kicker': 'macOS · Apple Silicon',
+    'platform.macos.title': 'macOS',
+    'platform.macos.text': 'Le même lecteur, taillé pour ton Mac.',
+    'platform.macos.primary': 'Télécharger le DMG',
+    'platform.macos.note': 'Non signé : Gatekeeper peut demander une confirmation.',
+    'platform.macos.alt': 'FreeFlix sur Mac',
+    'platform.linux.kicker': 'Linux · Debian / Ubuntu / Fedora',
+    'platform.linux.title': 'Linux',
+    'platform.linux.text': 'Au choix : le paquet de ta distribution, ou le terminal.',
+    'platform.linux.primary': '.deb amd64',
+    'platform.linux.secondary': '.rpm x86_64',
+    'platform.linux.arm': 'Linux ARM64',
+    'platform.linux.note': 'Le RPM dépend de gtk3, mpv-libs, ffmpeg et yt-dlp (RPM Fusion).',
+    'platform.linux.alt': 'FreeFlix sur Linux',
+    'platform.android.kicker': 'Android · 7 ou plus récent',
+    'platform.android.title': 'Android',
+    'platform.android.text': 'Le catalogue dans ta poche, avec le lecteur mobile.',
+    'platform.android.primary': 'Télécharger l’APK',
+    'platform.android.note': 'APK de préversion signé debug.',
+    'platform.android.alt': 'FreeFlix sur Android',
+    'platform.ios.kicker': 'iPhone · iPad · iOS 15 ou plus récent',
+    'platform.ios.title': 'iPhone / iPad',
+    'platform.ios.text': 'FreeFlix sur iPhone, avec les mises à jour à la main.',
+    'platform.ios.primary': 'Télécharger l’IPA',
+    'platform.ios.guide': 'Guide d’installation',
+    'platform.ios.note': 'Apple ID gratuit : l’app expire après 7 jours. Re-signez-la avec iloader avant expiration.',
+    'platform.ios.alt': 'FreeFlix sur iPhone',
+    'platform.terminal.kicker': 'Terminal · Python 3.9+',
+    'platform.terminal.title': 'FreeFlix CLI',
+    'platform.terminal.text': 'Le client historique : 10 sources, torrents, Live TV, Anime4K.',
+    'platform.terminal.copy': 'Copier la commande',
+    'platform.terminal.copy_label': 'Copier',
+    'platform.terminal.copied': 'Copié !',
+    'platform.terminal.pypi': 'Voir sur PyPI',
+    'platform.terminal.note': 'Une seule commande. Puis lance <code>freeflix</code>.',
+    'platform.terminal.alt': 'Interface terminal FreeFlix',
+    'support.kicker': 'Communauté',
+    'support.title': 'Un projet.<br><em>Une communauté.</em>',
+    'support.sub': 'FreeFlix est ouvert, gratuit, et le restera. Aide-le à grandir.',
+    'support.stars.label': 'étoiles sur GitHub',
+    'support.stars.text': 'Une étoile rend le projet plus visible pour celles et ceux qui cherchent une alternative libre.',
+    'support.stars.button': 'Mettre une étoile',
+    'support.whatsapp.title': 'Le groupe WhatsApp',
+    'support.whatsapp.text': 'Retours, entraide, annonces de versions. Rejoins la conversation.',
+    'support.whatsapp.button': 'Rejoindre',
+    'support.donate.title': 'Faire un don',
+    'support.donate.text': 'FreeFlix n’a pas de paywall. Pour soutenir le projet, contacte l’administrateur du groupe WhatsApp.',
+    'support.donate.button': 'Contacter l’admin',
+    'support.donate.note': 'Aucun paiement n’est demandé sur ce site.',
+    'faq.kicker': 'Questions',
+    'faq.title': 'Tout ce qu’il faut savoir.',
+    'faq.sub': 'FreeFlix est un projet indépendant. Voici les réponses aux questions qu’on nous pose le plus.',
+    'faq.q1': 'FreeFlix est-il vraiment gratuit ?',
+    'faq.a1': 'Oui. Pas de compte, pas de publicité, pas d’abonnement. Les dons restent facultatifs, via l’administrateur du groupe WhatsApp.',
+    'faq.q2': 'D’où viennent les films et séries ?',
+    'faq.a2': 'FreeFlix cherche des liens publics sur des sites tiers indépendants et n’héberge aucun média. L’utilisateur reste responsable du respect des lois de son pays.',
+    'faq.q3': 'Pourquoi l’app iPhone expire-t-elle après 7 jours ?',
+    'faq.a3': 'Avec un Apple ID gratuit, le certificat de développement dure 7 jours. L’app doit être re-signée avec iloader avant expiration. Le <a href="FreeFlix-iPhone-Install-Guide.pdf">guide PDF</a> détaille la procédure.',
+    'faq.q4': 'Pourquoi Windows ou macOS demandent-ils une confirmation ?',
+    'faq.a4': 'Les installateurs ne sont pas signés. SmartScreen et Gatekeeper demandent une confirmation. Le code reste ouvert et vérifiable sur GitHub.',
+    'faq.q5': 'Quels sont les deux clients ?',
+    'faq.a5': '<strong>FreeFlix CLI App</strong> est l’application desktop/mobile. <strong>FreeFlix CLI</strong> est le client terminal, avec les mêmes sources et la même mémoire.',
+    'faq.q6': 'Puis-je contribuer ?',
+    'faq.a6': 'Oui. Ouvre une issue ou une pull request sur GitHub, mets une étoile au projet, ou rejoins le groupe WhatsApp pour en parler.',
+    'footer.tagline': 'Films, séries, animes et matchs. Gratuit, ouvert, sans compte.',
+    'footer.releases': 'Versions',
+    'footer.license': 'Licence',
+    'footer.disclaimer': '<strong>FreeFlix n’héberge aucun média.</strong> Il affiche des liens et des métadonnées provenant de sites tiers indépendants. L’utilisateur reste responsable du respect des lois de son pays.',
+    'footer.rights': 'FreeFlix · 2025',
+    'footer.made': 'GPLv3 · Fait avec soin.',
+    'footer.top': 'Retour en haut',
+    'backtotop': 'Revenir en haut'
   };
 
-  function t(key) {
-    return (translations[currentLang] && translations[currentLang][key]) || translations.fr[key] || key;
-  }
+  const en = {
+    'meta.title': 'FreeFlix — Every screen. No ticket.',
+    'meta.description': 'FreeFlix: movies, series, anime and live matches. Desktop/mobile app and terminal, free, no account, no ads, no subscription.',
+    'skip': 'Skip to content',
+    'nav.aria': 'Navigation',
+    'nav.mobile_aria': 'Mobile navigation',
+    'nav.experience': 'The experience',
+    'nav.features': 'Features',
+    'nav.showcase': 'In motion',
+    'nav.download': 'Download',
+    'nav.community': 'Community',
+    'nav.faq': 'FAQ',
+    'nav.download_cta': 'Install',
+    'nav.star_aria': 'Star FreeFlix on GitHub',
+    'nav.lang_aria': 'Switch language',
+    'nav.menu_open': 'Open menu',
+    'nav.menu_close': 'Close menu',
+    'theme.to_light': 'Switch to light theme',
+    'theme.to_dark': 'Switch to dark theme',
+    'hero.kicker': 'Films · Series · Anime · Matches',
+    'hero.title': 'Every screen.<br><em>No ticket.</em>',
+    'hero.sub': 'FreeFlix brings movies, series, anime and live matches into one experience. Two clients, one memory, zero account.',
+    'hero.download': 'Install FreeFlix',
+    'hero.demos': 'Watch the demos',
+    'hero.stars_label': 'on GitHub',
+    'hero.license': 'GPLv3',
+    'hero.free': 'No ads · no account',
+    'hero.platforms': 'Windows · macOS · Linux · Android · iPhone · Terminal',
+    'hero.scroll': 'Discover',
+    'hero.ring_aria': 'A rotating selection of FreeFlix posters',
+    'hero.ring_caption': 'A selection in motion',
+    'hero.pause': 'Pause',
+    'hero.pause_aria': 'Pause motion',
+    'hero.play': 'Play',
+    'hero.play_aria': 'Resume motion',
+    'marquee.1': 'No account', 'marquee.2': 'No ads', 'marquee.3': 'No subscription',
+    'marquee.4': '10 sources CLI', 'marquee.5': 'GPLv3', 'marquee.6': 'Made for watching',
+    'experience.kicker': 'The experience',
+    'experience.title': 'One place.<br><em>Every screen.</em>',
+    'experience.sub': 'The same movie, series or anime — on your computer, your phone and in your terminal.',
+    'experience.alt': 'FreeFlix app home',
+    'experience.phone_alt': 'FreeFlix on a phone',
+    'experience.chip1': 'Resume',
+    'experience.chip2': 'VF · VOSTFR',
+    'experience.stat': 'clients, one memory',
+    'experience.p1.title': 'A player that does not give up.',
+    'experience.p1.text': 'Qualities, subtitles, resume, next episode. When a source fails, FreeFlix looks elsewhere.',
+    'experience.p2.title': 'One memory, two clients.',
+    'experience.p2.text': 'The app and the terminal share history, playback position, settings and downloads.',
+    'experience.p3.title': 'Pages that make you want to watch.',
+    'experience.p3.text': 'Synopsis, genres, cast, seasons, languages: everything is there before you press play.',
+    'experience.cta': 'Explore features',
+    'features.kicker': 'Everything is here',
+    'features.title': 'Everything you need,<br><em>nothing more.</em>',
+    'features.sub': 'From complete pages to live TV, downloads and AniList. The essentials are here, no gimmicks.',
+    'bento.catalog.tag': 'Catalogue',
+    'bento.catalog.title': 'Find it, then watch.',
+    'bento.catalog.text': 'Multi-source search, filters, posters. A complete page, then playback.',
+    'bento.download.tag': 'Downloads',
+    'bento.download.title': 'Take them with you.',
+    'bento.download.text': 'Whole seasons, resume after a cut, tidy files. Offline that keeps its promises.',
+    'bento.live.tag': 'Live',
+    'bento.live.title': 'Live, without waiting.',
+    'bento.live.text': 'Live matches, TV from around the world and favourite channels.',
+    'bento.live.note': 'Live',
+    'bento.schedule.tag': 'Schedule',
+    'bento.schedule.title': 'The schedule, day by day.',
+    'bento.schedule.text': 'Anime of the week and upcoming matches, right on time.',
+    'bento.schedule.alt': 'Anime and matches schedule',
+    'bento.mobile.tag': 'Everywhere',
+    'bento.mobile.title': 'On every screen.',
+    'bento.mobile.text': 'Windows, macOS, Linux, Android, iPhone. One viewing profile.',
+    'bento.open.tag': 'Open source',
+    'bento.open.title': 'Open by design.',
+    'bento.open.text': 'GPLv3 source code, zero telemetry. A project that gets fixed and improved with its community.',
+    'bento.open.stars_label': 'stars on GitHub',
+    'bento.open.cta': 'View the code',
+    'showcase.kicker': 'In motion',
+    'showcase.title': 'Watch it<br><em>move.</em>',
+    'showcase.sub': 'Two demos. One ecosystem: the app and the terminal.',
+    'showcase.tab.app': 'App',
+    'showcase.tab.cli': 'Terminal',
+    'showcase.tabs_aria': 'Choose a demo',
+    'showcase.video_aria': 'FreeFlix demo',
+    'showcase.app.caption': 'The app: home, search, schedule, downloads.',
+    'showcase.cli.caption': 'The terminal: 10 sources, TUI, mpv, Anime4K.',
+    'showcase.film_kicker': 'Gallery',
+    'showcase.film_hint': 'Scroll to explore',
+    'film.tag.home': 'Home', 'film.tag.search': 'Search', 'film.tag.phone': 'Phone', 'film.tag.cli': 'Terminal', 'film.tag.schedule': 'Schedule',
+    'film.alt.home': 'FreeFlix app home',
+    'film.alt.search': 'Multi-source search with filters and posters',
+    'film.alt.phone': 'FreeFlix on a phone',
+    'film.alt.cli': 'FreeFlix terminal interface',
+    'film.alt.schedule': 'Anime and matches schedule',
+    'film.cap.home': 'FreeFlix app home',
+    'film.cap.search': 'Multi-source search with filters and posters',
+    'film.cap.phone': 'FreeFlix on a phone',
+    'film.cap.cli': 'FreeFlix terminal interface',
+    'film.cap.schedule': 'Schedule: anime of the week and matches',
+    'gallery.zoom': 'Enlarge image',
+    'gallery.close': 'Close',
+    'download.kicker': 'Ready to watch?',
+    'download.title': 'Download.<br><em>Watch.</em>',
+    'download.sub': 'Choose your platform. No account, no payment.',
+    'download.version_label': 'Version',
+    'download.all': 'All releases',
+    'download.platforms_aria': 'Platforms',
+    'platform.windows.kicker': 'Windows · x64',
+    'platform.windows.title': 'Windows',
+    'platform.windows.text': 'The full app, to watch on your PC.',
+    'platform.windows.primary': 'Install Windows',
+    'platform.windows.secondary': 'Windows 11 ARM64',
+    'platform.windows.note': 'Unsigned installer: SmartScreen may ask for confirmation.',
+    'platform.windows.alt': 'FreeFlix on desktop',
+    'platform.macos.kicker': 'macOS · Apple Silicon',
+    'platform.macos.title': 'macOS',
+    'platform.macos.text': 'The same player, made for your Mac.',
+    'platform.macos.primary': 'Download DMG',
+    'platform.macos.note': 'Unsigned: Gatekeeper may ask for confirmation.',
+    'platform.macos.alt': 'FreeFlix on Mac',
+    'platform.linux.kicker': 'Linux · Debian / Ubuntu / Fedora',
+    'platform.linux.title': 'Linux',
+    'platform.linux.text': 'Your choice: your distribution’s package, or the terminal.',
+    'platform.linux.primary': '.deb amd64',
+    'platform.linux.secondary': '.rpm x86_64',
+    'platform.linux.arm': 'Linux ARM64',
+    'platform.linux.note': 'The RPM package depends on gtk3, mpv-libs, ffmpeg and yt-dlp (RPM Fusion).',
+    'platform.linux.alt': 'FreeFlix on Linux',
+    'platform.android.kicker': 'Android · 7 or newer',
+    'platform.android.title': 'Android',
+    'platform.android.text': 'The catalogue in your pocket, with the mobile player.',
+    'platform.android.primary': 'Download APK',
+    'platform.android.note': 'Preview APK signed with a debug key.',
+    'platform.android.alt': 'FreeFlix on Android',
+    'platform.ios.kicker': 'iPhone · iPad · iOS 15 or newer',
+    'platform.ios.title': 'iPhone / iPad',
+    'platform.ios.text': 'FreeFlix on iPhone, with manual re-signing for updates.',
+    'platform.ios.primary': 'Download IPA',
+    'platform.ios.guide': 'Installation guide',
+    'platform.ios.note': 'Free Apple ID: the app expires after 7 days. Re-sign it with iloader before expiry.',
+    'platform.ios.alt': 'FreeFlix on iPhone',
+    'platform.terminal.kicker': 'Terminal · Python 3.9+',
+    'platform.terminal.title': 'FreeFlix CLI',
+    'platform.terminal.text': 'The historic client: 10 sources, torrents, Live TV, Anime4K.',
+    'platform.terminal.copy': 'Copy command',
+    'platform.terminal.copy_label': 'Copy',
+    'platform.terminal.copied': 'Copied!',
+    'platform.terminal.pypi': 'View on PyPI',
+    'platform.terminal.note': 'One command. Then run <code>freeflix</code>.',
+    'platform.terminal.alt': 'FreeFlix terminal interface',
+    'support.kicker': 'Community',
+    'support.title': 'A project.<br><em>A community.</em>',
+    'support.sub': 'FreeFlix is open, free, and will stay that way. Help it grow.',
+    'support.stars.label': 'stars on GitHub',
+    'support.stars.text': 'A star makes the project more visible to people looking for a free alternative.',
+    'support.stars.button': 'Star the project',
+    'support.whatsapp.title': 'The WhatsApp group',
+    'support.whatsapp.text': 'Feedback, help and release announcements. Join the conversation.',
+    'support.whatsapp.button': 'Join',
+    'support.donate.title': 'Donate',
+    'support.donate.text': 'FreeFlix has no paywall. To support the project, contact the WhatsApp group admin.',
+    'support.donate.button': 'Contact the admin',
+    'support.donate.note': 'No payment is requested on this site.',
+    'faq.kicker': 'Questions',
+    'faq.title': 'Everything you need to know.',
+    'faq.sub': 'FreeFlix is an independent project. Here are answers to the questions we hear most.',
+    'faq.q1': 'Is FreeFlix really free?',
+    'faq.a1': 'Yes. No account, no advertising, no subscription. Donations remain optional, via the WhatsApp group admin.',
+    'faq.q2': 'Where do the movies and series come from?',
+    'faq.a2': 'FreeFlix searches public links on independent third-party sites and hosts no media. You remain responsible for complying with the laws of your country.',
+    'faq.q3': 'Why does the iPhone app expire after 7 days?',
+    'faq.a3': 'With a free Apple ID, the development certificate lasts 7 days. The app must be re-signed with iloader before expiry. The <a href="FreeFlix-iPhone-Install-Guide.pdf">PDF guide</a> explains the procedure.',
+    'faq.q4': 'Why do Windows or macOS ask for confirmation?',
+    'faq.a4': 'The installers are not signed. SmartScreen and Gatekeeper ask for confirmation. The code remains open and verifiable on GitHub.',
+    'faq.q5': 'What are the two clients?',
+    'faq.a5': '<strong>FreeFlix CLI App</strong> is the desktop/mobile app. <strong>FreeFlix CLI</strong> is the terminal client, with the same sources and the same memory.',
+    'faq.q6': 'Can I contribute?',
+    'faq.a6': 'Yes. Open an issue or a pull request on GitHub, star the project, or join the WhatsApp group to talk about it.',
+    'footer.tagline': 'Movies, series, anime and matches. Free, open, no account.',
+    'footer.releases': 'Releases',
+    'footer.license': 'License',
+    'footer.disclaimer': '<strong>FreeFlix hosts no media.</strong> It displays links and metadata from independent third-party sites. You remain responsible for complying with the laws of your country.',
+    'footer.rights': 'FreeFlix · 2025',
+    'footer.made': 'GPLv3 · Made with care.',
+    'footer.top': 'Back to top',
+    'backtotop': 'Back to top'
+  };
+
+  const dict = { fr, en };
+  const t = (key) => (dict[currentLang] && dict[currentLang][key]) || fr[key] || key;
 
   function persist(key, value) {
     try { localStorage.setItem(key, value); } catch (e) {}
     try {
       const url = new URL(location.href);
-      if (value === 'fr' || value === 'dark') url.searchParams.delete(key === 'ff-lang' ? 'lang' : 'theme');
-      else url.searchParams.set(key === 'ff-lang' ? 'lang' : 'theme', value);
+      const param = key === 'ff-lang' ? 'lang' : 'theme';
+      if (value === 'fr' || value === 'dark') url.searchParams.delete(param);
+      else url.searchParams.set(param, value);
       history.replaceState(null, '', url);
     } catch (e) {}
   }
@@ -340,20 +412,29 @@
     btn.setAttribute('aria-label', t(dark ? 'theme.to_light' : 'theme.to_dark'));
   }
 
-  function updateMenuLabel() {
-    const btn = $('#menu-toggle');
-    if (!btn) return;
-    btn.setAttribute('aria-label', t(menuOpen ? 'nav.menu_close' : 'nav.menu_open'));
+  function updateMotionLabel() {
+    const label = $('#motion-label');
+    const btn = $('#motion-toggle');
+    if (label) label.textContent = t(paused ? 'hero.play' : 'hero.pause');
+    if (btn) btn.setAttribute('aria-label', t(paused ? 'hero.play_aria' : 'hero.pause_aria'));
   }
 
-  function updateStarCounts() {
+  function updateMenuLabel() {
+    const btn = $('#menu-toggle');
+    if (btn) btn.setAttribute('aria-label', t(menuOpen ? 'nav.menu_close' : 'nav.menu_open'));
+  }
+
+  function formatStars(value, compact) {
+    try {
+      return new Intl.NumberFormat(currentLang, compact ? { notation: 'compact', maximumFractionDigits: 1 } : { maximumFractionDigits: 0 }).format(value);
+    } catch (e) { return String(value); }
+  }
+
+  function renderStars() {
+    if (starTotal === null) return;
     $$('[data-star-count]').forEach((el) => {
-      if (starTotal === null) { el.textContent = ''; return; }
-      try {
-        el.textContent = new Intl.NumberFormat(currentLang, { notation: 'compact', maximumFractionDigits: 1 }).format(starTotal);
-      } catch (e) {
-        el.textContent = String(starTotal);
-      }
+      el.textContent = formatStars(starTotal, el.dataset.starFormat === 'compact');
+      el.classList.add('has-value');
     });
   }
 
@@ -364,41 +445,43 @@
     $$('[data-i18n-html]').forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
     $$('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
     $$('[data-i18n-alt]').forEach((el) => { el.alt = t(el.dataset.i18nAlt); });
-
-    const title = $('title');
-    if (title) title.textContent = t('meta.title');
-    const desc = $('meta[name="description"]');
-    if (desc) desc.setAttribute('content', t('meta.description'));
-
-    const cur = $('#lang-current');
-    const other = $('#lang-other');
+    const title = $('title'); if (title) title.textContent = t('meta.title');
+    const desc = $('meta[name="description"]'); if (desc) desc.setAttribute('content', t('meta.description'));
+    const cur = $('#lang-current'); const other = $('#lang-other');
     if (cur) cur.textContent = currentLang === 'fr' ? 'FR' : 'EN';
     if (other) other.textContent = currentLang === 'fr' ? 'EN' : 'FR';
-
-    $$('.copy-btn').forEach((btn) => { btn.textContent = t('download.cli.copy'); });
-    updateThemeLabel();
-    updateMenuLabel();
-    updateStarCounts();
+    const caption = $('#showreel-caption');
+    if (caption) caption.textContent = t(activeShowreel === 'cli' ? 'showcase.cli.caption' : 'showcase.app.caption');
     if (lightboxKey) {
-      const cap = $('#lightbox-caption');
-      const img = $('#lightbox-image');
+      const cap = $('#lightbox-caption'); const img = $('#lightbox-image');
       if (cap) cap.textContent = t(lightboxKey);
       if (img) img.alt = t(lightboxKey);
     }
+    $$('.copy-btn').forEach((btn) => {
+      const span = $('span', btn);
+      if (span) span.textContent = t('platform.terminal.copy_label');
+      btn.classList.remove('is-copied');
+    });
+    updateThemeLabel(); updateMenuLabel(); updateMotionLabel(); renderStars();
     if (save) persist('ff-lang', currentLang);
   }
 
   function setTheme(theme, save) {
     root.dataset.theme = theme === 'light' ? 'light' : 'dark';
-    updateThemeLabel();
     const meta = $('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'light' ? '#F8F2E8' : '#0B0B0F');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#F3EDE2' : '#070709');
+    updateThemeLabel();
     if (save) persist('ff-theme', root.dataset.theme);
   }
 
+  function setPaused(next) {
+    paused = !!next;
+    root.classList.toggle('motion-paused', paused);
+    updateMotionLabel();
+  }
+
   function setMenu(open) {
-    const nav = $('#mobile-nav');
-    const btn = $('#menu-toggle');
+    const nav = $('#mobile-nav'); const btn = $('#menu-toggle');
     if (!nav || !btn) return;
     menuOpen = !!open;
     nav.classList.toggle('is-open', menuOpen);
@@ -406,61 +489,172 @@
     updateMenuLabel();
   }
 
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  function selectPlatform(key, focus) {
+    const tabs = $$('.platform-tab');
+    const panels = $$('.platform-panel');
+    if (!tabs.some((tab) => tab.dataset.platform === key)) return;
+    activePlatform = key;
+    tabs.forEach((tab) => {
+      const on = tab.dataset.platform === key;
+      tab.classList.toggle('is-active', on);
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      if (on && focus) tab.focus();
+    });
+    panels.forEach((panel) => panel.classList.toggle('is-active', panel.dataset.platform === key));
+  }
+
+  function selectShowreel(key) {
+    const tab = $(`.showreel__tab[data-showreel="${key}"]`);
+    const video = $('#showreel-video');
+    const caption = $('#showreel-caption');
+    if (!tab || !video) return;
+    activeShowreel = key === 'cli' ? 'cli' : 'app';
+    $$('.showreel__tab').forEach((b) => {
+      const on = b.dataset.showreel === activeShowreel;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    if (video.dataset.current !== activeShowreel) {
+      video.pause();
+      const source = $('source', video);
+      if (source) source.src = tab.dataset.src;
+      else video.src = tab.dataset.src;
+      video.poster = tab.dataset.poster;
+      video.load();
+      video.dataset.current = activeShowreel;
+    }
+    if (caption) caption.textContent = t(activeShowreel === 'cli' ? 'showcase.cli.caption' : 'showcase.app.caption');
+    video.setAttribute('aria-label', t('showcase.video_aria'));
+  }
+
+  function legacyCopy(text) {
     return new Promise((resolve, reject) => {
       try {
         const ta = document.createElement('textarea');
         ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
         document.body.appendChild(ta); ta.focus(); ta.select();
-        const ok = document.execCommand('copy');
-        ta.remove();
+        const ok = document.execCommand('copy'); ta.remove();
         ok ? resolve() : reject(new Error('copy failed'));
       } catch (e) { reject(e); }
     });
   }
 
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+    }
+    return legacyCopy(text);
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
-    const themeBtn = $('#theme-toggle');
-    const langBtn = $('#lang-toggle');
-    const menuBtn = $('#menu-toggle');
-    const back = $('#back-to-top');
-    const header = $('#site-header');
-    const nav = $('#mobile-nav');
+    const header = $('#site-header'); const menuBtn = $('#menu-toggle'); const mobileNav = $('#mobile-nav');
+    const themeBtn = $('#theme-toggle'); const langBtn = $('#lang-toggle');
+    const back = $('#back-to-top'); const motionBtn = $('#motion-toggle');
+    const progress = $('.scroll-progress');
+    const hero = $('.hero');
 
     applyLanguage(currentLang, false);
-    updateThemeLabel();
+    setTheme(root.dataset.theme, false);
+    if (reduceMotion) setPaused(true);
 
     if (themeBtn) themeBtn.addEventListener('click', () => setTheme(root.dataset.theme === 'light' ? 'dark' : 'light', true));
     if (langBtn) langBtn.addEventListener('click', () => applyLanguage(currentLang === 'fr' ? 'en' : 'fr', true));
     if (menuBtn) menuBtn.addEventListener('click', () => setMenu(!menuOpen));
-    if (nav) nav.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setMenu(false)));
+    if (mobileNav) $$('a', mobileNav).forEach((a) => a.addEventListener('click', () => setMenu(false)));
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && menuOpen) setMenu(false); });
-    window.addEventListener('resize', () => { if (window.innerWidth > 980 && menuOpen) setMenu(false); });
+    window.addEventListener('resize', () => { if (window.innerWidth > 1100 && menuOpen) setMenu(false); });
+    if (motionBtn) motionBtn.addEventListener('click', () => setPaused(!paused));
+    if (back) back.addEventListener('click', () => window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' }));
 
-    if (back) back.addEventListener('click', () => window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' }));
-
-    const onScroll = () => {
-      if (header) header.classList.toggle('is-scrolled', window.scrollY > 8);
-      if (back) back.classList.toggle('is-visible', window.scrollY > 650);
+    // Header state, back-to-top, and progress fallback (CSS handles progress when supported).
+    const supportsScrollTimeline = window.CSS && CSS.supports && CSS.supports('animation-timeline', 'scroll()');
+    const updateScroll = () => {
+      if (header) header.classList.toggle('is-scrolled', window.scrollY > 12);
+      if (back) back.classList.toggle('is-visible', window.scrollY > 720);
+      if (!supportsScrollTimeline && progress) {
+        const max = document.documentElement.scrollHeight - window.innerHeight;
+        progress.style.transform = 'scaleX(' + (max > 0 ? Math.min(1, window.scrollY / max) : 0) + ')';
+      }
     };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
+    updateScroll();
+    window.addEventListener('scroll', updateScroll, { passive: true });
 
-    // Reveal sections and cards as they enter the viewport.
-    const revealEls = $$('.reveal');
-    if (!('IntersectionObserver' in window) || prefersReduced) {
-      revealEls.forEach((el) => el.classList.add('is-visible'));
+    // Platform tabs.
+    const platformTabs = $$('.platform-tab');
+    platformTabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => selectPlatform(tab.dataset.platform));
+      tab.addEventListener('keydown', (event) => {
+        if (!['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        let next = index;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = platformTabs.length - 1;
+        else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % platformTabs.length;
+        else next = (index - 1 + platformTabs.length) % platformTabs.length;
+        selectPlatform(platformTabs[next].dataset.platform, true);
+      });
+    });
+    const ua = navigator.userAgent || '';
+    let detected = '';
+    if (/iphone|ipad|ipod/i.test(ua)) detected = 'ios';
+    else if (/android/i.test(ua)) detected = 'android';
+    else if (/windows/i.test(ua)) detected = 'windows';
+    else if (/macintosh|mac os x/i.test(ua)) detected = 'macos';
+    else if (/linux/i.test(ua)) detected = 'linux';
+    if (detected) selectPlatform(detected);
+    else selectPlatform('windows');
+
+    // Showreel tabs.
+    const showreelTabs = $$('.showreel__tab');
+    showreelTabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => selectShowreel(tab.dataset.showreel));
+      tab.addEventListener('keydown', (event) => {
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        let next = index;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = showreelTabs.length - 1;
+        else if (event.key === 'ArrowRight') next = (index + 1) % showreelTabs.length;
+        else next = (index - 1 + showreelTabs.length) % showreelTabs.length;
+        selectShowreel(showreelTabs[next].dataset.showreel);
+        showreelTabs[next].focus();
+      });
+    });
+
+    // Copy the CLI command.
+    $$('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = $(btn.dataset.copy);
+        if (!target) return;
+        copyText(target.innerText).then(() => {
+          const span = $('span', btn);
+          if (span) span.textContent = t('platform.terminal.copied');
+          btn.classList.add('is-copied');
+          clearTimeout(copyTimer);
+          copyTimer = setTimeout(() => {
+            if (span) span.textContent = t('platform.terminal.copy_label');
+            btn.classList.remove('is-copied');
+          }, 1800);
+        }).catch(() => {});
+      });
+    });
+
+    // Reveal on scroll.
+    const reveals = $$('.reveal');
+    if (!('IntersectionObserver' in window) || reduceMotion) {
+      reveals.forEach((el) => el.classList.add('is-visible'));
     } else {
       const revealObserver = new IntersectionObserver((entries, observer) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); }
         });
-      }, { threshold: 0.08, rootMargin: '0px 0px -35px 0px' });
-      revealEls.forEach((el) => revealObserver.observe(el));
+      }, { threshold: 0.07, rootMargin: '0px 0px -40px 0px' });
+      reveals.forEach((el) => revealObserver.observe(el));
     }
 
-    // Highlight the current section in the primary navigation.
+    // Highlight the section currently in view.
     const sections = $$('main section[id]');
     const navLinks = $$('.nav a');
     if ('IntersectionObserver' in window && sections.length) {
@@ -469,89 +663,62 @@
           if (!entry.isIntersecting) return;
           navLinks.forEach((a) => a.classList.toggle('is-active', a.getAttribute('href') === '#' + entry.target.id));
         });
-      }, { rootMargin: '-35% 0px -55% 0px', threshold: 0 });
+      }, { rootMargin: '-30% 0px -60% 0px', threshold: 0 });
       sections.forEach((section) => spy.observe(section));
     }
 
-    // Subtle 3D tilt on the hero image; disabled for touch/reduced-motion.
-    const stage = $('#hero-stage');
-    const visual = $('.hero-visual');
-    if (stage && visual && !prefersReduced && window.matchMedia('(pointer:fine)').matches) {
-      visual.addEventListener('pointermove', (event) => {
-        const r = visual.getBoundingClientRect();
-        const x = (event.clientX - r.left) / r.width;
-        const y = (event.clientY - r.top) / r.height;
-        stage.style.setProperty('--ry', ((x - 0.5) * 6).toFixed(2) + 'deg');
-        stage.style.setProperty('--rx', (-(y - 0.5) * 4).toFixed(2) + 'deg');
-      });
-      visual.addEventListener('pointerleave', () => {
-        stage.style.setProperty('--ry', '0deg');
-        stage.style.setProperty('--rx', '0deg');
-      });
-    }
-
-    // Native-looking copy button for the CLI command.
-    $$('.copy-btn').forEach((btn) => {
-      let timer;
-      btn.addEventListener('click', () => {
-        const target = $(btn.dataset.copy);
-        if (!target) return;
-        copyText(target.innerText).then(() => {
-          btn.textContent = t('download.cli.copied');
-          clearTimeout(timer);
-          timer = setTimeout(() => { btn.textContent = t('download.cli.copy'); }, 1800);
-        }).catch(() => {
-          btn.textContent = t('download.cli.copied');
-          clearTimeout(timer);
-          timer = setTimeout(() => { btn.textContent = t('download.cli.copy'); }, 1800);
+    // Subtle 3D tilt on cards and device stages.
+    if (!reduceMotion && finePointer) {
+      $$('[data-tilt]').forEach((el) => {
+        el.addEventListener('pointermove', (event) => {
+          const r = el.getBoundingClientRect();
+          const x = (event.clientX - r.left) / r.width - .5;
+          const y = (event.clientY - r.top) / r.height - .5;
+          el.style.setProperty('--ry', (x * 7).toFixed(2) + 'deg');
+          el.style.setProperty('--rx', (-y * 5).toFixed(2) + 'deg');
+        });
+        el.addEventListener('pointerleave', () => {
+          el.style.setProperty('--ry', '0deg');
+          el.style.setProperty('--rx', '0deg');
         });
       });
-    });
-
-    // Recommend the platform matching the current device.
-    const ua = navigator.userAgent || '';
-    let os = '';
-    if (/iphone|ipad|ipod/i.test(ua)) os = 'ios';
-    else if (/android/i.test(ua)) os = 'android';
-    else if (/windows/i.test(ua)) os = 'windows';
-    else if (/macintosh|mac os x/i.test(ua)) os = 'macos';
-    else if (/linux/i.test(ua)) os = 'linux';
-    if (os) {
-      const card = $(`.download-card[data-os="${os}"]`);
-      if (card) card.classList.add('is-recommended');
+      if (hero) {
+        hero.addEventListener('pointermove', (event) => {
+          const r = hero.getBoundingClientRect();
+          hero.style.setProperty('--mx', ((event.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+          hero.style.setProperty('--my', ((event.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+        });
+      }
     }
 
-    // Star count from the GitHub API; the page remains useful if the API is rate-limited.
+    // GitHub stars; silently degrades if the public API is rate-limited.
     fetch('https://api.github.com/repos/freedy237/freeflix-cli', { headers: { Accept: 'application/vnd.github+json' } })
       .then((response) => response.ok ? response.json() : Promise.reject(new Error('GitHub API')))
       .then((data) => {
         if (data && typeof data.stargazers_count === 'number') {
           starTotal = data.stargazers_count;
-          updateStarCounts();
+          renderStars();
         }
       })
       .catch(() => {});
 
     // Gallery lightbox.
-    const dialog = $('#lightbox');
-    const lightboxImage = $('#lightbox-image');
-    const lightboxCaption = $('#lightbox-caption');
-    const closeLightbox = $('#lightbox-close');
-    if (dialog && lightboxImage && lightboxCaption) {
+    const dialog = $('#lightbox'); const image = $('#lightbox-image'); const caption = $('#lightbox-caption'); const closeBtn = $('#lightbox-close');
+    if (dialog && image && caption) {
       const close = () => { if (dialog.open) dialog.close(); };
-      $$('.gallery-item').forEach((item) => {
-        item.addEventListener('click', () => {
-          lightboxImage.src = item.dataset.lightbox;
-          lightboxKey = item.dataset.captionKey || '';
-          lightboxImage.alt = t(lightboxKey);
-          lightboxCaption.textContent = t(lightboxKey);
+      $$('.filmstrip__frame').forEach((frame) => {
+        frame.addEventListener('click', () => {
+          image.src = frame.dataset.lightbox;
+          lightboxKey = frame.dataset.captionKey || '';
+          image.alt = t(lightboxKey);
+          caption.textContent = t(lightboxKey);
           if (typeof dialog.showModal === 'function') dialog.showModal();
           else dialog.setAttribute('open', '');
         });
       });
-      if (closeLightbox) closeLightbox.addEventListener('click', close);
+      if (closeBtn) closeBtn.addEventListener('click', close);
       dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });
-      dialog.addEventListener('close', () => { lightboxKey = ''; lightboxImage.src = ''; });
+      dialog.addEventListener('close', () => { lightboxKey = ''; image.src = ''; });
     }
   });
 })();
