@@ -720,6 +720,12 @@ const english = <String, String>{
   'Voir les nouveautés': 'See what is new',
   'Chercher une mise à jour': 'Look for an update',
   'Signaler un problème': 'Report a problem',
+  'Soutenir FreeFlix': 'Support FreeFlix',
+  'Faire un don': 'Donate',
+  'FreeFlix est gratuit et sans publicité. Pour soutenir le projet, contacte l’administrateur du groupe WhatsApp.':
+      'FreeFlix is free and without ads. To support the project, contact the administrator of the WhatsApp group.',
+  'Le lien ne s’ouvre pas ici. Ouvre-le sur ton téléphone :':
+      'The link does not open here. Open it on your phone:',
   'Rapport copié, sans donnée personnelle. Colle-le dans la page qui s’ouvre et décris le problème.': 'Report copied, without personal data. Paste it in the page that opens and describe the problem.',
   'Télécharger aussi les sous-titres': 'Download the subtitles too',
   'Rangés à côté de la vidéo, dans la langue de l’application.':

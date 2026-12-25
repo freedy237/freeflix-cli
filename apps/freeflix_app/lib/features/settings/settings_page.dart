@@ -16,6 +16,7 @@ import '../../src/rust/api/anilist.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/state.dart';
 import 'connection_panel.dart';
+import 'donate_panel.dart';
 import 'playback_panel.dart';
 import 'transfer_panel.dart';
 import 'version_panel.dart';
@@ -306,6 +307,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                           ],
                         ),
+                      ),
+                      _SettingsPanel(
+                        title: tr('Soutenir FreeFlix'),
+                        child: const DonatePanel(),
                       ),
                       _SettingsPanel(
                         title: tr('Lecteur'),

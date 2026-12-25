@@ -239,6 +239,12 @@ des fins éducatives.
 
 GNU General Public License v3.0 — voir [LICENSE](./LICENSE).
 
+## Faire un don
+
+FreeFlix est gratuit et sans publicité. Pour soutenir le projet, contacte
+l’administrateur du [groupe WhatsApp](https://chat.whatsapp.com/LyTdU2JKv6ZDSAox0MC9Uh).
+Le même bouton se trouve dans l’application, page Réglages.
+
 ## Participer
 
 Une idée, une source en panne, un bug ? Ouvre une
