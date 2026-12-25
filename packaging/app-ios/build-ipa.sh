@@ -14,6 +14,13 @@ VERSION="$(awk '/^version:/{print $2}' "$APP/pubspec.yaml" | cut -d+ -f1)"
 BUILT="$APP/build/ios/iphoneos/Runner.app"
 [ -d "$BUILT" ] || { echo "iOS .app not found" >&2; exit 1; }
 
+# media_kit_video builds an empty module when it does not find its libraries:
+# the application opens, and no video ever plays.
+if ! grep -rqa VideoOutputManager "$BUILT"; then
+  echo "the video module is empty: no video would play" >&2
+  exit 1
+fi
+
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/Payload" "$OUT"

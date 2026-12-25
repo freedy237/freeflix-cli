@@ -302,7 +302,7 @@ class _MenuItem extends StatelessWidget {
   );
 }
 
-class _MobileShell extends StatelessWidget {
+class _MobileShell extends StatefulWidget {
   const _MobileShell({
     required this.selectedIndex,
     required this.onSelected,
@@ -314,14 +314,53 @@ class _MobileShell extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_MobileShell> createState() => _MobileShellState();
+}
+
+class _MobileShellState extends State<_MobileShell> {
+  /// The home page went under the bar at the top, which must stay readable.
+  bool _scrolled = false;
+
+  bool _follow(ScrollNotification notice) {
+    if (widget.selectedIndex == 0 && notice.metrics.axis == Axis.vertical) {
+      final scrolled = notice.metrics.pixels > 24;
+      if (scrolled != _scrolled) setState(() => _scrolled = scrolled);
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final selectedIndex = widget.selectedIndex;
+    final onSelected = widget.onSelected;
+    // The picture of the home page goes to the edges of the screen.
+    final clear = selectedIndex == 0 && !_scrolled;
+    final media = MediaQuery.of(context);
     final below = [
       for (final (index, destination) in _destinations.indexed)
         if (!destination.top) index,
     ];
     final above = _destinations[selectedIndex].top;
     return Scaffold(
+      extendBody: true,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
+        flexibleSpace: AnimatedOpacity(
+          duration: const Duration(milliseconds: 180),
+          opacity: clear ? 0.75 : 1,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: clear
+                    ? const [AppColors.bg, Color(0x000B0B0F)]
+                    : const [AppColors.bg, Color(0xF20B0B0F)],
+              ),
+            ),
+            child: const SizedBox.expand(),
+          ),
+        ),
         actions: [
           for (final (index, destination) in _destinations.indexed)
             if (destination.top)
@@ -330,6 +369,8 @@ class _MobileShell extends StatelessWidget {
                 isSelected: index == selectedIndex,
                 color: index == selectedIndex
                     ? AppColors.accent
+                    : clear
+                    ? AppColors.text
                     : AppColors.muted,
                 onPressed: () => onSelected(index),
                 icon: _MenuIcon(destination.icon),
@@ -338,36 +379,51 @@ class _MobileShell extends StatelessWidget {
         ],
         title: const _Brand(compact: true),
         centerTitle: false,
-        backgroundColor: AppColors.bg,
+        backgroundColor: Colors.transparent,
       ),
-      body: child,
-      bottomNavigationBar: NavigationBarTheme(
-        data: above
-            ? const NavigationBarThemeData(
-                iconTheme: WidgetStatePropertyAll(
-                  IconThemeData(color: AppColors.muted),
+      body: NotificationListener<ScrollNotification>(
+        onNotification: _follow,
+        child: widget.child,
+      ),
+      bottomNavigationBar: MediaQuery(
+        // The line of the iPhone needs less room than it asks for.
+        data: media.copyWith(
+          padding: media.padding.copyWith(
+            top: 0,
+            bottom: media.padding.bottom.clamp(0, 20),
+          ),
+        ),
+        child: NavigationBarTheme(
+          data: above
+              ? const NavigationBarThemeData(
+                  iconTheme: WidgetStatePropertyAll(
+                    IconThemeData(color: AppColors.muted),
+                  ),
+                  labelTextStyle: WidgetStatePropertyAll(
+                    TextStyle(fontSize: 11, color: AppColors.muted),
+                  ),
+                )
+              : NavigationBarTheme.of(context),
+          child: NavigationBar(
+            animationDuration: const Duration(milliseconds: 150),
+            height: 62,
+            backgroundColor: const Color(0xF0101016),
+            elevation: 0,
+            selectedIndex: above ? 0 : below.indexOf(selectedIndex),
+            indicatorColor: above ? Colors.transparent : null,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            onDestinationSelected: (place) => onSelected(below[place]),
+            destinations: [
+              for (final destination in _destinations.where((one) => !one.top))
+                NavigationDestination(
+                  icon: _MenuIcon(destination.icon),
+                  selectedIcon: _MenuIcon(destination.icon),
+                  label: destination.icon == Icons.download_rounded
+                      ? tr('Hors ligne')
+                      : tr(destination.label),
                 ),
-                labelTextStyle: WidgetStatePropertyAll(
-                  TextStyle(fontSize: 11, color: AppColors.muted),
-                ),
-              )
-            : NavigationBarTheme.of(context),
-        child: NavigationBar(
-          animationDuration: const Duration(milliseconds: 150),
-          selectedIndex: above ? 0 : below.indexOf(selectedIndex),
-          indicatorColor: above ? Colors.transparent : null,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: (place) => onSelected(below[place]),
-          destinations: [
-            for (final destination in _destinations.where((one) => !one.top))
-              NavigationDestination(
-                icon: _MenuIcon(destination.icon),
-                selectedIcon: _MenuIcon(destination.icon),
-                label: destination.icon == Icons.download_rounded
-                    ? tr('Hors ligne')
-                    : tr(destination.label),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

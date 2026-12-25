@@ -1,0 +1,48 @@
+name: iPhone check
+
+# Plays and saves a real little film in the simulator of an iPhone. A build that
+# succeeds says nothing about the video: 3.3.0 was published without any.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['iphone-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Film in the simulator
+    runs-on: macos-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - name: Start an iPhone
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')][-1])")
+          echo "PHONE_ID=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID" -b
+      - name: Play and save
+        working-directory: apps/freeflix_app
+        run: |
+          set -o pipefail
+          flutter test integration_test/phone_test.dart -d "$PHONE_ID" \
+            --dart-define=SAMPLE="$PWD/integration_test/sample" 2>&1 | tee check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-check-log
+          path: apps/freeflix_app/check.log

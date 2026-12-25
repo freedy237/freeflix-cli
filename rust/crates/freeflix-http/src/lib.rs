@@ -8,8 +8,8 @@
 use async_trait::async_trait;
 use futures_util::{Stream, StreamExt};
 use std::pin::Pin;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 use thiserror::Error;
 use wreq::Client;
 use wreq_util::Emulation;
@@ -145,6 +145,18 @@ fn with_headers(
     Ok(request)
 }
 
+/// A telephone cuts the connections of an application that is not shown, often
+/// without a word: a request sent on one of them waits for its whole time
+/// limit. After a silence, new ones are opened. Measured with the clock on the
+/// wall: the other one stops when the telephone sleeps.
+const MOBILE: bool = cfg!(any(target_os = "ios", target_os = "android"));
+const SILENCE: Duration = Duration::from_secs(45);
+
+fn slept(used: SystemTime, now: SystemTime) -> bool {
+    // A clock put back says nothing: new connections are the safe answer.
+    now.duration_since(used).map_or(true, |silence| silence > SILENCE)
+}
+
 /// Real client backed by wreq. Every instance shares one connection pool, so
 /// a TLS handshake is only paid once per site.
 pub struct WreqHttpClient {
@@ -153,15 +165,36 @@ pub struct WreqHttpClient {
 
 impl WreqHttpClient {
     pub fn new() -> Result<Self, HttpError> {
-        static CLIENT: OnceLock<Result<Client, HttpError>> = OnceLock::new();
-        let client = CLIENT.get_or_init(Self::build).clone()?;
+        static SHARED: Mutex<Option<(Client, SystemTime)>> = Mutex::new(None);
+        static COOKIES: OnceLock<Arc<wreq::cookie::Jar>> = OnceLock::new();
+        let now = SystemTime::now();
+        let mut shared = SHARED.lock().unwrap_or_else(|broken| broken.into_inner());
+        let client = match shared.take() {
+            Some((client, used)) if !(MOBILE && slept(used, now)) => client,
+            // The cookies stay, only the connections are new.
+            _ => Self::build(COOKIES.get_or_init(Default::default).clone())?,
+        };
+        *shared = Some((client.clone(), now));
         Ok(Self { client })
     }
 
-    fn build() -> Result<Client, HttpError> {
+    /// For the public services that ask applications to say what they are,
+    /// such as Wikipedia: no browser is imitated.
+    pub fn application(name: &str) -> Result<Self, HttpError> {
+        let client = Client::builder()
+            .user_agent(name)
+            .redirect(wreq::redirect::Policy::limited(5))
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(7))
+            .build()
+            .map_err(|e| HttpError::Init(e.to_string()))?;
+        Ok(Self { client })
+    }
+
+    fn build(cookies: Arc<wreq::cookie::Jar>) -> Result<Client, HttpError> {
         Client::builder()
             .emulation(Emulation::Chrome149)
-            .cookie_store(true)
+            .cookie_provider(cookies)
             // wreq defaults to Policy::none() (reqwest follows by default).
             // Voe goes through a dozen throwaway hosts, and adds some regularly.
             .redirect(wreq::redirect::Policy::limited(30))
@@ -276,5 +309,50 @@ impl HttpClient for WreqHttpClient {
         }
         let req = with_headers(req, headers)?;
         Self::send(req.body(body.to_owned())).await
+    }
+}
+
+#[cfg(test)]
+mod shared_client {
+    use super::*;
+
+    #[test]
+    fn connections_are_renewed_only_after_a_silence() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(!slept(start, start));
+        assert!(!slept(start, start + Duration::from_secs(40)));
+        assert!(slept(start, start + Duration::from_secs(46)));
+        assert!(slept(start, start - Duration::from_secs(5)));
+    }
+
+    /// A client built again must still hold what the sites gave.
+    #[test]
+    fn new_connections_keep_the_cookies() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..2 {
+                let (mut link, _) = listener.accept().unwrap();
+                let mut text = [0; 4096];
+                let size = link.read(&mut text).unwrap();
+                asked.push(String::from_utf8_lossy(&text[..size]).to_lowercase());
+                link.write_all(
+                    b"HTTP/1.1 200 OK\r\nSet-Cookie: pass=42; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            }
+            asked
+        });
+        let cookies = Arc::new(wreq::cookie::Jar::default());
+        for _ in 0..2 {
+            let client = WreqHttpClient { client: WreqHttpClient::build(cookies.clone()).unwrap() };
+            let answer = block_on_io(async { client.open(&address, &[]).await }).unwrap();
+            assert_eq!(answer.unwrap().status, 200);
+        }
+        let asked = server.join().unwrap();
+        assert!(!asked[0].contains("pass=42"));
+        assert!(asked[1].contains("pass=42"));
     }
 }
