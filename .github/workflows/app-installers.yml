@@ -36,6 +36,8 @@ jobs:
           flutter-version: '3.50.3'
           cache: true
       - uses: dtolnay/rust-toolchain@stable
+      - name: Version is consistent everywhere
+        run: python3 scripts/release_version.py check
       - name: Flutter tests
         working-directory: apps/freeflix_app
         run: flutter test

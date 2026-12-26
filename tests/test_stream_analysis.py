@@ -267,6 +267,7 @@ def test_quality_analysis_primes_playback_resolution_cache(monkeypatch):
     fsvid/vidzy rate-limit a second scrape and answer with the /troll/ decoy —
     that produced "quality shown, then Could not resolve stream URL".
     """
+    monkeypatch.setattr(pm, "stream_is_dead", lambda *a, **k: False)
     pm._resolve_cache.clear()
     calls = []
     monkeypatch.setattr(

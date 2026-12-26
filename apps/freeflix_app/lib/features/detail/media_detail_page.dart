@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import '../../app/router.dart';
 import '../../core/bitrate.dart';
 import '../../core/i18n.dart';
 import '../../core/link_ahead.dart';
+import '../../core/live_players.dart';
 import '../../core/error_text.dart';
 import '../../design/poster.dart';
 import '../../core/download_names.dart';
@@ -31,6 +33,7 @@ import '../../src/rust/api/search.dart';
 import '../../core/schedule.dart';
 import '../../core/broadcasters.dart';
 import '../schedule/match_reminder.dart';
+import 'live_player_list.dart';
 import 'match_header.dart';
 import '../search/search_page.dart' show sameTitle, searchRequest;
 import '../../core/releases.dart';
@@ -1240,11 +1243,17 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     PlaybackMetadata metadata = emptyPlaybackMetadata,
   }) async {
     if (players.isEmpty) return;
+    // The streams of a channel are left as they are.
+    final alive = _kind == 'live'
+        ? players
+        : LivePlayers.worthTrying(_source, players);
     final id = PlaybackSessionStore.create(
       source: _source,
       title: title,
-      players: players,
-      startIndex: startIndex,
+      players: alive,
+      startIndex: identical(alive, players)
+          ? startIndex
+          : math.max(0, alive.indexOf(players[startIndex])),
       metadata: metadata,
     );
     final other = _otherLanguage;
@@ -1303,6 +1312,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         ),
       );
     StreamResult? stream;
+    players = LivePlayers.worthTrying(_source, players);
     var candidates = players;
     Future<void> first(List<PlayOption> players) async {
       for (final (index, player) in players.indexed) {
@@ -1534,12 +1544,6 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     _snack(await shareText(address));
   }
 
-  String _playerLabel(PlayOption player) {
-    return player.language.isEmpty
-        ? player.name
-        : '${player.name} · ${player.language}';
-  }
-
   void _showPlayers(
     String title,
     List<PlayOption> players, {
@@ -1602,25 +1606,22 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                         ?.copyWith(color: AppColors.muted),
                   ),
                   const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      for (var index = 0; index < players.length; index++)
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(sheetContext);
-                            _startPlayback(
-                              players,
-                              title,
-                              index,
-                              metadata: metadata,
-                            );
-                          },
-                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(_playerLabel(players[index])),
-                        ),
-                    ],
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: LivePlayerList(
+                        source: _source,
+                        players: players,
+                        onPick: (player) {
+                          Navigator.pop(sheetContext);
+                          _startPlayback(
+                            players,
+                            title,
+                            players.indexOf(player),
+                            metadata: metadata,
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ],
               ],
@@ -2162,24 +2163,17 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     final languages = _movieLanguages(detail);
     final players = _moviePlayers(detail);
     final metadata = _movieMetadata(detail);
-    final choices = Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        for (var index = 0; index < players.length; index++)
-          OutlinedButton.icon(
-            onPressed: _busy
-                ? null
-                : () => _startPlayback(
-                    players,
-                    _title,
-                    index,
-                    metadata: metadata,
-                  ),
-            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-            label: Text(_playerLabel(players[index])),
-          ),
-      ],
+    final choices = LivePlayerList(
+      source: _source,
+      players: players,
+      onPick: _busy
+          ? null
+          : (player) => _startPlayback(
+              players,
+              _title,
+              players.indexOf(player),
+              metadata: metadata,
+            ),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2213,7 +2207,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                 : Icons.expand_more_rounded,
             size: 18,
           ),
-          label: Text(tr('Choisir un lecteur ({0})', [players.length])),
+          label: Text(tr('Choisir un lecteur')),
         ),
         if (_showPlayerList) ...[const SizedBox(height: 10), choices],
       ],

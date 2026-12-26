@@ -47,12 +47,20 @@ mod bridge {
 
     /// A video can be watched.
     pub(crate) fn tell_finished(title: &str, text: &str) {
+        tell("finished", title, text);
+    }
+
+    pub(crate) fn tell_failed(title: &str, text: &str) {
+        tell("failed", title, text);
+    }
+
+    fn tell(method: &str, title: &str, text: &str) {
         let _ = call(|env, class| {
             let title = env.new_string(title)?;
             let text = env.new_string(text)?;
             env.call_static_method(
                 class,
-                "finished",
+                method,
                 "(Ljava/lang/String;Ljava/lang/String;)V",
                 &[JValue::Object(&title), JValue::Object(&text)],
             )?;
@@ -123,6 +131,8 @@ mod bridge {
 
     pub(crate) fn tell_finished(_title: &str, _text: &str) {}
 
+    pub(crate) fn tell_failed(_title: &str, _text: &str) {}
+
     /// With ffmpeg, on the systems where yt-dlp is missing.
     pub(crate) fn join(video: &Path, sound: Option<&Path>, output: &Path) -> Result<Option<f64>> {
         let mut command =
@@ -146,7 +156,7 @@ mod bridge {
 }
 
 /// Tell the system what is going on. Nothing waiting: it may rest.
-pub(crate) use bridge::{show_downloads, tell_finished};
+pub(crate) use bridge::{show_downloads, tell_failed, tell_finished};
 
 /// Copy both into one MP4, without converting anything. Returns the duration
 /// written, in seconds, when it is known.

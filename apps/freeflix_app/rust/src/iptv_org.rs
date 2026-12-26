@@ -770,8 +770,13 @@ pub(crate) fn merge_into(catalogue: &mut LiveTvCatalogue, playlist: &str) {
         if brand.version_id != brand.base_id {
             // A specific feed version (country, region or language) is
             // authoritative: unqualified upstream sources may show another
-            // version or a 4K/placeholder feed of the same name.
-            channel.sources.clear();
+            // version or a 4K/placeholder feed of the same name. Keep only the
+            // individual sources verified for this exact channel.
+            let kept = crate::reezn_live::verified_sources_for_channel(
+                &channel.id,
+                &channel.sources,
+            );
+            channel.sources = kept;
         }
         if channel.iptv_org_id.trim().is_empty() {
             channel.iptv_org_id = brand.version_id.clone();
@@ -1120,6 +1125,60 @@ mod tests {
         assert!(m6.sources.iter().any(|s| s.url == "https://tv.example/m6-hd.m3u8"));
         assert!(m6.sources.iter().any(|s| s.url == "https://tv.example/m6-sd.m3u8"));
 
+        let snapshot = serde_json::to_string(&catalogue).unwrap();
+        merge_into(&mut catalogue, playlist);
+        assert_eq!(serde_json::to_string(&catalogue).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn verified_bein_sources_are_kept_with_the_exact_mena_version() {
+        let source = |label: &str, url: &str| LiveTvSource {
+            label: label.into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let mut catalogue = empty_catalogue();
+        let mut qatar = channel(
+            "bein.sports.2",
+            "beIN SPORTS 2",
+            "qa",
+            "beINSports2.qa",
+            &[],
+        );
+        qatar.sources = vec![
+            source(
+                "VIP 2",
+                "Rget@https://wideiptv.top/player/beINAR2|h.User-Agent=Example",
+            ),
+            source(
+                "Reezn SD",
+                "https://redperch.space/dramacardinalv2.php?id=beinsport2_dl",
+            ),
+            source(
+                "Reezn FHD",
+                "https://redperch.space/dramacardinalv2.php?id=beinsport2_4K",
+            ),
+        ];
+        catalogue.channels.push(qatar);
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-id=\"beINSports2.qa@MENA\" group-title=\"Sports\",beIN Sports 2\n",
+            "https://mena.example/bein2.m3u8\n",
+        );
+        merge_into(&mut catalogue, playlist);
+        assert_catalogue_clean(&catalogue);
+        let found = catalogue
+            .channels
+            .iter()
+            .find(|channel| channel.id == "bein.sports.2")
+            .unwrap();
+        let mut labels: Vec<&str> = found.sources.iter().map(|s| s.label.as_str()).collect();
+        labels.sort();
+        assert_eq!(labels, ["MENA", "VIP 2"]);
         let snapshot = serde_json::to_string(&catalogue).unwrap();
         merge_into(&mut catalogue, playlist);
         assert_eq!(serde_json::to_string(&catalogue).unwrap(), snapshot);

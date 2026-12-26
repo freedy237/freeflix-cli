@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../src/rust/api/media.dart';
+import 'live_players.dart';
 
 /// A link, and the check of its first piece.
 typedef FoundLink = (StreamResult, StreamProbe);
@@ -22,7 +23,7 @@ class LinkAhead {
   static final Map<String, (DateTime, Future<List<PlayOption>>)> _players = {};
 
   static String _key(String source, PlayOption option, int height) =>
-      '$source|${option.name}|${option.language}|${option.url}|$height';
+      '${playerKey(source, option)}|$height';
 
   static bool _fresh(DateTime at) => DateTime.now().difference(at) < _lifetime;
 

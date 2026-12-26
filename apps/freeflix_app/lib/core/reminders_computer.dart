@@ -99,12 +99,13 @@ List<String> linuxCall(
   String text, {
   int at = 0,
   bool urgent = false,
+  bool quiet = false,
 }) => [
   'sh',
   soundFile('rappel.sh'),
   title,
   text,
-  soundFile('rappel.wav'),
+  quiet ? '' : soundFile('rappel.wav'),
   '$at',
   urgent ? 'critical' : 'normal',
 ];

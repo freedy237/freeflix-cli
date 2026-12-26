@@ -68,6 +68,66 @@ def test_installer_scripts_are_tolerant_and_verified():
     assert '"setx"' not in py
 
 
+def test_release_version_is_checked_everywhere():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "release_version.py"), "check"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "release_version.py check" in _read(".github/workflows/release.yml")
+    assert "release_version.py check" in _read(".github/workflows/app-installers.yml")
+
+
+def test_release_version_bump_updates_all_files(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+
+    files = [
+        "pyproject.toml",
+        "uv.lock",
+        "CHANGELOG.md",
+        "README.md",
+        "apps/freeflix_app/README.md",
+        "apps/freeflix_app/pubspec.yaml",
+        "apps/freeflix_app/lib/core/demo.dart",
+        "apps/freeflix_app/android/app/build.gradle.kts",
+        "apps/freeflix_app/ios/Runner/Info.plist",
+        "apps/freeflix_app/macos/Runner/Info.plist",
+        "docs/index.html",
+        "docs/RELEASE.md",
+        "scripts/install.py",
+        "src/freeflix_cli/app_terminal.py",
+        "src/freeflix_cli/install_health.py",
+    ]
+    for rel in files:
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, target)
+    script = tmp_path / "scripts" / "release_version.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "scripts" / "release_version.py", script)
+    result = subprocess.run(
+        [sys.executable, str(script), "bump", "patch"],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    old = re.search(r'^version = "([^"]+)"', _read("pyproject.toml"), re.M).group(1)
+    numbers = [int(x) for x in old.split(".")]
+    expected = ".".join(str(x) for x in [numbers[0], numbers[1], numbers[2] + 1])
+    assert 'version = "{}"'.format(expected) in (tmp_path / "pyproject.toml").read_text()
+    assert "version: {}+".format(expected) in (tmp_path / "apps/freeflix_app/pubspec.yaml").read_text()
+    assert "appVersionLabel = '{}'".format(expected) in (tmp_path / "apps/freeflix_app/lib/core/demo.dart").read_text()
+    assert "## {}".format(expected) in (tmp_path / "CHANGELOG.md").read_text()
+
+
 def test_changelog_documents_current_version():
     version = re.search(
         r'^version = "([^"]+)"', _read("pyproject.toml"), re.M

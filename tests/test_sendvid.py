@@ -98,6 +98,7 @@ def test_analyze_ffprobe_timeout_is_bounded(monkeypatch):
     patient enough to let slow hosts report their bitrate (default 20 s, 25 s
     from the menu)."""
     from freeflix_cli import player_manager as pm
+    monkeypatch.setattr(pm, "stream_is_dead", lambda *a, **k: False)
 
     seen = {}
 
@@ -119,6 +120,8 @@ def test_analyze_ffprobe_timeout_is_bounded(monkeypatch):
 def test_analyze_is_cached(monkeypatch):
     """Re-entering the same episode must not re-extract every player."""
     from freeflix_cli import player_manager as pm
+    monkeypatch.setattr(pm, "stream_is_dead", lambda *a, **k: False)
+    monkeypatch.setattr(pm.player, "is_supported", lambda url: True)
 
     calls = {"n": 0}
 

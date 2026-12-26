@@ -38,6 +38,13 @@ object NativeBridge {
     @Keep
     @JvmStatic
     fun finished(title: String, text: String) {
+        app?.let { Notices.videoReady(it, title, text) }
+    }
+
+    /** One that needs somebody. */
+    @Keep
+    @JvmStatic
+    fun failed(title: String, text: String) {
         app?.let { Notices.show(it, title, text, "/downloads") }
     }
 
@@ -50,6 +57,7 @@ object NativeBridge {
         try {
             if (waiting == 0) {
                 context.stopService(intent)
+                Notices.allReady(context)
             } else if (!DownloadService.show(waiting, title, percent)) {
                 ContextCompat.startForegroundService(context, intent)
             }

@@ -125,6 +125,60 @@ pub(crate) fn visible_brand(text: &str) -> String {
     pattern.replace_all(text, "FreeFlix").into_owned()
 }
 
+fn plain_source_url(raw: &str) -> &str {
+    let raw = raw
+        .trim()
+        .strip_prefix("Rget@")
+        .or_else(|| raw.trim().strip_prefix("rresolve@"))
+        .unwrap_or(raw.trim());
+    raw.split('|').next().unwrap_or(raw)
+}
+
+fn source_parts(raw: &str) -> Option<(String, String, String)> {
+    let parsed = url::Url::parse(plain_source_url(raw)).ok()?;
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let path = parsed.path().to_ascii_lowercase();
+    let id = parsed
+        .query_pairs()
+        .find(|(key, _)| key == "id")
+        .map(|(_, value)| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    Some((host, path, id))
+}
+
+fn is_verified_bein_source(channel_id: &str, source: &LiveTvSource) -> bool {
+    let Some((host, path, id)) = source_parts(&source.url) else {
+        return false;
+    };
+    let redperch = host == "redperch.space" && path == "/dramacardinalv2.php";
+    let wide = |number: &str| {
+        host == "wideiptv.top" && path.ends_with(&format!("/player/beinar{number}"))
+    };
+    match channel_id {
+        "bein.sports.1" => redperch && id == "beinsport1_dl",
+        "bein.sports.2" => wide("2"),
+        "bein.sports.3" => (redperch && id == "beinsport3_dl") || wide("3"),
+        "bein.sports.4" => redperch && id == "beinsport4_dl",
+        "bein.sports.5" => wide("5"),
+        "bein.sports.8" => wide("8"),
+        _ => false,
+    }
+}
+
+/// Verified sources for a channel that really carry the same channel
+/// alongside the official MENA feed. They are kept only by URL signature so a
+/// renamed label can never add another channel or a duplicate source.
+pub(crate) fn verified_sources_for_channel(
+    channel_id: &str,
+    sources: &[LiveTvSource],
+) -> Vec<LiveTvSource> {
+    sources
+        .iter()
+        .filter(|source| is_verified_bein_source(channel_id, source))
+        .cloned()
+        .collect()
+}
+
 /// A link found under two different channels cannot be trusted: without a
 /// verified identity for the link, it is hidden on both sides. A link repeated
 /// inside one channel is kept once.
@@ -2041,6 +2095,53 @@ mod tests {
         assert_eq!(two.sources.len(), 1);
         assert_eq!(two.sources[0].url, "https://only-two.example/b.m3u8");
         assert!(catalogue.channels.iter().all(|c| c.id != "three.fr"));
+    }
+
+    #[test]
+    fn only_verified_bein_sources_survive_for_their_channel() {
+        let source = |label: &str, url: &str| LiveTvSource {
+            label: label.into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let two = vec![
+            source(
+                "VIP 2",
+                "Rget@https://wideiptv.top/player/beINAR2|h.User-Agent=Example",
+            ),
+            source("VIP 2 wrong", "Rget@https://wideiptv.top/player/beINAR3"),
+            source(
+                "FreeFlix SD",
+                "https://redperch.space/dramacardinalv2.php?id=beinsport2_dl",
+            ),
+            source("other", "https://other.example/live.m3u8"),
+        ];
+        let kept = verified_sources_for_channel("bein.sports.2", &two);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].label, "VIP 2");
+
+        let three = vec![
+            source(
+                "Reezn SD",
+                "https://redperch.space/dramacardinalv2.php?id=beinsport3_dl",
+            ),
+            source(
+                "VIP 2",
+                "Rget@https://wideiptv.top/player/beINAR3|h.User-Agent=Example",
+            ),
+            source(
+                "Reezn FHD",
+                "https://redperch.space/dramacardinalv2.php?id=beinsport3_4k",
+            ),
+        ];
+        let kept = verified_sources_for_channel("bein.sports.3", &three);
+        assert_eq!(kept.len(), 2);
+        assert!(verified_sources_for_channel("bein.sports.6", &three).is_empty());
+        assert!(verified_sources_for_channel("bein.sports.9", &three).is_empty());
     }
 
     #[test]

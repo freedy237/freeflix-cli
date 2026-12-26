@@ -113,7 +113,7 @@ final class Phone: NSObject, UNUserNotificationCenterDelegate {
     case "notify":
       let about = call.arguments as? [String: String] ?? [:]
       let request = UNNotificationRequest(
-        identifier: "now|" + (about["title"] ?? ""), content: content(about), trigger: nil)
+        identifier: "now|" + (about["title"] ?? ""), content: news(about), trigger: nil)
       UNUserNotificationCenter.current().add(request)
       result(nil)
     case "reminders":
@@ -189,12 +189,26 @@ final class Phone: NSObject, UNUserNotificationCenterDelegate {
 
   // MARK: Notifications
 
+  /// Several at once make one sound.
+  private var heardAt = Date.distantPast
+
+  private func news(_ about: [String: String]) -> UNMutableNotificationContent {
+    let content = content(about)
+    guard about["later"] == nil else { return content }
+    if Date().timeIntervalSince(heardAt) < 60 {
+      content.sound = nil
+    } else {
+      heardAt = Date()
+    }
+    return content
+  }
+
   private var categories: [String: UNNotificationCategory] = [:]
 
   /// The phone looks for the sounds of an application in this folder of its.
   /// It vibrates with them, unless the settings of the phone say no.
   private static let sound: UNNotificationSound = {
-    let name = "freeflix-rappel-1.wav"
+    let name = "freeflix-rappel-2.wav"
     let files = FileManager.default
     let key = FlutterDartProject.lookupKey(forAsset: "assets/sounds/rappel.wav")
     guard let given = Bundle.main.path(forResource: key, ofType: nil),

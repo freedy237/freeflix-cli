@@ -3254,7 +3254,10 @@ pub(crate) async fn probe_stream_inner(
         .map(|header| (header.name.as_str(), header.value.as_str()))
         .collect();
     let lower = url.to_ascii_lowercase();
-    if !lower.contains("m3u8") && !lower.contains("/master.txt") {
+    if !lower.contains("m3u8")
+        && !lower.contains("/master.txt")
+        && !(is_page(&lower) && is_playlist(&http, url, &pairs).await)
+    {
         if lower.split('?').next().is_some_and(|path| path.ends_with(".mpd")) {
             // A DASH list is a text, like the error pages refused below.
             let list = http.get_with_headers(url, &pairs).await?;
@@ -3346,6 +3349,26 @@ async fn playlist(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> R
 
 /// Whether the video is hidden behind a picture. An error page served as a
 /// success is refused.
+fn is_page(address: &str) -> bool {
+    address.split('?').next().is_some_and(|path| path.ends_with(".php"))
+}
+
+/// Whether an address that does not say so gives a playlist: Xtremestream.
+/// mpv would refuse it under that name.
+async fn is_playlist(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> bool {
+    let Ok(mut response) = http.open(url, pairs).await else {
+        return false;
+    };
+    let mut start = Vec::new();
+    while start.len() < 7 {
+        match response.chunk().await {
+            Ok(Some(piece)) => start.extend_from_slice(&piece),
+            _ => break,
+        }
+    }
+    response.status == 200 && start.starts_with(b"#EXTM3U")
+}
+
 async fn first_piece(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<bool> {
     let mut response = http.open(url, pairs).await?;
     if !matches!(response.status, 200 | 206) {
@@ -3834,7 +3857,7 @@ mod other_tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "live network"]
     async fn live_audit_of_every_player() {
-        use crate::api::media::{episode_players, open_media, open_season, probe_stream, resolve_play, PlayOption};
+        use crate::api::media::{episode_players, open_media, open_season, probe_stream, resolve_play, Header, PlayOption};
         use std::time::Duration;
 
         async fn players_of(source: &str, url: &str) -> anyhow::Result<Vec<PlayOption>> {
@@ -3862,6 +3885,29 @@ mod other_tests {
                 }));
             }
             Ok(players)
+        }
+
+        /// With AUDIT_MPV=1, whether mpv really shows two seconds of it, set up
+        /// like in the application.
+        async fn picture(url: &str, headers: &[Header]) -> String {
+            if std::env::var("AUDIT_MPV").is_err() {
+                return "not shown".into();
+            }
+            let mut command = std::process::Command::new("timeout");
+            command.args(["40", "mpv", "--no-config", "--vo=null", "--ao=null", "--length=2", "--msg-level=all=error"]);
+            command.arg("--demuxer-lavf-o=extension_picky=0,allowed_extensions=ALL");
+            for header in headers {
+                command.arg(format!("--http-header-fields-append={}: {}", header.name, header.value));
+            }
+            command.arg("--").arg(url);
+            match tokio::task::spawn_blocking(move || command.output()).await {
+                Ok(Ok(out)) if out.status.success() => "shown".into(),
+                Ok(Ok(out)) => format!(
+                    "NOT SHOWN {}",
+                    String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("too slow")
+                ),
+                _ => "no mpv".into(),
+            }
         }
 
         let only = std::env::var("AUDIT").unwrap_or_default();
@@ -3934,8 +3980,9 @@ mod other_tests {
                             Err(_) => "RESOLVE too slow".to_string(),
                             Ok(Err(error)) => format!("RESOLVE {error}"),
                             Ok(Ok(stream)) => {
+                                let headers = stream.headers.clone();
                                 match probe_stream(stream.url.clone(), stream.headers, 360, String::new()).await {
-                                    Ok(probe) => format!("OK {} qualities", probe.variants.len()),
+                                    Ok(probe) => format!("OK {} qualities, {}", probe.variants.len(), picture(&probe.play_url, &headers).await),
                                     Err(error) => format!("STREAM {error} <- {}", stream.url.chars().take(130).collect::<String>()),
                                 }
                             }

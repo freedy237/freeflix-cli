@@ -18,6 +18,7 @@ from ..player_manager import (
     analyze_stream_quality, format_quality_label, next_episode_asked,
     play_video, prepare_playback,
 )
+from .playback import hide_dead_streams
 from ..tracker import tracker
 from ..icons import icon
 from ..i18n import t
@@ -293,24 +294,26 @@ def _flow_goldenanime_stream(
 
         ex = ThreadPoolExecutor(max_workers=min(16, max(1, len(valid_results))))
         futs = {
-            ex.submit(analyze_stream_quality, r["url"], _ga_headers(r), 25): i
-            for i, r in enumerate(valid_results)
+            ex.submit(analyze_stream_quality, r["url"], _ga_headers(r), 25):
+                r["url"]
+            for r in valid_results
         }
         with spinner(t("Analyzing streams (resolutions, bitrate)…")):
             try:
                 for fut in as_completed(futs, timeout=40):
-                    i = futs[fut]
+                    url = futs[fut]
                     try:
-                        quality_map[i] = format_quality_label(fut.result())
+                        quality_map[url] = format_quality_label(fut.result())
                     except Exception:
-                        quality_map[i] = "✗"
+                        quality_map[url] = "✗"
             except _FT:
                 pass
         ex.shutdown(wait=False)
 
+    valid_results = hide_dead_streams(valid_results, quality_map)
     stream_labels = []
-    for i, r in enumerate(valid_results):
-        q = quality_map.get(i)
+    for r in valid_results:
+        q = quality_map.get(r["url"])
         if q and q not in ("✓", "✗"):
             # Quality first: menu rows are truncated, and the old suffix at
             # the end could disappear on narrow terminals.

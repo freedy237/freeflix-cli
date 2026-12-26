@@ -119,12 +119,56 @@ pub struct AppUpdate {
 /// "windows", "macos", "ios" or "android").
 /// Fails when nobody can tell, which is not the same as having the last one.
 pub async fn app_update(current: String, system: String) -> Result<Option<AppUpdate>> {
-    let system = if system == "linux" { linux_packages().to_string() } else { system };
+    let system = if system == "linux" {
+        let package = linux_packages();
+        if package.is_empty() {
+            linux_local_kind().to_string()
+        } else {
+            package.to_string()
+        }
+    } else {
+        system
+    };
     let Some(releases) = get(RELEASES).await else {
         bail!("GitHub ne répond pas");
     };
-    let arm = cfg!(target_arch = "aarch64") && matches!(system.as_str(), "windows" | "deb" | "rpm");
+    let arm = cfg!(target_arch = "aarch64")
+        && matches!(
+            system.as_str(),
+            "windows" | "deb" | "rpm" | "local-deb" | "local-rpm"
+        );
     Ok(newer(&serde_json::from_str(&releases)?, &current, &system, arm))
+}
+
+fn has_tool(name: &str) -> bool {
+    std::process::Command::new(name)
+        .arg("--version")
+        .output()
+        .is_ok_and(|answer| answer.status.success())
+}
+
+/// A portable Linux installation is a folder holding the executable, its
+/// libraries and its Flutter assets. It can update itself by extracting the
+/// published package, without administrator rights.
+fn linux_local_kind() -> &'static str {
+    let Some(root) = std::env::current_exe()
+        .ok()
+        .and_then(|program| program.parent().map(Path::to_path_buf))
+    else {
+        return "linux";
+    };
+    let bundle = root.join("data/flutter_assets/version.json").is_file()
+        && root.join("lib/libapp.so").is_file();
+    if !bundle {
+        return "linux";
+    }
+    if has_tool("dpkg-deb") {
+        "local-deb"
+    } else if has_tool("rpm2cpio") || has_tool("bsdtar") {
+        "local-rpm"
+    } else {
+        "linux"
+    }
 }
 
 /// "rpm" or "deb" when this very application was installed by the system; a
@@ -276,8 +320,8 @@ fn newer(releases: &Value, current: &str, system: &str, arm: bool) -> Option<App
         "ios" => ".ipa",
         "windows" => ".exe",
         "macos" => ".dmg",
-        "deb" => ".deb",
-        "rpm" => ".rpm",
+        "deb" | "local-deb" => ".deb",
+        "rpm" | "local-rpm" => ".rpm",
         // The page explains what to do.
         _ => "",
     };
@@ -437,9 +481,12 @@ mod tests {
             assert_eq!(url(&releases, "rpm", false), "a.x86_64.rpm");
             assert_eq!(url(&releases, "windows", false), "a-x86_64-setup.exe");
             assert_eq!(url(&releases, "deb", false), "a_amd64.deb");
+            assert_eq!(url(&releases, "local-deb", false), "a_amd64.deb");
+            assert_eq!(url(&releases, "local-rpm", false), "a.x86_64.rpm");
             assert_eq!(url(&releases, "rpm", true), "a.aarch64.rpm");
             assert_eq!(url(&releases, "windows", true), "a-arm64-setup.exe");
             assert_eq!(url(&releases, "deb", true), "a_arm64.deb");
+            assert_eq!(url(&releases, "local-deb", true), "a_arm64.deb");
         }
         // Nothing for this processor yet: the page, never the wrong file.
         assert_eq!(url(&json!([normal]), "windows", true), "page");

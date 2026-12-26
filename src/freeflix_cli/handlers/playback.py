@@ -220,6 +220,25 @@ def analyze_stream_choices(streams, budget: int = 55, timeout: int = 30) -> dict
     return out
 
 
+def hide_dead_streams(streams: list, quality_map: dict) -> list:
+    """The streams the analysis saw working, in their order.
+
+    A row marked "✗" (deleted file, dead host), one that is blocked, one that
+    only gives a short ad and one still silent when the budget ran out can never play. All of them
+    are kept when none works: the connection may be the culprit.
+    """
+    def works(stream) -> bool:
+        label = quality_map.get(stream.get("url")) or "✗"
+        return not label.startswith(("✗", "⚠", "🔒"))
+
+    if not quality_map:  # analysis switched off
+        return streams
+    alive = [stream for stream in streams if works(stream)]
+    if not alive:
+        print_warning(t("No player could be verified — trying anyway."))
+    return alive or streams
+
+
 def _player_label(name: str, host: str, quality: str) -> str:
     """Player-menu label with language + quality badges, e.g.
     ``premium : sibnet  —  1080p  [VF]``."""
@@ -424,9 +443,9 @@ def play_episode_flow(
         if quality_info:
             verified = [
                 p for p in supported_players
-                if p.url not in quality_info
-                or (quality_info[p.url].get("ok")
-                    and not is_likely_ad_placeholder(quality_info[p.url]))
+                # Still silent after the whole budget: as good as dead.
+                if (quality_info.get(p.url) or {}).get("ok")
+                and not is_likely_ad_placeholder(quality_info[p.url])
             ]
             if verified:
                 supported_players = verified

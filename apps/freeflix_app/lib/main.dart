@@ -51,6 +51,7 @@ Future<void> main() async {
   meteredNetwork.addListener(applyDownloadChoices);
   unawaited(watchNetwork());
   keepAwakeForDownloads();
+  tellFinishedDownloads();
   // Pictures kept decoded: less on a phone, which closes greedy applications.
   PaintingBinding.instance.imageCache.maximumSizeBytes =
       pictureMemory(await deviceMemory(), phone: isPhone) << 20;

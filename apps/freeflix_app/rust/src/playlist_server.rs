@@ -60,7 +60,9 @@ fn through_here(full: &str, headers: &[(String, String)], hidden: bool) -> Optio
     let mut pieces = Vec::new();
     let mut relayed = String::with_capacity(full.len());
     for line in full.lines() {
-        if line.starts_with('#') {
+        if line.starts_with("#EXT-X-KEY:") {
+            relayed.push_str(&key_through_here(line, headers, port));
+        } else if line.starts_with('#') {
             relayed.push_str(line);
         } else {
             relayed.push_str(&format!(
@@ -77,6 +79,95 @@ fn through_here(full: &str, headers: &[(String, String)], hidden: bool) -> Optio
         all.pop_front();
     }
     Some(relayed)
+}
+
+/// Some hosts give the key of a video to a browser only: it is asked for like
+/// the pieces, not by mpv.
+fn key_through_here(line: &str, headers: &[(String, String)], port: u16) -> String {
+    let found = line.split_once("URI=\"").and_then(|(before, rest)| {
+        let (url, after) = rest.split_once('"')?;
+        (line.contains("METHOD=AES-128") && url.starts_with("http")).then_some((before, url, after))
+    });
+    let (Some((before, url, after)), Ok(mut all)) = (found, KEYS.lock()) else {
+        return line.to_string();
+    };
+    // Often the same one for the whole film, repeated before each piece.
+    let id = match all.iter().find(|key| key.url == url && key.headers == headers) {
+        Some(key) => key.id,
+        None => {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            all.push_back(Arc::new(Key {
+                id,
+                url: url.to_string(),
+                headers: headers.to_vec(),
+                bytes: Mutex::new(Vec::new()),
+            }));
+            while all.len() > KEPT_KEYS {
+                all.pop_front();
+            }
+            id
+        }
+    };
+    format!("{before}URI=\"http://127.0.0.1:{port}/key/{id}\"{after}")
+}
+
+struct Key {
+    id: u64,
+    url: String,
+    headers: Vec<(String, String)>,
+    bytes: Mutex<Vec<u8>>,
+}
+
+/// A few films whose key changes all along.
+const KEPT_KEYS: usize = 4096;
+static KEYS: Mutex<VecDeque<Arc<Key>>> = Mutex::new(VecDeque::new());
+
+fn give_key(stream: &mut TcpStream, id: &str) {
+    let id = id.parse::<u64>().ok();
+    let key = KEYS
+        .lock()
+        .ok()
+        .and_then(|all| all.iter().find(|key| Some(key.id) == id).cloned());
+    let Some(key) = key else {
+        let _ = stream.write_all(NOT_FOUND);
+        return;
+    };
+    let mut kept = key.bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if kept.is_empty() {
+        *kept = fetch_key(&key).unwrap_or_default();
+    }
+    let head = if kept.is_empty() {
+        // mpv may have better luck.
+        format!("HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", key.url)
+    } else {
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", kept.len())
+    };
+    let _ = stream.write_all(&[head.as_bytes(), &kept[..]].concat());
+}
+
+fn fetch_key(key: &Key) -> Option<Vec<u8>> {
+    let http = freeflix_http::WreqHttpClient::new().ok()?;
+    let pairs: Vec<(&str, &str)> = key
+        .headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let bytes = freeflix_http::block_on_io(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let answer = http.open(&key.url, &pairs).await.ok()?;
+            if answer.status != 200 {
+                return None;
+            }
+            answer.bytes().await.ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    })
+    .ok()
+    .flatten()?;
+    // Never the page of an error.
+    (bytes.len() == 16).then_some(bytes)
 }
 
 static RELAYS: Mutex<VecDeque<(String, Arc<Ahead>)>> = Mutex::new(VecDeque::new());
@@ -186,6 +277,10 @@ fn answer(mut stream: TcpStream) {
         relay(&mut stream, piece, from);
         return;
     }
+    if let Some(id) = path.strip_prefix("/key/") {
+        give_key(&mut stream, id);
+        return;
+    }
     let body = PLAYLISTS.lock().ok().and_then(|all| {
         all.iter()
             .find(|(known, _)| known == path)
@@ -225,6 +320,44 @@ mod tests {
         assert!(answer.contains("URI=\"https://h.example/v/hd/k.bin\",IV=0x1"));
         assert!(answer.contains("\nhttps://h.example/v/a/1.ts\n"));
         assert!(publish("https://h.example/p.m3u8", "#EXTM3U\n1.ts\n", &[]).is_none());
+    }
+
+    #[test]
+    fn the_key_is_asked_once_and_not_by_mpv() {
+        let host = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/v/p.m3u8", host.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = host.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap();
+            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n0123456789abcdef";
+            stream.write_all(answer).unwrap();
+            String::from_utf8_lossy(&request[..read]).to_lowercase()
+        });
+        let headers = [("Referer".to_string(), "https://o.example/".to_string())];
+        let list = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.key?t=1\",IV=0x1\n#EXTINF:4,\n1.ts\n\
+            #EXT-X-KEY:METHOD=AES-128,URI=\"k.key?t=1\",IV=0x2\n#EXTINF:4,\n2.ts\n#EXTINF:4,\n3.ts\n#EXT-X-ENDLIST\n";
+        let get = |url: &str| {
+            let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+            let mut stream = TcpStream::connect(host).unwrap();
+            write!(stream, "GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).unwrap();
+            answer
+        };
+        let published = String::from_utf8(get(&publish(&address, list, &headers).unwrap())).unwrap();
+        let keys: Vec<&str> = published
+            .lines()
+            .filter_map(|line| line.split_once("URI=\"")?.1.split_once('"').map(|(url, _)| url))
+            .collect();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
+        assert!(published.contains("\",IV=0x2"));
+        for _ in 0..2 {
+            assert!(get(keys[0]).ends_with(b"\r\n\r\n0123456789abcdef"));
+        }
+        let asked = server.join().unwrap();
+        assert!(asked.contains("get /v/k.key?t=1") && asked.contains("referer: https://o.example/"));
     }
 
     #[test]

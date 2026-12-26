@@ -499,6 +499,13 @@ impl PlayerResolver {
         headers: &[(String, String)],
     ) -> Result<ResolvedStream> {
         let resp = self.fetch(url, headers).await?;
+        // The playlist itself, at an address that does not say so: VixSrc.
+        if resp.body.trim_start_matches('\u{feff}').starts_with("#EXTM3U") {
+            return Ok(ResolvedStream {
+                url: url.to_string(),
+                headers: headers.to_vec(),
+            });
+        }
         if embed_is_placeholder(&resp.body) {
             return Err(Error::Unsupported("dead/locked embed".to_string()));
         }
@@ -1355,6 +1362,22 @@ mod tests {
             .headers
             .iter()
             .any(|(k, v)| k == "Referer" && v == "https://fsvid.lol/"));
+    }
+
+    #[tokio::test]
+    async fn a_playlist_with_a_plain_address_is_the_stream() {
+        let url = "https://vixsrc.to/playlist/7?token=ab12&expires=1803&lang=en&format=.m3u8";
+        let mock = MockHttp {
+            response: Mutex::new(Some(freeflix_http::HttpResponse {
+                status: 200,
+                final_url: url.to_string(),
+                body: "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://vixsrc.to/playlist/7?type=video\n".to_string(),
+            })),
+        };
+        let headers = [("Referer".to_string(), "https://vixsrc.to/".to_string())];
+        let out = PlayerResolver::new(Arc::new(mock)).resolve(url, &headers).await.unwrap();
+        assert_eq!(out.url, url);
+        assert_eq!(out.headers, headers);
     }
 
     /// Real French-Manga episode player (Naruto Shippuden Kai S1 E1).

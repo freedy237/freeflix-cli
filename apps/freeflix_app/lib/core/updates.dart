@@ -148,6 +148,10 @@ Future<UpdateStep> installUpdate(AppUpdate update) async {
     final opened = await Process.run('open', [file]);
     return opened.exitCode == 0 ? UpdateStep.replace : UpdateStep.refused;
   }
+  if (!Platform.resolvedExecutable.startsWith('/usr/') &&
+      (file.endsWith('.deb') || file.endsWith('.rpm'))) {
+    return _installLocalLinux(file);
+  }
   // The system asks for the password itself.
   final done = await Process.run('pkexec', [
     // Recent Fedora refuses packages without a signature of their own. The
@@ -168,6 +172,61 @@ Future<UpdateStep> installUpdate(AppUpdate update) async {
     file,
   ]);
   return done.exitCode == 0 ? UpdateStep.installed : UpdateStep.refused;
+}
+
+/// Update a portable Linux folder without asking for administrator rights:
+/// extract the published package beside it, then replace its files in place.
+Future<UpdateStep> _installLocalLinux(String file) async {
+  final root = File(Platform.resolvedExecutable).parent;
+  final parent = root.parent;
+  if (!await parent.exists()) return UpdateStep.refused;
+  Directory? temporary;
+  try {
+    final folder = await parent.createTemp('freeflix-update-');
+    temporary = folder;
+    final extracted = file.endsWith('.deb')
+        ? await Process.run('dpkg-deb', ['-x', file, folder.path])
+        : await Process.run('bsdtar', ['-xf', file, '-C', folder.path]);
+    var code = extracted.exitCode;
+    if (code != 0 && file.endsWith('.rpm')) {
+      final other = await Process.run('/bin/sh', [
+        '-c',
+        r'rpm2cpio "$1" | cpio -idm -D "$2"',
+        'sh',
+        file,
+        folder.path,
+      ]);
+      code = other.exitCode;
+    }
+    if (code != 0) return UpdateStep.refused;
+    final bundle = Directory('${folder.path}/usr/lib/freeflix-app');
+    if (!await bundle.exists()) return UpdateStep.refused;
+    await _replaceTree(bundle, root);
+    return UpdateStep.installed;
+  } catch (_) {
+    return UpdateStep.refused;
+  } finally {
+    try {
+      await temporary?.delete(recursive: true);
+    } catch (_) {
+      // The next update replaces the files anyway.
+    }
+  }
+}
+
+Future<void> _replaceTree(Directory source, Directory target) async {
+  await target.create(recursive: true);
+  await for (final entity in source.list(followLinks: false)) {
+    final name = entity.path.split(Platform.pathSeparator).last;
+    final destination = '${target.path}${Platform.pathSeparator}$name';
+    if (entity is Directory) {
+      await _replaceTree(entity, Directory(destination));
+    } else if (entity is File) {
+      final old = File(destination);
+      if (await old.exists()) await old.delete();
+      await entity.rename(destination);
+    }
+  }
 }
 
 Future<String> _folder() async {

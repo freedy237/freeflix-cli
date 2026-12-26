@@ -1,6 +1,8 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <stdio.h>
+#include <unistd.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -16,6 +18,15 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+// Called when the window goes away, while the engine is still whole. Taken apart
+// piece by piece, it leaves a timer behind that may run on a task runner that
+// no longer exists: a crash now and then while closing. Nothing is left to do
+// here, the player has already stopped mpv, so leave at once.
+static void window_destroyed_cb(GtkWidget* window, gpointer data) {
+  fflush(nullptr);
+  _exit(0);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -23,6 +34,7 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
+  g_signal_connect(window, "destroy", G_CALLBACK(window_destroyed_cb), nullptr);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and

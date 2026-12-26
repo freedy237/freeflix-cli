@@ -23,7 +23,7 @@ from ..cli_utils import (
 from ..player_manager import (
     next_episode_asked, play_video, prepare_playback, stream_was_dead,
 )
-from .playback import analyze_stream_choices
+from .playback import analyze_stream_choices, hide_dead_streams
 from ..tracker import tracker
 from ..icons import icon
 from ..i18n import t
@@ -94,6 +94,7 @@ def handle_hianime_episode(title, slug, start_episode, cover_url=None,
             analyze_stream_choices(streams)
             if tracker.get_analyze_players() else {}
         )
+        streams = hide_dead_streams(streams, quality_map)
         labels = _stream_labels(streams, quality_map) + [t("← Back")]
         nxt = episode + 1
         has_next = not total_eps or nxt <= total_eps

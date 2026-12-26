@@ -14,6 +14,9 @@ import 'device.dart';
 final unseenReleases = ValueNotifier<int>(0);
 
 bool _checking = false;
+
+/// Last time that a piece of news was heard.
+DateTime _heardAt = DateTime(0);
 Timer? _timer;
 
 /// Look now, then regularly while the application is open. Each series is
@@ -106,6 +109,11 @@ Future<void> notifySystem(
   String page = '',
   bool urgent = false,
 }) async {
+  // Several at once make one sound. Phones see to it themselves.
+  final now = DateTime.now();
+  final quiet = !urgent && now.difference(_heardAt).inSeconds.abs() < 60;
+  if (!urgent && !quiet) _heardAt = now;
+  final sound = quiet ? '' : soundFile('rappel.wav');
   try {
     if (isPhone) {
       await const MethodChannel('app.freeflix/platform')
@@ -116,7 +124,7 @@ Future<void> notifySystem(
             if (urgent) ...{'watch': tr('Regarder'), 'later': tr('Dans 5 min')},
           });
     } else if (Platform.isLinux) {
-      final call = linuxCall(title, text, urgent: urgent);
+      final call = linuxCall(title, text, urgent: urgent, quiet: quiet);
       await Process.start(
         call.first,
         call.sublist(1),
@@ -130,7 +138,7 @@ Future<void> notifySystem(
         title,
         text,
         '0',
-        soundFile('rappel.wav'),
+        sound,
       ], mode: ProcessStartMode.detached);
     } else if (Platform.isWindows) {
       await Process.start(
@@ -140,7 +148,7 @@ Future<void> notifySystem(
           'FREEFLIX_TITLE': title,
           'FREEFLIX_TEXT': text,
           'FREEFLIX_APP': Platform.resolvedExecutable,
-          'FREEFLIX_SOUND': soundFile('rappel.wav'),
+          'FREEFLIX_SOUND': sound,
         },
         mode: ProcessStartMode.detached,
       );
@@ -157,7 +165,7 @@ try { $icon.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:FREEFLIX_AP
 catch { $icon.Icon = [System.Drawing.SystemIcons]::Information }
 $icon.Visible = $true
 $icon.ShowBalloonTip(8000, $env:FREEFLIX_TITLE, $env:FREEFLIX_TEXT, 'None')
-try { (New-Object System.Media.SoundPlayer $env:FREEFLIX_SOUND).PlaySync() } catch {}
+if ($env:FREEFLIX_SOUND) { try { (New-Object System.Media.SoundPlayer $env:FREEFLIX_SOUND).PlaySync() } catch {} }
 Start-Sleep -Seconds 9
 $icon.Dispose()
 ''';

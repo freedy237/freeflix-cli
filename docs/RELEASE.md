@@ -5,13 +5,19 @@ tagged commit passes the suite, the lint, and `pyproject.version == tag`.
 
 ## 1. Prepare
 
-1. Bump the version in **both** places (the test `test_code_version_matches_pyproject`
-   enforces it):
-   - `pyproject.toml` → `[project].version`
-   - `src/freeflix_cli/install_health.py` → `CODE_VERSION`
-   - `uv.lock` → the `freeflix-cli` package entry
-   - `apps/freeflix_app/pubspec.yaml` and `lib/core/demo.dart` (same number)
-2. Add a `CHANGELOG.md` section. The GitHub release notes are generated from
+1. Bump the version everywhere with the script (never by hand — it also
+   increments the Flutter build number used by Android APK, iOS, macOS,
+   Windows and Linux packages):
+
+```bash
+python3 scripts/release_version.py bump 3.4.0   # or: bump patch
+python3 scripts/release_version.py check
+```
+
+   It updates `pyproject.toml`, `uv.lock`, `apps/freeflix_app/pubspec.yaml`,
+   `lib/core/demo.dart`, `README.md`, `docs/index.html`, `docs/RELEASE.md`,
+   the installer, `install_health.py` and adds the `CHANGELOG.md` section.
+2. Complete the `CHANGELOG.md` section. The GitHub release notes are generated from
    the git log, so keep commit subjects readable.
 3. Run the full gate:
 
@@ -33,14 +39,14 @@ freeflix --doctor
 The application and the terminal version share one number and one tag:
 
 ```bash
-git tag -a app-v3.3.0 -m "FreeFlix 3.3.0"
-git push origin main app-v3.3.0
+git tag -a app-v3.4.0 -m "FreeFlix 3.4.0"
+git push origin main app-v3.4.0
 ```
 
 - `release.yml` tests, checks that both versions match the tag, then publishes
   the terminal version to PyPI (OIDC, no token).
 - `app-installers.yml` builds the application for every system and attaches the
-  files to the release `app-v3.3.0`; those for ARM computers go to `arm-v3.3.0`.
+  files to the release `app-v3.4.0`; those for ARM computers go to `arm-v3.4.0`.
 
 The prefix `app-v` stays: the applications already installed look for it.
 The terminal version is installed with a command only: no package is built.

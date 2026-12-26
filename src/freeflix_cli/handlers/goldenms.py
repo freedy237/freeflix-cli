@@ -16,7 +16,7 @@ from ..cli_utils import (
     spinner,
 )
 from ..player_manager import next_episode_asked, play_video, prepare_playback
-from .playback import analyze_stream_choices
+from .playback import analyze_stream_choices, hide_dead_streams
 from ..tracker import tracker
 from ..languages import get_language_label
 from ..scraping import player as player_scraper
@@ -374,6 +374,7 @@ def _flow_goldenms_stream(
         analyze_stream_choices(valid_results)
         if tracker.get_analyze_players() else {}
     )
+    valid_results = hide_dead_streams(valid_results, quality_map)
     stream_labels = _stream_labels(valid_results, quality_map)
     choice_idx = select_from_list(
         stream_labels + [t("← Back")],

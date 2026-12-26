@@ -802,6 +802,9 @@ def _analyze_stream_quality_uncached(url: str, headers: dict = None, timeout: in
             or ".m3u8" in low
             or "master" in low
             or "/api/streams" in low
+            # No player to look inside: the stream itself, whatever its name
+            # (VixSrc, some Xpass rows). A web page is refused further down.
+            or not player.is_supported(u)
         )
         if is_direct_stream:
             stream_url = u
@@ -836,6 +839,9 @@ def _analyze_stream_quality_uncached(url: str, headers: dict = None, timeout: in
                         _resolve_cache[url] = (stream_url, time.time())
             except Exception:
                 pass
+        # First, and briefly: the menu waits for the slowest of them all.
+        if stream_is_dead(stream_url, probe_headers, timeout=min(8, timeout)):
+            return out
         probe = _probe_stream(stream_url, probe_headers, timeout=timeout)
         blocked = probe.get("blocked")
         if blocked == "cloudflare":
@@ -3697,6 +3703,77 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
         if feed is not None:
             feed.close()
         relay.close()
+
+
+def stream_is_dead(stream_url: str, headers: dict = None,
+                   timeout: int = 8) -> bool:
+    """Whether a stream gives no video, down to its first piece.
+
+    Sites keep the links of files deleted long ago, and some hosts still serve
+    the playlist of a video whose pieces are all gone. The player menus only
+    offer what passes this. Stricter than ``probe_hls_playable``, which must
+    never stop a playback: here a host that does not answer is a dead one,
+    after a second try.
+    """
+    # No User-Agent of our own: several hosts tie their links to the browser
+    # that the session imitates, as the local proxy does while playing.
+    hdrs = {k: v for k, v in (headers or {}).items() if v}
+    for _ in range(2):
+        try:
+            return _gives_nothing(stream_url or "", hdrs, timeout)
+        except Exception:  # noqa: BLE001 - too slow, cut, unreachable
+            continue
+    return True
+
+
+def _gives_nothing(stream_url: str, hdrs: dict, timeout: int) -> bool:
+    from .proxy import _with_signature
+
+    sess = shared_session()
+    path = stream_url.split("?")[0].lower()
+    start = {**hdrs, "Range": "bytes=0-1023"}
+
+    def refused(resp) -> bool:
+        # 429: alive, only busy.
+        code = getattr(resp, "status_code", 200)
+        return code >= 400 and code != 429
+
+    if path.endswith(".mpd"):
+        return refused(sess.get(stream_url, headers=hdrs, timeout=timeout))
+    listed = ".m3u8" in path or path.endswith("/master.txt")
+    if not listed:
+        # Never the whole film: first what the host says about it.
+        try:
+            head = sess.head(stream_url, headers=hdrs, timeout=timeout,
+                             allow_redirects=True)
+            size = int(head.headers.get("Content-Length") or 0)
+            kind = str(head.headers.get("Content-Type") or "").lower()
+            known = not refused(head)
+        except Exception as error:  # noqa: BLE001 - many do not know HEAD
+            if "timed out" in str(error).lower():
+                raise
+            size, kind, known = 0, "", False
+        if path.endswith(_DIRECT_MEDIA_EXTS) or size > _HLS_LIST_MAX_BYTES:
+            if known:
+                return kind.startswith("text/html")
+            return refused(sess.get(stream_url, headers=start, timeout=timeout))
+    address = stream_url
+    for _ in range(2):  # the list of qualities, then the one of its pieces
+        resp = sess.get(address, headers=hdrs, timeout=timeout)
+        if refused(resp):
+            return True
+        text = resp.text or ""
+        if "#EXTM3U" not in text[:4096]:
+            return "<html" in text[:4096].lower()
+        text = _with_signature(address, text)
+        lines = [line.strip() for line in text.splitlines()
+                 if line.strip() and not line.startswith("#")]
+        if not lines:
+            return True
+        address = urllib.parse.urljoin(address, lines[0])
+        if "#EXT-X-STREAM-INF" not in text:
+            break
+    return refused(sess.get(address, headers=start, timeout=timeout))
 
 
 def probe_hls_playable(stream_url: str, headers: dict = None,

@@ -38,6 +38,7 @@ import '../../core/prefs.dart';
 import '../../core/preload.dart';
 import '../../core/watching.dart';
 import '../../core/link_ahead.dart';
+import '../../core/live_players.dart';
 import '../../core/quality_guard.dart';
 import '../../core/start_quality.dart';
 import '../../core/segments.dart';
@@ -1249,6 +1250,7 @@ class _PlayerPageState extends State<PlayerPage>
         _metadata.seriesTitle,
         _players[resolved.index],
       );
+      _markPlayer(resolved.index, true);
       unawaited(_exploreQualities(resolved.variants));
       unawaited(_restoreSubtitles());
       unawaited(_restoreSound());
@@ -1321,6 +1323,7 @@ class _PlayerPageState extends State<PlayerPage>
       if (stream == null) {
         lastError = resolved.error;
         _failedPlayers.add(resolved.index);
+        _markPlayer(resolved.index, false);
         // The other links of the match keep their chance first.
         if (waiting.isEmpty && running.isEmpty) await renewLive();
         if (!mounted || token != _token) return;
@@ -1383,6 +1386,7 @@ class _PlayerPageState extends State<PlayerPage>
         lastError = errorText(error);
       }
       _failedPlayers.add(resolved.index);
+      _markPlayer(resolved.index, false);
       if (waiting.isEmpty && running.isEmpty) await renewLive();
       if (!mounted || token != _token) return;
       if (!_hasPlayed) {
@@ -1814,6 +1818,11 @@ class _PlayerPageState extends State<PlayerPage>
     }
   }
 
+  /// The page of the film then only shows those that work.
+  void _markPlayer(int index, bool works) {
+    if (!_isLive) LivePlayers.mark(_source, _players[index], works);
+  }
+
   void _tryNext() {
     _failedPlayers.add(_attemptIndex);
     if (_failedPlayers.length < _players.length) _playSession();
@@ -1885,6 +1894,8 @@ class _PlayerPageState extends State<PlayerPage>
           name: name,
           stream: stream,
           height: heightInName(name),
+          // The only quality: what was checked is what will be opened.
+          readyUrl: probe?.playUrl ?? '',
         ),
     ];
   }

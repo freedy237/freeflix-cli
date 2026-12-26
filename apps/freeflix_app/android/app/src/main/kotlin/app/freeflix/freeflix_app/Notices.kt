@@ -8,6 +8,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import java.util.Locale
 
@@ -24,15 +25,23 @@ class Call(
 object Notices {
     // Android never changes the sound of a channel that exists: a new sound
     // needs a new name. "releases" was the silent one.
-    private const val NEWS = "news_2"
-    private const val CALLS = "calls_1"
-    private val OLD = listOf("releases")
+    private const val NEWS = "news_3"
+    private const val CALLS = "calls_2"
+    private const val DOWNLOADS = "finished_1"
+    private val OLD = listOf("releases", "news_2", "calls_1")
 
-    /** Two calls that answer each other, like the sound. */
-    private val RING = longArrayOf(
-        0, 180, 90, 180, 90, 500, 700, 180, 90, 180, 90, 180, 90, 900,
-    )
+    /** Follows the sound: three short, one long. */
+    private val RING = longArrayOf(0, 180, 90, 180, 90, 180, 90, 900)
     private val SHORT = longArrayOf(0, 180, 90, 350)
+
+    /** Several at once make one sound. */
+    private const val TOGETHER = 60_000L
+    private var newsAt = 0L
+    private var callsAt = 0L
+
+    /** Videos told in the notification of the downloads that is still there. */
+    private val ready = ArrayDeque<Pair<String, String>>()
+    private var toTell = false
 
     /** Page of the application that a notification opens. */
     const val PAGE = "page"
@@ -54,6 +63,7 @@ object Notices {
         for ((id, name, pattern) in listOf(
             Triple(CALLS, if (french) "Rappels de directs et de sorties" else "Reminders", RING),
             Triple(NEWS, if (french) "Nouveaux épisodes" else "New episodes", SHORT),
+            Triple(DOWNLOADS, if (french) "Téléchargements terminés" else "Finished downloads", SHORT),
         )) {
             manager.createNotificationChannel(
                 NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
@@ -75,10 +85,15 @@ object Notices {
         text: String,
         page: String = "",
         call: Call? = null,
+        /** One of [ready]: heard only when it is the [last]. */
+        download: Boolean = false,
+        last: Boolean = true,
+        lines: List<String> = emptyList(),
     ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         channels(context, manager)
-        val number = title.hashCode()
+        // The downloads share one, which is replaced.
+        val number = if (download) DOWNLOADS.hashCode() else title.hashCode()
         val open = PendingIntent.getActivity(
             context,
             // One each: with the same number, they would all open the last page.
@@ -88,7 +103,10 @@ object Notices {
                 .putExtra(PAGE, page),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notice = NotificationCompat.Builder(context, if (call == null) NEWS else CALLS)
+        val notice = NotificationCompat.Builder(
+            context,
+            if (call != null) CALLS else if (download) DOWNLOADS else NEWS,
+        )
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setColor(COLOR)
             .setContentTitle(title)
@@ -100,6 +118,12 @@ object Notices {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSound(sound(context))
             .setVibrate(if (call == null) SHORT else RING)
+        if (lines.size > 1) {
+            val list = NotificationCompat.InboxStyle()
+            lines.take(6).forEach(list::addLine)
+            notice.setStyle(list)
+        }
+        if (if (download) !last else heard(call != null)) notice.setSilent(true)
         if (call != null) {
             notice.setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -120,6 +144,59 @@ object Notices {
             }
         }
         manager.notify(number, notice.build())
+    }
+
+    /** Whether one of the same kind was heard a moment ago. */
+    @Synchronized
+    private fun heard(call: Boolean): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val last = if (call) callsAt else newsAt
+        if (last != 0L && now - last < TOGETHER) return true
+        if (call) callsAt = now else newsAt = now
+        return false
+    }
+
+    /** A video is ready. Nothing is heard before the last one, see [allReady]. */
+    @Synchronized
+    fun videoReady(context: Context, title: String, text: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!toTell && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                manager.activeNotifications.none { it.id == DOWNLOADS.hashCode() })
+        ) {
+            ready.clear()
+        }
+        val video = title to text
+        ready.remove(video)
+        ready.addFirst(video)
+        toTell = true
+        tellReady(context, last = false)
+    }
+
+    /** No download is left: said aloud, once for all of them. */
+    @Synchronized
+    fun allReady(context: Context) {
+        if (!toTell) return
+        toTell = false
+        tellReady(context, last = true)
+    }
+
+    private fun tellReady(context: Context, last: Boolean) {
+        val (title, text) = ready.first()
+        val french = Locale.getDefault().language == "fr"
+        val several = ready.size > 1
+        show(
+            context,
+            when {
+                !several -> title
+                french -> "${ready.size} téléchargements terminés"
+                else -> "${ready.size} downloads finished"
+            },
+            if (several) "$title · $text" else text,
+            "/downloads",
+            download = true,
+            last = last,
+            lines = ready.map { (title, text) -> "$title · $text" },
+        )
     }
 
     fun close(context: Context, number: Int) =

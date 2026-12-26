@@ -968,7 +968,7 @@ fn tell_failed(id: &str) {
     } else {
         "Téléchargement échoué : ouvre FreeFlix CLI App pour voir pourquoi"
     };
-    android::tell_finished(&title, text);
+    android::tell_failed(&title, text);
 }
 
 /// A host that refuses today often answers an hour later: nobody should have

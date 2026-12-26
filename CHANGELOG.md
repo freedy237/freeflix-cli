@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.4.0 — chaînes beIN vérifiées, lecteurs vivants et version automatique
+
+### FreeFlix CLI App
+
+- **beIN Sport Qatar / Moyen-Orient** : seules les sources vérifiées de la même chaîne sont gardées, sans doublon de qualité.
+  - beIN Sports 1, 2, 4, 5, 8 : `720p` + `480p` ;
+  - beIN Sports 3 : `720p` + `576p` + `480p` ;
+  - beIN Sports 6, 7, 9 : `720p` seul.
+- **Chaînes du direct** : les versions d’une même chaîne par pays, langue, région ou feed restent séparées, et les liens ambigus ou partagés sont masqués.
+- **Matchs et guide** : les chaînes françaises n’acceptent que les flux classés en France, celles du Moyen-Orient que ceux classés au Qatar ; le test live couvre désormais 74/74 matchs et 21/21 chaînes lisibles.
+- **Lecteurs** : les menus n’affichent plus les lecteurs morts et vérifient ceux qui répondent réellement avant de les proposer.
+- **Téléchargements** : une notification prévient quand tous les téléchargements sont terminés, avec un son dédié et sans interrompre un film en cours ; les échecs sont distingués des réussites.
+- **Mise à jour locale Linux** : une installation portable se met à jour elle-même en extrayant le paquet publié, sans droits administrateur.
+- **Stabilité** : fermeture Linux plus sûre et divers correctifs de lecture et de rappels.
+
+### FreeFlix CLI
+
+- **Lecteurs** : les flux morts sont masqués dans les menus et les flux directs sans lecteur intégré (VixSrc et équivalents) sont analysés correctement.
+- **Téléchargements et lecture** : suite de correctifs sur les sources, les analyses de flux et les gestionnaires de lecteurs.
+- **Version** : numérotation alignée sur l’application.
+
+### Version et publication
+
+- **`scripts/release_version.py`** : une seule commande change la version partout (application, APK Android, iOS, macOS, Windows, Linux, terminal, documentation, installeurs et `uv.lock`) et vérifie la cohérence avant publication.
+- **CI** : les workflows Release et installateurs refusent de publier si une version n’est pas alignée partout.
+
 ## 3.3.4 — chaînes, flux et matchs corrigés
 
 ### FreeFlix CLI App

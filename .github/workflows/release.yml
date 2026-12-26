@@ -47,6 +47,9 @@ jobs:
           print(f"version OK: {version}")
           EOF
 
+      - name: Version is consistent everywhere
+        run: python3 scripts/release_version.py check
+
       - name: Pytest
         run: uv run --with . --with pytest --with pytest-cov --with pytest-timeout -m pytest -q --timeout=120
 

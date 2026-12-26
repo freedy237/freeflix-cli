@@ -78,6 +78,7 @@ def test_probe_dash_reads_representations(monkeypatch):
 
 
 def test_analyze_dash_uses_manifest_parser(monkeypatch):
+    monkeypatch.setattr(pm, "stream_is_dead", lambda *a, **k: False)
     monkeypatch.setattr(
         pm, "_probe_stream", lambda *a, **k: {"variants": [], "blocked": None}
     )
