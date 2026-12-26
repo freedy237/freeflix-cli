@@ -122,10 +122,10 @@ def test_release_version_bump_updates_all_files(tmp_path):
     old = re.search(r'^version = "([^"]+)"', _read("pyproject.toml"), re.M).group(1)
     numbers = [int(x) for x in old.split(".")]
     expected = ".".join(str(x) for x in [numbers[0], numbers[1], numbers[2] + 1])
-    assert 'version = "{}"'.format(expected) in (tmp_path / "pyproject.toml").read_text()
-    assert "version: {}+".format(expected) in (tmp_path / "apps/freeflix_app/pubspec.yaml").read_text()
-    assert "appVersionLabel = '{}'".format(expected) in (tmp_path / "apps/freeflix_app/lib/core/demo.dart").read_text()
-    assert "## {}".format(expected) in (tmp_path / "CHANGELOG.md").read_text()
+    assert 'version = "{}"'.format(expected) in (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
+    assert "version: {}+".format(expected) in (tmp_path / "apps/freeflix_app/pubspec.yaml").read_text(encoding="utf-8")
+    assert "appVersionLabel = '{}'".format(expected) in (tmp_path / "apps/freeflix_app/lib/core/demo.dart").read_text(encoding="utf-8")
+    assert "## {}".format(expected) in (tmp_path / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 def test_changelog_documents_current_version():
