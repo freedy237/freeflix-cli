@@ -1365,11 +1365,72 @@ async fn enrich_media_info(
     }
 }
 
+fn opened_pages() -> &'static PageCache<MediaDetail> {
+    static PAGES: OnceLock<PageCache<MediaDetail>> = OnceLock::new();
+    PAGES.get_or_init(Default::default)
+}
+
+/// Complete `info` with what only `known` says.
+fn fill_info(info: &mut MediaInfo, known: MediaInfo) {
+    for (text, other) in [
+        (&mut info.synopsis, known.synopsis),
+        (&mut info.year, known.year),
+        (&mut info.original_title, known.original_title),
+        (&mut info.runtime, known.runtime),
+        (&mut info.rating, known.rating),
+        (&mut info.status, known.status),
+        (&mut info.trailer_url, known.trailer_url),
+        (&mut info.quality, known.quality),
+    ] {
+        if text.is_empty() {
+            *text = other;
+        }
+    }
+    for (list, other) in [
+        (&mut info.genres, known.genres),
+        (&mut info.cast, known.cast),
+        (&mut info.directors, known.directors),
+        (&mut info.languages, known.languages),
+    ] {
+        if list.is_empty() {
+            *list = other;
+        }
+    }
+}
+
+/// Everything known about a title whose page was just opened.
+pub async fn complete_info(source: String, url: String) -> Result<MediaInfo> {
+    static DONE: OnceLock<PageCache<()>> = OnceLock::new();
+    let done = DONE.get_or_init(Default::default);
+    let key = (source.clone(), url.clone());
+    let mut page = open_media(source, url.clone()).await?;
+    if cached_page(done, &key).is_some() {
+        return Ok(page.info);
+    }
+    let page = tokio::task::spawn_blocking(move || -> Result<MediaDetail> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(complete(&mut page))?;
+        super::known_pages::remember(&url, &page);
+        Ok(page)
+    })
+    .await??;
+    // Only a page already kept: an empty one is asked for again.
+    if cached_page(opened_pages(), &key).is_some() {
+        store_page(opened_pages(), key.clone(), &page);
+        store_page(done, key, &());
+    }
+    Ok(page.info)
+}
+
 /// Load one movie/series/live event. Movie players are inline; series seasons
 /// are loaded lazily with `open_season`.
+///
+/// The cast, the rating and the like may be missing: `complete_info` asks for
+/// them, the page does not wait.
 pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
-    static PAGES: OnceLock<PageCache<MediaDetail>> = OnceLock::new();
-    let pages = PAGES.get_or_init(Default::default);
+    let pages = opened_pages();
     let key = (source.clone(), url.clone());
     // The links of a match expire within minutes.
     let live = matches!(
@@ -1383,8 +1444,14 @@ pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let page = runtime.block_on(open_media_inner(source, url.clone()))?;
-        super::known_pages::remember(&url, &page);
+        let mut page = runtime.block_on(open_page(source, url.clone()))?;
+        if !live {
+            // What was found the last time stays on screen meanwhile.
+            if let Some(known) = super::known_pages::known_page(page.source.clone(), url.clone()) {
+                fill_info(&mut page.info, known.info);
+            }
+            super::known_pages::remember(&url, &page);
+        }
         Ok(page)
     })
     .await??;
@@ -1394,7 +1461,32 @@ pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
     Ok(page)
 }
 
+/// The page with everything known about the title.
 pub(crate) async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
+    let mut page = open_page(source, url).await?;
+    complete(&mut page).await?;
+    Ok(page)
+}
+
+/// Sources that say little about a title: the rest is asked elsewhere.
+const LACONIC: &[&str] = &[
+    "Anime-Sama",
+    "French-Stream",
+    "Coflix",
+    "HiAnime",
+    "French-Manga",
+    "GoldenAnime",
+];
+
+async fn complete(page: &mut MediaDetail) -> Result<()> {
+    if LACONIC.contains(&page.source.as_str()) {
+        enrich_media_info(&client()?, &page.title, &page.kind, &mut page.info).await;
+    }
+    Ok(())
+}
+
+/// The page as its source gives it.
+async fn open_page(source: String, url: String) -> Result<MediaDetail> {
     let url = super::state::current_address(&source, &url);
     let http = client()?;
     match source.as_str() {
@@ -1624,7 +1716,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                 series = AnimeSama::new(http.clone(), origin).series(&url).await?;
             }
             let info = media_info(&series.metadata);
-            let mut detail = MediaDetail {
+            let detail = MediaDetail {
                 source,
                 title: series.title,
                 url,
@@ -1641,15 +1733,18 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                     })
                     .collect(),
             };
-            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
             Ok(detail)
         }
         "French-Stream" => {
             let french = FrenchStream::new(http.clone(), super::remote::address("French-Stream"));
-            match french.content(&url).await? {
+            // Best effort: a slow sitemap must not block the page.
+            let seasons =
+                tokio::time::timeout(Duration::from_secs(25), french.seasons_for(&url));
+            let (content, all_seasons) = futures::future::join(french.content(&url), seasons).await;
+            match content? {
                 FrenchContent::Movie(movie) => {
                     let info = media_info(&movie.metadata);
-                    let mut detail = MediaDetail {
+                    let detail = MediaDetail {
                         source,
                         title: movie.title,
                         url,
@@ -1659,17 +1754,21 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                         players: movie.players.into_iter().map(play_option).collect(),
                         seasons: Vec::new(),
                     };
-                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
                     Ok(detail)
                 }
                 FrenchContent::Season(season) => {
-                    // Best effort: a slow sitemap must not block the page.
-                    let all_seasons = tokio::time::timeout(
-                        std::time::Duration::from_secs(25),
-                        french.seasons_for(&url),
-                    )
-                    .await
-                    .unwrap_or_default();
+                    let all_seasons = all_seasons.unwrap_or_default();
+                    // The episodes came with the page: not a second time.
+                    let page_id = |url: &str| {
+                        let last = url.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+                        last.split('-').next().unwrap_or("").to_string()
+                    };
+                    let here = all_seasons
+                        .iter()
+                        .map(|choice| choice.url.clone())
+                        .find(|other| page_id(other) == page_id(&url))
+                        .unwrap_or_else(|| url.clone());
+                    keep_season(&source, &here, &french_season(season.clone(), here.clone()));
                     let info = media_info(&season.metadata);
                     let title = season.title.clone();
                     let season_refs = if all_seasons.is_empty() {
@@ -1686,7 +1785,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                             })
                             .collect()
                     };
-                    let mut detail = MediaDetail {
+                    let detail = MediaDetail {
                         source,
                         title,
                         url: url.clone(),
@@ -1696,7 +1795,6 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                         players: Vec::new(),
                         seasons: season_refs,
                     };
-                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
                     Ok(detail)
                 }
             }
@@ -1706,7 +1804,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
             match coflix.content(&url).await? {
                 CoflixContent::Movie(movie) => {
                     let info = media_info(&movie.metadata);
-                    let mut detail = MediaDetail {
+                    let detail = MediaDetail {
                         source,
                         title: movie.title,
                         url,
@@ -1716,12 +1814,11 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                         players: movie.players.into_iter().map(play_option).collect(),
                         seasons: Vec::new(),
                     };
-                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
                     Ok(detail)
                 }
                 CoflixContent::Series(series) => {
                     let info = media_info(&series.metadata);
-                    let mut detail = MediaDetail {
+                    let detail = MediaDetail {
                         source,
                         title: series.title,
                         url,
@@ -1738,7 +1835,6 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                             })
                             .collect(),
                     };
-                    enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
                     Ok(detail)
                 }
             }
@@ -1746,9 +1842,10 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
         "HiAnime" => {
             let hianime = HiAnime::new(http.clone(), super::remote::address("HiAnime"));
             let show = hianime.show(&url).await?;
+            keep_season(&source, &url, &hianime_season(show.clone(), url.clone()));
             let detail_title = show.title.clone();
             let info = media_info(&show.metadata);
-            let mut detail = MediaDetail {
+            let detail = MediaDetail {
                 source,
                 title: show.title,
                 url: url.clone(),
@@ -1765,16 +1862,16 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                     }]
                 },
             };
-            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
             Ok(detail)
         }
         "French-Manga" => {
             let source_client = FrenchManga::new(http.clone(), super::remote::address("French-Manga"));
             let show = source_client.show(&url).await?;
+            keep_season(&source, &url, &manga_season(show.clone(), url.clone()));
             let detail_title = show.title.clone();
             let info = media_info(&show.metadata);
             let episodes = show.languages.values().map(Vec::len).sum::<usize>();
-            let mut detail = MediaDetail {
+            let detail = MediaDetail {
                 source,
                 title: show.title,
                 url: url.clone(),
@@ -1791,7 +1888,6 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                     }]
                 },
             };
-            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
             Ok(detail)
         }
         "GoldenMS" => {
@@ -2122,7 +2218,7 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                 quality: String::new(),
                 languages: vec!["VO".to_string(), "SUB".to_string(), "DUB".to_string()],
             };
-            let mut detail = MediaDetail {
+            let detail = MediaDetail {
                 source,
                 title: media.title,
                 url: url.clone(),
@@ -2135,7 +2231,6 @@ pub(crate) async fn open_media_inner(source: String, url: String) -> Result<Medi
                     url,
                 }],
             };
-            enrich_media_info(&http, &detail.title, &detail.kind, &mut detail.info).await;
             Ok(detail)
         }
         "Live TV" | "live" => {
@@ -2390,10 +2485,8 @@ async fn resume_episode_inner(
 /// Load one season and its episodes. Coflix episodes have no players yet and
 /// need `episode_players`; Anime-Sama and French-Stream already carry them.
 pub async fn open_season(source: String, url: String) -> Result<SeasonDetail> {
-    static PAGES: OnceLock<PageCache<SeasonDetail>> = OnceLock::new();
-    let pages = PAGES.get_or_init(Default::default);
     let key = (source.clone(), url.clone());
-    if let Some(page) = cached_page(pages, &key) {
+    if let Some(page) = cached_page(opened_seasons(), &key) {
         return Ok(page);
     }
     let page = tokio::task::spawn_blocking(move || -> Result<SeasonDetail> {
@@ -2403,10 +2496,90 @@ pub async fn open_season(source: String, url: String) -> Result<SeasonDetail> {
         runtime.block_on(open_season_inner(source, url))
     })
     .await??;
-    if !page.groups.is_empty() {
-        store_page(pages, key, &page);
-    }
+    keep_season(&key.0, &key.1, &page);
     Ok(page)
+}
+
+fn opened_seasons() -> &'static PageCache<SeasonDetail> {
+    static SEASONS: OnceLock<PageCache<SeasonDetail>> = OnceLock::new();
+    SEASONS.get_or_init(Default::default)
+}
+
+/// For a page opened again, now or another day.
+fn keep_season(source: &str, url: &str, season: &SeasonDetail) {
+    if season.groups.is_empty() {
+        return;
+    }
+    store_page(opened_seasons(), (source.to_string(), url.to_string()), season);
+    super::known_pages::remember_season(source, url, season);
+}
+
+fn french_season(season: freeflix_core::Season, url: String) -> SeasonDetail {
+    let mut languages = season.languages;
+    if languages.is_empty() {
+        languages = season.episodes.keys().cloned().collect();
+    }
+    let groups = languages
+        .into_iter()
+        .filter_map(|language| {
+            let episodes = season.episodes.get(&language)?.clone();
+            Some(LanguageEpisodes {
+                language: language.clone(),
+                episodes: episodes
+                    .into_iter()
+                    .map(|episode| EpisodeOption {
+                        title: episode.title,
+                        url: String::new(),
+                        players: episode
+                            .players
+                            .into_iter()
+                            .map(|player| {
+                                play_option_with_language(player, Some(&language))
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    SeasonDetail {
+        title: season.title,
+        url,
+        groups,
+    }
+}
+
+fn hianime_season(show: freeflix_sources::hianime::HiAnimeShow, url: String) -> SeasonDetail {
+    let episodes: Vec<_> =
+        show.episodes.into_iter().map(|episode| (episode.title, episode.url)).collect();
+    SeasonDetail {
+        title: season_of_page(&show.title),
+        url,
+        groups: english_versions(&episodes, show.dubbed),
+    }
+}
+
+fn manga_season(show: freeflix_sources::french_manga::FrenchMangaShow, url: String) -> SeasonDetail {
+    let groups = show
+        .languages
+        .into_iter()
+        .map(|(language, episodes)| LanguageEpisodes {
+            language,
+            episodes: episodes
+                .into_iter()
+                .map(|episode| EpisodeOption {
+                    title: episode.title,
+                    url: String::new(),
+                    players: episode.players.into_iter().map(play_option).collect(),
+                })
+                .collect(),
+        })
+        .collect();
+    SeasonDetail {
+        title: season_of_page(&show.title),
+        url,
+        groups,
+    }
 }
 
 pub(crate) async fn open_season_inner(source: String, url: String) -> Result<SeasonDetail> {
@@ -2454,73 +2627,17 @@ pub(crate) async fn open_season_inner(source: String, url: String) -> Result<Sea
             let FrenchContent::Season(season) = french.content(&url).await? else {
                 bail!("cet épisode n'est pas une saison");
             };
-            let mut languages = season.languages;
-            if languages.is_empty() {
-                languages = season.episodes.keys().cloned().collect();
-            }
-            let groups = languages
-                .into_iter()
-                .filter_map(|language| {
-                    let episodes = season.episodes.get(&language)?.clone();
-                    Some(LanguageEpisodes {
-                        language: language.clone(),
-                        episodes: episodes
-                            .into_iter()
-                            .map(|episode| EpisodeOption {
-                                title: episode.title,
-                                url: String::new(),
-                                players: episode
-                                    .players
-                                    .into_iter()
-                                    .map(|player| {
-                                        play_option_with_language(player, Some(&language))
-                                    })
-                                    .collect(),
-                            })
-                            .collect(),
-                    })
-                })
-                .collect();
-            Ok(SeasonDetail {
-                title: season.title,
-                url,
-                groups,
-            })
+            Ok(french_season(season, url))
         }
         "HiAnime" => {
             let hianime = HiAnime::new(http, super::remote::address("HiAnime"));
             let show = hianime.show(&url).await?;
-            let episodes: Vec<_> =
-                show.episodes.into_iter().map(|episode| (episode.title, episode.url)).collect();
-            Ok(SeasonDetail {
-                title: season_of_page(&show.title),
-                url,
-                groups: english_versions(&episodes, show.dubbed),
-            })
+            Ok(hianime_season(show, url))
         }
         "French-Manga" => {
             let source_client = FrenchManga::new(http.clone(), super::remote::address("French-Manga"));
             let show = source_client.show(&url).await?;
-            let groups = show
-                .languages
-                .into_iter()
-                .map(|(language, episodes)| LanguageEpisodes {
-                    language,
-                    episodes: episodes
-                        .into_iter()
-                        .map(|episode| EpisodeOption {
-                            title: episode.title,
-                            url: String::new(),
-                            players: episode.players.into_iter().map(play_option).collect(),
-                        })
-                        .collect(),
-                })
-                .collect();
-            Ok(SeasonDetail {
-                title: season_of_page(&show.title),
-                url,
-                groups,
-            })
+            Ok(manga_season(show, url))
         }
         "GoldenMS" => {
             let parsed =
@@ -3193,20 +3310,20 @@ pub(crate) async fn probe_stream_inner(
     });
     let hidden = video?;
     let sound_body = sound_body?;
+    let headers: Vec<(String, String)> = headers
+        .iter()
+        .map(|header| (header.name.clone(), header.value.clone()))
+        .collect();
     let mut play_url = if hidden {
-        let headers: Vec<(String, String)> = headers
-            .iter()
-            .map(|header| (header.name.clone(), header.value.clone()))
-            .collect();
         playlist_server::publish_undisguised(address, &body, &headers)
             .ok_or_else(|| anyhow!("Le flux ne démarre pas."))?
     } else {
-        playlist_server::publish(address, &body).unwrap_or_else(|| address.to_string())
+        playlist_server::publish(address, &body, &headers).unwrap_or_else(|| address.to_string())
     };
     if !sound.is_empty() {
         // Picture and sound in one address: mpv opens and keeps them together.
         let sound_url =
-            playlist_server::publish(sound, &sound_body).unwrap_or_else(|| sound.to_string());
+            playlist_server::publish(sound, &sound_body, &headers).unwrap_or_else(|| sound.to_string());
         play_url = playlist_server::publish_pair(&play_url, &sound_url)
             .ok_or_else(|| anyhow!("serveur local indisponible"))?;
     }

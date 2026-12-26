@@ -8,7 +8,7 @@ import '../../core/broadcasters.dart';
 import '../../core/error_text.dart';
 import '../../core/i18n.dart';
 import '../../core/shown.dart';
-import '../../core/poster_provider.dart';
+import '../../design/poster.dart';
 import '../../core/reminders.dart';
 import '../../core/schedule.dart';
 import '../../design/rail.dart';
@@ -646,15 +646,7 @@ class _ReleaseCard extends StatelessWidget {
               children: [
                 release.image.isEmpty
                     ? const _NoPicture(Icons.movie_rounded)
-                    : Image(
-                        image: ResizeImage(
-                          PosterProvider(release.image),
-                          width: 246,
-                        ),
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            const _NoPicture(Icons.movie_rounded),
-                      ),
+                    : PosterImage(image: release.image, decodeWidth: 246),
                 CardRatingBadge(
                   card: MediaCard(
                     source: 'Anime-Sama',

@@ -8,7 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
-use super::media::{MediaDetail, MediaInfo, SeasonRef};
+use super::media::{
+    EpisodeOption, Header, LanguageEpisodes, MediaDetail, MediaInfo, PlayOption, SeasonDetail,
+    SeasonRef,
+};
 
 const KEPT: usize = 60;
 const LIFETIME: u64 = 30 * 24 * 3600;
@@ -64,6 +67,113 @@ pub(crate) fn remember(asked: &str, page: &MediaDetail) {
     if fs::write(&partial, Value::Object(all).to_string()).is_ok() {
         let _ = fs::rename(partial, path);
     }
+}
+
+const SEASONS_KEPT: usize = 40;
+
+/// One file for each season: some have a thousand episodes.
+fn season_path(source: &str, url: &str) -> Option<PathBuf> {
+    // The end of an address is what tells it from the others.
+    let name: String = format!("{source}|{url}")
+        .chars()
+        .map(|letter| if letter.is_ascii_alphanumeric() { letter } else { '_' })
+        .collect();
+    let end = &name[name.len().saturating_sub(150)..];
+    Some(super::state::state_dir().ok()?.join("gui-seasons").join(format!("{end}.json")))
+}
+
+/// The episodes as they were the last time. The source is still to be asked:
+/// their players may have changed.
+pub fn known_season(source: String, url: String) -> Option<SeasonDetail> {
+    let text = fs::read_to_string(season_path(&source, &url)?).ok()?;
+    let entry: Value = serde_json::from_str(&text).ok()?;
+    let same = entry["source"] == source.as_str() && entry["asked"] == url.as_str();
+    let fresh = now().saturating_sub(entry["at"].as_u64()?) < LIFETIME;
+    (same && fresh).then(|| season_from_json(&entry)).flatten()
+}
+
+pub(crate) fn remember_season(source: &str, url: &str, season: &SeasonDetail) {
+    let (Some(path), Ok(_writing)) = (season_path(source, url), WRITING.lock()) else {
+        return;
+    };
+    let Some(folder) = path.parent() else { return };
+    let mut entry = season_to_json(season);
+    entry["at"] = json!(now());
+    entry["source"] = json!(source);
+    entry["asked"] = json!(url);
+    let partial = path.with_extension("part");
+    let _ = fs::create_dir_all(folder);
+    if fs::write(&partial, entry.to_string()).is_ok() {
+        let _ = fs::rename(partial, &path);
+    }
+    let mut kept: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+        .collect();
+    kept.sort();
+    for (_, old) in kept.iter().rev().skip(SEASONS_KEPT) {
+        let _ = fs::remove_file(old);
+    }
+}
+
+fn season_to_json(season: &SeasonDetail) -> Value {
+    let player = |one: &PlayOption| {
+        let headers: Vec<Value> = one.headers.iter().map(|h| json!([h.name, h.value])).collect();
+        json!([one.name, one.url, one.language, one.slot_json, headers])
+    };
+    let groups: Vec<Value> = season
+        .groups
+        .iter()
+        .map(|group| {
+            let episodes: Vec<Value> = group
+                .episodes
+                .iter()
+                .map(|episode| {
+                    let players: Vec<Value> = episode.players.iter().map(player).collect();
+                    json!([episode.title, episode.url, players])
+                })
+                .collect();
+            json!([group.language, episodes])
+        })
+        .collect();
+    json!({ "title": season.title, "url": season.url, "groups": groups })
+}
+
+fn season_from_json(entry: &Value) -> Option<SeasonDetail> {
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    let player = |one: &Value| {
+        let headers = one[4].as_array()?.iter();
+        Some(PlayOption {
+            name: text(&one[0])?,
+            url: text(&one[1])?,
+            language: text(&one[2])?,
+            slot_json: text(&one[3])?,
+            headers: headers
+                .map(|header| Some(Header { name: text(&header[0])?, value: text(&header[1])? }))
+                .collect::<Option<_>>()?,
+            decryption_key: String::new(),
+        })
+    };
+    let episode = |one: &Value| {
+        Some(EpisodeOption {
+            title: text(&one[0])?,
+            url: text(&one[1])?,
+            players: one[2].as_array()?.iter().map(player).collect::<Option<_>>()?,
+        })
+    };
+    let group = |one: &Value| {
+        Some(LanguageEpisodes {
+            language: text(&one[0])?,
+            episodes: one[1].as_array()?.iter().map(episode).collect::<Option<_>>()?,
+        })
+    };
+    Some(SeasonDetail {
+        title: text(&entry["title"])?,
+        url: text(&entry["url"])?,
+        groups: entry["groups"].as_array()?.iter().map(group).collect::<Option<_>>()?,
+    })
 }
 
 fn to_json(page: &MediaDetail, at: u64) -> Value {
@@ -134,6 +244,32 @@ fn from_json(entry: &Value) -> Option<MediaDetail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_season_comes_back_whole() {
+        let season = SeasonDetail {
+            title: "Saison 1".into(),
+            url: "https://a/s1".into(),
+            groups: vec![LanguageEpisodes {
+                language: "vf".into(),
+                episodes: vec![EpisodeOption {
+                    title: "Épisode 1".into(),
+                    url: String::new(),
+                    players: vec![PlayOption {
+                        name: "Un".into(),
+                        url: "https://p/1".into(),
+                        headers: vec![Header { name: "Referer".into(), value: "https://a/".into() }],
+                        language: "VF".into(),
+                        slot_json: "{}".into(),
+                        decryption_key: String::new(),
+                    }],
+                }],
+            }],
+        };
+        let again = season_from_json(&season_to_json(&season)).unwrap();
+        assert_eq!(format!("{again:?}"), format!("{season:?}"));
+        assert!(season_from_json(&json!({"title": "x", "url": "y", "groups": [["vf"]]})).is_none());
+    }
 
     #[test]
     fn a_page_comes_back_without_its_links() {

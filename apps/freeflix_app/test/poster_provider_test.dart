@@ -15,4 +15,11 @@ void main() {
       PosterProvider.fileName('https://a/b.jpg'),
     );
   });
+
+  test('the small pictures of Anime-Sama lead to the large ones', () {
+    const folder = 'https://cdn.jsdelivr.net/gh/Anime-Sama/IMG@img/contenu';
+    expect(sharpPicture('$folder/thumb/2.43-x.webp'), '$folder/2.43-x.jpg');
+    expect(sharpPicture('$folder/dragon-ball-super0.jpg'), isNull);
+    expect(sharpPicture('https://image.tmdb.org/t/p/w500/a.jpg'), isNull);
+  });
 }

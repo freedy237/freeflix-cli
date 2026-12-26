@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'i18n.dart';
 import 'reminders_computer.dart';
 import 'releases.dart';
 import 'device.dart';
@@ -27,7 +28,16 @@ class Reminder {
   /// What the notification opens, on a phone.
   final String page;
 
-  String get id => '$title|$at';
+  /// When it begins: a match is told about before, and again at the kick-off.
+  int get start {
+    final said = int.tryParse(
+      Uri.tryParse(page)?.queryParameters['start'] ?? '',
+    );
+    return said == null || said < at ? at : said;
+  }
+
+  /// The same one, whether it is told early or not.
+  String get id => '$title|$start';
 
   Map<String, Object> toJson() => {
     'title': title,
@@ -52,16 +62,37 @@ class Reminder {
   };
 }
 
-/// A phone wakes up by itself, the application closed. So do Linux and Windows,
-/// through [planOnComputer]; a Mac only tells while the application is open.
+/// Every time the viewer is called: a match, ten minutes before and when it
+/// begins. The first to come first.
+List<Reminder> alarmsOf(List<Reminder> all) => [
+  for (final one in all) ...[
+    one,
+    if (one.start > one.at)
+      Reminder(
+        title: one.title,
+        text: tr('C’est parti ! Le direct commence maintenant.'),
+        at: one.start,
+        page: one.page,
+      ),
+  ],
+]..sort((a, b) => a.at.compareTo(b.at));
+
+/// A phone wakes up by itself, the application closed. So do computers, through
+/// [planOnComputer].
 class Reminders extends ChangeNotifier {
   static const _key = 'freeflix.reminders';
+
+  /// Seconds that the system may take to ring.
+  static const _ringing = 90;
 
   List<Reminder> _all = [];
   Timer? _timer;
 
-  /// Told by the system itself.
+  /// Told by the system itself, see [alarmKey].
   Set<String> _given = const {};
+
+  /// What came before was told already.
+  int _toldUntil = _now();
 
   bool has(Reminder reminder) => _all.any((known) => known.id == reminder.id);
 
@@ -115,8 +146,18 @@ class Reminders extends ChangeNotifier {
   Future<void> _plan() async {
     if (isPhone) {
       try {
-        await const MethodChannel('app.freeflix/platform')
-            .invokeMethod<void>('reminders', jsonEncode(_all));
+        await const MethodChannel('app.freeflix/platform').invokeMethod<void>(
+          'reminders',
+          jsonEncode([
+            for (final one in alarmsOf(_all))
+              {
+                ...one.toJson(),
+                'start': one.start,
+                'watch': tr('Regarder'),
+                'later': tr('Dans 5 min'),
+              },
+          ]),
+        );
       } catch (_) {
         // The programme still shows the hours.
       }
@@ -124,26 +165,42 @@ class Reminders extends ChangeNotifier {
     }
     _timer?.cancel();
     // Given to the system, they come even with the application closed.
-    _given = await planOnComputer(_all);
+    // Those of this very minute stay: taken back, they would not ring.
+    final alarms = alarmsOf(_all);
+    final ringing = _now() - _ringing;
+    _given = {
+      ..._given,
+      ...await planOnComputer([
+        for (final one in alarms)
+          if (one.at > ringing) one,
+      ]),
+    };
     if (_all.isEmpty) return;
-    final next = _all.map((one) => one.at).reduce((a, b) => a < b ? a : b);
+    final next = alarms
+        .map((one) => one.at)
+        .firstWhere((at) => at > _toldUntil, orElse: () => _now() + _ringing);
     // A long timer drifts when the computer sleeps: look again regularly.
-    final wait = (next - _now()).clamp(0, 600);
+    final wait = (next - _now()).clamp(1, 600);
     _timer = Timer(Duration(seconds: wait), _tell);
   }
 
   Future<void> _tell() async {
     final now = _now();
-    final due = _all.where((one) => one.at <= now).toList();
-    if (due.isNotEmpty) {
-      _all.removeWhere((one) => one.at <= now);
+    final due = [
+      for (final one in alarmsOf(_all))
+        if (one.at > _toldUntil && one.at <= now) one,
+    ];
+    _toldUntil = now;
+    final known = _all.length;
+    _all.removeWhere((one) => one.start <= now - _ringing);
+    if (_all.length != known) {
       notifyListeners();
       await _save();
-      for (final one in due) {
-        // Not after a night of sleep.
-        if (now - one.at < 3600 && !_given.contains(one.id)) {
-          await notifySystem(one.title, one.text, page: one.page);
-        }
+    }
+    for (final one in due) {
+      // Not after a night of sleep.
+      if (now - one.at < 3600 && !_given.contains(alarmKey(one))) {
+        await notifySystem(one.title, one.text, page: one.page, urgent: true);
       }
     }
     await _plan();
@@ -185,7 +242,7 @@ List<Reminder> readReminders(String text, int now) {
     return [
       if (all is List)
         for (final value in all)
-          if (Reminder.read(value) case final one? when one.at > now) one,
+          if (Reminder.read(value) case final one? when one.start > now) one,
     ];
   } catch (_) {
     return [];

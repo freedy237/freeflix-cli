@@ -151,7 +151,22 @@ impl AnimeSama {
         let mut languages: BTreeSet<String> = BTreeSet::new();
         languages.insert(first_lang.clone());
 
-        if let Ok(resp) = self.get(&first_url).await {
+        // Most have these two: the second is asked for without waiting to be
+        // sure, and only read when the page lists it.
+        let likely = match first_lang.as_str() {
+            "vostfr" => Some("vf"),
+            "vf" => Some("vostfr"),
+            _ => None,
+        };
+        let likely_url = likely.map(|lang| format!("{base}/{lang}/"));
+        let (first, second) = futures::future::join(self.get(&first_url), async {
+            match &likely_url {
+                Some(url) => self.get(url).await.ok(),
+                None => None,
+            }
+        })
+        .await;
+        if let Ok(resp) = first {
             if resp.status == 200 {
                 for lang in discover_languages(&resp.body, &base) {
                     languages.insert(lang);
@@ -160,24 +175,34 @@ impl AnimeSama {
             }
         }
 
+        if let (Some(lang), Some(resp)) = (likely, second) {
+            if resp.status == 200 && languages.contains(lang) {
+                pages.insert(lang.to_string(), resp.body);
+            }
+        }
+
         let ordered = order_languages(languages);
+        let missing = ordered.iter().filter(|lang| !pages.contains_key(*lang)).map(|lang| {
+            let url = format!("{base}/{lang}/");
+            async move { (lang.to_string(), self.get(&url).await) }
+        });
+        let answers = futures::future::join_all(missing.collect::<Vec<_>>()).await;
+        for (lang, answer) in answers {
+            if let Ok(resp) = answer {
+                if resp.status == 200 {
+                    pages.insert(lang, resp.body);
+                }
+            }
+        }
         let mut episodes: BTreeMap<String, Vec<Episode>> = BTreeMap::new();
         let mut valid_languages: Vec<String> = Vec::new();
 
         for lang in &ordered {
-            let body = if let Some(body) = pages.get(lang) {
-                body.clone()
-            } else {
-                let url = format!("{base}/{lang}/");
-                match self.get(&url).await {
-                    Ok(resp) if resp.status == 200 => resp.body,
-                    _ => continue,
-                }
-            };
+            let Some(body) = pages.get(lang) else { continue };
             if !body.contains("var eps") {
                 continue;
             }
-            let parsed = parse_inline_season(&body, &base, lang);
+            let parsed = parse_inline_season(body, &base, lang);
             if !parsed.is_empty() {
                 episodes.insert(lang.clone(), parsed);
                 valid_languages.push(lang.clone());

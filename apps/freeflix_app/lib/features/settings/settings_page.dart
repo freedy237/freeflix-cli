@@ -9,6 +9,7 @@ import '../../core/error_text.dart';
 import '../../core/demo.dart';
 import '../../core/anilist_link.dart';
 import '../../core/prefs.dart';
+import '../../core/releases.dart';
 import '../../core/updates.dart';
 import '../../design/columns.dart';
 import '../../design/tokens.dart';
@@ -397,6 +398,37 @@ class _SettingsPageState extends State<SettingsPage> {
                       _SettingsPanel(
                         title: tr('Soutenir FreeFlix'),
                         child: const DonatePanel(),
+                      ),
+                      _SettingsPanel(
+                        title: tr('Rappels'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tr(
+                                'Un match te prévient 10 minutes avant, puis au début, même l’application fermée.',
+                              ),
+                              style: const TextStyle(color: AppColors.muted),
+                            ),
+                            const SizedBox(height: 14),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                await allowNotifications();
+                                await notifySystem(
+                                  'FreeFlix',
+                                  tr('Voilà comment tu seras prévenu.'),
+                                  page: '/schedule',
+                                  urgent: true,
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.notifications_active_rounded,
+                                size: 20,
+                              ),
+                              label: Text(tr('Essayer le rappel')),
+                            ),
+                          ],
+                        ),
                       ),
                       _SettingsPanel(
                         title: tr('Lecteur'),

@@ -8,9 +8,19 @@ import 'media.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `from_json`, `load`, `now`, `path`, `remember`, `to_json`
+// These functions are ignored because they are not marked as `pub`: `from_json`, `load`, `now`, `path`, `remember_season`, `remember`, `season_from_json`, `season_path`, `season_to_json`, `to_json`
 
 /// The page as it was the last time, without its players: their links do not
 /// live long.
 Future<MediaDetail?> knownPage({required String source, required String url}) =>
     RustLib.instance.api.crateApiKnownPagesKnownPage(source: source, url: url);
+
+/// The episodes as they were the last time. The source is still to be asked:
+/// their players may have changed.
+Future<SeasonDetail?> knownSeason({
+  required String source,
+  required String url,
+}) => RustLib.instance.api.crateApiKnownPagesKnownSeason(
+  source: source,
+  url: url,
+);

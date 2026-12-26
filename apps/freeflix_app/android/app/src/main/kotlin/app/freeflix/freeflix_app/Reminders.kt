@@ -13,8 +13,27 @@ import org.json.JSONException
 class Reminders : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // A restart of the phone forgets every alarm.
-        if (intent.action != TELL) {
-            if (intent.action == Intent.ACTION_BOOT_COMPLETED) schedule(context)
+        if (intent.action == LATER) {
+            Notices.close(context, intent.getIntExtra("number", 0))
+            set(
+                context.getSystemService(AlarmManager::class.java),
+                System.currentTimeMillis() + 5 * 60_000,
+                PendingIntent.getBroadcast(
+                    context,
+                    intent.getIntExtra("number", 0),
+                    // Not one of the plan, which would forget it.
+                    Intent(intent).setAction(AGAIN),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+            return
+        }
+        if (intent.action != TELL && intent.action != AGAIN) {
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
+                intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+            ) {
+                schedule(context)
+            }
             return
         }
         Notices.show(
@@ -22,11 +41,18 @@ class Reminders : BroadcastReceiver() {
             intent.getStringExtra("title") ?: return,
             intent.getStringExtra("text") ?: "",
             intent.getStringExtra("page") ?: "",
+            Call(
+                intent.getLongExtra("start", 0),
+                intent.getStringExtra("watch") ?: "",
+                intent.getStringExtra("later") ?: "",
+            ),
         )
     }
 
     companion object {
         private const val TELL = "app.freeflix.REMIND"
+        private const val LATER = "app.freeflix.LATER"
+        private const val AGAIN = "app.freeflix.AGAIN"
         private const val STORE = "reminders"
         private const val LIST = "list"
         private const val COUNT = "count"
@@ -39,6 +65,29 @@ class Reminders : BroadcastReceiver() {
             }
             schedule(context, list)
         }
+
+        /** The button that calls again in five minutes. */
+        fun later(
+            context: Context,
+            number: Int,
+            title: String,
+            text: String,
+            page: String,
+            call: Call,
+        ): PendingIntent = PendingIntent.getBroadcast(
+            context,
+            number,
+            Intent(context, Reminders::class.java)
+                .setAction(LATER)
+                .putExtra("number", number)
+                .putExtra("title", title)
+                .putExtra("text", text)
+                .putExtra("page", page)
+                .putExtra("start", call.start)
+                .putExtra("watch", call.watch)
+                .putExtra("later", call.later),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
         /** On time when the phone allows it, otherwise within ten minutes. */
         private fun set(alarms: AlarmManager, at: Long, alarm: PendingIntent) {
@@ -67,6 +116,9 @@ class Reminders : BroadcastReceiver() {
                     .putExtra("title", one?.optString("title"))
                     .putExtra("text", one?.optString("text"))
                     .putExtra("page", one?.optString("page"))
+                    .putExtra("start", (one?.optLong("start") ?: 0) * 1000)
+                    .putExtra("watch", one?.optString("watch"))
+                    .putExtra("later", one?.optString("later"))
                 val alarm = PendingIntent.getBroadcast(
                     context,
                     place,

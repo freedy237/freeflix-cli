@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.3.4 — chaînes, flux et matchs corrigés
+
+### FreeFlix CLI App
+
+- **Chaînes du direct** : chaque version d’une chaîne (pays, région, langue ou feed) devient sa propre chaîne dans son pays. Les liens ambigus ou partagés sont masqués et les sources non qualifiées sont remplacées par la version exacte de la playlist.
+- **Matchs et guide** : une chaîne française n’accepte que des flux classés en France, une chaîne du Moyen-Orient que des flux classés au Qatar ; les variantes 4K/8K ou de remplacement ne s’affichent plus sous une chaîne beIN.
+- **FreeFlix Sports** : les chaînes d’un match sont retrouvées uniquement par leur identifiant exact, et les qualités affichées restent celles de la chaîne choisie.
+- **Fluidité** : ouverture des fiches et des saisons plus rapide grâce au cache, préchargement des liens et de la qualité de départ, et lecture des vidéos qui prépare les morceaux suivants.
+- **Rappels de match** : notification avant le coup d’envoi, puis au début du match, avec sonnerie et ouverture directe sur la page.
+- **Téléchargements** : les fichiers sont téléchargés en plusieurs parties pour aller plus vite.
+- **Affiches et interface** : images Anime-Sama plus nettes, cache d’affiches agrandi, meilleure prise en charge des notifications sur téléphone et ordinateur.
+
+### FreeFlix CLI
+
+- Même numéro que l’application, sans autre changement.
+
 ## 3.3.3 — les installateurs de la 3.3.2
 
 - **Tests de l’application** : le test du guide des matchs lit à nouveau les chaînes et les flux comme le fait l’application ; la validation Flutter repasse et les installateurs sont publiés.

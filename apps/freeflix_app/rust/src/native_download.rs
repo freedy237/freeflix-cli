@@ -23,6 +23,11 @@ use crate::api::media::nominal_height;
 const CONCURRENT_SEGMENTS: usize = 6;
 const SEGMENT_ATTEMPTS: u32 = 5;
 const LIST_ATTEMPTS: u32 = 4;
+/// A plain file is asked in parts of this size, several at once: many hosts
+/// slow each connection down.
+const BLOCK: u64 = if cfg!(test) { 64 << 10 } else { 8 << 20 };
+const FILE_CONNECTIONS: usize = 4;
+const BLOCK_ATTEMPTS: u32 = 3;
 /// A live stream only lists its last minutes: longer than this is a film whose
 /// host forgot to write the end.
 const SURELY_WHOLE: f64 = 600.0;
@@ -763,6 +768,18 @@ async fn file(
     let total = response.length.map(|length| length + offset);
     // One copy only: the file grows in place.
     check_space(request.temp_dir, total.unwrap_or(0), total.unwrap_or(0).saturating_sub(offset))?;
+    if let Some(total) = total.filter(|total| response.status == 206 && total - offset > 3 * BLOCK) {
+        let content_type = response.content_type.clone();
+        if in_blocks(http, request, response, offset..total, &partial, progress).await? {
+            return finish(&partial, request, extension(request.url, &content_type));
+        }
+        // This host does not like it: the rest comes in one go.
+        offset = fs::metadata(&partial)?.len();
+        response = open(http, request.url, request.headers, Some(format!("bytes={offset}-"))).await?;
+        if response.status != 206 {
+            offset = 0;
+        }
+    }
     let mut output = OpenOptions::new()
         .create(true)
         .append(offset > 0)
@@ -791,6 +808,96 @@ async fn file(
         bail!("la connexion s'est arrêtée avant la fin");
     }
     finish(&partial, request, extension(request.url, &response.content_type))
+}
+
+/// Fetch the rest of a file with several connections. It is written in order:
+/// the file always holds its beginning without a hole, so a pause or a lost
+/// connection resumes as usual. Returns false when a part cannot be had.
+async fn in_blocks(
+    http: &WreqHttpClient,
+    request: &Request<'_>,
+    first: StreamResponse,
+    range: std::ops::Range<u64>,
+    partial: &Path,
+    progress: Progress<'_>,
+) -> Result<bool> {
+    let (offset, total) = (range.start, range.end);
+    let mut output = OpenOptions::new()
+        .create(true)
+        .append(offset > 0)
+        .write(true)
+        .truncate(offset == 0)
+        .open(partial)?;
+    let received = AtomicU64::new(0);
+    let started = Instant::now();
+    let mut speed = Speed::default();
+    let mut first = Some(first);
+    let starts = (offset..total).step_by(BLOCK as usize);
+    let mut work = futures::stream::iter(starts.map(|start| {
+        let length = BLOCK.min(total - start);
+        let (first, received) = (first.take(), &received);
+        async move {
+            // The answer already open gives the first part.
+            if let Some(mut answer) = first {
+                let mut data = Vec::with_capacity(length as usize);
+                while (data.len() as u64) < length {
+                    let Ok(Some(chunk)) = next_chunk(&mut answer).await else { break };
+                    received.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                    data.extend_from_slice(&chunk);
+                }
+                data.truncate(length as usize);
+                if data.len() as u64 == length {
+                    return Ok(data);
+                }
+            }
+            let mut attempt = 1;
+            loop {
+                let part = Some((start, length));
+                match bytes(http, request.url, request.headers, part, received).await {
+                    Ok(data) if data.len() as u64 == length => return Ok(data),
+                    Ok(_) => bail!("morceau incomplet"),
+                    Err(error) if attempt >= BLOCK_ATTEMPTS || refused(&error) => return Err(error),
+                    Err(_) => tokio::time::sleep(Duration::from_secs(attempt.into())).await,
+                }
+                attempt += 1;
+            }
+        }
+    }))
+    .buffered(FILE_CONNECTIONS);
+    let mut size = offset;
+    let mut tick = tokio::time::interval(REPORT_EVERY);
+    loop {
+        tokio::select! {
+            part = work.next() => match part {
+                Some(Ok(data)) => {
+                    output.write_all(&data)?;
+                    size += data.len() as u64;
+                }
+                Some(Err(error)) => {
+                    eprintln!("[downloads] in parts: {error}");
+                    output.flush()?;
+                    return Ok(false);
+                }
+                None => break,
+            },
+            _ = tick.tick() => {
+                let received = received.load(Ordering::Relaxed);
+                let most = (size + BLOCK * FILE_CONNECTIONS as u64).min(total);
+                let known = (offset + received).clamp(size, most);
+                progress(Report {
+                    percent: known as f64 / total as f64 * 100.0,
+                    received: known,
+                    total,
+                    speed: speed.at(started.elapsed().as_secs_f64(), received),
+                });
+            }
+        }
+    }
+    output.flush()?;
+    if size < total {
+        bail!("la connexion s'est arrêtée avant la fin");
+    }
+    Ok(true)
 }
 
 fn extension(url: &str, content_type: &str) -> &'static str {
@@ -832,6 +939,76 @@ mod tests {
         let started = Instant::now();
         let result = download(&request, &|| true, &|_| {});
         println!("GIVEN {result:?} in {:.1?}", started.elapsed());
+    }
+
+    /// A plain file, from a host that accepts several connections, refuses
+    /// them, or cuts them; and one that was already started.
+    #[test]
+    fn a_file_in_parts_is_the_same_file() {
+        use std::io::{BufRead, BufReader};
+        let film: Vec<u8> = (0..BLOCK * 9 + 777).map(|at| (at / 7 % 251) as u8).collect();
+        for (case, already) in [("open", 0), ("open", 100_000), ("shy", 0), ("cut", 5)] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/film.mp4", server.local_addr().unwrap());
+            let whole = film.clone();
+            let most = std::sync::Arc::new(AtomicUsize::new(0));
+            let seen = most.clone();
+            std::thread::spawn(move || {
+                let now = std::sync::Arc::new(AtomicUsize::new(0));
+                for (turn, mut stream) in server.incoming().flatten().enumerate() {
+                    let (film, now, seen) = (whole.clone(), now.clone(), seen.clone());
+                    std::thread::spawn(move || {
+                        let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                        let mut range = String::new();
+                        for line in lines.map_while(Result::ok).take_while(|line| !line.is_empty()) {
+                            if let Some(asked) = line.to_lowercase().strip_prefix("range: bytes=") {
+                                range = asked.to_string();
+                            }
+                        }
+                        let (start, end) = range.split_once('-').unwrap();
+                        let start: usize = start.parse().unwrap();
+                        let end = end.parse().map_or(film.len(), |end: usize| end + 1);
+                        let together = now.fetch_add(1, Ordering::SeqCst) + 1;
+                        seen.fetch_max(together, Ordering::SeqCst);
+                        let part = &film[start..end];
+                        if case == "shy" && end != film.len() {
+                            let _ = stream.write_all(b"HTTP/1.1 403 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        } else {
+                            let head = format!("HTTP/1.1 206 X\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", part.len());
+                            let _ = stream.write_all(head.as_bytes());
+                            std::thread::sleep(Duration::from_millis(40));
+                            let share = if case == "cut" && turn == 2 { part.len() / 2 } else { part.len() };
+                            let _ = stream.write_all(&part[..share]);
+                        }
+                        now.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+            });
+            let folder = std::env::temp_dir()
+                .join(format!("freeflix-parts-{}-{case}-{already}", std::process::id()));
+            let temp = folder.join("t");
+            fs::create_dir_all(&temp).unwrap();
+            if already > 0 {
+                fs::write(temp.join("file.part"), &film[..already]).unwrap();
+            }
+            let request = Request {
+                forgiving: false,
+                url: &url,
+                headers: &[],
+                height: 0,
+                temp_dir: &temp,
+                out_dir: &folder,
+                stem: "film",
+            };
+            let result = download(&request, &|| true, &|report| assert!(report.percent <= 100.0));
+            let written = fs::read(folder.join("film.mp4"));
+            fs::remove_dir_all(&folder).unwrap();
+            assert!(result.is_ok(), "{case} {result:?}");
+            assert!(written.unwrap() == film, "{case} {already}: not the same file");
+            if case == "open" {
+                assert!((2..=5).contains(&most.load(Ordering::SeqCst)), "{case} {most:?}");
+            }
+        }
     }
 
     /// A host that sends a web page in place of the second piece: twice, then

@@ -99,6 +99,28 @@ class FakeEngine implements RustLibApi {
     createdAt: 0,
   );
 
+  /// The episodes of the last time are kept, and the source is slow.
+  bool knownBefore = false;
+  Duration seasonDelay = Duration.zero;
+
+  static SeasonDetail _season(int count) => SeasonDetail(
+    title: 'Saison 1',
+    url: 's1',
+    groups: [
+      LanguageEpisodes(
+        language: 'VF',
+        episodes: [
+          for (var i = 1; i <= count; i++)
+            EpisodeOption(
+              title: 'Épisode $i',
+              url: 'e$i',
+              players: const [_player],
+            ),
+        ],
+      ),
+    ],
+  );
+
   Object? _answer(Symbol name) {
     final text = '$name';
     bool isIt(String method) => text.contains('$method"');
@@ -172,26 +194,14 @@ class FakeEngine implements RustLibApi {
         ),
       );
     }
+    if (isIt('MediaCompleteInfo')) return Future.value(_info);
+    if (isIt('KnownPagesKnownSeason')) {
+      return Future.value(knownBefore ? _season(12) : null);
+    }
     if (isIt('MediaOpenSeason')) {
-      return Future.value(
-        SeasonDetail(
-          title: 'Saison 1',
-          url: 's1',
-          groups: [
-            LanguageEpisodes(
-              language: 'VF',
-              episodes: [
-                for (var i = 1; i <= 60; i++)
-                  EpisodeOption(
-                    title: 'Épisode $i',
-                    url: 'e$i',
-                    players: const [_player],
-                  ),
-              ],
-            ),
-          ],
-        ),
-      );
+      return seasonDelay == Duration.zero
+          ? Future.value(_season(60))
+          : Future.delayed(seasonDelay, () => _season(60));
     }
     if (isIt('StateSeasonProgress')) {
       return Future.value([
@@ -358,6 +368,50 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Épisode 3', skipOffstage: false), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 4));
+  });
+
+  testWidgets('the play button takes the focus when the episodes arrive', (
+    tester,
+  ) async {
+    engine.seasonDelay = const Duration(seconds: 3);
+    addTearDown(() => engine.seasonDelay = Duration.zero);
+    String? focused() => FocusManager.instance.primaryFocus?.debugLabel;
+    await show(tester, detail, const Size(1280, 900));
+    expect(focused(), isNot('play'));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(focused(), 'play');
+    // What was chosen meanwhile is left alone.
+    await show(tester, detail, const Size(1280, 900));
+    final chip = Focus.of(tester.element(find.text('Saison 2')));
+    chip.requestFocus();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(focused(), isNot('play'));
+    expect(chip.hasFocus, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 4));
+  });
+
+  testWidgets('the episodes of the last time wait for the source', (
+    tester,
+  ) async {
+    engine
+      ..knownBefore = true
+      ..seasonDelay = const Duration(seconds: 3);
+    addTearDown(
+      () => engine
+        ..knownBefore = false
+        ..seasonDelay = Duration.zero,
+    );
+    await show(tester, detail, const Size(1280, 900));
+    expect(find.text('Épisode 1'), findsOneWidget);
+    expect(find.text('51-60'), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(find.text('51-60'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 4));
   });

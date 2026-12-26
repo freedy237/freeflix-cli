@@ -102,6 +102,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackProgress dco_decode_box_autoadd_playback_progress(dynamic raw);
 
   @protected
+  SeasonDetail dco_decode_box_autoadd_season_detail(dynamic raw);
+
+  @protected
   CardRating dco_decode_card_rating(dynamic raw);
 
   @protected
@@ -272,6 +275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   NextEpisode? dco_decode_opt_box_autoadd_next_episode(dynamic raw);
 
   @protected
+  SeasonDetail? dco_decode_opt_box_autoadd_season_detail(dynamic raw);
+
+  @protected
   PlayOption dco_decode_play_option(dynamic raw);
 
   @protected
@@ -388,6 +394,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackProgress sse_decode_box_autoadd_playback_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SeasonDetail sse_decode_box_autoadd_season_detail(
     SseDeserializer deserializer,
   );
 
@@ -590,6 +601,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SeasonDetail? sse_decode_opt_box_autoadd_season_detail(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlayOption sse_decode_play_option(SseDeserializer deserializer);
 
   @protected
@@ -736,6 +752,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_playback_progress(
     PlaybackProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_season_detail(
+    SeasonDetail self,
     SseSerializer serializer,
   );
 
@@ -997,6 +1019,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_next_episode(
     NextEpisode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_season_detail(
+    SeasonDetail? self,
     SseSerializer serializer,
   );
 

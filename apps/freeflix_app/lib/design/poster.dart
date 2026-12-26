@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/poster_provider.dart';
+import '../core/prefs.dart';
 import 'rail.dart';
 import 'tokens.dart';
 
@@ -31,12 +32,30 @@ class PosterImage extends StatelessWidget {
     final width =
         decodeWidth ??
         (Rail.posterWidth(context) * sharpness * 1.15).round().clamp(160, 520);
+    final small = _picture(ResizeImage(PosterProvider(image), width: width));
+    // Half a megabyte: not on a connection that is counted.
+    final sharp = savingData ? null : sharpPicture(image);
+    if (sharp == null) return small;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        small,
+        // It lies down: its height is what an upright card shows.
+        _picture(
+          ResizeImage(PosterProvider(sharp), height: (width * 1.5).round()),
+          missing: const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+
+  Widget _picture(ImageProvider provider, {Widget? missing}) {
     return Image(
-      image: ResizeImage(PosterProvider(image), width: width),
+      image: provider,
       fit: fit,
       gaplessPlayback: true,
       filterQuality: FilterQuality.medium,
-      errorBuilder: (context, error, stackTrace) => _fallback(),
+      errorBuilder: (context, error, stackTrace) => missing ?? _fallback(),
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
         if (wasSynchronouslyLoaded) return child;
         return AnimatedOpacity(

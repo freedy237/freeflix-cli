@@ -14,6 +14,9 @@ class QualityGuard {
     _raised = false;
   }
 
+  /// Started below the usual quality: it may come up like after a cut.
+  void startedLow(DateTime now) => _lowered ??= now;
+
   /// The video ran dry; true when it is time to go down.
   bool cut(DateTime now) {
     _cuts

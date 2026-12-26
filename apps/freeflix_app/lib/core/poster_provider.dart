@@ -6,6 +6,16 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+/// Anime-Sama lists pictures of 440 x 248, lying down: upright on a card, only
+/// 165 x 248 of them are left, stretched and blurred. The one they were made
+/// from is next to them, under the same name. Null when there is none.
+String? sharpPicture(String url) {
+  final found = RegExp(
+    r'^(https://.+/Anime-Sama/IMG.*/contenu/)thumb/([^/?]+)\.\w+$',
+  ).firstMatch(url);
+  return found == null ? null : '${found[1]}${found[2]}.jpg';
+}
+
 /// Network image kept on disk, so posters show up at once on the next launch.
 @immutable
 class PosterProvider extends ImageProvider<PosterProvider> {
@@ -22,7 +32,7 @@ class PosterProvider extends ImageProvider<PosterProvider> {
   /// Folder of everything the app keeps only to be faster.
   static String get cacheRoot => _directory.parent.path;
   static const _maxAge = Duration(days: 21);
-  static const _maxBytes = 150 << 20;
+  static const _maxBytes = 250 << 20;
 
   /// A host that accepts the connection and then says nothing.
   static const _patience = Duration(seconds: 12);

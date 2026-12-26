@@ -12,7 +12,7 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 
 use super::language::{plain_title, without_season};
-use super::media::{open_media, MediaCard};
+use super::media::{complete_info, MediaCard};
 use super::state::state_dir;
 use crate::live::unix_now;
 
@@ -65,11 +65,11 @@ pub async fn find_ratings(cards: Vec<MediaCard>) -> Vec<CardRating> {
     let pages: Vec<Option<CardRating>> = futures::stream::iter(others)
         .map(|card| async move {
             // The page stays in memory: opening the title is then immediate.
-            let page = open_media(card.source, card.url.clone());
-            let page = tokio::time::timeout(Duration::from_secs(25), page).await.ok()?.ok()?;
+            let info = complete_info(card.source, card.url.clone());
+            let info = tokio::time::timeout(Duration::from_secs(25), info).await.ok()?.ok()?;
             Some(CardRating {
                 url: card.url,
-                rating: clean_rating(&page.info.rating),
+                rating: clean_rating(&info.rating),
             })
         })
         .buffer_unordered(2)

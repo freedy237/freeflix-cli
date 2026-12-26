@@ -37,7 +37,9 @@ import '../../core/data_usage.dart';
 import '../../core/prefs.dart';
 import '../../core/preload.dart';
 import '../../core/watching.dart';
+import '../../core/link_ahead.dart';
 import '../../core/quality_guard.dart';
+import '../../core/start_quality.dart';
 import '../../core/segments.dart';
 import '../../core/series_memory.dart';
 import '../../core/stream_errors.dart';
@@ -635,7 +637,8 @@ class _PlayerPageState extends State<PlayerPage>
       'cache-on-disk': onDisk ? 'yes' : 'no',
       for (final name in ['cache-secs', 'demuxer-readahead-secs'])
         name: short || isTv
-            ? (isTv ? '120' : '90')
+            // The pieces fetched ahead come on top of it.
+            ? (isTv ? '120' : '66')
             : onDisk
             ? '1800'
             : '900',
@@ -1237,6 +1240,10 @@ class _PlayerPageState extends State<PlayerPage>
         _error = null;
         _hasPlayed = true;
       });
+      final height = _choice?.height ?? 0;
+      if (_preferredHeight == 0 && height > 0 && height < _automaticHeight) {
+        _guard.startedLow(DateTime.now());
+      }
       PlayerMemory.remember(
         _source,
         _metadata.seriesTitle,
@@ -1471,16 +1478,21 @@ class _PlayerPageState extends State<PlayerPage>
 
   Future<_ResolvedPlayer> _resolveOption(int index, PlayOption option) async {
     try {
-      final stream = await resolvePlay(
-        source: _source,
-        option: option,
-      ).timeout(const Duration(seconds: 25));
-      final probe = await probeStream(
-        url: stream.url,
-        headers: stream.headers,
-        maxHeight: _preferredHeight == 0 ? _automaticHeight : _preferredHeight,
-        qualityUrl: '',
-      ).timeout(const Duration(seconds: 16));
+      final height = _preferredHeight == 0
+          ? _startHeight(option.name)
+          : _preferredHeight;
+      final early = _isLive ? null : LinkAhead.take(_source, option, height);
+      FoundLink? found;
+      if (early != null) {
+        try {
+          found = await early;
+          _trace('link found in advance');
+        } catch (_) {
+          // Asked again, as if nothing had been tried.
+        }
+      }
+      final (stream, probe) =
+          found ?? await LinkAhead.find(_source, option, height);
       return _ResolvedPlayer(
         index,
         stream: stream,
@@ -1888,8 +1900,9 @@ class _PlayerPageState extends State<PlayerPage>
       resolved.probe,
     );
     if (_preferredHeight == 0) {
+      final most = _startHeight(_playerName(resolved.index));
       return choices.firstWhere(
-        (choice) => choice.height <= _automaticHeight,
+        (choice) => choice.height <= most,
         orElse: () => choices.last,
       );
     }
@@ -1905,6 +1918,7 @@ class _PlayerPageState extends State<PlayerPage>
       _initialChoice(resolved).height == _preferredHeight;
 
   Future<void> _loadPreferredHeight() async {
+    await StartQuality.load();
     try {
       _preferredHeight =
           (await SharedPreferences.getInstance()).getInt(_heightKey) ?? 0;
@@ -1917,6 +1931,11 @@ class _PlayerPageState extends State<PlayerPage>
 
   /// 4K needs three times the connection of 1080p: only on demand.
   static int get _automaticHeight => savingData ? 480 : 1080;
+
+  /// In automatic quality, what this player could hold the last time.
+  int _startHeight(String player) => _isLive
+      ? _automaticHeight
+      : StartQuality.of(_source, player, _automaticHeight);
 
   /// List the qualities of the current player. The others are only asked when
   /// the menu opens: the connection belongs to the video.
@@ -2441,7 +2460,15 @@ class _PlayerPageState extends State<PlayerPage>
     ]..sort((a, b) => a.height.compareTo(b.height));
     if (steps.isEmpty) return;
     _trace('quality ${lower ? 'down' : 'up'}');
-    await _selectChoice(lower ? steps.last : steps.first, automatic: true);
+    final wanted = lower ? steps.last : steps.first;
+    await _selectChoice(wanted, automatic: true);
+    if (!mounted || _isLive || _choice?.height != wanted.height) return;
+    final player = _playerName(wanted.player);
+    if (lower) {
+      await StartQuality.lowered(_source, player, wanted.height);
+    } else {
+      await StartQuality.raised(_source, player);
+    }
   }
 
   static const _usageStep = Duration(seconds: 3);

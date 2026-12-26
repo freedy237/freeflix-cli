@@ -8,13 +8,11 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use freeflix_http::WreqHttpClient;
-
-use crate::disguise;
+use crate::ahead::{Ahead, Served};
 
 const KEPT: usize = 48;
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -22,16 +20,26 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 static PLAYLISTS: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
 
 /// Address of `body` for mpv, or `None` for a live playlist (it changes all
-/// the time) and when no port can be opened.
-pub(crate) fn publish(address: &str, body: &str) -> Option<String> {
+/// the time) and when no port can be opened. Its pieces come through here,
+/// several at once.
+pub(crate) fn publish(address: &str, body: &str, headers: &[(String, String)]) -> Option<String> {
     if !body.contains("#EXT-X-ENDLIST") {
         return None;
     }
-    store(with_full_addresses(address, body)?)
+    let full = with_full_addresses(address, body)?;
+    let pieces = full.lines().filter(|line| !line.starts_with('#'));
+    // Parts of one file, or a film in one or two pieces: too big to be kept.
+    let simple = !body.contains("#EXT-X-BYTERANGE")
+        && pieces.clone().count() > 2
+        && pieces.clone().all(|piece| piece.starts_with("http"));
+    match simple.then(|| through_here(&full, headers, false)).flatten() {
+        Some(relayed) => store(relayed),
+        None => store(full),
+    }
 }
 
-/// Like [`publish`], for pieces hidden behind a picture: they come through
-/// here and lose it on the way.
+/// Like [`publish`], for pieces hidden behind a picture: they lose it on the
+/// way.
 pub(crate) fn publish_undisguised(
     address: &str,
     body: &str,
@@ -40,82 +48,64 @@ pub(crate) fn publish_undisguised(
     if !body.contains("#EXT-X-ENDLIST") {
         return None;
     }
+    store(through_here(&with_full_addresses(address, body)?, headers, true)?)
+}
+
+/// The playlist with every piece asked to this computer.
+fn through_here(full: &str, headers: &[(String, String)], hidden: bool) -> Option<String> {
     let port = port()?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
+    // ffmpeg refuses pieces whose name does not match their content.
+    let ending = if full.contains("#EXT-X-MAP") { "mp4" } else { "ts" };
     let mut pieces = Vec::new();
-    let mut relayed = String::new();
-    for line in with_full_addresses(address, body)?.lines() {
+    let mut relayed = String::with_capacity(full.len());
+    for line in full.lines() {
         if line.starts_with('#') {
             relayed.push_str(line);
         } else {
-            relayed.push_str(&format!("http://127.0.0.1:{port}/piece/{id}/{}.ts", pieces.len()));
+            relayed.push_str(&format!(
+                "http://127.0.0.1:{port}/piece/{id}/{}.{ending}",
+                pieces.len()
+            ));
             pieces.push(line.to_string());
         }
         relayed.push('\n');
     }
     let mut all = RELAYS.lock().ok()?;
-    all.push_back(Relay { id, headers: headers.to_vec(), pieces });
+    all.push_back((id, Ahead::new(pieces, headers.to_vec(), hidden)));
     while all.len() > KEPT {
         all.pop_front();
     }
-    drop(all);
-    store(relayed)
+    Some(relayed)
 }
 
-struct Relay {
-    id: String,
-    headers: Vec<(String, String)>,
-    pieces: Vec<String>,
-}
+static RELAYS: Mutex<VecDeque<(String, Arc<Ahead>)>> = Mutex::new(VecDeque::new());
 
-static RELAYS: Mutex<VecDeque<Relay>> = Mutex::new(VecDeque::new());
-
-/// Send a piece to mpv as it arrives, without the picture before it.
-fn relay(stream: &mut TcpStream, path: &str) -> anyhow::Result<()> {
+/// Send a piece to mpv as it arrives.
+fn relay(stream: &mut TcpStream, path: &str, from: u64) {
+    let early = path.ends_with("?early");
     let (id, number) = path.split_once('/').unwrap_or_default();
-    let number: usize = number.trim_end_matches(".ts").parse()?;
+    let number = number.split('.').next().and_then(|number| number.parse::<usize>().ok());
     let found = RELAYS.lock().ok().and_then(|all| {
-        let relay = all.iter().find(|relay| relay.id == id)?;
-        Some((relay.pieces.get(number)?.clone(), relay.headers.clone()))
+        all.iter().find(|(known, _)| known == id).map(|(_, ahead)| ahead.clone())
     });
-    let Some((url, headers)) = found else {
-        stream.write_all(NOT_FOUND)?;
-        return Ok(());
+    let served = match (found, number) {
+        (Some(ahead), Some(number)) => ahead.serve(stream, number, from, early),
+        _ => Served::Missing,
     };
-    freeflix_http::block_on_io(async {
-        let pairs: Vec<(&str, &str)> =
-            headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-        let mut response = WreqHttpClient::new()?.open(&url, &pairs).await?;
-        let mut start = Vec::new();
-        while start.len() < disguise::SEARCHED {
-            let Some(piece) = tokio::time::timeout(STALL, response.chunk()).await?? else { break };
-            start.extend_from_slice(&piece);
-            if disguise::video_start(&start).is_some() {
-                break;
-            }
-        }
-        let Some(cut) = disguise::video_start(&start).filter(|_| matches!(response.status, 200 | 206))
-        else {
-            stream.write_all(NOT_FOUND)?;
-            return Ok(());
-        };
-        // With its length, mpv notices a piece cut on the way and asks again.
-        let length = response
-            .length
-            .map_or(String::new(), |length| format!("Content-Length: {}\r\n", length - cut as u64));
-        stream.write_all(
-            format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n{length}Connection: close\r\n\r\n")
-                .as_bytes(),
-        )?;
-        stream.write_all(&start[cut..])?;
-        while let Some(piece) = tokio::time::timeout(STALL, response.chunk()).await?? {
-            stream.write_all(&piece)?;
-        }
-        anyhow::Ok(())
-    })?
+    let _ = match served {
+        Served::Sent => Ok(()),
+        // mpv takes it there by itself, with the headers it was given.
+        Served::Elsewhere(url) => stream.write_all(
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        ),
+        Served::Missing => stream.write_all(NOT_FOUND),
+    };
 }
 
-const STALL: Duration = Duration::from_secs(20);
 const NOT_FOUND: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 /// One playlist made of a picture and its separate sound.
@@ -181,15 +171,19 @@ fn answer(mut stream: TcpStream) {
     let mut lines = BufReader::new(copy).lines().map_while(Result::ok);
     let request = lines.next().unwrap_or_default();
     // Read the headers to the end: closing earlier would reset the connection.
+    let mut from = 0;
     for line in lines {
         if line.is_empty() {
             break;
         }
+        let range = line.to_ascii_lowercase();
+        if let Some(range) = range.strip_prefix("range:").and_then(|range| range.trim().strip_prefix("bytes=")) {
+            from = range.split('-').next().and_then(|start| start.parse().ok()).unwrap_or(0);
+        }
     }
     let path = request.split_whitespace().nth(1).unwrap_or_default();
     if let Some(piece) = path.strip_prefix("/piece/") {
-        // mpv closes the connection when the viewer moves elsewhere.
-        let _ = relay(&mut stream, piece);
+        relay(&mut stream, piece, from);
         return;
     }
     let body = PLAYLISTS.lock().ok().and_then(|all| {
@@ -220,7 +214,7 @@ mod tests {
     #[test]
     fn playlist_is_served_with_full_addresses() {
         let body = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\",IV=0x1\n#EXTINF:5,\n../a/1.ts\n#EXT-X-ENDLIST\n";
-        let url = publish("https://h.example/v/hd/p.m3u8?t=1", body).unwrap();
+        let url = publish("https://h.example/v/hd/p.m3u8?t=1", body, &[]).unwrap();
         let rest = url.strip_prefix("http://").unwrap();
         let (host, path) = rest.split_once('/').unwrap();
         let mut stream = TcpStream::connect(host).unwrap();
@@ -230,7 +224,7 @@ mod tests {
         assert!(answer.starts_with("HTTP/1.1 200"));
         assert!(answer.contains("URI=\"https://h.example/v/hd/k.bin\",IV=0x1"));
         assert!(answer.contains("\nhttps://h.example/v/a/1.ts\n"));
-        assert!(publish("https://h.example/p.m3u8", "#EXTM3U\n1.ts\n").is_none());
+        assert!(publish("https://h.example/p.m3u8", "#EXTM3U\n1.ts\n", &[]).is_none());
     }
 
     #[test]

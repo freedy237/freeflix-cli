@@ -125,8 +125,39 @@ pub(crate) fn visible_brand(text: &str) -> String {
     pattern.replace_all(text, "FreeFlix").into_owned()
 }
 
+/// A link found under two different channels cannot be trusted: without a
+/// verified identity for the link, it is hidden on both sides. A link repeated
+/// inside one channel is kept once.
+pub(crate) fn drop_shared_sources(catalogue: &mut LiveTvCatalogue) {
+    let mut owners: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, channel) in catalogue.channels.iter().enumerate() {
+        let mut seen: HashSet<&str> = HashSet::new();
+        for source in &channel.sources {
+            let url = source.url.trim();
+            if url.is_empty() || !seen.insert(url) {
+                continue;
+            }
+            owners.entry(url.to_string()).or_default().push(index);
+        }
+    }
+    let shared: HashSet<String> = owners
+        .into_iter()
+        .filter_map(|(url, channels)| (channels.len() > 1).then_some(url))
+        .collect();
+    for channel in &mut catalogue.channels {
+        let mut seen: HashSet<String> = HashSet::new();
+        channel.sources.retain(|source| {
+            let url = source.url.trim();
+            !url.is_empty() && !shared.contains(url) && seen.insert(url.to_string())
+        });
+    }
+    catalogue
+        .channels
+        .retain(|channel| !channel.sources.is_empty());
+}
+
 /// Apply the FreeFlix brand to every text the channel browser can show.
-fn sanitize_catalogue(catalogue: &mut LiveTvCatalogue) {
+fn brand_catalogue(catalogue: &mut LiveTvCatalogue) {
     let brand = |text: &mut String| {
         if !text.is_empty() {
             *text = visible_brand(text);
@@ -146,6 +177,12 @@ fn sanitize_catalogue(catalogue: &mut LiveTvCatalogue) {
             brand(&mut source.label);
         }
     }
+}
+
+/// Drop untrusted links and hide their text behind the FreeFlix brand.
+fn sanitize_catalogue(catalogue: &mut LiveTvCatalogue) {
+    drop_shared_sources(catalogue);
+    brand_catalogue(catalogue);
 }
 
 fn text_field(value: &Value) -> String {
@@ -384,7 +421,7 @@ fn parse_catalogue(root: &Value) -> Result<LiveTvCatalogue> {
         country_order,
         channels,
     };
-    sanitize_catalogue(&mut catalogue);
+    brand_catalogue(&mut catalogue);
     Ok(catalogue)
 }
 
@@ -473,8 +510,8 @@ async fn fetch_catalogue() -> Result<LiveTvCatalogue> {
                 if let Some(playlist) = playlist {
                     crate::iptv_org::merge_into(&mut catalogue, &playlist);
                 }
-                crate::iptv_org::refresh_taxonomy(&mut catalogue);
                 sanitize_catalogue(&mut catalogue);
+                crate::iptv_org::refresh_taxonomy(&mut catalogue);
                 if let Err(error) = write_cache(&catalogue) {
                     log::warn!("cache Live TV non enregistré: {error}");
                 }
@@ -516,9 +553,9 @@ fn read_cache() -> Result<Arc<LiveTvCatalogue>> {
         serde_json::from_slice(&bytes).context("cache Live TV illisible")?;
     if let Some(playlist) = crate::iptv_org::read_cache() {
         crate::iptv_org::merge_into(&mut catalogue, &playlist);
-        crate::iptv_org::refresh_taxonomy(&mut catalogue);
     }
     sanitize_catalogue(&mut catalogue);
+    crate::iptv_org::refresh_taxonomy(&mut catalogue);
     let catalogue = Arc::new(catalogue);
     memory_set(catalogue.clone());
     Ok(catalogue)
@@ -547,32 +584,38 @@ pub(crate) async fn find_channel(id: &str) -> Result<LiveTvChannel> {
         .ok_or_else(|| anyhow!("chaîne Live TV introuvable: {id}"))
 }
 
+/// Look channels up by their exact catalogue id only. A channel name or a
+/// similar id never answers for another channel.
+fn channels_by_id(catalogue: &LiveTvCatalogue, ids: &[String]) -> Vec<LiveTvChannel> {
+    let mut seen = HashSet::new();
+    ids.iter()
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty() && seen.insert(*id))
+        .filter_map(|id| {
+            catalogue
+                .channels
+                .iter()
+                .find(|channel| channel.id == id)
+                .cloned()
+        })
+        .collect()
+}
+
 /// Find several channels in one catalogue read. Missing ids are skipped; the
 /// catalogue is fetched once only when the cache has none of them or is empty.
 pub(crate) async fn find_channels(ids: &[String]) -> Vec<LiveTvChannel> {
-    let wanted: Vec<&str> = ids
+    let wanted: HashSet<&str> = ids
         .iter()
         .map(|id| id.trim())
         .filter(|id| !id.is_empty())
         .collect();
-    if wanted.is_empty() {
+    let wanted = wanted.len();
+    if wanted == 0 {
         return Vec::new();
     }
-    let lookup = |catalogue: &LiveTvCatalogue| -> Vec<LiveTvChannel> {
-        wanted
-            .iter()
-            .filter_map(|id| {
-                catalogue
-                    .channels
-                    .iter()
-                    .find(|channel| channel.id == *id)
-                    .cloned()
-            })
-            .collect()
-    };
     if let Ok(catalogue) = read_cache() {
-        let found = lookup(&catalogue);
-        if !found.is_empty() && found.len() == wanted.len() {
+        let found = channels_by_id(&catalogue, ids);
+        if !found.is_empty() && found.len() == wanted {
             return found;
         }
         if !found.is_empty() {
@@ -581,7 +624,7 @@ pub(crate) async fn find_channels(ids: &[String]) -> Vec<LiveTvChannel> {
     }
     fetch_catalogue()
         .await
-        .map(|catalogue| lookup(&catalogue))
+        .map(|catalogue| channels_by_id(&catalogue, ids))
         .unwrap_or_default()
 }
 
@@ -750,6 +793,16 @@ fn guide_channel_accepts(
         return false;
     }
     let origin = origin.to_ascii_lowercase();
+    let expected_country = if guide_is_france(label) || guide_is_french_feed(label) {
+        Some("fr")
+    } else if guide_is_middle(label) {
+        Some("qa")
+    } else {
+        None
+    };
+    if expected_country.is_some_and(|country| origin != country) {
+        return false;
+    }
     let name_words: Vec<&str> = name_key.split_whitespace().collect();
     let id_words: Vec<&str> = id_key.split_whitespace().collect();
     if guide_is_middle(label) {
@@ -781,24 +834,10 @@ fn guide_channel_accepts(
     true
 }
 
-/// Channels of the Live TV catalogue for each channel named by the guide.
-/// Only channels already present in the catalogue are returned; a label and
-/// its candidates keep the order of the guide.
-pub(crate) async fn guide_channels(
+fn guide_channels_in(
+    catalogue: &LiveTvCatalogue,
     labels: &[String],
 ) -> Vec<(String, Vec<LiveTvChannel>)> {
-    if labels.is_empty() {
-        return Vec::new();
-    }
-    let catalogue = match read_cache() {
-        Ok(catalogue) => catalogue,
-        Err(_) => match fetch_catalogue().await {
-            Ok(catalogue) => Arc::new(catalogue),
-            Err(_) => {
-                return labels.iter().map(|label| (label.clone(), Vec::new())).collect();
-            }
-        },
-    };
     labels
         .iter()
         .map(|label| {
@@ -837,6 +876,27 @@ pub(crate) async fn guide_channels(
             (label.clone(), found)
         })
         .collect()
+}
+
+/// Channels of the Live TV catalogue for each channel named by the guide.
+/// Only channels already present in the catalogue are returned; a label and
+/// its candidates keep the order of the guide.
+pub(crate) async fn guide_channels(
+    labels: &[String],
+) -> Vec<(String, Vec<LiveTvChannel>)> {
+    if labels.is_empty() {
+        return Vec::new();
+    }
+    let catalogue = match read_cache() {
+        Ok(catalogue) => catalogue,
+        Err(_) => match fetch_catalogue().await {
+            Ok(catalogue) => Arc::new(catalogue),
+            Err(_) => {
+                return labels.iter().map(|label| (label.clone(), Vec::new())).collect();
+            }
+        },
+    };
+    guide_channels_in(&catalogue, labels)
 }
 
 /// Names of the given channel ids, from the catalogue already in memory or on
@@ -1797,6 +1857,100 @@ mod tests {
         ));
     }
 
+    fn guide_test_channel(id: &str, name: &str, origin: &str) -> LiveTvChannel {
+        LiveTvChannel {
+            id: id.into(),
+            name: name.into(),
+            category: String::new(),
+            logo: String::new(),
+            origin: origin.into(),
+            network: String::new(),
+            network_logo: String::new(),
+            ua: String::new(),
+            referer: String::new(),
+            epg_id: String::new(),
+            iptv_org_id: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+            is_radio: false,
+            sources: Vec::new(),
+        }
+    }
+
+    fn guide_test_catalogue(channels: Vec<LiveTvChannel>) -> LiveTvCatalogue {
+        LiveTvCatalogue {
+            updated: String::new(),
+            updated_at: 0,
+            revision: 0,
+            categories: Vec::new(),
+            network_order: Vec::new(),
+            country_order: Vec::new(),
+            channels,
+        }
+    }
+
+    #[test]
+    fn match_channels_are_found_by_exact_id_only() {
+        let catalogue = guide_test_catalogue(vec![
+            guide_test_channel("bein.sports.1", "beIN Sports 1", "qa"),
+            // Same name as the other channel, but another id: it must never
+            // answer in its place.
+            guide_test_channel("other", "bein.sports.1", "fr"),
+            guide_test_channel("third", "Channel Three", "us"),
+        ]);
+        let found = channels_by_id(
+            &catalogue,
+            &[
+                " bein.sports.1 ".into(),
+                "missing".into(),
+                "".into(),
+                "other".into(),
+                "bein.sports.1".into(),
+            ],
+        );
+        let ids: Vec<&str> = found.iter().map(|channel| channel.id.as_str()).collect();
+        assert_eq!(ids, ["bein.sports.1", "other"]);
+    }
+
+    #[test]
+    fn guide_labels_select_only_their_own_feeds() {
+        let catalogue = guide_test_catalogue(vec![
+            guide_test_channel("bein.sports.1", "beIN SPORTS 1", "qa"),
+            guide_test_channel("wrong-qa", "beIN SPORTS 1", "fr"),
+            guide_test_channel("bein.sports.1.fr", "beIN Sports 1 France", "fr"),
+            guide_test_channel("wrong-fr", "beIN Sports 1 France", "qa"),
+            guide_test_channel("beIN ENGLISH 1", "beIN ENGLISH 1", "qa"),
+            guide_test_channel("bein.sports.english.1", "beIN Sports English 1", "qa"),
+            guide_test_channel("beIN SPORTS EN 1", "beIN Sports English 1", "au"),
+            guide_test_channel("other", "beIN Sports 2", "qa"),
+        ]);
+        let labels: Vec<String> = [
+            "beIN Sports 1 (France)",
+            "beIN Sports 1 (Moyen-Orient)",
+            "beIN Sports EN 1 (Moyen-Orient)",
+            "beIN Sports FR 1 (Moyen-Orient)",
+            "beIN Sports 99 (France)",
+        ]
+        .iter()
+        .map(|label| label.to_string())
+        .collect();
+        let found = guide_channels_in(&catalogue, &labels);
+        assert_eq!(found.len(), labels.len());
+        let ids = |index: usize| -> Vec<&str> {
+            found[index]
+                .1
+                .iter()
+                .map(|channel| channel.id.as_str())
+                .collect()
+        };
+        assert_eq!(found[0].0, labels[0]);
+        assert_eq!(ids(0), ["bein.sports.1.fr"]);
+        assert_eq!(ids(1), ["bein.sports.1"]);
+        assert_eq!(ids(2), ["bein.sports.english.1"]);
+        assert_eq!(ids(3), ["bein.sports.1.fr"]);
+        assert!(ids(4).is_empty());
+    }
+
     #[test]
     fn a_channel_offers_pictures_and_not_sources() {
         let source = |label: &str| LiveTvSource {
@@ -1826,6 +1980,135 @@ mod tests {
                 ("Direct", "Server B"),
             ]
         );
+    }
+
+    #[test]
+    fn shared_links_are_hidden_on_both_sides_and_repeated_links_kept_once() {
+        let source = |url: &str| LiveTvSource {
+            label: "Server".into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let channel = |id: &str, iptv_org_id: &str, urls: &[&str]| LiveTvChannel {
+            id: id.into(),
+            name: id.into(),
+            category: String::new(),
+            logo: String::new(),
+            origin: String::new(),
+            network: String::new(),
+            network_logo: String::new(),
+            ua: String::new(),
+            referer: String::new(),
+            epg_id: String::new(),
+            iptv_org_id: iptv_org_id.into(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+            is_radio: false,
+            sources: urls.iter().map(|url| source(url)).collect(),
+        };
+        let mut catalogue = LiveTvCatalogue {
+            updated: String::new(),
+            updated_at: 0,
+            revision: 0,
+            categories: Vec::new(),
+            network_order: Vec::new(),
+            country_order: Vec::new(),
+            channels: vec![
+                channel(
+                    "one.fr",
+                    "one.fr",
+                    &[
+                        "https://shared.example/live.m3u8",
+                        "https://same.example/a.m3u8",
+                        "https://repeated.example/c.m3u8",
+                        "https://repeated.example/c.m3u8",
+                    ],
+                ),
+                channel("two.fr", "two.fr", &["https://shared.example/live.m3u8", "https://only-two.example/b.m3u8"]),
+                channel("three.fr", "three.fr", &["https://same.example/a.m3u8"]),
+            ],
+        };
+        drop_shared_sources(&mut catalogue);
+        assert_eq!(catalogue.channels.len(), 2, "channels left without a stream disappear");
+        let one = catalogue.channels.iter().find(|c| c.id == "one.fr").unwrap();
+        assert_eq!(one.sources.len(), 1);
+        assert_eq!(one.sources[0].url, "https://repeated.example/c.m3u8");
+        let two = catalogue.channels.iter().find(|c| c.id == "two.fr").unwrap();
+        assert_eq!(two.sources.len(), 1);
+        assert_eq!(two.sources[0].url, "https://only-two.example/b.m3u8");
+        assert!(catalogue.channels.iter().all(|c| c.id != "three.fr"));
+    }
+
+    #[test]
+    fn shared_link_filter_is_idempotent_and_handles_empty_sources() {
+        let source = |url: &str| LiveTvSource {
+            label: "Server".into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let channel = |id: &str, urls: &[&str]| LiveTvChannel {
+            id: id.into(),
+            name: id.into(),
+            category: String::new(),
+            logo: String::new(),
+            origin: String::new(),
+            network: String::new(),
+            network_logo: String::new(),
+            ua: String::new(),
+            referer: String::new(),
+            epg_id: String::new(),
+            iptv_org_id: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+            is_radio: false,
+            sources: urls.iter().map(|url| source(url)).collect(),
+        };
+        let mut catalogue = LiveTvCatalogue {
+            updated: String::new(),
+            updated_at: 0,
+            revision: 0,
+            categories: Vec::new(),
+            network_order: Vec::new(),
+            country_order: Vec::new(),
+            channels: vec![
+                channel(
+                    "a",
+                    &[
+                        " https://dup.example/live.m3u8 ",
+                        "https://dup.example/live.m3u8",
+                        "https://a.example/live.m3u8",
+                    ],
+                ),
+                channel("b", &["https://dup.example/live.m3u8"]),
+                channel("empty", &["", "   "]),
+                channel(
+                    "c",
+                    &[
+                        "https://c.example/live.m3u8",
+                        "https://c.example/live.m3u8",
+                    ],
+                ),
+            ],
+        };
+        drop_shared_sources(&mut catalogue);
+        let snapshot = serde_json::to_string(&catalogue).unwrap();
+        assert_eq!(catalogue.channels.len(), 2);
+        let a = catalogue.channels.iter().find(|c| c.id == "a").unwrap();
+        assert_eq!(a.sources.len(), 1);
+        assert_eq!(a.sources[0].url, "https://a.example/live.m3u8");
+        let c = catalogue.channels.iter().find(|c| c.id == "c").unwrap();
+        assert_eq!(c.sources.len(), 1);
+        assert_eq!(c.sources[0].url, "https://c.example/live.m3u8");
+        drop_shared_sources(&mut catalogue);
+        assert_eq!(serde_json::to_string(&catalogue).unwrap(), snapshot);
     }
 
     #[test]

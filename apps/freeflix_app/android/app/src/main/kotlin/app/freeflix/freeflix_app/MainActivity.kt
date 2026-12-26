@@ -61,6 +61,9 @@ class MainActivity : FlutterActivity() {
                             call.argument("title") ?: "",
                             call.argument("text") ?: "",
                             call.argument("page") ?: "",
+                            call.argument<String>("later")?.let {
+                                Call(0, call.argument("watch") ?: "", it)
+                            },
                         )
                         result.success(null)
                     }

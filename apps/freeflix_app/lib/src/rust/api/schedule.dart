@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `fetch`, `freeflix_sport_matches`, `match_channels`, `merge_broadcasts`, `path`, `read`, `release`, `write_cache`, `yacine_matches`
+// These functions are ignored because they are not marked as `pub`: `age`, `announced_by_bein`, `announced`, `ask_guide`, `fetch`, `freeflix_sport_matches`, `guide_match`, `guide_matches`, `known_matches`, `match_channels`, `merge_broadcasts`, `path`, `read`, `refresh_guide`, `release`, `with_guide`, `write_cache`, `yacine_matches`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`
 
 /// `cached`: what was last seen, without any network access.
@@ -15,6 +15,9 @@ Future<List<AnimeRelease>> animeSchedule({required bool cached}) =>
     RustLib.instance.api.crateApiScheduleAnimeSchedule(cached: cached);
 
 /// Every match announced; the page sorts those on air, to come and finished.
+///
+/// The guide of beIN and the other calendars fill each other: one that is
+/// silent never hides the other.
 Future<List<SportMatch>> sportMatches({required bool cached}) =>
     RustLib.instance.api.crateApiScheduleSportMatches(cached: cached);
 

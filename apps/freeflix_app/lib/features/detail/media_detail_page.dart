@@ -9,6 +9,7 @@ import '../../design/smooth_scroll.dart';
 import '../../app/router.dart';
 import '../../core/bitrate.dart';
 import '../../core/i18n.dart';
+import '../../core/link_ahead.dart';
 import '../../core/error_text.dart';
 import '../../design/poster.dart';
 import '../../core/download_names.dart';
@@ -39,6 +40,8 @@ import '../../design/tokens.dart';
 import '../../core/platform_folders.dart';
 import '../../core/playback_session.dart';
 import '../../core/series_memory.dart';
+import '../../core/start_quality.dart';
+import '../../core/watching.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/language.dart';
@@ -124,7 +127,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
 
   @override
   void dispose() {
+    _lookAheadTimer?.cancel();
     _episodeSearch.dispose();
+    _mainFocus.dispose();
     super.dispose();
   }
 
@@ -268,6 +273,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       final detail = await _openPage();
       if (!mounted) return;
       setState(() => _detail = detail);
+      unawaited(_completeInfo());
       final wanted = _selectedSeason;
       if (_isSeries) {
         final season =
@@ -347,6 +353,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         _following = following;
         _loading = false;
       });
+      final info = _completeInfo();
       if (_isSeries) {
         await opening;
         // A new season came out since: choose again.
@@ -361,7 +368,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       } else {
         await _refreshProgress();
       }
-      if (mounted) unawaited(_findSimilar());
+      unawaited(
+        info.then((_) {
+          if (mounted) return _findSimilar();
+        }),
+      );
       if (mounted && widget.autoplay && !_autoplayed) {
         _autoplayed = true;
         await _playMain();
@@ -374,6 +385,36 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
         _loading = false;
         _error = errorText(error);
       });
+    }
+  }
+
+  /// The rating, the cast... come from another site: the page is shown before.
+  Future<void> _completeInfo() async {
+    final (source, url) = (_source, _url);
+    if (_kind == 'live') return;
+    try {
+      final info = await completeInfo(
+        source: source,
+        url: url,
+      ).timeout(const Duration(seconds: 25));
+      final detail = _detail;
+      if (!mounted || detail == null || source != _source || url != _url) {
+        return;
+      }
+      setState(
+        () => _detail = MediaDetail(
+          source: detail.source,
+          title: detail.title,
+          url: detail.url,
+          image: detail.image,
+          kind: detail.kind,
+          info: info,
+          players: detail.players,
+          seasons: detail.seasons,
+        ),
+      );
+    } catch (_) {
+      // The page is good enough without.
     }
   }
 
@@ -617,6 +658,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   }
 
   Future<void> _refreshProgress() async {
+    await _readProgress();
+    if (mounted) _lookAhead();
+  }
+
+  Future<void> _readProgress() async {
     await _refreshLastWatched();
     if (_detail != null && !_isSeries && _kind != 'live') {
       try {
@@ -739,26 +785,46 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       _seasonLoading = true;
       _languageIndex = 0;
     });
+    bool left() => !mounted || !identical(_selectedSeason, season);
+    void showSeason(SeasonDetail loaded, String? preferred) => setState(() {
+      // The version on screen, else VF or VOSTFR, sub or dub as the last time.
+      final shown = _season?.groups.elementAtOrNull(_languageIndex)?.language;
+      final last = SeriesMemory.get(_source, _title, 'language');
+      _season = loaded;
+      _seasonLoading = false;
+      _languageIndex = [shown, last, preferred]
+          .map((name) => loaded.groups.indexWhere((g) => g.language == name))
+          .firstWhere((index) => index >= 0, orElse: () => 0);
+    });
+    final answer = openSeason(
+      source: _source,
+      url: season.url,
+    ).timeout(const Duration(seconds: 50));
+    // Its failure is read below, after the episodes of the last time.
+    answer.ignore();
+    final preferred = await _preferredVersion();
     try {
-      final loaded = await openSeason(
-        source: _source,
-        url: season.url,
-      ).timeout(const Duration(seconds: 50));
-      if (!mounted || !identical(_selectedSeason, season)) return;
-      final preferred = await _preferredVersion();
-      if (!mounted || !identical(_selectedSeason, season)) return;
-      setState(() {
-        _season = loaded;
-        _seasonLoading = false;
-        // VF or VOSTFR, sub or dub: as the last time.
-        final known = SeriesMemory.get(_source, _title, 'language');
-        _languageIndex = [known, preferred]
-            .map((name) => loaded.groups.indexWhere((g) => g.language == name))
-            .firstWhere((index) => index >= 0, orElse: () => 0);
-      });
+      final known = await knownSeason(source: _source, url: season.url);
+      if (left()) return;
+      if (known != null) {
+        showSeason(known, preferred);
+        unawaited(_readProgress());
+      }
+    } catch (_) {
+      // The source will answer.
+    }
+    try {
+      final loaded = await answer;
+      if (left()) return;
+      showSeason(loaded, preferred);
       unawaited(_refreshProgress());
     } catch (error) {
-      if (!mounted || !identical(_selectedSeason, season)) return;
+      if (left()) return;
+      // The episodes on screen are better than an error.
+      if (_season != null) {
+        unawaited(_refreshProgress());
+        return;
+      }
       setState(() {
         _seasonLoading = false;
         _seasonError = errorText(error);
@@ -993,6 +1059,63 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     }
   }
 
+  Timer? _lookAheadTimer;
+
+  /// Look for the link of the main button while the page is being read. Only
+  /// for who stays on it: passing by must not cost the sources anything.
+  void _lookAhead() {
+    _lookAheadTimer?.cancel();
+    _lookAheadTimer = Timer(const Duration(milliseconds: 900), () async {
+      try {
+        await _prepareLink();
+      } catch (_) {
+        // Only a head start.
+      }
+    });
+  }
+
+  bool get _isBeingRead =>
+      mounted &&
+      !_busy &&
+      !savingData &&
+      !watching.value &&
+      (ModalRoute.of(context)?.isCurrent ?? false);
+
+  Future<void> _prepareLink() async {
+    final detail = _detail;
+    if (detail == null || detail.kind == 'live' || _kind == 'live') return;
+    if (!_isBeingRead) return;
+    final source = _source;
+    var players = const <PlayOption>[];
+    var place = 0.0;
+    if (_isSeries) {
+      final episode = _currentEpisode;
+      if (episode == null || _seasonToStart != null) return;
+      final known = _progress[episode.title];
+      if (known != null && !known.watched) place = known.position;
+      players = episode.players.isEmpty
+          ? await LinkAhead.players(source, episode.url)
+          : episode.players;
+    } else {
+      final last = _lastWatched;
+      if (last != null && !last.watched) place = last.position;
+      players = _moviePlayers(detail);
+    }
+    if (players.isEmpty) return;
+    await StartQuality.load();
+    final store = await SharedPreferences.getInstance();
+    if (!_isBeingRead || source != _source) return;
+    final first = PlayerMemory.sort(source, detail.title, players).first;
+    final chosen = store.getInt('freeflix.play.height') ?? 0;
+    LinkAhead.prepare(
+      source,
+      first,
+      chosen == 0 ? StartQuality.of(source, first.name, 1080) : chosen,
+      // As the player does: a few seconds before, to find the thread again.
+      start: place > 30 ? place - 5 : 0,
+    );
+  }
+
   /// Main button: resume or start the film or the current episode.
   Future<void> _playMain() async {
     final detail = _detail;
@@ -1024,10 +1147,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     if (players.isEmpty) {
       setState(() => _busy = true);
       try {
-        players = await episodePlayers(
-          source: _source,
-          url: episode.url,
-        ).timeout(const Duration(seconds: 50));
+        players = await LinkAhead.players(_source, episode.url);
       } catch (error) {
         if (mounted) {
           _offerOtherLanguage(
@@ -1767,6 +1887,24 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           genres: detail.info.genres,
         );
 
+  final _mainFocus = FocusNode(debugLabel: 'play');
+  bool _mainReady = false;
+
+  /// The main button sleeps until the episodes are there, and a sleeping
+  /// button is refused the focus: it is given once, when the button wakes up,
+  /// unless something else was chosen meanwhile.
+  void _focusMain(bool ready) {
+    if (ready == _mainReady) return;
+    _mainReady = ready;
+    if (!ready) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _mainFocus.context == null) return;
+      final scope = FocusScope.of(context);
+      final chosen = scope.focusedChild;
+      if (chosen == null || chosen.context == null) _mainFocus.requestFocus();
+    });
+  }
+
   /// Play, download and follow, always visible next to the poster.
   Widget? _buildActions(MediaDetail detail) {
     if (detail.kind == 'live') {
@@ -1795,11 +1933,13 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     final verb = resuming ? tr('Reprendre') : tr('Lecture');
     final trailer = detail.info.trailerUrl.trim();
     final ready = !_busy && (!_isSeries || episode != null);
+    _focusMain(ready);
     return Wrap(
       spacing: 10,
       runSpacing: 10,
       children: [
         FilledButton.icon(
+          focusNode: _mainFocus,
           autofocus: true,
           onPressed: ready ? _playMain : null,
           icon: const Icon(Icons.play_arrow_rounded, size: 22),

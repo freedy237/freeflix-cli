@@ -25,6 +25,8 @@ import '../../src/rust/api/schedule.dart';
 import '../../src/rust/api/state.dart';
 
 String _heroImageUrl(String image) {
+  final sharp = savingData ? null : sharpPicture(image);
+  if (sharp != null) return sharp;
   // TMDB serves the same poster at multiple widths. Use a sharper file for
   // the hero backdrop instead of stretching the w500 thumbnail.
   return image.replaceFirst(

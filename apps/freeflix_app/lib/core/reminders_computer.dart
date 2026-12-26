@@ -11,14 +11,39 @@ Future<Set<String>> planOnComputer(List<Reminder> all) async {
   try {
     if (Platform.isLinux) return await _onLinux(all);
     if (Platform.isWindows) return await _onWindows(all);
+    if (Platform.isMacOS) return await _onMac(all);
   } catch (_) {
     // No such service here.
   }
   return const {};
 }
 
+/// One call of [planOnComputer]: a match has two.
+String alarmKey(Reminder one) => '${one.title}|${one.at}';
+
+/// A file given with the application, next to it.
+String soundFile(String name) {
+  final here = File(Platform.resolvedExecutable).parent;
+  return [
+    if (Platform.isMacOS) ...[
+      here.parent.path,
+      'Frameworks',
+      'App.framework',
+      'Resources',
+    ] else ...[
+      here.path,
+      'data',
+    ],
+    'flutter_assets',
+    'assets',
+    'sounds',
+    name,
+  ].join(Platform.pathSeparator);
+}
+
+// Those named without the 2 were silent: they are replaced.
 String _name(Reminder one) =>
-    'freeflix-reminder-${one.at}-'
+    'freeflix-reminder-2-${one.at}-'
     '${PosterProvider.fileName(one.title).substring(0, 8)}';
 
 /// A date that systemd reads the same way in every language and time zone.
@@ -51,7 +76,7 @@ Future<Set<String>> _onLinux(List<Reminder> all) async {
   final taken = <String>{};
   for (final one in all) {
     if (planned.contains(_name(one))) {
-      taken.add(one.id);
+      taken.add(alarmKey(one));
       continue;
     }
     final made = await Process.run('systemd-run', [
@@ -61,14 +86,113 @@ Future<Set<String>> _onLinux(List<Reminder> all) async {
       '--unit=${_name(one)}',
       '--on-calendar=${linuxDate(one.at)}',
       '--timer-property=AccuracySec=5s',
-      'notify-send',
-      '--app-name=FreeFlix CLI App',
-      '--icon=freeflix-app',
-      '--',
-      one.title,
-      one.text,
+      ...linuxCall(one.title, one.text, at: one.at, urgent: true),
     ]);
-    if (made.exitCode == 0) taken.add(one.id);
+    if (made.exitCode == 0) taken.add(alarmKey(one));
+  }
+  return taken;
+}
+
+/// The notification and its sound. An urgent one stays until it is closed.
+List<String> linuxCall(
+  String title,
+  String text, {
+  int at = 0,
+  bool urgent = false,
+}) => [
+  'sh',
+  soundFile('rappel.sh'),
+  title,
+  text,
+  soundFile('rappel.wav'),
+  '$at',
+  urgent ? 'critical' : 'normal',
+];
+
+/// The same on a Mac: as arguments, a title is never read as a script.
+const macScript = r'''
+[ "$3" -eq 0 ] || [ "$(date +%s)" -lt $(($3 + 3600)) ] || exit 0
+[ ! -f "$4" ] || afplay "$4" &
+osascript -e 'on run argv' \
+  -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+  -e 'end run' "$1" "$2"
+wait
+''';
+
+/// One file for each, which launchd reads at the given minute. It removes
+/// itself once told.
+String macAgent(String name, List<String> command, DateTime when) {
+  String safe(String text) => const HtmlEscape().convert(text);
+  return '''
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>${safe(name)}</string>
+<key>ProgramArguments</key><array>
+${[for (final part in command) '<string>${safe(part)}</string>'].join('\n')}
+</array>
+<key>StartCalendarInterval</key><dict>
+<key>Month</key><integer>${when.month}</integer>
+<key>Day</key><integer>${when.day}</integer>
+<key>Hour</key><integer>${when.hour}</integer>
+<key>Minute</key><integer>${when.minute}</integer>
+</dict>
+</dict></plist>
+''';
+}
+
+Future<Set<String>> _onMac(List<Reminder> all) async {
+  final home = Platform.environment['HOME'];
+  if (home == null) return const {};
+  final folder = await Directory('$home/Library/LaunchAgents')
+      .create(recursive: true);
+  final user = '${(await Process.run('id', ['-u'])).stdout}'.trim();
+  final wanted = {for (final one in all) _name(one)};
+  final planned = <String>{};
+  await for (final file in folder.list()) {
+    final name = file.path.split('/').last.replaceFirst('.plist', '');
+    if (!name.startsWith('freeflix-reminder-')) continue;
+    if (wanted.contains(name)) {
+      planned.add(name);
+    } else {
+      await Process.run('launchctl', ['bootout', 'gui/$user/$name']);
+      await file.delete();
+    }
+  }
+  final taken = <String>{};
+  for (final one in all) {
+    final name = _name(one);
+    if (!planned.contains(name)) {
+      final file = File('${folder.path}/$name.plist');
+      const end = r'''
+rm -f "$5"
+launchctl bootout "gui/$(id -u)/$6"
+''';
+      await file.writeAsString(
+        macAgent(name, [
+          '/bin/sh',
+          '-c',
+          '($macScript)\n$end',
+          'sh',
+          one.title,
+          one.text,
+          '${one.at}',
+          soundFile('rappel.wav'),
+          file.path,
+          name,
+        ], DateTime.fromMillisecondsSinceEpoch(one.at * 1000)),
+      );
+      final made = await Process.run('launchctl', [
+        'bootstrap',
+        'gui/$user',
+        file.path,
+      ]);
+      if (made.exitCode != 0) {
+        await file.delete();
+        continue;
+      }
+    }
+    taken.add(alarmKey(one));
   }
   return taken;
 }
@@ -95,6 +219,7 @@ Future<Set<String>> _onWindows(List<Reminder> all) async {
     environment: {
       'FREEFLIX_LIST': list,
       'FREEFLIX_APP': Platform.resolvedExecutable,
+      'FREEFLIX_SOUND': soundFile('rappel.wav'),
     },
   );
   if (made.exitCode != 0) return const {};
@@ -103,7 +228,7 @@ Future<Set<String>> _onWindows(List<Reminder> all) async {
       .toSet();
   return {
     for (final one in all)
-      if (names.contains(_name(one))) one.id,
+      if (names.contains(_name(one))) alarmKey(one),
   };
 }
 
@@ -123,6 +248,7 @@ foreach ($one in $all) {
     "`$i.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon(" + (& $quote $env:FREEFLIX_APP) + ");" +
     "`$i.Visible = `$true;" +
     "`$i.ShowBalloonTip(8000, " + (& $quote $one.title) + ", " + (& $quote $one.text) + ", 'None');" +
+    "try { (New-Object System.Media.SoundPlayer " + (& $quote $env:FREEFLIX_SOUND) + ").PlaySync() } catch {};" +
     "Start-Sleep -Seconds 9; `$i.Dispose()"
   $code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
   $action = New-ScheduledTaskAction -Execute 'powershell.exe' `

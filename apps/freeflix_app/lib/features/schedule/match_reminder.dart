@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n.dart';
@@ -82,6 +85,32 @@ class ReminderBell extends StatelessWidget {
   /// A button with its words, rather than the bell alone.
   final bool wide;
 
+  /// Felt under the finger, and said in full: no doubt that it is noted.
+  void _toggle(BuildContext context) {
+    final on = !reminders.has(reminder);
+    unawaited(HapticFeedback.mediumImpact());
+    unawaited(reminders.toggle(reminder));
+    // The hour that the page shows.
+    final match = reminder.page.startsWith('/detail');
+    String hour(int at) => hourLabel(match ? matchTime(at) : unixTime(at));
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            !on
+                ? tr('Rappel annulé.')
+                : reminder.start > reminder.at
+                ? tr('Rappel noté : à {0}, puis au début à {1}.', [
+                    hour(reminder.at),
+                    hour(reminder.start),
+                  ])
+                : tr('Rappel noté : à {0}.', [hour(reminder.at)]),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: reminders,
@@ -93,7 +122,7 @@ class ReminderBell extends StatelessWidget {
           : Icons.notification_add_outlined;
       if (wide) {
         return OutlinedButton.icon(
-          onPressed: () => reminders.toggle(reminder),
+          onPressed: () => _toggle(context),
           icon: Icon(icon, size: 20, color: color),
           label: Text(on ? tr('Tu seras prévenu') : tr('Me prévenir')),
           style: OutlinedButton.styleFrom(minimumSize: const Size(190, 48)),
@@ -107,7 +136,7 @@ class ReminderBell extends StatelessWidget {
           tooltip: on ? tr('Ne plus me prévenir') : tr('Me prévenir'),
           isSelected: on,
           color: color,
-          onPressed: () => reminders.toggle(reminder),
+          onPressed: () => _toggle(context),
           icon: Icon(icon),
         ),
       );

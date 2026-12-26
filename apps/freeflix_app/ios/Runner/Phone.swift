@@ -189,11 +189,45 @@ final class Phone: NSObject, UNUserNotificationCenterDelegate {
 
   // MARK: Notifications
 
+  private var categories: [String: UNNotificationCategory] = [:]
+
+  /// The phone looks for the sounds of an application in this folder of its.
+  /// It vibrates with them, unless the settings of the phone say no.
+  private static let sound: UNNotificationSound = {
+    let name = "freeflix-rappel-1.wav"
+    let files = FileManager.default
+    let key = FlutterDartProject.lookupKey(forAsset: "assets/sounds/rappel.wav")
+    guard let given = Bundle.main.path(forResource: key, ofType: nil),
+      let library = files.urls(for: .libraryDirectory, in: .userDomainMask).first
+    else { return .default }
+    let folder = library.appendingPathComponent("Sounds")
+    let copy = folder.appendingPathComponent(name)
+    if !files.fileExists(atPath: copy.path) {
+      try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+      try? files.copyItem(at: URL(fileURLWithPath: given), to: copy)
+    }
+    guard files.fileExists(atPath: copy.path) else { return .default }
+    return UNNotificationSound(named: UNNotificationSoundName(name))
+  }()
+
   private func content(_ about: [String: String]) -> UNMutableNotificationContent {
     let content = UNMutableNotificationContent()
     content.title = about["title"] ?? ""
     content.body = about["text"] ?? ""
-    content.sound = .default
+    content.sound = Phone.sound
+    if let later = about["later"] {
+      // The buttons under the notification, in the language of the application.
+      var buttons = [UNNotificationAction(identifier: "later", title: later)]
+      if let watch = about["watch"], !(about["page"] ?? "").isEmpty {
+        buttons.insert(
+          UNNotificationAction(identifier: "watch", title: watch, options: .foreground), at: 0)
+      }
+      let kind = buttons.count > 1 ? "call" : "call-short"
+      content.categoryIdentifier = kind
+      categories[kind] = UNNotificationCategory(
+        identifier: kind, actions: buttons, intentIdentifiers: [])
+      UNUserNotificationCenter.current().setNotificationCategories(Set(categories.values))
+    }
     content.userInfo = ["page": about["page"] ?? ""]
     return content
   }
@@ -203,19 +237,25 @@ final class Phone: NSObject, UNUserNotificationCenterDelegate {
     let all = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [[String: Any]] ?? []
     let center = UNUserNotificationCenter.current()
     center.getPendingNotificationRequests { waiting in
-      center.removePendingNotificationRequests(
-        withIdentifiers: waiting.map(\.identifier).filter { $0.hasPrefix("reminder|") })
-      for one in all.prefix(60) {
-        guard let at = (one["at"] as? NSNumber)?.doubleValue else { continue }
-        let wait = at - Date().timeIntervalSince1970
-        guard wait > 1 else { continue }
-        let about = one.compactMapValues { $0 as? String }
-        center.add(
-          UNNotificationRequest(
-            identifier: "reminder|\(about["title"] ?? "")|\(Int(at))",
-            content: self.content(about),
-            trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
-      }
+      DispatchQueue.main.async { self.replace(waiting, with: all) }
+    }
+  }
+
+  private func replace(_ waiting: [UNNotificationRequest], with all: [[String: Any]]) {
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(
+      withIdentifiers: waiting.map(\.identifier).filter { $0.hasPrefix("reminder|") })
+    // A phone keeps 64 of them: the first to come.
+    for one in all.prefix(60) {
+      guard let at = (one["at"] as? NSNumber)?.doubleValue else { continue }
+      let wait = at - Date().timeIntervalSince1970
+      guard wait > 1 else { continue }
+      let about = one.compactMapValues { $0 as? String }
+      center.add(
+        UNNotificationRequest(
+          identifier: "reminder|\(about["title"] ?? "")|\(Int(at))",
+          content: content(about),
+          trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
     }
   }
 
@@ -223,13 +263,22 @@ final class Phone: NSObject, UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    completionHandler([.banner, .list])
+    completionHandler([.banner, .list, .sound])
   }
 
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
+    if response.actionIdentifier == "later" {
+      let request = response.notification.request
+      center.add(
+        UNNotificationRequest(
+          identifier: "later|" + request.identifier, content: request.content,
+          trigger: UNTimeIntervalNotificationTrigger(timeInterval: 300, repeats: false)))
+      completionHandler()
+      return
+    }
     let page = response.notification.request.content.userInfo["page"] as? String ?? ""
     DispatchQueue.main.async {
       if !page.isEmpty {

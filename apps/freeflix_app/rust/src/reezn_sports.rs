@@ -340,36 +340,56 @@ mod tests {
         let matches = crate::api::schedule::sport_matches(false)
             .await
             .expect("FreeFlix Sports matches");
-        let first = matches
-            .iter()
-            .find(|entry| entry.source == "FreeFlix Sports")
-            .expect("at least one FreeFlix Sports match today");
+        assert!(!matches.is_empty());
+        let sources: HashSet<String> =
+            matches.iter().map(|entry| entry.source.clone()).collect();
         println!(
-            "sports matches={} first={} vs {} channels={:?}",
-            matches.len(),
-            first.home,
-            first.away,
+            "sport matches={} sources={sources:?}",
+            matches.len()
+        );
+        let http: Arc<dyn HttpClient> =
+            Arc::new(freeflix_http::WreqHttpClient::new().unwrap());
+        let raw = crate::reezn_sports::fetch(&http)
+            .await
+            .expect("FreeFlix Sports catalogue");
+        let first = raw
+            .iter()
+            .find(|entry| !entry.channels.is_empty())
+            .expect("at least one match with a channel");
+        let (home, away) = first.teams(true);
+        println!(
+            "raw matches={} first={} vs {} channels={:?}",
+            raw.len(),
+            home,
+            away,
             first.channels
         );
-        let detail = crate::api::media::open_media("FreeFlix Sports".into(), first.url.clone())
+        let detail = crate::api::media::open_media("FreeFlix Sports".into(), first.id.clone())
             .await
             .expect("FreeFlix Sports detail");
         assert!(!detail.players.is_empty());
         assert!(detail.players.iter().all(|player| !player.url.is_empty()));
+        assert!(detail.players.iter().all(|player| player.name.contains(" · ")));
         println!(
             "detail players={} first={}",
             detail.players.len(),
             detail.players[0].name
         );
-        let stream =
-            crate::api::media::resolve_play("FreeFlix Sports".into(), detail.players[0].clone())
-                .await
-                .expect("FreeFlix Sports stream");
-        assert!(!stream.url.is_empty());
-        println!(
-            "stream resolved encrypted={}",
-            !stream.decryption_key.is_empty()
-        );
+        let mut resolved = false;
+        for player in detail.players.iter().take(5) {
+            if let Ok(stream) =
+                crate::api::media::resolve_play("FreeFlix Sports".into(), player.clone()).await
+            {
+                assert!(!stream.url.is_empty());
+                resolved = true;
+                println!(
+                    "stream resolved encrypted={}",
+                    !stream.decryption_key.is_empty()
+                );
+                break;
+            }
+        }
+        assert!(resolved, "at least one stream of the match must resolve");
         let feed = crate::api::media::home_part("live".into(), "fr".into()).await;
         let rail = feed
             .sections
@@ -377,8 +397,12 @@ mod tests {
             .find(|section| section.title == "Live TV")
             .expect("Live TV home rail");
         assert!(!rail.items.is_empty());
-        assert!(rail.items.iter().all(|card| card.source == "FreeFlix Sports"));
-        assert!(rail.items.iter().any(|card| card.url == first.url));
+        assert!(rail.items.iter().all(|card| {
+            matches!(
+                card.source.as_str(),
+                "FreeFlix Sports" | "Live TV" | crate::api::schedule::GUIDE_SOURCE
+            )
+        }));
         println!(
             "home live rail items={} first={}",
             rail.items.len(),

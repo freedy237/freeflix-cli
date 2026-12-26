@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../src/rust/api/releases.dart';
 import 'i18n.dart';
+import 'reminders_computer.dart';
 import 'watching.dart';
 import 'device.dart';
 
@@ -97,33 +98,40 @@ String releasePage(Release release) => Uri(
 
 /// Through the notifications of the system. A phone opens [page] when it is
 /// touched.
-Future<void> notifySystem(String title, String text, {String page = ''}) async {
+///
+/// An [urgent] one rings and vibrates longer: something is about to begin.
+Future<void> notifySystem(
+  String title,
+  String text, {
+  String page = '',
+  bool urgent = false,
+}) async {
   try {
     if (isPhone) {
-      await const MethodChannel('app.freeflix/platform').invokeMethod<void>(
-        'notify',
-        {'title': title, 'text': text, 'page': page},
-      );
+      await const MethodChannel('app.freeflix/platform')
+          .invokeMethod<void>('notify', {
+            'title': title,
+            'text': text,
+            'page': page,
+            if (urgent) ...{'watch': tr('Regarder'), 'later': tr('Dans 5 min')},
+          });
     } else if (Platform.isLinux) {
-      await Process.run('notify-send', [
-        '--app-name=FreeFlix CLI App',
-        '--icon=freeflix-app',
-        '--',
-        title,
-        text,
-      ]);
+      final call = linuxCall(title, text, urgent: urgent);
+      await Process.start(
+        call.first,
+        call.sublist(1),
+        mode: ProcessStartMode.detached,
+      );
     } else if (Platform.isMacOS) {
-      // As arguments: a title must never be read as a script.
-      await Process.run('osascript', [
-        '-e',
-        'on run argv',
-        '-e',
-        'display notification (item 2 of argv) with title (item 1 of argv)',
-        '-e',
-        'end run',
+      await Process.start('/bin/sh', [
+        '-c',
+        macScript,
+        'sh',
         title,
         text,
-      ]);
+        '0',
+        soundFile('rappel.wav'),
+      ], mode: ProcessStartMode.detached);
     } else if (Platform.isWindows) {
       await Process.start(
         'powershell',
@@ -132,6 +140,7 @@ Future<void> notifySystem(String title, String text, {String page = ''}) async {
           'FREEFLIX_TITLE': title,
           'FREEFLIX_TEXT': text,
           'FREEFLIX_APP': Platform.resolvedExecutable,
+          'FREEFLIX_SOUND': soundFile('rappel.wav'),
         },
         mode: ProcessStartMode.detached,
       );
@@ -148,6 +157,7 @@ try { $icon.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:FREEFLIX_AP
 catch { $icon.Icon = [System.Drawing.SystemIcons]::Information }
 $icon.Visible = $true
 $icon.ShowBalloonTip(8000, $env:FREEFLIX_TITLE, $env:FREEFLIX_TEXT, 'None')
+try { (New-Object System.Media.SoundPlayer $env:FREEFLIX_SOUND).PlaySync() } catch {}
 Start-Sleep -Seconds 9
 $icon.Dispose()
 ''';

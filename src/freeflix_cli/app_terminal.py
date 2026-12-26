@@ -66,7 +66,7 @@ def _app_version() -> str:
 
         return CODE_VERSION
     except Exception:
-        return "3.3.3"
+        return "3.3.4"
 
 
 def _release_tag() -> str:
