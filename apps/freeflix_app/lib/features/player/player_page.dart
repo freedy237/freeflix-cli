@@ -2067,10 +2067,12 @@ class _PlayerPageState extends State<PlayerPage>
               httpHeaders: _headers.isEmpty ? null : _headers,
             ),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(Duration(seconds: _isLive ? 30 : 15));
+      // A slow connection may take a while to fill the first live pieces:
+      // what is arriving is not a quality that failed.
       return await _waitForAttemptOutcome(
-        const Duration(seconds: 15),
-        strict: true,
+        Duration(seconds: _isLive ? 35 : 15),
+        strict: !_isLive,
       );
     } catch (error) {
       return errorText(error);
@@ -2127,19 +2129,24 @@ class _PlayerPageState extends State<PlayerPage>
     });
     await _saveProgress();
     // Check it while the current picture keeps playing: no black screen for a
-    // quality that does not answer.
+    // quality that does not answer. A live stream is opened directly: probing
+    // it first downloads its first piece twice, and on a slow connection the
+    // probe timeout rejects a quality that would play a few seconds later.
     String? failure;
-    if (_isLive) choice = await _freshLink(choice);
-    try {
-      final probe = await probeStream(
-        url: choice.stream.url,
-        headers: choice.stream.headers,
-        maxHeight: choice.height,
-        qualityUrl: choice.variant?.url ?? '',
-      ).timeout(const Duration(seconds: 16));
-      choice = choice.ready(probe.playUrl);
-    } catch (error) {
-      failure = errorText(error);
+    if (_isLive) {
+      choice = await _freshLink(choice);
+    } else {
+      try {
+        final probe = await probeStream(
+          url: choice.stream.url,
+          headers: choice.stream.headers,
+          maxHeight: choice.height,
+          qualityUrl: choice.variant?.url ?? '',
+        ).timeout(const Duration(seconds: 16));
+        choice = choice.ready(probe.playUrl);
+      } catch (error) {
+        failure = errorText(error);
+      }
     }
     if (!mounted || token != _token) {
       _switching = false;

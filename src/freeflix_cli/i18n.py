@@ -1009,10 +1009,9 @@ _FR = {
     'Updating FreeFlix CLI…': 'Mise à jour de FreeFlix CLI…',
     'Update installed:': 'Mise à jour installée :',
     'Update failed:': 'Échec de la mise à jour :',
-    'FreeFlix CLI is closing so the update can replace it. Start FreeFlix CLI again in a minute: the result is shown at the next launch.':
+    'FreeFlix CLI is closing so the update can replace it. It opens again by itself in a minute.':
         'FreeFlix CLI se ferme pour que la mise à jour puisse remplacer le '
-        'programme. Relance FreeFlix CLI dans une minute : le résultat '
-        's’affiche au prochain lancement.',
+        'programme. Il se rouvre tout seul dans une minute.',
     'Close the other FreeFlix CLI windows first, then update again.':
         'Ferme les autres fenêtres FreeFlix CLI d’abord, puis relance la mise à jour.',
     'The last update was installed.': 'La dernière mise à jour est installée.',
@@ -1049,8 +1048,8 @@ _FR = {
         'Ce FreeFlix.exe autonome ne peut pas se mettre à jour lui-même.',
     'Download the new .exe here, then replace the old one:':
         'Télécharge le nouvel .exe ici, puis remplace l’ancien :',
-    'Press Enter to restart FreeFlix CLI with the new version.':
-        "Appuie sur Entrée pour relancer FreeFlix CLI avec la nouvelle version.",
+    'FreeFlix CLI restarts with the new version…':
+        "FreeFlix CLI redémarre avec la nouvelle version…",
     # ── Anime-Sama weekly planning ──
     'Weekly planning': 'Planning de la semaine',
     'Search an anime': 'Rechercher un anime',

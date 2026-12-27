@@ -1,6 +1,6 @@
 """
-Lightweight update notifier : check PyPI for a newer freeflix-cli once
-a day (cached via the tracker), and print a big yellow banner at the
+Lightweight update notifier : check PyPI for a newer freeflix-cli at
+each launch (cached a few minutes via the tracker), and print a big yellow banner at the
 top of the home screen when one exists.
 """
 
@@ -10,6 +10,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import importlib.metadata
 from datetime import datetime, timedelta
@@ -26,7 +27,8 @@ console = Console()
 
 PYPI_URL = "https://pypi.org/pypi/{pkg}/json"
 RELEASES_URL = "https://github.com/freedy237/freeflix-cli/releases/latest"
-CACHE_TTL = timedelta(hours=24)
+# Every launch asks; two launches in a row do not.
+CACHE_TTL = timedelta(minutes=10)
 
 # Frozen builds that cannot update themselves with pip/uv: the user must
 # download the package for the platform. `exe` is only Windows; Linux gets
@@ -261,8 +263,7 @@ def _run_update_command(cmd: list, package_name: str = "freeflix-cli"):
     if helper is None:
         return subprocess.run(cmd, check=False).returncode
     print_info(t("FreeFlix CLI is closing so the update can replace it. "
-                 "Start FreeFlix CLI again in a minute: the result is shown "
-                 "at the next launch."))
+                 "It opens again by itself in a minute."))
     try:
         sys.stdout.flush()
         sys.stderr.flush()
@@ -281,9 +282,9 @@ def _relaunch_mode() -> str:
     if getattr(sys, "frozen", False):
         return ""
     if os.name != "nt":
-        # POSIX can replace a running executable, but the new shim must not
-        # inherit the terminal (we exit immediately): still detach.
-        return "python"
+        # POSIX replaces a running executable without trouble: upgrade here,
+        # in sight of the user, then restart on the new version.
+        return ""
     system = _system_python()
     return "python" if system else "self"
 
@@ -364,6 +365,14 @@ with open(log, "wb") as out:
         time.sleep(float(os.environ.get("FREEFLIX_UPDATE_RETRY_DELAY", "3")))
 with open(status, "w", encoding="utf-8") as fh:
     fh.write(str(rc))
+# Updated or not, FreeFlix comes back, in a window of its own: the terminal it
+# was started from has its prompt again.
+again = os.environ.get("FREEFLIX_UPDATE_REOPEN", "")
+if os.name == "nt" and os.path.isfile(again):
+    try:
+        subprocess.Popen([again], creationflags=0x00000010)
+    except OSError:
+        pass
 '''
 
 
@@ -476,6 +485,9 @@ def _spawn_detached(cmd: list, mode: str, package_name: str = "freeflix-cli"):
             detach["creationflags"] = 0x00000200 | _NO_WINDOW
         else:
             detach["start_new_session"] = True
+        shim = shutil.which("freeflix")
+        if shim:
+            detach["env"] = {**os.environ, "FREEFLIX_UPDATE_REOPEN": shim}
         # Wait for us AND the launcher that started us before touching files.
         return subprocess.Popen(
             [runner, script, stamp, log, str(os.getpid()), str(os.getppid())],
@@ -617,10 +629,10 @@ def _system_tools_needed() -> list:
 
 def latest_version_live(package_name: str = "freeflix-cli",
                         timeout: float = 10.0):
-    """Ask PyPI RIGHT NOW (bypassing the daily cache). None when offline.
+    """Ask PyPI RIGHT NOW (bypassing the cache). None when offline.
 
     The Settings button and the "Update now" answer must always reflect the
-    moment the user asks: the launch-time banner may keep its daily cache (it
+    moment the user asks: the launch-time banner may keep its short cache (it
     runs on every start), but an explicit action never shows a stale answer.
     """
     fetched = _fetch_latest(package_name, timeout=timeout)
@@ -643,7 +655,7 @@ def update_plan(package_name: str = "freeflix-cli", force: bool = False):
     Pure check (no printing): used by the startup prompt and by --doctor.
     Safe in dev/uninstalled mode (no metadata) → None.
 
-    ``force=True`` skips the 24 h cache and asks PyPI immediately — required
+    ``force=True`` skips the cache and asks PyPI immediately — required
     for every explicit user action (Settings button, "Update now").
     """
     # Compare with the version actually RUNNING (code on disk), not just the
@@ -817,11 +829,7 @@ def manual_update_flow(package_name: str = "freeflix-cli") -> bool:
     if not run_update(package_name):
         pause()
         return False
-    print_info(t("Press Enter to restart FreeFlix CLI with the new version."))
-    try:
-        pause()
-    except Exception:
-        pass
+    _announce_restart()
     return True
 
 
@@ -900,6 +908,27 @@ def ask_update(package_name: str = "freeflix-cli") -> bool:
         return False
 
 
+def _announce_restart() -> None:
+    """Long enough to read that it went well, without a key to press."""
+    print_info(t("FreeFlix CLI restarts with the new version…"))
+    time.sleep(1.5)
+
+
+def known_update(package_name: str = "freeflix-cli"):
+    """(current, latest) from the last answer of PyPI, without the network.
+
+    The home screen is drawn again after every action: it must never wait."""
+    latest = (tracker.data.get("update_check") or {}).get("latest")
+    current = _running_version(package_name)
+    if not latest or current == "?" or _dev_checkout():
+        return None
+    try:
+        newer = _parse_version(latest) > _parse_version(current)
+    except Exception:
+        return None
+    return (current, latest) if newer else None
+
+
 def reload_process() -> None:  # pragma: no cover - replaces the process
     """Restart FreeFlix in place so the NEW code runs (same terminal).
 
@@ -923,7 +952,7 @@ def reload_process() -> None:  # pragma: no cover - replaces the process
 
 
 def prompt_and_update(package_name: str = "freeflix-cli") -> bool:
-    """Startup flow: announce → ask y/n → install → wait Enter → reload.
+    """Startup flow: announce → ask y/n → install → reload.
 
     Returns True when the process was reloaded (it never returns then)."""
     from .cli_utils import pause
@@ -934,11 +963,7 @@ def prompt_and_update(package_name: str = "freeflix-cli") -> bool:
     if not run_update(package_name):
         pause()
         return False
-    print_info(t("Press Enter to restart FreeFlix CLI with the new version."))
-    try:
-        pause()
-    except Exception:
-        pass
+    _announce_restart()
     reload_process()
     return True
 

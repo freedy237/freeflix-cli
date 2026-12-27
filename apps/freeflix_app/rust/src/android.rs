@@ -35,14 +35,31 @@ mod bridge {
         _class: JClass<'a>,
         state: JString<'a>,
     ) -> JString<'a> {
-        let state: String = env.get_string(&state).map(Into::into).unwrap_or_default();
-        // Nothing else runs yet when the interface has not set it.
-        if std::env::var_os("FREEFLIX_STATE_DIR").is_none() && !state.is_empty() {
-            std::env::set_var("FREEFLIX_STATE_DIR", state);
-        }
+        know_state(&mut env, &state);
         let news = std::panic::catch_unwind(crate::api::releases::news_in_background)
             .unwrap_or_default();
         env.new_string(news).unwrap_or_default()
+    }
+
+    /// A new version of the application, looked for while it is closed.
+    #[no_mangle]
+    pub extern "system" fn Java_app_freeflix_freeflix_1app_NativeBridge_update<'a>(
+        mut env: JNIEnv<'a>,
+        _class: JClass<'a>,
+        state: JString<'a>,
+    ) -> JString<'a> {
+        know_state(&mut env, &state);
+        let news = std::panic::catch_unwind(crate::api::remote::update_in_background)
+            .unwrap_or_default();
+        env.new_string(news).unwrap_or_default()
+    }
+
+    /// Nothing else runs yet when the interface has not set it.
+    fn know_state(env: &mut JNIEnv, state: &JString) {
+        let state: String = env.get_string(state).map(Into::into).unwrap_or_default();
+        if std::env::var_os("FREEFLIX_STATE_DIR").is_none() && !state.is_empty() {
+            std::env::set_var("FREEFLIX_STATE_DIR", state);
+        }
     }
 
     /// A video can be watched.

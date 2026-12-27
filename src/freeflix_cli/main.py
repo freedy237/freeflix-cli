@@ -1584,6 +1584,19 @@ def _main():
             menu_items.append(resume_text)
             resume_idx = 0
 
+        # A version put off at launch stays one press away.
+        from .update_checker import known_update
+        try:
+            new_version = known_update()
+        except Exception:
+            new_version = None
+        update_idx = -1
+        if new_version:
+            menu_items.append(
+                f"{icon('up')} {t('Update FreeFlix CLI')}  "
+                f"{new_version[0]} → {new_version[1]}")
+            update_idx = len(menu_items) - 1
+
         # 2. Continue from AniList (only if a token is configured)
         if tracker.get_anilist_token():
             menu_items.append(f"{icon('play')} {t('Continue from AniList')}")
@@ -1644,7 +1657,8 @@ def _main():
         choice_idx = select_from_list(
             menu_items,
             t("What would you like to do?"),
-            header=f"{icon('home')} {t('FreeFlix CLI - Home')}  •  v{_VERSION}",
+            header=f"{icon('home')} {t('FreeFlix CLI - Home')}  •  v{_VERSION}"
+                   + (f"  →  {new_version[1]}" if new_version else ""),
             top=_dash,
             flush_input=True,        # drop the startup terminal-query burst first
             # Esc on Home must NOT quit. Everywhere else Esc = "one level up";
@@ -1656,6 +1670,17 @@ def _main():
 
         if last_watch and choice_idx == resume_idx:
             history_ui.handle_resume(last_watch)
+            continue
+
+        if update_idx >= 0 and choice_idx == update_idx:
+            from . import update_checker
+            print()
+            if update_checker.run_update():
+                update_checker._announce_restart()
+                update_checker.reload_process()
+            else:
+                from .cli_utils import pause
+                pause()
             continue
 
         if choice_idx == anilist_resume_idx:

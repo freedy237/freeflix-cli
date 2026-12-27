@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.2 — changement de qualité live et mises à jour
+
+### FreeFlix CLI App
+
+- **Live** : le changement de qualité ouvre directement le flux choisi, sans vérification préalable qui échouait sur une connexion lente ; l’attente de démarrage est plus patiente et les vraies erreurs reviennent toujours à la qualité précédente.
+- **Mises à jour** : refonte de l’écran et du suivi des mises à jour sur Android, Windows, macOS et Linux, avec une carte dédiée et une meilleure gestion des installateurs.
+
 ## 3.4.1 — téléchargements plus complets et nettoyage Cloudflare
 
 ### FreeFlix CLI App

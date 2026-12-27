@@ -202,6 +202,12 @@ jobs:
       - name: Build installer
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File packaging\build-app-windows.ps1
+      - name: Update over an open application
+        shell: powershell
+        run: |
+          $File = Get-ChildItem dist\app-windows\*-setup.exe | Select-Object -First 1
+          powershell -ExecutionPolicy Bypass -File packaging\app-windows\try-update.ps1 $File.FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: freeflix-windows-setup

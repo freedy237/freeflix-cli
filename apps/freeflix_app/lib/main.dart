@@ -45,6 +45,7 @@ Future<void> main() async {
     debugPrint('Rust bridge unavailable: $error');
   }
   await (prefs.load(), SeriesMemory.load()).wait;
+  recallUpdate();
   applyDownloadChoices();
   prefs.addListener(applyDownloadChoices);
   interfaceLanguage.addListener(applyDownloadChoices);
@@ -80,12 +81,12 @@ Future<void> main() async {
   unawaited(PosterProvider.prune());
   // After the first page: opening the app comes first.
   Timer(const Duration(seconds: 4), () {
+    unawaited(watchUpdates());
     unawaited(resumeInterruptedDownloads().catchError((_) {}));
   });
   Timer(const Duration(seconds: 7), () {
     unawaited(backUpHistory().catchError((_) {}));
     unawaited(refreshAddresses().catchError((_) {}));
-    unawaited(watchUpdates());
   });
   Timer(const Duration(seconds: 10), () {
     watchReleases();

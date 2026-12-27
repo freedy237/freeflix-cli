@@ -34,6 +34,10 @@ object NativeBridge {
     @JvmStatic
     external fun releases(state: String): String
 
+    /** A version not announced yet: title, tab, text; or nothing. */
+    @JvmStatic
+    external fun update(state: String): String
+
     /** A video is ready to be watched. */
     @Keep
     @JvmStatic

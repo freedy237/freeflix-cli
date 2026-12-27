@@ -65,6 +65,10 @@ class Prefs extends ChangeNotifier {
   /// Version whose file was asked: once it runs, the file is useless.
   String get updateAsked => _store?.getString(_key('update.asked')) ?? '';
 
+  /// The last answer about a new version, and the one put off.
+  String get updateKnown => _store?.getString(_key('update.known')) ?? '';
+  String get updateLater => _store?.getString(_key('update.later')) ?? '';
+
   double get subtitleScale => _store?.getDouble(_key('subtitle.scale')) ?? 1;
 
   static String _key(String name) => 'freeflix.$name';

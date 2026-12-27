@@ -44,7 +44,7 @@ Ancienne version : supprimez « FreeFlix » du dossier Applications ; rien n'est
 L'application n'est pas notariée par Apple (pas de compte développeur payant) :
 au premier lancement, clic droit -> Ouvrir -> Ouvrir, ou
 Réglages Système -> Confidentialité et sécurité -> Ouvrir quand même.
-Mises à jour : un point apparaît sur Réglages quand une version est sortie.
+Mises à jour : l'accueil les annonce ; « Mettre à jour » fait tout, puis rouvre l'application.
 TXT
 DMG="$OUT/freeflix-app-${VERSION}-macos-${ARCH_LABEL}.dmg"
 rm -f "$DMG"

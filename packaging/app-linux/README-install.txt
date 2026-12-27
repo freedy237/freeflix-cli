@@ -22,7 +22,7 @@ dans ~/.local/share/AutoFlixCLI : ils sont partagés avec la version terminal.
 
 Mises à jour
 ------------
-Un point apparaît sur Réglages quand une version est sortie. « Mettre à jour » la
-télécharge, la vérifie et demande le mot de passe pour l'installer.
+L'accueil annonce chaque nouvelle version. « Mettre à jour » la télécharge, la
+vérifie, demande le mot de passe pour l'installer, puis rouvre l'application.
 
 Licence : GPL-3.0-or-later. Voir /usr/share/doc/freeflix-app/LICENSE.

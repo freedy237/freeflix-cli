@@ -17,6 +17,9 @@ class ReleaseJob : JobService() {
         NativeBridge.start(this)
         thread {
             try {
+                // A new version of the application: title and text.
+                NativeBridge.update(File(filesDir, "AutoFlixCLI").path).split('\t').takeIf { it.size == 2 }
+                    ?.let { (title, text) -> Notices.show(this, title, text, "/") }
                 // One release per line: title, text, source, address, picture.
                 NativeBridge.releases(File(filesDir, "AutoFlixCLI").path)
                     .lines()

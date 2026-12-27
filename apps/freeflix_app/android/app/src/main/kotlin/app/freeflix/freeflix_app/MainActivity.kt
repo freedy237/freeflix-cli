@@ -91,6 +91,8 @@ class MainActivity : FlutterActivity() {
                     }
                     "screenRate" -> result.success(shownOn()?.refreshRate?.toDouble())
                     "updateFolder" -> result.success(File(cacheDir, "updates").path)
+                    "updatesItself" -> result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                    "mayInstall" -> result.success(mayInstall())
                     "install" -> result.success(install(File(call.arguments as String)))
                     "volume" -> result.success(volume())
                     "setVolume" -> {
@@ -479,10 +481,11 @@ class MainActivity : FlutterActivity() {
     }
 
     /** False when the user must first allow it, in the page that opens. */
+    private fun mayInstall() = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+        packageManager.canRequestPackageInstalls()
+
     private fun install(update: File): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !packageManager.canRequestPackageInstalls()
-        ) {
+        if (!mayInstall()) {
             startActivity(
                 Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -491,6 +494,16 @@ class MainActivity : FlutterActivity() {
             )
             return false
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Updates.install(applicationContext, update) { runOnUiThread { openInstaller(update) } }
+        } else {
+            openInstaller(update)
+        }
+        return true
+    }
+
+    /** The screens of Android, which end with a button that opens the new one. */
+    private fun openInstaller(update: File) {
         val address = FileProvider.getUriForFile(this, "$packageName.files", update)
         startActivity(
             Intent(Intent.ACTION_VIEW)
@@ -503,7 +516,6 @@ class MainActivity : FlutterActivity() {
                         Intent.FLAG_ACTIVITY_CLEAR_TASK,
                 ),
         )
-        return true
     }
 
     /** Memory of the phone in bytes, halved when Android calls it short of it. */

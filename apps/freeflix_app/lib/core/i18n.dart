@@ -156,6 +156,27 @@ const english = <String, String>{
       'Quit FreeFlix CLI App, then drag the new version into Applications.',
   'Quitter FreeFlix CLI App': 'Quit FreeFlix CLI App',
   'Mettre à jour ({0} Mo)': 'Update ({0} MB)',
+  'FreeFlix {0} est disponible': 'FreeFlix {0} is available',
+  'Tu as la version {0}.': 'You have version {0}.',
+  'FreeFlix est à jour': 'FreeFlix is up to date',
+  'Tu as maintenant la version {0}.': 'You now have version {0}.',
+  'Plus tard': 'Later',
+  'Le fichier reçu est abîmé. Réessaie.':
+      'The file received is damaged. Try again.',
+  'Il n’y a plus assez de place sur cet appareil.':
+      'There is not enough room left on this device.',
+  'Connexion perdue. Réessaie : le téléchargement reprend où il s’est arrêté.':
+      'Connection lost. Try again: the download goes on where it stopped.',
+  'FreeFlix se ferme, puis se rouvre tout seul.':
+      'FreeFlix closes, then opens again by itself.',
+  'FreeFlix se ferme pour se mettre à jour. Une notification permet de le rouvrir.':
+      'FreeFlix closes to update itself. A notification opens it again.',
+  'Installer et redémarrer': 'Install and restart',
+  'Installation en cours…': 'Installing…',
+  'La mise à jour est prête. Installe-la quand tu veux.':
+      'The update is ready. Install it whenever you like.',
+  'Autorise FreeFlix CLI App à installer des applications, puis reviens ici : la suite se fait toute seule.':
+      'Allow FreeFlix CLI App to install applications, then come back here: the rest happens by itself.',
   'La source met trop de temps à répondre. Réessaie dans un instant.':
       'The source is taking too long to answer. Try again in a moment.',
   'La source est injoignable. Vérifie ta connexion, puis réessaie.':
@@ -398,7 +419,6 @@ const english = <String, String>{
   'Mise à jour impossible : {0}': 'Update failed: {0}',
   'La mise à jour n’a pas été installée.': 'The update was not installed.',
   'Mise à jour installée.': 'Update installed.',
-  'Autorise FreeFlix CLI App à installer des applications, reviens ici et appuie encore : rien ne sera retéléchargé.': 'Allow FreeFlix CLI App to install applications, come back here and press again: nothing will be downloaded twice.',
   'Suis l’installateur pour terminer.': 'Follow the installer to finish.',
   '{0} titres récupérés.': '{0} titles added.',
   '{0} titre récupéré.': '{0} title added.',

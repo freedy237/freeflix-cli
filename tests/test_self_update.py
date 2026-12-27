@@ -95,6 +95,13 @@ def test_pip_installs_never_detach(monkeypatch):
     assert called, "pip must upgrade in-process"
 
 
+def test_linux_and_mac_update_in_sight(monkeypatch):
+    """Nothing is locked there: no closing, no "start it again yourself"."""
+    monkeypatch.setattr(uc.sys, "frozen", False, raising=False)
+    monkeypatch.setattr(uc.os, "name", "posix")
+    assert uc._relaunch_mode() == ""
+
+
 def test_relaunch_mode_is_never_used_for_a_frozen_exe(monkeypatch):
     monkeypatch.setattr(uc.sys, "frozen", True, raising=False)
     assert uc._relaunch_mode() == ""

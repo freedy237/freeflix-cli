@@ -14,6 +14,7 @@ import '../../design/brand_mark.dart';
 import '../../design/ambient.dart';
 import '../../design/rail.dart';
 import '../../design/tokens.dart';
+import '../../design/update_card.dart';
 import '../../core/history_actions.dart';
 import '../../core/poster_provider.dart';
 import '../../design/widgets.dart';
@@ -435,155 +436,159 @@ class _HomePageState extends State<HomePage> with ShownAware {
   Widget build(BuildContext context) {
     final feed = _feed;
     final gutter = pagePadding(context).left;
-    return RefreshIndicator(
-      color: AppColors.accent,
-      backgroundColor: AppColors.surface,
-      onRefresh: _load,
-      child: SmoothScroll(
-        builder: (context, controller) => CustomScrollView(
-          controller: controller,
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            if (_loading)
-              const SliverToBoxAdapter(child: _HomeLoading())
-            else if (_error != null)
-              SliverPadding(
-                padding:
-                    pagePadding(context) +
-                    EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                sliver: SliverToBoxAdapter(
-                  child: EmptyState(
-                    icon: Icons.cloud_off_rounded,
-                    title: tr('Le catalogue n’a pas répondu'),
-                    message: _error!,
-                    action: FilledButton.icon(
-                      onPressed: _load,
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(tr('Réessayer')),
-                    ),
-                  ),
-                ),
-              )
-            else if (feed == null || feed.sections.isEmpty)
-              SliverPadding(
-                padding:
-                    pagePadding(context) +
-                    EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                sliver: SliverToBoxAdapter(
-                  child: EmptyState(
-                    icon: Icons.movie_filter_rounded,
-                    title: tr('Rien à afficher pour le moment'),
-                    message: tr(
-                      'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
-                    ),
-                    action: FilledButton.icon(
-                      onPressed: _load,
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(tr('Réessayer')),
-                    ),
-                  ),
-                ),
-              )
-            else ...[
-              if (_old)
-                SliverToBoxAdapter(
-                  child: SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 4),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.cloud_off_rounded,
-                            size: 18,
-                            color: AppColors.warning,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              tr(
-                                'Pas de connexion : voici le dernier catalogue connu.',
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _load,
-                            child: Text(tr('Réessayer')),
-                          ),
-                        ],
+    return HomeUpdate(
+      builder: (context, update) => RefreshIndicator(
+        color: AppColors.accent,
+        backgroundColor: AppColors.surface,
+        onRefresh: _load,
+        child: SmoothScroll(
+          builder: (context, controller) => CustomScrollView(
+            controller: controller,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              // In every case: a new version often repairs an empty page.
+              if (update != null) SliverToBoxAdapter(child: update),
+              if (_loading)
+                const SliverToBoxAdapter(child: _HomeLoading())
+              else if (_error != null)
+                SliverPadding(
+                  padding:
+                      pagePadding(context) +
+                      EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+                  sliver: SliverToBoxAdapter(
+                    child: EmptyState(
+                      icon: Icons.cloud_off_rounded,
+                      title: tr('Le catalogue n’a pas répondu'),
+                      message: _error!,
+                      action: FilledButton.icon(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(tr('Réessayer')),
                       ),
                     ),
                   ),
-                ),
-              SliverToBoxAdapter(
-                child: RepaintBoundary(
-                  child: _HeroCarousel(
-                    cards: _heroCards(),
-                    isNew: _isNew,
-                    onPlay: (card) =>
-                        _openDetail(context, card, autoplay: true),
-                    onDetails: (card) => _openDetail(context, card),
-                    onSearch: () => context.go('/search'),
+                )
+              else if (feed == null || feed.sections.isEmpty)
+                SliverPadding(
+                  padding:
+                      pagePadding(context) +
+                      EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+                  sliver: SliverToBoxAdapter(
+                    child: EmptyState(
+                      icon: Icons.movie_filter_rounded,
+                      title: tr('Rien à afficher pour le moment'),
+                      message: tr(
+                        'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
+                      ),
+                      action: FilledButton.icon(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(tr('Réessayer')),
+                      ),
+                    ),
+                  ),
+                )
+              else ...[
+                if (_old)
+                  SliverToBoxAdapter(
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 4),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.cloud_off_rounded,
+                              size: 18,
+                              color: AppColors.warning,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                tr(
+                                  'Pas de connexion : voici le dernier catalogue connu.',
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _load,
+                              child: Text(tr('Réessayer')),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                SliverToBoxAdapter(
+                  child: RepaintBoundary(
+                    child: _HeroCarousel(
+                      cards: _heroCards(),
+                      isNew: _isNew,
+                      onPlay: (card) =>
+                          _openDetail(context, card, autoplay: true),
+                      onDetails: (card) => _openDetail(context, card),
+                      onSearch: () => context.go('/search'),
+                    ),
                   ),
                 ),
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: 26)),
-              // Built as they come into view.
-              SliverList.list(
-                children: [
-                  if (_history.isNotEmpty)
-                    _HistoryRail(
-                      history: _history,
-                      onTap: _resumeHistory,
-                      onTitle: _openHistory,
-                      onMenu: _historyMenu,
-                      gutter: gutter,
-                    ),
-                  if (_anilistContinue.isNotEmpty)
-                    _AniListRail(
-                      title: tr('Continuer depuis AniList'),
-                      gutter: gutter,
-                      items: [
-                        for (final entry in _anilistContinue)
-                          _AniListItem(
-                            id: entry.mediaId.toString(),
-                            title: entry.title,
-                            image: entry.image,
-                            subtitle: _anilistProgress(entry),
-                          ),
-                      ],
-                      onTap: _openAniList,
-                    ),
-                  for (final section in feed.sections)
-                    _Rail(
-                      section: section,
-                      gutter: gutter,
-                      matchDetails: _matchDetails,
-                    ),
-                  if (_anilistTrending.isNotEmpty)
-                    _AniListRail(
-                      title: tr('Tendances AniList'),
-                      gutter: gutter,
-                      items: [
-                        for (final media in _anilistTrending)
-                          _AniListItem(
-                            id: media.id.toString(),
-                            title: media.title,
-                            image: media.image,
-                            subtitle: media.year,
-                            rating: media.rating,
-                          ),
-                      ],
-                      onTap: _openAniList,
-                    ),
-                ],
-              ),
-              // The end of the page stops above the menu.
-              SliverToBoxAdapter(
-                child: SizedBox(height: MediaQuery.paddingOf(context).bottom),
-              ),
+                const SliverToBoxAdapter(child: SizedBox(height: 26)),
+                // Built as they come into view.
+                SliverList.list(
+                  children: [
+                    if (_history.isNotEmpty)
+                      _HistoryRail(
+                        history: _history,
+                        onTap: _resumeHistory,
+                        onTitle: _openHistory,
+                        onMenu: _historyMenu,
+                        gutter: gutter,
+                      ),
+                    if (_anilistContinue.isNotEmpty)
+                      _AniListRail(
+                        title: tr('Continuer depuis AniList'),
+                        gutter: gutter,
+                        items: [
+                          for (final entry in _anilistContinue)
+                            _AniListItem(
+                              id: entry.mediaId.toString(),
+                              title: entry.title,
+                              image: entry.image,
+                              subtitle: _anilistProgress(entry),
+                            ),
+                        ],
+                        onTap: _openAniList,
+                      ),
+                    for (final section in feed.sections)
+                      _Rail(
+                        section: section,
+                        gutter: gutter,
+                        matchDetails: _matchDetails,
+                      ),
+                    if (_anilistTrending.isNotEmpty)
+                      _AniListRail(
+                        title: tr('Tendances AniList'),
+                        gutter: gutter,
+                        items: [
+                          for (final media in _anilistTrending)
+                            _AniListItem(
+                              id: media.id.toString(),
+                              title: media.title,
+                              image: media.image,
+                              subtitle: media.year,
+                              rating: media.rating,
+                            ),
+                        ],
+                        onTap: _openAniList,
+                      ),
+                  ],
+                ),
+                // The end of the page stops above the menu.
+                SliverToBoxAdapter(
+                  child: SizedBox(height: MediaQuery.paddingOf(context).bottom),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

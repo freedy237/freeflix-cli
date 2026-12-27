@@ -8,6 +8,7 @@ import '../../core/updates.dart';
 import '../../design/brand_mark.dart';
 import '../../design/focus_ring.dart';
 import '../../design/tokens.dart';
+import '../../design/update_card.dart';
 
 class _Destination {
   const _Destination(this.label, this.icon, {this.top = false});
@@ -94,15 +95,7 @@ class _Brand extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 2),
-            const Text(
-              'CLI App',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: AppColors.accent,
-                height: 1,
-              ),
-            ),
+            const VersionMark(before: 'CLI App '),
           ],
         ),
       ],
@@ -177,9 +170,10 @@ class _DesktopShellState extends State<_DesktopShell> {
                 Column(
                   children: [
                     const Padding(
-                      padding: EdgeInsets.fromLTRB(0, 24, 0, 28),
+                      padding: EdgeInsets.fromLTRB(0, 24, 0, 6),
                       child: BrandMark(size: 38),
                     ),
+                    const SizedBox(height: 22, child: VersionMark()),
                     for (final (index, destination)
                         in _destinations.indexed) ...[
                       // The settings stay apart, at the bottom.

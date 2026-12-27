@@ -1,4 +1,6 @@
-"""In-app update prompt: announce → y/n → install → Enter → reload."""
+"""In-app update prompt: announce → y/n → install → reload."""
+
+import pytest
 
 import freeflix_cli.update_checker as uc
 
@@ -128,6 +130,18 @@ def test_run_update_still_uses_uv_even_from_a_checkout(monkeypatch):
     assert ran[0][:3] == ["/usr/bin/uv", "tool", "upgrade"]
 
 
+def test_home_shows_the_known_version_without_the_network(monkeypatch):
+    monkeypatch.setattr(uc, "_dev_checkout", lambda: False)
+    monkeypatch.setattr(uc, "_running_version", lambda pkg: "1.9.0")
+    monkeypatch.setattr(uc, "_fetch_latest",
+                        lambda *a, **k: pytest.fail("the home must not wait"))
+    for latest, expected in (("1.10.0", ("1.9.0", "1.10.0")), ("1.9.0", None),
+                             ("1.8.0", None), (None, None)):
+        monkeypatch.setitem(uc.tracker.data, "update_check",
+                            {"latest": latest})
+        assert uc.known_update() == expected
+
+
 def test_prompt_and_update_installs_then_reloads(monkeypatch):
     _fake_plan(monkeypatch)
     order = []
@@ -138,7 +152,7 @@ def test_prompt_and_update_installs_then_reloads(monkeypatch):
     monkeypatch.setattr(uc, "reload_process", lambda: order.append("reload"))
     monkeypatch.setattr(uc, "print_info", lambda *a, **k: None)
     uc.prompt_and_update()
-    assert order == ["ask", "install", "pause", "reload"]
+    assert order == ["ask", "install", "reload"]  # no key to press
 
 
 def test_prompt_and_update_install_failure_keeps_running(monkeypatch):

@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 const ADDRESSES: &str =
     "https://raw.githubusercontent.com/freedy237/freeflix-cli/main/apps/freeflix_app/sources.json";
 const RELEASES: &str = "https://api.github.com/repos/freedy237/freeflix-cli/releases?per_page=12";
+const FEED: &str = "https://github.com/freedy237/freeflix-cli/releases.atom";
 const OUR_FILES: &str = "https://github.com/freedy237/freeflix-cli/releases/download/";
 const FILE: &str = "sources.json";
 const ASK_EVERY: Duration = Duration::from_secs(12 * 3600);
@@ -129,15 +130,126 @@ pub async fn app_update(current: String, system: String) -> Result<Option<AppUpd
     } else {
         system
     };
-    let Some(releases) = get(RELEASES).await else {
-        bail!("GitHub ne répond pas");
-    };
     let arm = cfg!(target_arch = "aarch64")
         && matches!(
             system.as_str(),
             "windows" | "deb" | "rpm" | "local-deb" | "local-rpm"
         );
-    Ok(newer(&serde_json::from_str(&releases)?, &current, &system, arm))
+    look_for(RELEASES, FEED, OUR_FILES, &current, &system, arm).await
+}
+
+async fn look_for(
+    releases: &str,
+    feed: &str,
+    files: &str,
+    current: &str,
+    system: &str,
+    arm: bool,
+) -> Result<Option<AppUpdate>> {
+    if let Some(releases) = get(releases).await.and_then(|text| serde_json::from_str(&text).ok()) {
+        return Ok(newer(&releases, current, system, arm));
+    }
+    // GitHub answers sixty questions an hour to one address, and a mobile
+    // network has thousands of phones behind the same: this page has no limit.
+    let Some(feed) = get(feed).await else {
+        bail!("GitHub ne répond pas");
+    };
+    for version in newer_in_feed(&feed, current) {
+        let Some(found) = usual_file(files, &version, system, arm) else {
+            return Ok(Some(page_only(&version)));
+        };
+        // Published with the file: it tells that the file is there.
+        if get(&format!("{}.sha256", found.url)).await.is_some() {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+fn page_of(tag: &str) -> String {
+    format!("https://github.com/freedy237/freeflix-cli/releases/tag/{tag}")
+}
+
+fn page_only(version: &str) -> AppUpdate {
+    let page = page_of(&format!("app-v{version}"));
+    AppUpdate { version: version.to_string(), url: page.clone(), page, size: 0.0 }
+}
+
+/// Versions of the application after `current`, latest first.
+fn newer_in_feed(feed: &str, current: &str) -> Vec<String> {
+    let mut found: Vec<String> = feed
+        .split("/releases/tag/app-v")
+        .skip(1)
+        .filter_map(|rest| rest.split(['"', '<', '&']).next())
+        .filter(|version| {
+            !version.is_empty()
+                && version.chars().all(|one| one.is_ascii_alphanumeric() || ".-".contains(one))
+                && numbers(version) > numbers(current)
+        })
+        .map(str::to_string)
+        .collect();
+    found.sort_by_key(|version| std::cmp::Reverse(numbers(version)));
+    found.dedup();
+    found
+}
+
+/// The names given by the scripts of `packaging`.
+fn usual_file(files: &str, version: &str, system: &str, arm: bool) -> Option<AppUpdate> {
+    let name = match (system, arm) {
+        ("android", _) => "app-release.apk".to_string(),
+        ("ios", _) => format!("freeflix-app-{version}-ios.ipa"),
+        ("macos", _) => format!("freeflix-app-{version}-macos-arm64.dmg"),
+        ("windows", false) => format!("freeflix-app-{version}-windows-x86_64-setup.exe"),
+        ("windows", true) => format!("freeflix-app-{version}-windows-arm64-setup.exe"),
+        ("deb" | "local-deb", false) => format!("freeflix-app_{version}-1_amd64.deb"),
+        ("deb" | "local-deb", true) => format!("freeflix-app_{version}-1_arm64.deb"),
+        ("rpm" | "local-rpm", false) => format!("freeflix-app-{version}-1.x86_64.rpm"),
+        ("rpm" | "local-rpm", true) => format!("freeflix-app-{version}-1.aarch64.rpm"),
+        _ => return None,
+    };
+    let tag = format!("{}-v{version}", if arm { "arm" } else { "app" });
+    Some(AppUpdate {
+        version: version.to_string(),
+        url: format!("{files}{tag}/{name}"),
+        page: page_of(&tag),
+        size: 0.0,
+    })
+}
+
+/// Android asks for it with the application closed. Each version is told once:
+/// title and text separated by a tab, or nothing.
+#[cfg(target_os = "android")]
+pub(crate) fn update_in_background() -> String {
+    let look = freeflix_http::block_on_io(app_update(own_version(), "android".to_string()));
+    let Ok(Ok(Some(update))) = look else {
+        return String::new();
+    };
+    let Ok(told) = super::state::state_dir().map(|folder| folder.join("update.told")) else {
+        return String::new();
+    };
+    if fs::read_to_string(&told).is_ok_and(|known| known == update.version) {
+        return String::new();
+    }
+    if fs::write(&told, &update.version).is_err() {
+        return String::new();
+    }
+    if super::language::language_prefs().interface == "en" {
+        format!("FreeFlix {} is available\tTouch to update.", update.version)
+    } else {
+        format!("FreeFlix {} est disponible\tTouche pour mettre à jour.", update.version)
+    }
+}
+
+/// The one of the application this engine was built with.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn own_version() -> String {
+    include_str!("../../../pubspec.yaml")
+        .lines()
+        .find_map(|line| line.strip_prefix("version: "))
+        .and_then(|version| version.split('+').next())
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 fn has_tool(name: &str) -> bool {
@@ -325,47 +437,42 @@ fn newer(releases: &Value, current: &str, system: &str, arm: bool) -> Option<App
         // The page explains what to do.
         _ => "",
     };
-    let (version, release) = releases
-        .as_array()?
+    let all = releases.as_array()?;
+    let public = |release: &&Value| !release["draft"].as_bool().unwrap_or(false);
+    let mut found: Vec<(&str, &Value)> = all
         .iter()
-        .filter(|release| !release["draft"].as_bool().unwrap_or(false))
+        .filter(public)
         .filter_map(|release| Some((release["tag_name"].as_str()?.strip_prefix("app-v")?, release)))
-        .max_by_key(|(version, _)| numbers(version))?;
-    if numbers(version) <= numbers(current) {
-        return None;
-    }
-    let release = if arm {
-        let tag = format!("arm-v{version}");
-        let own = releases.as_array()?.iter().find(|one| one["tag_name"] == tag.as_str());
-        let Some(own) = own.filter(|one| !one["draft"].as_bool().unwrap_or(false)) else {
-            let page = release["html_url"].as_str()?.to_string();
-            return Some(AppUpdate {
-                version: version.to_string(),
-                size: 0.0,
-                url: page.clone(),
-                page,
-            });
-        };
-        own
-    } else {
-        release
-    };
-    let page = release["html_url"].as_str()?.to_string();
-    let files: Vec<(&str, f64)> = release["assets"]
-        .as_array()?
-        .iter()
-        .filter_map(|asset| {
-            Some((asset["browser_download_url"].as_str()?, asset["size"].as_f64().unwrap_or(0.0)))
-        })
-        .filter(|(url, _)| !ending.is_empty() && url.ends_with(ending))
+        .filter(|(version, _)| numbers(version) > numbers(current))
         .collect();
-    // The APK for every phone, when there are several.
-    let file = files.iter().find(|(url, _)| url.contains("app-release")).or(files.first());
-    Some(AppUpdate {
-        version: version.to_string(),
-        size: file.map_or(0.0, |(_, size)| *size),
-        url: file.map_or_else(|| page.clone(), |(url, _)| url.to_string()),
-        page,
+    found.sort_by_key(|(version, _)| std::cmp::Reverse(numbers(version)));
+    // The last one that this device can install. The files come one after the
+    // other, and one of them may never do: no use telling about it before.
+    found.into_iter().find_map(|(version, release)| {
+        let release = if arm {
+            let tag = format!("arm-v{version}");
+            all.iter().filter(public).find(|one| one["tag_name"] == tag.as_str())?
+        } else {
+            release
+        };
+        let page = release["html_url"].as_str()?.to_string();
+        let files: Vec<(&str, f64)> = release["assets"]
+            .as_array()?
+            .iter()
+            .filter_map(|asset| {
+                let size = asset["size"].as_f64().unwrap_or(0.0);
+                Some((asset["browser_download_url"].as_str()?, size))
+            })
+            .filter(|(url, _)| !ending.is_empty() && url.ends_with(ending))
+            .collect();
+        // The APK for every phone, when there are several.
+        let file = files.iter().find(|(url, _)| url.contains("app-release")).or(files.first());
+        let (url, size) = match file {
+            Some((url, size)) => (url.to_string(), *size),
+            None if ending.is_empty() => (page.clone(), 0.0),
+            None => return None,
+        };
+        Some(AppUpdate { version: version.to_string(), url, page, size })
     })
 }
 
@@ -430,6 +537,59 @@ mod tests {
         let _ = fs::remove_dir_all(folder);
     }
 
+    /// GitHub as seen from here: what each address answers.
+    fn github(pages: Vec<(&'static str, u16, String)>) -> String {
+        use std::io::Read;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = [0u8; 4096];
+                let size = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..size]).to_string();
+                let asked = request.split(' ').nth(1).unwrap_or_default();
+                let (status, body) = pages
+                    .iter()
+                    .find(|(page, ..)| asked == *page)
+                    .map_or((404, String::new()), |(_, status, body)| (*status, body.clone()));
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn a_github_that_refuses_does_not_hide_the_update() {
+        let look = |site: String, system: &'static str, current: &'static str| async move {
+            look_for(&format!("{site}api"), &format!("{site}feed"), &site, current, system, false).await
+        };
+        let feed = "/releases/tag/app-v3.6.0\" /releases/tag/app-v3.5.0\"".to_string();
+        let sum = || "0".repeat(64);
+        for (status, body) in [(403, "limit"), (200, "<html>"), (500, "")] {
+            let site = github(vec![
+                ("/api", status, body.to_string()),
+                ("/feed", 200, feed.clone()),
+                // The last version still waits for its file for Windows.
+                ("/app-v3.5.0/freeflix-app-3.5.0-windows-x86_64-setup.exe.sha256", 200, sum()),
+                ("/app-v3.6.0/app-release.apk.sha256", 200, sum()),
+            ]);
+            let found = look(site.clone(), "windows", "3.4.1").await.unwrap().unwrap();
+            assert_eq!(found.version, "3.5.0");
+            assert_eq!(look(site.clone(), "android", "3.4.1").await.unwrap().unwrap().version, "3.6.0");
+            assert!(look(site.clone(), "windows", "3.5.0").await.unwrap().is_none());
+            assert!(look(site.clone(), "ios", "3.4.1").await.unwrap().is_none());
+            assert!(look(site, "android", "3.6.0").await.unwrap().is_none());
+        }
+        // No connection at all is not "up to date".
+        assert!(look(github(vec![]), "android", "3.4.1").await.is_err());
+        assert!(look("http://127.0.0.1:1/".to_string(), "android", "3.4.1").await.is_err());
+    }
+
     #[test]
     fn only_plain_addresses_of_known_sources() {
         let found = parse_addresses(
@@ -488,7 +648,30 @@ mod tests {
             assert_eq!(url(&releases, "deb", true), "a_arm64.deb");
             assert_eq!(url(&releases, "local-deb", true), "a_arm64.deb");
         }
-        // Nothing for this processor yet: the page, never the wrong file.
-        assert_eq!(url(&json!([normal]), "windows", true), "page");
+        // Nothing for this processor yet: not told, and never the wrong file.
+        assert!(newer(&json!([normal]), "1.0.0", "windows", true).is_none());
+        // The last one that has a file for this system.
+        let next = json!({"tag_name": "app-v1.2.0", "html_url": "next", "assets": [
+            asset("b.x86_64.rpm")]});
+        assert_eq!(url(&json!([next, normal]), "rpm", false), "b.x86_64.rpm");
+        let found = newer(&json!([next, normal]), "1.0.0", "windows", false).unwrap();
+        assert_eq!((found.version.as_str(), found.url.as_str()), ("1.1.0", "a-x86_64-setup.exe"));
+        assert!(newer(&json!([next, normal]), "1.1.0", "windows", false).is_none());
+    }
+
+    #[test]
+    fn the_page_without_limit_tells_the_same() {
+        let feed = r#"<link href="https://github.com/a/b/releases/tag/arm-v3.10.0"/>
+            <link href="https://github.com/a/b/releases/tag/app-v3.9.0"/>
+            <link href="https://github.com/a/b/releases/tag/app-v3.10.0"/>
+            <link href="https://github.com/a/b/releases/tag/app-v3.4.1"/>
+            <link href="https://github.com/a/b/releases/tag/v3.11.0"/>"#;
+        assert_eq!(newer_in_feed(feed, "3.4.1"), ["3.10.0", "3.9.0"]);
+        assert!(newer_in_feed("<html>", "3.4.1").is_empty());
+        let file = usual_file(OUR_FILES, "3.10.0", "local-rpm", true).unwrap();
+        assert!(file.url.starts_with(OUR_FILES));
+        assert!(file.url.ends_with("/arm-v3.10.0/freeflix-app-3.10.0-1.aarch64.rpm"));
+        assert!(usual_file(OUR_FILES, "3.10.0", "linux", false).is_none());
+        assert_eq!(own_version().split('.').count(), 3);
     }
 }
