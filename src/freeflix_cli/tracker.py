@@ -461,13 +461,6 @@ class ProgressTracker:
             self.data["cf_clearance"] = {}
         self._save_data()
 
-    # FlareSolverr endpoint used to auto-solve Cloudflare JS challenges.
-    # Defaults to the standard local port ; empty string disables it.
-    def get_flaresolverr_url(self) -> str:
-        # 127.0.0.1 (not "localhost") : on many systems localhost resolves to
-        # IPv6 ::1, but rootless podman maps the port on IPv4 only.
-        return self.data.get("flaresolverr_url", "http://127.0.0.1:8191")
-
     def get_network_proxy(self) -> str:
         """Optional HTTP(S) proxy for outbound scraping requests.
 
@@ -480,10 +473,6 @@ class ProgressTracker:
 
     def set_network_proxy(self, url: str):
         self.data["network_proxy"] = (url or "").strip()
-        self._save_data()
-
-    def set_flaresolverr_url(self, url: str):
-        self.data["flaresolverr_url"] = url
         self._save_data()
 
     # Version for which post-upgrade migrations last ran. Lets the first

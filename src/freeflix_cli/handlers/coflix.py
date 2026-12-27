@@ -42,8 +42,8 @@ def _connect() -> bool:
                               f"{t('source unreachable')}: {str(e)[:120]}")
                 print_info(t("The site is down or your network/ISP is blocking "
                              "it. Try again later, or another source."))
-                print_info(t("Tip: a VPN or the Cloudflare/FlareSolverr "
-                             "settings can help."))
+                print_info(t("Tip: a VPN or the Cloudflare settings "
+                             "can help."))
                 pause()
                 return False
             # A moved mirror is the common case: forget it and re-resolve.

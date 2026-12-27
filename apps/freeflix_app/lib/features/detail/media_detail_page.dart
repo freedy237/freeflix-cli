@@ -10,6 +10,7 @@ import '../../design/smooth_scroll.dart';
 import '../../app/router.dart';
 import '../../core/bitrate.dart';
 import '../../core/i18n.dart';
+import '../../core/download_choices.dart';
 import '../../core/link_ahead.dart';
 import '../../core/live_players.dart';
 import '../../core/error_text.dart';
@@ -33,6 +34,7 @@ import '../../src/rust/api/search.dart';
 import '../../core/schedule.dart';
 import '../../core/broadcasters.dart';
 import '../schedule/match_reminder.dart';
+import 'download_sheet.dart';
 import 'live_player_list.dart';
 import 'match_header.dart';
 import '../search/search_page.dart' show sameTitle, searchRequest;
@@ -117,7 +119,6 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   final _episodeSearch = TextEditingController();
 
   /// Of the search for a player before a download; another number cancels.
-  int _downloadSearch = 0;
 
   /// Every step of the opening shares the same patience: added up, they went
   /// over three minutes.
@@ -1116,7 +1117,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       chosen == 0 ? StartQuality.of(source, first.name, 1080) : chosen,
       // As the player does: a few seconds before, to find the thread again.
       start: place > 30 ? place - 5 : 0,
-    );
+    ).ignore();
   }
 
   /// Main button: resume or start the film or the current episode.
@@ -1291,123 +1292,48 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       return;
     }
     if (!mounted) return;
-    setState(() => _busy = true);
-    final search = ++_downloadSearch;
-    final messenger = ScaffoldMessenger.of(context);
-    // Several players may be tried: say it, and let the viewer stop.
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          persist: true,
-          duration: const Duration(minutes: 3),
-          content: Text(tr('Recherche d’un lecteur qui répond…')),
-          action: SnackBarAction(
-            label: tr('Annuler'),
-            onPressed: () {
-              _downloadSearch++;
-              if (mounted) setState(() => _busy = false);
-            },
-          ),
-        ),
-      );
-    StreamResult? stream;
-    players = LivePlayers.worthTrying(_source, players);
-    var candidates = players;
-    Future<void> first(List<PlayOption> players) async {
-      for (final (index, player) in players.indexed) {
-        if (search != _downloadSearch) return;
-        try {
-          stream = await resolvePlay(
-            source: _source,
-            option: player,
-          ).timeout(const Duration(seconds: 25));
-          // The download manager falls back on the others, but never on
-          // another language than the one that was picked.
-          candidates = [
-            player,
-            for (final (other, option) in players.indexed)
-              if (other != index && option.language == player.language) option,
-          ];
-          break;
-        } catch (_) {
-          continue;
-        }
-      }
-    }
-
-    try {
-      await first(players);
-      if (stream == null && search == _downloadSearch) {
-        final slash = subfolder.indexOf('/');
-        await first(
-          await sameEpisodeElsewhere(
-            source: _source,
-            series: slash < 0 ? _title : subfolder.substring(0, slash),
-            season: slash < 0 ? 'Movie' : subfolder.substring(slash + 1),
-            episode: slash < 0
-                ? ''
-                : title.replaceFirst(RegExp(r'^.*? - S\d+E'), 'Episode '),
-            language: players.first.language,
-          ),
-        );
-      }
-    } catch (_) {
-      // Said below.
-    } finally {
-      if (search == _downloadSearch) {
-        messenger.hideCurrentSnackBar();
-        if (mounted) setState(() => _busy = false);
-      }
-    }
-    // Cancelled, or replaced by another.
-    if (search != _downloadSearch) return;
-    final link = stream;
-    if (link == null) {
-      if (mounted) {
-        _snack(tr('Aucun lecteur de cette source ne répond pour le moment.'));
-      }
-      return;
-    }
-    if (!mounted) return;
-
-    List<StreamVariant> variants = const [];
-    try {
-      variants = await streamVariants(
-        url: link.url,
-        headers: link.headers,
-      ).timeout(const Duration(seconds: 20));
-    } catch (_) {
-      variants = const [];
-    }
-    if (!mounted) return;
-
-    if (variants.isEmpty) {
-      await _startDownload(link, candidates, title, subfolder, quality: 'Auto');
-      return;
-    }
+    var preferred = prefs.askQuality ? null : 0;
     try {
       final settings = await appSettings().timeout(const Duration(seconds: 5));
-      final preferred = int.tryParse(settings.downloadQuality);
-      if (preferred != null || !prefs.askQuality) {
-        final variant = preferred == null
-            ? null
-            : closestVariant(variants, preferred);
-        await _startDownload(
-          link,
-          candidates,
-          title,
-          subfolder,
-          quality: variant?.label ?? 'Auto',
-          variant: variant,
-        );
-        return;
-      }
+      preferred = int.tryParse(settings.downloadQuality) ?? preferred;
     } catch (_) {
-      // Fall back to the quality chooser.
+      // Then it is asked.
     }
     if (!mounted) return;
-    _showDownloadQuality(link, candidates, variants, title, subfolder);
+    if (preferred != null) {
+      // Nothing to ask: the download looks for this quality by itself, among
+      // the players of the usual language.
+      final usual = LivePlayers.worthTrying(_source, players);
+      return _startDownload(
+        null,
+        [
+          for (final player in usual)
+            if (player.language == usual.first.language) player,
+        ],
+        title,
+        subfolder,
+        height: preferred,
+        quality: preferred == 0 ? 'Auto' : '${preferred}p',
+      );
+    }
+    _showDownloadQuality(players, title, subfolder);
+  }
+
+  Future<List<PlayOption>> _playersElsewhere(
+    String title,
+    String subfolder,
+    String language,
+  ) {
+    final slash = subfolder.indexOf('/');
+    return sameEpisodeElsewhere(
+      source: _source,
+      series: slash < 0 ? _title : subfolder.substring(0, slash),
+      season: slash < 0 ? 'Movie' : subfolder.substring(slash + 1),
+      episode: slash < 0
+          ? ''
+          : title.replaceFirst(RegExp(r'^.*? - S\d+E'), 'Episode '),
+      language: language,
+    );
   }
 
   double get _minutes {
@@ -1416,25 +1342,17 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     return _kind == 'anime' ? 24 : (_isSeries ? 45 : 110);
   }
 
-  /// "1080p, environ 1.9 Go"
-  String _variantLabel(StreamVariant variant) => tr('{0}, environ {1}', [
-    variant.label,
-    sizeLabel(
-      estimatedSize(
-        height: variant.height,
-        minutes: _minutes,
-        bandwidth: variant.bandwidth.toDouble(),
-      ),
-    ),
-  ]);
-
   void _showDownloadQuality(
-    StreamResult stream,
     List<PlayOption> players,
-    List<StreamVariant> variants,
     String title,
     String subfolder,
   ) {
+    final choices = DownloadChoices(
+      _source,
+      players,
+      elsewhere: () =>
+          _playersElsewhere(title, subfolder, players.first.language),
+    );
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -1443,74 +1361,52 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr('Qualité du téléchargement'),
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: AppColors.muted),
-                ),
-                const SizedBox(height: 16),
-                for (final option in [
-                  (null, tr('Auto (meilleure qualité adaptative)')),
-                  for (final variant in variants)
-                    (variant, _variantLabel(variant)),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(sheetContext);
-                        _startDownload(
-                          stream,
-                          players,
-                          title,
-                          subfolder,
-                          quality: option.$1?.label ?? 'Auto',
-                          variant: option.$1,
-                        );
-                      },
-                      icon: const Icon(Icons.download_rounded, size: 18),
-                      label: Text(option.$2),
-                    ),
-                  ),
-              ],
-            ),
+      builder: (sheetContext) => DownloadSheet(
+        title: title,
+        choices: choices,
+        sizeOf: (choice) => sizeLabel(
+          estimatedSize(
+            height: choice.height,
+            minutes: _minutes,
+            bandwidth: choice.variant?.bandwidth.toDouble() ?? 0,
           ),
-        );
-      },
+        ),
+        onPick: (choice) {
+          final candidates = choices.candidates(choice);
+          Navigator.pop(sheetContext);
+          final variant = choice.variant;
+          _startDownload(
+            choice.stream,
+            candidates,
+            title,
+            subfolder,
+            height: variant?.height ?? 0,
+            quality: variant?.label ?? 'Auto',
+            // A variant without a height can only be designated by its link.
+            url: variant != null && variant.height == 0 ? variant.url : null,
+          );
+        },
+      ),
     );
   }
 
+  /// Without a [stream], the download looks for one when its turn comes.
   Future<void> _startDownload(
-    StreamResult stream,
+    StreamResult? stream,
     List<PlayOption> players,
     String title,
     String subfolder, {
+    required int height,
     required String quality,
-    StreamVariant? variant,
+    String? url,
   }) async {
     try {
       await startDownload(
         source: _source,
         players: players,
-        height: variant?.height ?? 0,
-        // A variant without a height can only be designated by its link.
-        url: variant != null && variant.height == 0 ? variant.url : stream.url,
-        headers: stream.headers,
+        height: height,
+        url: url ?? stream?.url ?? '',
+        headers: stream?.headers ?? const [],
         title: title,
         subfolder: subfolder,
         image: _image,
@@ -2460,15 +2356,6 @@ enum _EpisodeAction {
   markWatched,
   markUnwatched,
   markUntilHere,
-}
-
-/// The wanted height, or the closest below it, or the smallest.
-@visibleForTesting
-StreamVariant? closestVariant(List<StreamVariant> variants, int height) {
-  final known = variants.where((variant) => variant.height > 0).toList()
-    ..sort((a, b) => b.height.compareTo(a.height));
-  return known.where((variant) => variant.height <= height).firstOrNull ??
-      known.lastOrNull;
 }
 
 /// A number designates the episode; words are looked for in the name.

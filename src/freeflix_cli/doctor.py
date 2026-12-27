@@ -234,27 +234,6 @@ def _check_connectivity(host: str, port: int = 443, timeout: int = 5) -> str:
         return "UNREACHABLE"
 
 
-def _check_flaresolverr(url: str | None = None) -> str:
-    if not url:
-        return "DISABLED"
-    import urllib.error
-    import urllib.request
-
-    base = url.rstrip("/")
-    for path in (base + "/health", base + "/"):
-        try:
-            req = urllib.request.Request(path, method="GET")
-            with urllib.request.urlopen(req, timeout=5) as r:
-                return f"HEALTHY ({r.status})" if r.status < 500 else f"UNHEALTHY ({r.status})"
-        except urllib.error.HTTPError as exc:
-            if exc.code < 500:
-                return f"HEALTHY ({exc.code})"
-        except Exception:
-            continue
-    # Optional service: "not running" is normal, not an error to scare the user.
-    return "NOT RUNNING (optional)"
-
-
 def _detect_distro() -> str:
     os_rel = Path("/etc/os-release")
     if os_rel.is_file():
@@ -1138,10 +1117,6 @@ def _settings_entries() -> list:
         f"cf_clearance_hosts={len(data.get('cf_clearance') or {})}")
     out.append(_entry("config", "credentials", INFO, secrets))
 
-    out.append(_entry(
-        "config", "flaresolverr", INFO,
-        str(data.get("flaresolverr_url") or "http://127.0.0.1:8191")))
-
     last_setup = data.get("last_setup_version")
     code = _code_version()
     if last_setup and code not in ("?", "dev") and last_setup != code:
@@ -1829,24 +1804,6 @@ def collect_network() -> list:
     out.append(_proxies_entry())
     out.append(_dns_servers_entry())
 
-    # FlareSolverr (optional Cloudflare solver).
-    try:
-        url = _tracker().get_flaresolverr_url()
-        status = _timed(lambda: _check_flaresolverr(url), 8.0)
-        if status.startswith("HEALTHY"):
-            out.append(_entry("network", "flaresolverr", PASS,
-                              f"{status} | {url}"))
-        elif status.startswith("UNHEALTHY"):
-            out.append(_entry(
-                "network", "flaresolverr", WARN, f"{status} | {url}",
-                "restart it: podman start flaresolverr   (or freeflix --setup)"))
-        else:
-            out.append(_entry(
-                "network", "flaresolverr", INFO,
-                f"{status} - optional, only needed for Cloudflare sources"))
-    except Exception as exc:  # noqa: BLE001
-        out.append(_entry("network", "flaresolverr", WARN,
-                          f"{type(exc).__name__}: {exc}"))
     return out
 
 

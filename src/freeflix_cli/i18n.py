@@ -348,8 +348,8 @@ _FR = {
     "source unreachable": "source injoignable",
     "The site is down or your network/ISP is blocking it. Try again later, or another source.":
         "Le site est hors ligne ou ton réseau/FAI le bloque. Réessaie plus tard, ou une autre source.",
-    "Tip: a VPN or the Cloudflare/FlareSolverr settings can help.":
-        "Astuce : un VPN ou les réglages Cloudflare/FlareSolverr peuvent aider.",
+    "Tip: a VPN or the Cloudflare settings can help.":
+        "Astuce : un VPN ou les réglages Cloudflare peuvent aider.",
     "Something went wrong with this source.": "Un problème est survenu avec cette source.",
     "Install yt-dlp + ffmpeg + aria2 + ImageMagick (package manager)":
         "Installer yt-dlp + ffmpeg + aria2 + ImageMagick (gestionnaire de paquets)",
@@ -389,7 +389,6 @@ _FR = {
     "Paste your browser User-Agent (recommended)": "Colle ton User-Agent de navigateur (recommandé)",
     "All Cloudflare tokens cleared.": "Tous les tokens Cloudflare effacés.",
     "Cloudflare token saved for": "Token Cloudflare enregistré pour",
-    "Auto-solver (FlareSolverr)": "Solveur auto (FlareSolverr)",
     "Set a network proxy (blocked ISP)":
         "Définir un proxy réseau (FAI bloqué)",
     "Route FreeFlix CLI's requests through a proxy. Empty = system default.":
@@ -400,10 +399,6 @@ _FR = {
         "blocked »).",
     "Proxy URL [http://host:port]": "URL du proxy [http://hôte:port]",
     "Network proxy updated.": "Proxy réseau mis à jour.",
-    "Set FlareSolverr URL (auto-solve)": "Définir l'URL FlareSolverr (résolution auto)",
-    "FlareSolverr auto-solves Cloudflare. Leave empty to disable.": "FlareSolverr résout Cloudflare automatiquement. Laisse vide pour désactiver.",
-    "FlareSolverr URL [http://localhost:8191]": "URL FlareSolverr [http://localhost:8191]",
-    "FlareSolverr URL updated.": "URL FlareSolverr mise à jour.",
     "My History": "Mon historique",
     "My Downloads": "Mes téléchargements",
     "My Stats": "Mes stats",
@@ -525,13 +520,6 @@ _FR = {
     "Failed to extract raw stream from player.": "Échec de l'extraction du flux brut depuis le lecteur.",
     "Fetching metadata…": "Récupération des métadonnées…",
     "Fetching your watching list from AniList...": "Récupération de ta liste « en cours » depuis AniList…",
-    "FlareSolverr URL [http://127.0.0.1:8191]": "URL FlareSolverr [http://127.0.0.1:8191]",
-    "FlareSolverr already running on :8191": "FlareSolverr tourne déjà sur :8191",
-    "FlareSolverr auto-solves Cloudflare challenges (optional, ~1 GB image).":
-        "FlareSolverr résout automatiquement les défis Cloudflare (optionnel, image ~1 Go).",
-    "FlareSolverr is up on http://127.0.0.1:8191": "FlareSolverr est actif sur http://127.0.0.1:8191",
-    "FlareSolverr started — it may need a moment to be ready.":
-        "FlareSolverr démarré — il peut lui falloir un instant pour être prêt.",
     "French-Stream may be unreachable or blocking the request.":
         "French-Stream est peut-être injoignable ou bloque la requête.",
     "French-Stream is blocking requests (anti-robot). "
@@ -548,13 +536,9 @@ _FR = {
     "Launching [bold cyan]Browser[/bold cyan] Player...":
         "Lancement du lecteur [bold cyan]Navigateur[/bold cyan]…",
     "Local progress saved.": "Progression locale enregistrée.",
-    "No Docker/Podman found. Podman is the easiest (rootless).":
-        "Aucun Docker/Podman trouvé. Podman est le plus simple (sans root).",
     "No OpenSubtitles match found.": "Aucune correspondance OpenSubtitles trouvée.",
     "No anime currently watching found on AniList.":
         "Aucun anime « en cours » trouvé sur AniList.",
-    "No container runtime available — FlareSolverr skipped.":
-        "Aucun moteur de conteneurs disponible — FlareSolverr ignoré.",
     "No downloads yet": "Aucun téléchargement pour l'instant",
     "No episodes found in season.": "Aucun épisode trouvé dans la saison.",
     "No local player found (tried mpv, vlc). Install one with: sudo dnf install mpv":
@@ -633,12 +617,10 @@ _FR = {
     "  1. Use 'Windows Terminal' (Store / winget), NOT the old": "  1. Utilise « Windows Terminal » (Store / winget), PAS l'ancien",
     '  2. Download Anime4K shaders (Mode A_S + A_VL, ~290 KB)': '  2. Télécharge les shaders Anime4K (Mode A_S + A_VL, ~290 Ko)',
     '  3. Install the Nerd Font + ImageMagick (crisp icons & posters)': '  3. Installe la Nerd Font + ImageMagick (icônes nettes & pochettes)',
-    '  4. Offer to set up FlareSolverr (auto-solve Cloudflare, optional)': '  4. Propose de configurer FlareSolverr (résout Cloudflare tout seul, optionnel)',
     '(BitTorrent — speed depends on seeders ; press Ctrl-C to abort)': '(BitTorrent — la vitesse dépend des seeders ; Ctrl-C pour annuler)',
     '(Close the player to stop the download ; progress is kept and resumable)': '(Ferme le lecteur pour arrêter le téléchargement ; la progression est gardée et reprenable)',
     '(Emoji icons are the default and work out of the box.)': '(Les icônes emoji sont le défaut et marchent directement.)',
     '(Re-select the same torrent later to resume an interrupted download)': '(Re-choisis le même torrent plus tard pour reprendre un téléchargement interrompu)',
-    '(or Docker Desktop), then re-run `freeflix --setup`.': '(ou Docker Desktop), puis relance `freeflix --setup`.',
     '1 (sequential)': '1 (séquentiel)',
     '1080p max': '1080p max',
     '480p max': '480p max',
@@ -656,7 +638,6 @@ _FR = {
     'Cannot resume this entry (missing link).': 'Reprise impossible (lien manquant).',
     'Cannot write to download folder': "Impossible d'écrire dans le dossier de téléchargement",
     'Close ALL Windows Terminal windows and reopen one for the new font to take effect, then the icons will render.': "Ferme TOUTES les fenêtres Windows Terminal et rouvres-en une pour que la nouvelle police s'applique, puis les icônes s'afficheront.",
-    'Cloudflare auto-solver (FlareSolverr, optional)…': 'Solveur auto Cloudflare (FlareSolverr, optionnel)…',
     'Coflix is rate-limiting / blocking searches right now (HTTP 429). Wait a few minutes, or use another source.': 'Coflix limite/bloque les recherches en ce moment (HTTP 429). Attends quelques minutes, ou utilise une autre source.',
     'Completed': 'Terminé',
     'Could not automatically find Episode': 'Épisode introuvable automatiquement',
@@ -666,7 +647,6 @@ _FR = {
     'Could not load movie:': 'Impossible de charger le film :',
     'Could not load season:': 'Impossible de charger la saison :',
     'Could not save subtitle next to video:': "Impossible d'enregistrer le sous-titre à côté de la vidéo :",
-    'Could not start FlareSolverr': 'Impossible de démarrer FlareSolverr',
     'Download completed in': 'Téléchargement terminé dans',
     'Download error:': 'Erreur de téléchargement :',
     'Download failed': 'Téléchargement échoué',
@@ -740,7 +720,6 @@ _FR = {
     'Finished': 'Terminé',
     'Finishing up…': 'Finalisation…',
     'Fix Anime4K shader toggle on Windows': 'Corrige le basculement des shaders Anime4K sur Windows',
-    'FlareSolverr set to auto-start on boot': 'FlareSolverr configuré pour démarrer au boot',
     'Font face -> CaskaydiaCove Nerd Font.': 'Police -> CaskaydiaCove Nerd Font.',
     'Found Episode': 'Épisode trouvé',
     'Found progress:': 'Progression trouvée :',
@@ -753,11 +732,8 @@ _FR = {
     "If mpv/VLC aren't found immediately, open a NEW terminal so the PATH refreshes, then run `freeflix` again.": 'Si mpv/VLC sont introuvables, ouvre un NOUVEAU terminal pour actualiser le PATH, puis relance `freeflix`.',
     'In Windows Terminal: Settings > Defaults > Appearance >': 'Dans Windows Terminal : Paramètres > Valeurs par défaut > Apparence >',
     'Install': 'Installer',
-    'Install Docker Desktop to enable FlareSolverr:': 'Installe Docker Desktop pour activer FlareSolverr :',
     'Install Nerd Font for crisp icons': 'Installe la Nerd Font pour des icônes nettes',
-    'Install Podman now?': 'Installer Podman maintenant ?',
     'Install a PRIME wrapper so standalone mpv uses the': 'Installe un wrapper PRIME pour que mpv seul utilise le',
-    'Install a container runtime to enable FlareSolverr, e.g.:': 'Installe un moteur de conteneurs pour activer FlareSolverr, ex. :',
     'Install ImageMagick now?': 'Installer ImageMagick maintenant ?',
     'Install it manually, then try again.': 'Installe-le manuellement, puis réessaie.',
     'Install it now? [Y/n] ': "L'installer maintenant ? [Y/n] ",
@@ -812,7 +788,6 @@ _FR = {
     'Press Enter to go back...': 'Appuie sur Entrée pour revenir…',
     'Proceed?': 'Continuer ?',
     'Program Settings tab → Add → pick mpv.exe': 'Onglet Paramètres de programme → Ajouter → choisis mpv.exe',
-    'Pulling & starting FlareSolverr via': 'Récupération & démarrage de FlareSolverr via',
     'Quality:': 'Qualité :',
     'Request Error:': 'Erreur de requête :',
     'Resolved to:': 'Lien résolu :',
@@ -835,7 +810,6 @@ _FR = {
     'Select Season (for subtitles mapping):': 'Choisis la saison (pour les sous-titres) :',
     'Selected subtitle:': 'Sous-titre choisi :',
     'Set': 'Défini',
-    'Set up FlareSolverr via': 'Configurer FlareSolverr via',
     'Set your terminal font to': 'Règle la police de ton terminal sur',
     'Settings → System → Display → Graphics': 'Paramètres → Système → Affichage → Graphiques',
     'Setup complete. Launching FreeFlix CLI…': 'Installation terminée. Lancement de FreeFlix CLI…',
@@ -896,7 +870,6 @@ _FR = {
     'failed, trying next…': 'échoué, essai du suivant…',
     'failed. What would you like to do?': 'a échoué. Que veux-tu faire ?',
     'finished:': 'terminé :',
-    'first run downloads ~Chromium': 'le premier lancement télécharge ~Chromium',
     'first-run setup': 'installation initiale',
     'for this AniList entry.': 'pour cette entrée AniList.',
     'got': 'obtenu',
@@ -938,7 +911,6 @@ _FR = {
     'subtitles...': 'sous-titres…',
     'sudo may ask your password': 'sudo peut demander ton mot de passe',
     'suggests': 'suggère',
-    'then re-run `freeflix --setup`.': 'puis relance `freeflix --setup`.',
     'unsupported stream(s).': 'flux non supporté(s).',
     'via': 'via',
     'via Proxy': 'via le proxy',

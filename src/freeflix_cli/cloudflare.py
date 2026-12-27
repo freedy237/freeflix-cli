@@ -23,11 +23,6 @@ except Exception:  # pragma: no cover
     _cffi = None
     _CurlOpt = None
 
-# Session-level cache : once we've found FlareSolverr to be unreachable we
-# stop hammering it (so a missing solver costs at most one quick failure).
-_FS_DEAD = False
-
-
 def host_of(url: str) -> str:
     """Registrable-ish host (last two labels): coflix.cymru, anime-sama.to."""
     try:
@@ -98,57 +93,13 @@ CF_HELP = (
 )
 
 
-def solve_and_store(url: str, timeout: int = 60) -> bool:
-    """
-    Ask FlareSolverr to solve the Cloudflare JS challenge for `url`,
-    harvest the cf_clearance cookie + the browser User-Agent it used, and
-    store them so the normal (fast) scraper can ride that cleared session.
-
-    Returns True if a fresh cf_clearance was obtained and stored. Fails
-    gracefully (and remembers a dead solver) so it never blocks the app.
-    """
-    global _FS_DEAD
-    fs = (tracker.get_flaresolverr_url() or "").strip()
-    if not fs or _FS_DEAD or _cffi is None:
-        return False
-
-    try:
-        r = _cffi.post(
-            fs.rstrip("/") + "/v1",
-            json={"cmd": "request.get", "url": url, "maxTimeout": timeout * 1000},
-            timeout=timeout + 5,
-        )
-        data = r.json()
-    except Exception:
-        # Connection refused / not installed / crashed → stop trying this run.
-        _FS_DEAD = True
-        return False
-
-    if (data or {}).get("status") != "ok":
-        return False
-
-    solution = data.get("solution") or {}
-    ua = solution.get("userAgent")
-    token = None
-    for c in solution.get("cookies") or []:
-        if c.get("name") == "cf_clearance":
-            token = c.get("value")
-            break
-    if not token:
-        return False
-
-    tracker.set_cf_clearance(host_of(url), token, ua)
-    return True
-
-
 def cf_get(session, url, **kw):
     """
     Central Cloudflare-aware GET for any scraper session.
 
-    Cascade : ride a stored cf_clearance cookie → request → if the response
-    looks like a Cloudflare challenge, ask FlareSolverr to solve it, store
-    the fresh clearance, and retry once. Fully transparent when no Cloudflare
-    is involved (a 200 isn't even inspected), so it's safe to use everywhere.
+    Rides a stored cf_clearance cookie when the user pasted one, and retries
+    network hiccups. Fully transparent when no Cloudflare is involved, so it's
+    safe to use everywhere.
     """
     import time as _t
 
@@ -202,13 +153,4 @@ def cf_get(session, url, **kw):
             except Exception:
                 raise last_exc from None
 
-    try:
-        blocked = is_blocked(resp)
-    except Exception:
-        blocked = False
-    if blocked and solve_and_store(url):
-        try:
-            resp = _fetch()
-        except Exception:
-            pass
     return resp

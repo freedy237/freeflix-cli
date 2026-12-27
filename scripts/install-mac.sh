@@ -179,30 +179,6 @@ if [[ -d "$MPV_CFG/shaders" ]]; then
         "$BASE/Upscale/Anime4K_Upscale_CNN_x2_VL.glsl"
 fi
 
-# ─── 5. Optional : FlareSolverr (auto-solve Cloudflare) via Docker ───
-flaresolverr_running() {
-    curl -fsS --max-time 2 http://127.0.0.1:8191/health >/dev/null 2>&1 \
-        || curl -fsS --max-time 2 http://127.0.0.1:8191/ >/dev/null 2>&1
-}
-
-if flaresolverr_running; then
-    ok "FlareSolverr already running on :8191"
-elif ask "Set up FlareSolverr to auto-solve Cloudflare (needs Docker) ? [y/N] " n; then
-    if command -v docker >/dev/null 2>&1; then
-        if ! docker start flaresolverr >/dev/null 2>&1; then
-            if docker container inspect flaresolverr >/dev/null 2>&1; then
-                warn "FlareSolverr container exists but could not be started."
-            elif ! docker run -d --name flaresolverr --restart unless-stopped \
-                    -p 8191:8191 ghcr.io/flaresolverr/flaresolverr:latest; then
-                warn "Could not start FlareSolverr — start it manually later."
-            fi
-        fi
-        ok "FlareSolverr requested (give it a moment to be ready)."
-    else
-        warn "Docker not found. Install Docker, then run the flaresolverr container."
-    fi
-fi
-
 echo
 ok "Installation complete. Run :  ${GREEN}freeflix${NC}"
 log "Icons: set your terminal font to 'CaskaydiaCove Nerd Font', then in"

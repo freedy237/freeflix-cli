@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/desktop_media.dart';
 import '../../core/device.dart';
 import '../../core/memory.dart';
+import '../../core/next_ahead.dart';
 import '../../core/next_season.dart';
 import '../../core/i18n.dart';
 import '../../core/download_names.dart';
@@ -1191,7 +1192,7 @@ class _PlayerPageState extends State<PlayerPage>
     String? lastError;
     _trace('start ${_players.length} players');
     if (!_isLive) await _loadPreferredHeight();
-    final resume = await _loadResume();
+    final resume = await _loadResume(_metadata);
     if (!mounted || token != _token) return;
     final resumeAt = resume == null
         ? null
@@ -1209,7 +1210,7 @@ class _PlayerPageState extends State<PlayerPage>
     // Links that answered but showed nothing in time: tried again, patiently,
     // once every other player had its chance.
     final slow = <int>{};
-    var alone = startIndex > 0 || _isLive;
+    var alone = startIndex > 0 || _isLive || _firstIsReady();
     // Nobody answers quickly: the other sources are asked meanwhile.
     var silent = true;
     Future<void>? search;
@@ -1275,7 +1276,7 @@ class _PlayerPageState extends State<PlayerPage>
                   ? 3
                   : 5)) {
         final index = waiting.removeAt(0);
-        running[index] = _takeAhead(index) ?? _resolvePlayer(index);
+        running[index] = _resolvePlayer(index);
       }
       alone = false;
       final first = _firstReady(running);
@@ -1555,17 +1556,34 @@ class _PlayerPageState extends State<PlayerPage>
   bool _hasSeparateSound(_ResolvedPlayer resolved) =>
       _initialChoice(resolved).variant?.audioUrl.isNotEmpty ?? false;
 
-  /// Where to resume the current episode, null to start from the beginning.
-  Future<ResumeInfo?> _loadResume() async {
-    if (!_metadata.resumable || _isLive) {
+  /// The first player was prepared during the episode before, in the quality
+  /// being watched: the others need not be asked.
+  bool _firstIsReady() {
+    final found = _nextAhead.linkOf(_source, _metadata.episodeUrl);
+    if (found == null || _failedPlayers.contains(0)) return false;
+    _nextAhead.used();
+    final (stream, probe) = found;
+    return _hasWantedQuality(
+      _ResolvedPlayer(
+        0,
+        stream: stream,
+        variants: probe.variants,
+        probe: probe,
+      ),
+    );
+  }
+
+  /// Where to resume an episode, null to start from the beginning.
+  Future<ResumeInfo?> _loadResume(PlaybackMetadata metadata) async {
+    if (!metadata.resumable || _isLive) {
       return null;
     }
     try {
       final resume = await episodeResume(
         provider: _source,
-        seriesTitle: _metadata.seriesTitle,
-        seasonTitle: _metadata.seasonTitle,
-        episodeTitle: _metadata.episodeTitle,
+        seriesTitle: metadata.seriesTitle,
+        seasonTitle: metadata.seasonTitle,
+        episodeTitle: metadata.episodeTitle,
       ).timeout(const Duration(seconds: 5));
       if (resume.position <= 30) return null;
       final finished =
@@ -1594,15 +1612,7 @@ class _PlayerPageState extends State<PlayerPage>
       durationOverride: resume?.duration,
     );
     _progressTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
-      // Look the next episode up before the end: no wait between episodes.
-      final duration = _player.state.duration;
-      if (duration > Duration.zero &&
-          _player.state.position.inSeconds > duration.inSeconds * 0.85) {
-        unawaited(_prepareNextEpisode());
-        if (duration - _player.state.position < const Duration(seconds: 90)) {
-          _resolveAhead();
-        }
-      }
+      if (!_trying) _followNext();
       // Pausing and leaving also save: this is only for a crash.
       if (timer.tick % 3 == 0 && _player.state.playing) _saveProgress();
     });
@@ -2550,7 +2560,9 @@ class _PlayerPageState extends State<PlayerPage>
     final current = _trying ? null : _parts.at(position.inMilliseconds / 1000);
     if (current == _segment.value) return;
     _segment.value = current;
-    if (current?.kind == 'outro') unawaited(_prepareNextEpisode());
+    if (current?.kind == 'outro') {
+      unawaited(_prepareNextEpisode().then((_) => _readyNext()));
+    }
   }
 
   /// What the button of [segment] does: a scene that follows the credits is
@@ -2589,7 +2601,10 @@ class _PlayerPageState extends State<PlayerPage>
       await _prepareNextEpisode();
       if (_nextEpisode != null || !_nextFailed) break;
     }
-    if (mounted && episode == _playingEpisode) _startCountdown();
+    if (!mounted || episode != _playingEpisode) return;
+    _startCountdown();
+    // The video was too short, or the list came late.
+    unawaited(_readyNext());
   }
 
   void _startCountdown() {
@@ -2619,6 +2634,7 @@ class _PlayerPageState extends State<PlayerPage>
 
   @override
   void dispose() {
+    _nextAhead.stop();
     _sleep?.cancel();
     if (_mini) {
       _mini = false;
@@ -3002,34 +3018,52 @@ class _PlayerPageState extends State<PlayerPage>
     });
   }
 
-  /// Link of the next episode, asked just before the end of this one.
-  (String, DateTime, Future<_ResolvedPlayer>)? _ahead;
+  /// The next episode, ready before the end of this one.
+  final _nextAhead = NextAhead();
 
-  void _resolveAhead() {
+  Future<void> _readyNext() async {
     final next = _nextEpisode;
-    if (next == null || next.players.isEmpty) return;
-    final known = _ahead;
-    if (known != null && known.$1 == next.episodeUrl) return;
-    final first = PlayerMemory.sort(
-      _source,
-      _metadata.seriesTitle,
-      next.players,
-    ).first;
-    _ahead = (next.episodeUrl, DateTime.now(), _resolveOption(0, first));
-    _trace('next episode asked');
+    // To the end of this one, and no further.
+    if (next == null || next.players.isEmpty || _sleepAtEnd) return;
+    final metadata = _nextSeason ?? _metadata;
+    await _nextAhead.follow(
+      source: _source,
+      episode: next.episodeUrl,
+      players: PlayerMemory.sort(_source, _metadata.seriesTitle, next.players),
+      heightOf: (player) =>
+          _preferredHeight == 0 ? _startHeight(player.name) : _preferredHeight,
+      startOf: () async {
+        final resume = await _loadResume(
+          metadata.copyWith(
+            episodeTitle: next.episodeTitle,
+            episodeUrl: next.episodeUrl,
+          ),
+        );
+        return resume == null ? 0 : resume.position - 5;
+      },
+      roomy: _nextHasRoom,
+    );
   }
 
-  /// These links do not live long: an old one is asked again.
-  Future<_ResolvedPlayer>? _takeAhead(int index) {
-    final ahead = _ahead;
-    if (index != 0 || ahead == null) return null;
-    if (ahead.$1 != _metadata.episodeUrl) return null;
-    _ahead = null;
-    final fresh = DateTime.now().difference(ahead.$2).inMinutes < 4;
-    if (!fresh) return null;
-    return ahead.$3.then(
-      (found) => found.stream == null ? _resolvePlayer(index) : found,
-    );
+  /// Whether the pieces of the next episode may be loaded: never against the
+  /// picture on screen, nor for nothing on a connection that is counted.
+  bool _nextHasRoom() {
+    if (!mounted || savingData || !prefs.autoNext || _castHolds) return false;
+    final state = _player.state;
+    if (state.completed) return true;
+    return !state.buffering &&
+        (state.buffer >= state.duration - const Duration(seconds: 3) ||
+            state.buffer - state.position >= const Duration(seconds: 30));
+  }
+
+  /// Near the end: look the next episode up, then have it ready.
+  void _followNext() {
+    final near = nextEpisodeIsNear(_place, _length, _parts.segments);
+    if (near.look) unawaited(_prepareNextEpisode());
+    // Paused for the night, it would ask for new links until the morning.
+    if (near.ready && (_castHolds || _player.state.playing)) {
+      unawaited(_readyNext());
+    }
   }
 
   Future<void> _playNextEpisode() async {
@@ -3079,6 +3113,7 @@ class _PlayerPageState extends State<PlayerPage>
     PlaybackMetadata metadata,
   ) async {
     _progressTimer?.cancel();
+    _nextAhead.stop();
     _entryAsked++;
     _resumeAfter = false;
     _lost = 0;
@@ -3090,8 +3125,12 @@ class _PlayerPageState extends State<PlayerPage>
     _castHolds = false;
     setState(() {
       _trying = false;
-      // The player being watched goes first.
-      _players = PlayerMemory.sort(_source, metadata.seriesTitle, players);
+      // The one that is ready goes first, else the one being watched.
+      _players = _nextAhead.sort(
+        _source,
+        metadata.episodeUrl,
+        PlayerMemory.sort(_source, metadata.seriesTitle, players),
+      );
       _attemptIndex = -1;
       _failedPlayers.clear();
       _title = title;

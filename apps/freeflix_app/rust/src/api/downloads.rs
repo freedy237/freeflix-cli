@@ -1840,7 +1840,8 @@ pub fn start_download(
     quality: String,
     image: String,
 ) -> Result<String> {
-    if url.trim().is_empty() {
+    // Without a link, the players are asked when its turn comes.
+    if url.trim().is_empty() && players.is_empty() {
         return Err(anyhow!("URL de téléchargement vide"));
     }
     enqueue(source, players, String::new(), height, url, headers, title, subfolder, quality, image)

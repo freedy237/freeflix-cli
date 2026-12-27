@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.4.1 — téléchargements plus complets et nettoyage Cloudflare
+
+### FreeFlix CLI App
+
+- **Téléchargements** : un choix des qualités rassemble les variantes de tous les lecteurs disponibles avant de lancer le téléchargement, avec affichage de la taille estimée.
+- **Épisode suivant** : le prochain épisode est repéré plus tôt, préparé en arrière-plan et son lien préchargé avant la fin du visionnage.
+- **Lecteurs et liens** : préchargement des liens et des premières pièces amélioré, lecteurs morts masqués plus tôt, et correction de la signature des playlists audio lors des téléchargements HLS.
+- **Stabilité** : fermeture Linux plus sûre et divers correctifs d’interface et de rappels.
+
+### FreeFlix CLI
+
+- **Cloudflare** : suppression de la dépendance FlareSolverr devenue inutile ; les pages bloquées sont gérées proprement et un test vérifie que chaque aide `cloudflare.*` appelée existe bien.
+- **Sources et lecture** : correctifs sur les extracteurs et la gestion des pages bloquées.
+- **Installation et diagnostic** : nettoyage des scripts d’installation, de l’assistant de configuration et de la documentation associée.
+- **Tests** : lecture UTF-8 corrigée sous Windows pour les fichiers de version.
+
 ## 3.4.0 — chaînes beIN vérifiées, lecteurs vivants et version automatique
 
 ### FreeFlix CLI App

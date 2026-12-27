@@ -24,8 +24,7 @@ from .. import cloudflare  # noqa: E402 (deliberate late import — order matter
 
 def _get(url, cache_ttl=0, cache_key=None, **kw):
     """
-    GET that rides a cf_clearance cookie if set, and — on a Cloudflare block
-    — asks FlareSolverr to auto-solve the challenge, then retries once.
+    GET that rides a cf_clearance cookie if set.
 
     When *cache_ttl* > 0 the (successful) body is served from / stored in the
     persistent HTTP cache — used for catalogue reads (search, series, seasons)
@@ -48,7 +47,7 @@ def _get(url, cache_ttl=0, cache_key=None, **kw):
     # of calling scraper.get() directly. Without it a transient DNS/connection
     # hiccup on anime-sama.to made the WHOLE source look dead ("Could not
     # connect"), even though the site answers fine a second later / via DoH.
-    # cf_get also carries the cf_clearance cookie and FlareSolverr retry.
+    # cf_get also carries the cf_clearance cookie.
     resp = cloudflare.cf_get(scraper, url, headers=base_headers, **kw)
     if (cache_ttl and getattr(resp, "status_code", None) == 200
             and cacheable_body(resp.text)):

@@ -606,22 +606,12 @@ def test_collect_network_classifies_failures(monkeypatch):
         "NoTcp": _probe(tcp_ok=False),
         "NoTls": _probe(tls_ok=False),
     })
-    monkeypatch.setattr(doctor, "_check_flaresolverr",
-                        lambda url: "NOT RUNNING (optional)")
-
-    class FakeTracker:
-        @staticmethod
-        def get_flaresolverr_url():
-            return "http://127.0.0.1:8191"
-
-    monkeypatch.setattr(doctor, "_tracker", lambda: FakeTracker())
     entries = doctor.collect_network()
     assert _label(entries, "Good")["status"] == doctor.PASS
     assert _label(entries, "NoDns")["status"] == doctor.WARN
     assert "DNS" in _label(entries, "NoDns")["detail"]
     assert _label(entries, "NoTcp")["status"] == doctor.WARN
     assert _label(entries, "NoTls")["status"] == doctor.WARN
-    assert _label(entries, "flaresolverr")["status"] == doctor.INFO
 
 
 def test_collect_network_total_dns_failure_is_fail(monkeypatch):
@@ -631,11 +621,6 @@ def test_collect_network_total_dns_failure_is_fail(monkeypatch):
                         lambda hosts, budget=5.0: {
                             "A": _probe(dns_ok=False),
                             "B": _probe(dns_ok=False)})
-    monkeypatch.setattr(doctor, "_check_flaresolverr",
-                        lambda url: "NOT RUNNING (optional)")
-    monkeypatch.setattr(doctor, "_tracker", lambda: type(
-        "T", (), {"get_flaresolverr_url": staticmethod(
-            lambda: "http://127.0.0.1:8191")})())
     entries = doctor.collect_network()
     assert _label(entries, "internet")["status"] == doctor.FAIL
 

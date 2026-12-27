@@ -173,7 +173,7 @@ def _solve_challenge(resp, url: str) -> bool:
 
 
 def _get(url, **kw):
-    """Cloudflare-aware GET (cf_clearance + FlareSolverr cascade).
+    """Cloudflare-aware GET (rides a cf_clearance cookie if set).
 
     Also detects the site JS challenge (status 200 with
     ``verification`` + ``anti-robot`` in the body) and retries with the
@@ -209,7 +209,7 @@ def _get(url, **kw):
 
 def _post(url, data=None, **kw):
     """Cloudflare-aware POST — handles both standard Cloudflare challenges
-    (cf_clearance + FlareSolverr cascade) and the custom JS challenge used
+    (rides a cf_clearance cookie if set) and the custom JS challenge used
     by the site which sets a ``fsschal`` cookie.
 
     Falls back to DNS-over-HTTPS (1.1.1.1) when the system DNS fails."""

@@ -56,7 +56,7 @@ un terminal 80 colonnes, un `cmd.exe` cp1252 et un commentaire GitHub.
 | `PLAYERS (mpv / vlc)` | chemin réellement résolu par l'app + test de démarrage `mpv --version` / `vlc --version` |
 | `MPV CONFIG & SHADERS` | `mpv.conf`, `input.conf`, script de position, et **contenu GLSL** des 5 shaders Anime4K (pas seulement leur présence) |
 | `LOCAL PROXY` | bind 127.0.0.1, démarrage, `GET /player/heartbeat` local, arrêt propre, port libéré |
-| `NETWORK` | DNS + TCP + TLS + expiration du certificat pour chaque hôte (GitHub, config distante, AniList, portails), blocage DNS/ISP, proxy système, resolveurs, FlareSolverr |
+| `NETWORK` | DNS + TCP + TLS + expiration du certificat pour chaque hôte (GitHub, config distante, AniList, portails), blocage DNS/ISP, proxy système, resolveurs |
 | `SOURCES & STREAMS` | par source : recherche live + (avec `--players`/`--sources`) résolution des lecteurs réels et sonde manifeste + premier segment HLS |
 | `TERMINAL & IMAGES` | taille, ImageMagick, support sixel, Nerd Font, souris, alt-screen, couleurs |
 | `LOGS` | fichier de log, taille/rotation, dernières erreurs, motifs récurrents (403, 429, timeout…) |

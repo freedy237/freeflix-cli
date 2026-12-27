@@ -416,71 +416,6 @@ install_nvidia_wrappers() {
     ok "Nvidia PRIME wrappers installed"
 }
 
-# ─── 6. Optional : FlareSolverr (auto-solve Cloudflare) ──────────────
-# Podman (rootless, no sudo) is preferred ; Docker is the fallback. On
-# Podman we also register a systemd --user service so it survives reboots.
-FS_IMAGE="ghcr.io/flaresolverr/flaresolverr:latest"
-
-flaresolverr_running() {
-    curl -fsS --max-time 2 http://127.0.0.1:8191/health >/dev/null 2>&1 \
-        || curl -fsS --max-time 2 http://127.0.0.1:8191/ >/dev/null 2>&1
-}
-
-flaresolverr_persistent_podman() {
-    loginctl enable-linger "${USER:-$(id -un)}" >/dev/null 2>&1 || true
-    mkdir -p "$HOME/.config/systemd/user"
-    if podman generate systemd --new --name flaresolverr --restart-policy=always \
-         > "$HOME/.config/systemd/user/flaresolverr.service" 2>/dev/null; then
-        podman stop flaresolverr >/dev/null 2>&1 || true
-        podman rm flaresolverr   >/dev/null 2>&1 || true
-        systemctl --user daemon-reload
-        systemctl --user enable --now flaresolverr.service >/dev/null 2>&1 \
-            && ok "FlareSolverr will auto-start on boot (systemd --user)"
-    fi
-}
-
-install_flaresolverr() {
-    if flaresolverr_running; then
-        ok "FlareSolverr already running on :8191"
-        return 0
-    fi
-    if ! ask "Set up FlareSolverr to auto-solve Cloudflare (~1 GB image) ? [y/N] " n; then
-        return 0
-    fi
-
-    RT=""
-    if command -v podman >/dev/null 2>&1; then RT="podman"
-    elif command -v docker >/dev/null 2>&1; then RT="docker"
-    else
-        log "No Podman/Docker found. Installing Podman (rootless, recommended)…"
-        case "$DISTRO" in
-            fedora|rhel|centos|rocky|alma) $SUDO dnf install -y podman ;;
-            debian|ubuntu|linuxmint|pop)   $SUDO apt-get install -y podman ;;
-            arch|manjaro|endeavouros)      $SUDO pacman -S --needed --noconfirm podman ;;
-            opensuse*|suse|sles)           $SUDO zypper install -y podman ;;
-            alpine)                        $SUDO apk add podman ;;
-        esac
-        command -v podman >/dev/null 2>&1 && RT="podman"
-    fi
-    [[ -z "$RT" ]] && { warn "No container runtime — FlareSolverr skipped."; return 0; }
-
-    log "Starting FlareSolverr via $RT (first run downloads the image)…"
-    if ! "$RT" start flaresolverr >/dev/null 2>&1; then
-        # Re-running `run --name flaresolverr` printed "name already in use"
-        # and looked like a failure: only create it when absent.
-        if "$RT" container inspect flaresolverr >/dev/null 2>&1; then
-            warn "FlareSolverr container exists but could not be started."
-        elif ! "$RT" run -d --name flaresolverr --restart unless-stopped \
-                -p 8191:8191 "$FS_IMAGE"; then
-            warn "Could not start FlareSolverr — start it manually later."
-            return 0
-        fi
-    fi
-
-    [[ "$RT" == "podman" ]] && flaresolverr_persistent_podman
-    ok "FlareSolverr set up (give it a moment to be ready)."
-}
-
 # ─── Main ────────────────────────────────────────────────────────────
 install_system_pkgs
 install_freeflix
@@ -488,7 +423,6 @@ ensure_permanent_path
 install_mpv_config
 install_nerd_font
 install_nvidia_wrappers
-install_flaresolverr
 
 echo
 ok "Installation complete. Run :  ${GREEN}freeflix${NC}"

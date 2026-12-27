@@ -76,7 +76,7 @@ from .. import cloudflare  # noqa: E402 (deliberate late import — order matter
 
 
 def _get(url, **kw):
-    """Cloudflare-aware GET (cf_clearance + FlareSolverr cascade), per thread."""
+    """Cloudflare-aware GET (rides a cf_clearance cookie if set), per thread."""
     kw.setdefault("timeout", 20)  # un host mort ne doit jamais geler l'UI
     return cloudflare.cf_get(_scraper(), url, **kw)
 

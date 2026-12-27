@@ -176,7 +176,8 @@ const english = <String, String>{
   'Aucun lecteur de cette source ne répond pour le moment.':
       'No player of this source answers right now.',
   'Qualité du téléchargement': 'Download quality',
-  'Auto (meilleure qualité adaptative)': 'Auto (best adaptive quality)',
+  'Qualité unique': 'Only quality',
+  'Recherche des qualités…': 'Looking for the qualities…',
   'Choisis un lecteur': 'Choose a player',
   'Lancer la lecture': 'Play',
   'Télécharger': 'Download',
@@ -425,7 +426,8 @@ const english = <String, String>{
   'Dans 5 min': 'In 5 min',
   'C’est parti ! Le direct commence maintenant.': 'Here we go! It starts now.',
   'Rappel annulé.': 'Reminder removed.',
-  'Rappel noté : à {0}, puis au début à {1}.': 'Reminder set: at {0}, then at the start at {1}.',
+  'Rappel noté : à {0}, puis au début à {1}.':
+      'Reminder set: at {0}, then at the start at {1}.',
   'Rappel noté : à {0}.': 'Reminder set: at {0}.',
   'Un match te prévient 10 minutes avant, puis au début, même l’application fermée.': 'A match calls you 10 minutes before, then at the start, even with the application closed.',
   'Voilà comment tu seras prévenu.': 'This is how you will be told.',
@@ -752,8 +754,7 @@ const english = <String, String>{
   'État de la lecture': 'Playback details',
   'Soutenir FreeFlix': 'Support FreeFlix',
   'Faire un don': 'Donate',
-  'FreeFlix est gratuit et sans publicité. Pour soutenir le projet, contacte l’administrateur du groupe WhatsApp.':
-      'FreeFlix is free and without ads. To support the project, contact the administrator of the WhatsApp group.',
+  'FreeFlix est gratuit et sans publicité. Pour soutenir le projet, contacte l’administrateur du groupe WhatsApp.': 'FreeFlix is free and without ads. To support the project, contact the administrator of the WhatsApp group.',
   'Le lien ne s’ouvre pas ici. Ouvre-le sur ton téléphone :':
       'The link does not open here. Open it on your phone:',
   'Rapport copié, sans donnée personnelle. Colle-le dans la page qui s’ouvre et décris le problème.': 'Report copied, without personal data. Paste it in the page that opens and describe the problem.',
@@ -905,7 +906,6 @@ const english = <String, String>{
   'Plus lisible sur une image claire.': 'Easier to read on a bright picture.',
   'Qualité au démarrage': 'Starting quality',
   'Recherche des nouveaux épisodes…': 'Looking for new episodes…',
-  'Recherche d’un lecteur qui répond…': 'Looking for a player that answers…',
   'Recherches effacées.': 'Searches cleared.',
   'Regarde un film ou un épisode : tes chiffres apparaîtront ici.':
       'Watch a film or an episode: your numbers will show here.',

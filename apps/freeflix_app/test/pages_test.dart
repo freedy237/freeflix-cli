@@ -29,22 +29,6 @@ void main() {
     expect(seasonAfter(names, 'Orient', '')?.title, 'Arabasta');
   });
 
-  test('the closest quality below is taken', () {
-    StreamVariant variant(int height) => StreamVariant(
-      url: '',
-      audioUrl: '',
-      width: 0,
-      height: height,
-      bandwidth: BigInt.zero,
-      label: '$height',
-    );
-    final all = [variant(480), variant(1080), variant(360)];
-    expect(closestVariant(all, 1080)?.height, 1080);
-    expect(closestVariant(all, 720)?.height, 480);
-    expect(closestVariant(all, 240)?.height, 360);
-    expect(closestVariant([variant(0)], 720), isNull);
-  });
-
   test('an episode is found by its number or its name', () {
     expect(matchesEpisode('Épisode 12 - Le départ', '12'), isTrue);
     expect(matchesEpisode('Épisode 112', '12'), isFalse);

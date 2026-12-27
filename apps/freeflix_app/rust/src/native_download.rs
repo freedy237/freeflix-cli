@@ -502,6 +502,7 @@ async fn hls(
     let pictures = playlist.segments.len();
     if let Some(url) = &sound {
         let body = text(http, url, request.headers).await?;
+        let body = disguise::with_signature(url, body);
         playlist.segments.extend(parse_playlist(url, &body)?.segments);
     }
     let playlist = playlist;

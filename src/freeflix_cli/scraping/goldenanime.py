@@ -15,7 +15,7 @@ from .utils import cacheable_body, clean_text  # noqa: E402
 
 
 def _get(url, **kw):
-    """Cloudflare-aware GET (cf_clearance + FlareSolverr cascade)."""
+    """Cloudflare-aware GET (rides a cf_clearance cookie if set)."""
     return cloudflare.cf_get(scraper, url, **kw)
 
 class AnimeExtractor:

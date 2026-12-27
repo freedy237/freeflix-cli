@@ -264,7 +264,7 @@ def _setup_was_started() -> bool:
     """True when a previous (possibly interrupted / offline) setup ran.
 
     Used to keep retrying *silently* instead of re-opening the full wizard —
-    with its "Proceed?", ImageMagick, Nerd Font and FlareSolverr questions — on
+    with its "Proceed?", ImageMagick and Nerd Font questions — on
     every launch after a partial install (the reported false prompts).
     """
     if tracker.data.get("setup_attempted"):
@@ -2900,190 +2900,6 @@ def install_prime_wrappers(gpus: Dict[str, bool]) -> bool:
     return True
 
 
-# ─── FlareSolverr : optional Cloudflare auto-solver ───────────────────
-def _flaresolverr_running(url: str = "http://127.0.0.1:8191/") -> bool:
-    """True when something answers on the FlareSolverr port.
-
-    Any non-5xx HTTP answer means the service is up: a bare ``GET /`` may 404
-    on some image versions, and treating that as "down" made setup try to
-    re-create the container on every launch (name conflict → scary errors).
-    """
-    import urllib.error
-
-    base = url.rstrip("/")
-    for path in (base + "/health", base + "/", base):
-        try:
-            with urllib.request.urlopen(path, timeout=2) as r:
-                if r.status < 500:
-                    return True
-        except urllib.error.HTTPError as e:
-            if e.code < 500:
-                return True
-        except Exception:
-            continue
-    return False
-
-
-def _container_runtime():
-    """
-    Return a usable container runtime : 'podman' (rootless, preferred — no
-    sudo, no daemon, Fedora default) then 'docker'. None if neither works.
-    """
-    for cmd in ("podman", "docker"):
-        if not shutil.which(cmd):
-            continue
-        try:
-            r = subprocess.run([cmd, "info"], capture_output=True, timeout=12)
-            if r.returncode == 0:
-                return cmd
-        except Exception:
-            continue
-    return None
-
-
-FS_IMAGE = "ghcr.io/flaresolverr/flaresolverr:latest"
-
-
-def _flaresolverr_make_persistent(runtime: str):
-    """
-    Linux + podman : make the container auto-start on boot via a systemd
-    user service + lingering. (Docker uses --restart unless-stopped + its
-    daemon, so nothing extra needed there.)
-    """
-    if detect_os() != "linux" or runtime != "podman":
-        return
-    try:
-        user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
-        if user:
-            subprocess.run(["loginctl", "enable-linger", user],
-                           capture_output=True, timeout=10)
-        unit_dir = Path.home() / ".config" / "systemd" / "user"
-        unit_dir.mkdir(parents=True, exist_ok=True)
-        gen = subprocess.run(
-            ["podman", "generate", "systemd", "--new", "--name", "flaresolverr",
-             "--restart-policy=always"],
-            capture_output=True, text=True, timeout=25,
-            encoding="utf-8", errors="replace",
-        )
-        if gen.returncode == 0 and gen.stdout.strip():
-            (unit_dir / "flaresolverr.service").write_text(gen.stdout)
-            # Hand the container over to systemd.
-            subprocess.run(["podman", "stop", "flaresolverr"], capture_output=True)
-            subprocess.run(["podman", "rm", "flaresolverr"], capture_output=True)
-            subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
-            subprocess.run(["systemctl", "--user", "enable", "--now",
-                            "flaresolverr.service"], capture_output=True, timeout=30)
-            print_success(f"  ✓ {t('FlareSolverr set to auto-start on boot')}")
-    except Exception:
-        pass
-
-
-def install_flaresolverr() -> bool:
-    """
-    Optional, fully automated : set up FlareSolverr (auto-solves Cloudflare
-    JS challenges) so FreeFlix keeps working without pasting a token.
-
-    Cross-platform, A-to-Z :
-      * Linux  : Podman rootless (preferred) or Docker ; installs Podman via
-                 the distro package manager if neither is present ; makes it
-                 persistent (systemd user service + lingering).
-      * macOS  : Podman/Docker if present, else guidance.
-      * Windows: Docker Desktop if present, else guidance.
-    """
-    if _flaresolverr_running():
-        print_success(t("FlareSolverr already running on :8191"))
-        return True
-
-    os_name = detect_os()
-    print_info(t("FlareSolverr auto-solves Cloudflare challenges (optional, ~1 GB image)."))
-
-    runtime = _container_runtime()
-
-    # No runtime → try to provide one.
-    if not runtime:
-        if os_name == "linux":
-            cmd = _linux_pkg_cmd("podman")
-            if cmd:
-                print_info(t("No Docker/Podman found. Podman is the easiest (rootless)."))
-                try:
-                    if ask_yes_no(
-                        f"{t('Install Podman now?')} ({' '.join(cmd)})",
-                        default=True,
-                    ):
-                        subprocess.run(cmd, check=False, timeout=1800)
-                        runtime = _container_runtime()
-                except (EOFError, KeyboardInterrupt):
-                    return False
-        elif os_name == "macos":
-            print_warning(
-                f"{t('Install a container runtime to enable FlareSolverr, e.g.:')}\n"
-                "  brew install podman && podman machine init && podman machine start\n"
-                f"  {t('(or Docker Desktop), then re-run `freeflix --setup`.')}"
-            )
-            return False
-        elif os_name == "windows":
-            print_warning(
-                f"{t('Install Docker Desktop to enable FlareSolverr:')}\n"
-                "  winget install Docker.DockerDesktop\n"
-                f"  {t('then re-run `freeflix --setup`.')}"
-            )
-            return False
-
-    if not runtime:
-        print_warning(t("No container runtime available — FlareSolverr skipped."))
-        return False
-
-    try:
-        if not ask_yes_no(
-            f"{t('Set up FlareSolverr via')} {runtime} {t('now?')}",
-            default=True,
-        ):
-            return False
-    except (EOFError, KeyboardInterrupt):
-        return False
-
-    # Reuse an existing container, else pull & create it.
-    subprocess.run([runtime, "start", "flaresolverr"], capture_output=True)
-    if not _flaresolverr_running():
-        # Only create the container when it does not exist yet: re-running
-        # `run --name flaresolverr` printed "name already in use" and looked
-        # like a setup failure on every launch.
-        exists = False
-        try:
-            exists = subprocess.run(
-                [runtime, "container", "inspect", "flaresolverr"],
-                capture_output=True, timeout=20,
-            ).returncode == 0
-        except Exception:
-            exists = False
-        if not exists:
-            print_info(
-                f"{t('Pulling & starting FlareSolverr via')} {runtime} "
-                + f"({t('first run downloads ~Chromium')})…"
-            )
-            try:
-                subprocess.run(
-                    [runtime, "run", "-d", "--name", "flaresolverr",
-                     "--restart", "unless-stopped", "-p", "8191:8191", FS_IMAGE],
-                    check=False,
-                )
-            except Exception as e:
-                print_warning(f"{t('Could not start FlareSolverr')} ({type(e).__name__}: {e})")
-                return False
-
-    # Make it survive reboots (Linux + podman).
-    _flaresolverr_make_persistent(runtime)
-
-    import time as _time
-    for _ in range(10):
-        if _flaresolverr_running():
-            print_success(t("FlareSolverr is up on http://127.0.0.1:8191"))
-            return True
-        _time.sleep(2)
-    print_info(t("FlareSolverr started — it may need a moment to be ready."))
-    return True
-
-
 # ─── Windows : install the media players ──────────────────────────────
 def install_windows_players() -> bool:
     """
@@ -3268,8 +3084,8 @@ def run_setup(force: bool = False) -> bool:
             return False
         # A previous setup attempt has already been consented to (and may have
         # been interrupted by a network error): finish it silently instead of
-        # re-opening the whole wizard — with its "Proceed?", ImageMagick, Nerd Font
-        # and FlareSolverr questions — on every single launch.
+        # re-opening the whole wizard — with its "Proceed?", ImageMagick and
+        # Nerd Font questions — on every single launch.
         if _setup_was_started():
             return _repair_setup_silently()
 
@@ -3288,10 +3104,9 @@ def run_setup(force: bool = False) -> bool:
     print_info(t("  1. Install tuned mpv.conf + input.conf + position-resume hook"))
     print_info(t("  2. Download Anime4K shaders (Mode A_S + A_VL, ~290 KB)"))
     print_info(t("  3. Install the Nerd Font + ImageMagick (crisp icons & posters)"))
-    print_info(t("  4. Offer to set up FlareSolverr (auto-solve Cloudflare, optional)"))
     if os_name == "linux" and (gpus["nvidia"] or gpus["amd_discrete"]):
         gpu = "Nvidia" if gpus["nvidia"] else "AMD"
-        print_info(f"  5. {t('Install a PRIME wrapper so standalone mpv uses the')} {gpu} {t('dGPU')}")
+        print_info(f"  4. {t('Install a PRIME wrapper so standalone mpv uses the')} {gpu} {t('dGPU')}")
     print_info("")
 
     try:
@@ -3322,8 +3137,6 @@ def run_setup(force: bool = False) -> bool:
     print_info(f"\n• {t('Installing Nerd Font (crisp icons)…')}")
     if install_nerd_font():
         tracker.set_icon_style("nerd")
-    print_info(f"\n• {t('Cloudflare auto-solver (FlareSolverr, optional)…')}")
-    install_flaresolverr()
     if os_name == "linux":
         print_info(f"\n• {t('Installing PRIME wrapper…')}")
         install_prime_wrappers(gpus)

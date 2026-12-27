@@ -41,9 +41,8 @@ def _rust_fallback(what: str, exc: Exception) -> None:
 
 def _get(url, **kw):
     """
-    GET that rides a cf_clearance cookie if set, and — on a Cloudflare block
-    — asks FlareSolverr to auto-solve the challenge, then retries once.
-    Cascade : curl_cffi → FlareSolverr → manual cf_clearance → block message.
+    GET that rides a cf_clearance cookie if set.
+    Cascade : curl_cffi → manual cf_clearance → block message.
     On HTTP 429 (rate‑limit) sleeps 3 s and retries once.
     """
     import time as _time
@@ -58,8 +57,6 @@ def _get(url, **kw):
 
     for attempt in range(2):
         resp = _fetch()
-        if cloudflare.is_blocked(resp) and cloudflare.solve_and_store(url):
-            resp = _fetch()
         if resp.status_code == 429 and attempt == 0:
             _time.sleep(3)
             continue

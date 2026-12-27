@@ -46,13 +46,14 @@ class LinkAhead {
     return (stream, probe);
   }
 
-  static void _keep<T>(
+  static Future<T> _keep<T>(
     Map<String, (DateTime, Future<T>)> all,
     String key,
     Future<T> Function() ask,
   ) {
     all.removeWhere((_, known) => !_fresh(known.$1));
-    if (all.containsKey(key)) return;
+    final known = all[key];
+    if (known != null) return known.$2;
     while (all.length >= _most) {
       all.remove(all.keys.first);
     }
@@ -67,24 +68,28 @@ class LinkAhead {
         },
       ),
     );
+    return asked;
   }
 
-  /// [start]: where the video will begin, in seconds.
-  static void prepare(
+  /// [start]: where the video will begin, in seconds. [pieces]: load that
+  /// part of the video too.
+  static Future<FoundLink> prepare(
     String source,
     PlayOption option,
     int height, {
     double start = 0,
+    bool pieces = true,
     Future<FoundLink> Function()? ask,
   }) => _keep(_links, _key(source, option, height), () async {
     final found = await (ask ?? () => find(source, option, height))();
-    unawaited(_loadStart(found.$2.playUrl, start));
+    if (pieces) unawaited(loadStart(found, start));
     return found;
   });
 
   /// Have the first piece of the video wait on this computer, and the one
   /// where the viewer stopped. The engine keeps them for mpv.
-  static Future<void> _loadStart(String playUrl, double start) async {
+  static Future<void> loadStart(FoundLink found, double start) async {
+    final playUrl = found.$2.playUrl;
     // Another address has nobody to keep the pieces.
     if (!playUrl.startsWith('http://127.0.0.1:')) return;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
@@ -143,6 +148,21 @@ class LinkAhead {
     return known != null && _fresh(known.$1) ? known.$2 : null;
   }
 
+  /// What [option] gives, without taking the link away from the player: the
+  /// one the page prepared is known already.
+  static Future<FoundLink> look(String source, PlayOption option) async {
+    final wanted = '${playerKey(source, option)}|';
+    for (final MapEntry(:key, :value) in _links.entries.toList()) {
+      if (!key.startsWith(wanted) || !_fresh(value.$1)) continue;
+      try {
+        return await value.$2;
+      } catch (_) {
+        break;
+      }
+    }
+    return find(source, option, 480);
+  }
+
   /// The players of an episode, asked once for the page and for the click.
   static Future<List<PlayOption>> players(
     String source,
@@ -156,8 +176,7 @@ class LinkAhead {
           source: source,
           url: url,
         ).timeout(const Duration(seconds: 50));
-    _keep(_players, key, get);
-    final known = _players[key]!.$2;
+    final known = _keep(_players, key, get);
     // One that fails is asked again: the head start must not cost a try.
     return known.then((found) {
       if (found.isEmpty) _players.remove(key);

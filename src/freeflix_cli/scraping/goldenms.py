@@ -14,7 +14,7 @@ from .. import cloudflare  # noqa: E402 (deliberate late import — order matter
 
 
 def _get(url, **kw):
-    """Cloudflare-aware GET (cf_clearance + FlareSolverr cascade)."""
+    """Cloudflare-aware GET (rides a cf_clearance cookie if set)."""
     return cloudflare.cf_get(scraper, url, **kw)
 
 

@@ -6,7 +6,7 @@ The user-visible bugs these guard against:
   already installed" — every step must skip what exists and is valid.
 * "freeflix asks again about mpv/setup at every launch" — a partial or
   interrupted setup must finish silently (fetching only the missing files)
-  instead of re-opening the wizard (and its ImageMagick / Nerd Font / FlareSolverr
+  instead of re-opening the wizard (and its ImageMagick / Nerd Font
   questions) on every start.
 * "errors when a tool is already installed" — detection must use the same
   locations the app uses (PATH + managed bin dir + Windows install dirs).
@@ -180,7 +180,6 @@ def test_wizard_failure_marks_attempted_then_repairs_silently(monkeypatch, tmp_p
     monkeypatch.setattr(sa, "ask_yes_no", lambda *a, **k: True)
     monkeypatch.setattr(sa, "install_imagemagick", lambda: True)
     monkeypatch.setattr(sa, "install_nerd_font", lambda: False)
-    monkeypatch.setattr(sa, "install_flaresolverr", lambda: False)
     monkeypatch.setattr(sa, "install_prime_wrappers", lambda gpus: True)
     monkeypatch.setattr(sa, "_get_installed_version", lambda: "9.9.9")
 
@@ -220,7 +219,6 @@ def test_setup_done_when_required_files_are_valid_despite_optional_failure(
     monkeypatch.setattr(sa, "ask_yes_no", lambda *a, **k: True)
     monkeypatch.setattr(sa, "install_imagemagick", lambda: True)
     monkeypatch.setattr(sa, "install_nerd_font", lambda: False)
-    monkeypatch.setattr(sa, "install_flaresolverr", lambda: False)
     monkeypatch.setattr(sa, "install_prime_wrappers", lambda gpus: True)
 
     def downloads(url, dest, label=None):
@@ -496,15 +494,6 @@ def test_doctor_mpv_config_covers_every_installed_file(monkeypatch, tmp_path):
     assert "freeflix_position.lua" in names
 
 
-def test_doctor_flaresolverr_absent_is_not_an_error(monkeypatch):
-    def refused(*_a, **_k):
-        raise OSError("connection refused")
-
-    monkeypatch.setattr("urllib.request.urlopen", refused)
-    status = doctor._check_flaresolverr("http://127.0.0.1:8191")
-    assert status == "NOT RUNNING (optional)"
-
-
 def test_doctor_version_comparison_flags_old_tools():
     assert doctor._version_status("ffmpeg", "ffmpeg version 4.4.2") == "OLD"
     assert doctor._version_status("ffmpeg", "ffmpeg version 7.1.1") is None
@@ -595,8 +584,7 @@ eval last=\\${$#}
 touch "$FAKE_STATE/$last"
 exit 0
 """)
-    # curl: log every call; `-o file` writes a plausible payload, else fails
-    # (the FlareSolverr health probe).
+    # curl: log every call; `-o file` writes a plausible payload, else fails.
     _write_executable(fake / "curl", """
 printf 'curl %s\\n' "$*" >> "$FAKE_CALLS"
 out=""

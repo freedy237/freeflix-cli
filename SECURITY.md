@@ -36,8 +36,6 @@ impact. Please do not include live cookies or tokens in the report.
 - Some hosts require passing their gate cookies to the CDN. Those cookies stay
   in memory, are never written to `progress.json`, and are stripped from the
   resume metadata.
-- The optional Cloudflare solver (FlareSolverr) runs in a container managed by
-  the user; its security is the container runtime's.
 - Installer scripts download `uv` from GitHub. Checksums for the application
   artifacts are published on each release (`SHA256SUMS`); verify them if you
   install a standalone binary manually.

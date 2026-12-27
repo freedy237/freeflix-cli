@@ -97,7 +97,7 @@ def _source_error_panel(source_name: str, exc: Exception) -> None:
                     style=f"bold {color('warning')}")
         body.append(f"  {t('The site is down or your network/ISP is blocking it. Try again later, or another source.')}\n",
                     style=color("dim"))
-        body.append(f"  {t('Tip: a VPN or the Cloudflare/FlareSolverr settings can help.')}",
+        body.append(f"  {t('Tip: a VPN or the Cloudflare settings can help.')}",
                     style=color("dim"))
     else:
         body.append(f"  {icon('exit')} {t('Something went wrong with this source.')}\n\n",
@@ -843,11 +843,7 @@ def _set_cloudflare_token():
     print_info(t("then paste the 'cf_clearance' cookie value + your User-Agent here."))
     print_info(t("(cf_clearance is tied to your IP + User-Agent — both must match.)"))
 
-    fs_url = tracker.get_flaresolverr_url() or "(off)"
-    print_info(f"{t('Auto-solver (FlareSolverr)')}: {fs_url}")
-
     hosts = [
-        ("__flaresolverr__", f"{t('Set FlareSolverr URL (auto-solve)')}"),
         ("__proxy__", f"{t('Set a network proxy (blocked ISP)')}"),
         ("coflix.cymru", "Coflix"),
         ("anime-sama.to", "Anime-Sama"),
@@ -858,13 +854,6 @@ def _set_cloudflare_token():
     idx = select_from_list([label for _, label in hosts], t("Which source?"))
     key, _label = hosts[idx]
     if key == "__back__":
-        return
-    if key == "__flaresolverr__":
-        print_info(t("FlareSolverr auto-solves Cloudflare. Leave empty to disable."))
-        url = get_user_input(t("FlareSolverr URL [http://127.0.0.1:8191]"))
-        tracker.set_flaresolverr_url((url or "").strip())
-        print_success(t("FlareSolverr URL updated."))
-        pause()
         return
     if key == "__proxy__":
         print_info(t("Route FreeFlix CLI's requests through a proxy. Empty = "
