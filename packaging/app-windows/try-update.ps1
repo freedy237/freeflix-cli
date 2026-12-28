@@ -29,12 +29,14 @@ $Start = Get-Date
 Install
 if (-not (Test-Path $Program)) { throw "not installed: $Program" }
 Opened $Start
-Set-Content (Join-Path (Split-Path $Program) "data\flutter_assets\version.json") "old"
+# A file of the application that nothing holds open: the update must put it back.
+$Witness = Join-Path (Split-Path $Program) "freeflix.ico"
+$Right = (Get-FileHash $Witness).Hash
+Set-Content $Witness "old"
 
 $Start = Get-Date
 Install
 Opened $Start
-$Version = Get-Content (Join-Path (Split-Path $Program) "data\flutter_assets\version.json") -Raw
-if ($Version -notmatch "freeflix_app") { throw "the files were not replaced" }
+if ((Get-FileHash $Witness).Hash -ne $Right) { throw "the files were not replaced" }
 Get-Process freeflix_app -ErrorAction SilentlyContinue | Stop-Process -Force
 Write-Host "updated over an open FreeFlix, and opened again"
