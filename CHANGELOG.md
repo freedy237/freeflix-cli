@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.4.3 — mise à jour depuis l’accueil, sur tous les systèmes
+
+L’app 3.4.2 n’a jamais été mise en ligne : tout ce qu’elle annonçait est ici.
+
+### FreeFlix CLI App
+
+- **Accueil** : la version installée est toujours visible, et une nouvelle version s’annonce avec « Mettre à jour » et « Plus tard ».
+- **Mise à jour en un bouton** : téléchargée, vérifiée, installée puis rouverte. Depuis Android 12, sans écran d’installation ; sur Windows, sans fenêtre ; sur Mac, sans rien glisser.
+- **Vérification** à chaque ouverture et au retour dans l’app, même quand GitHub limite les demandes.
+- **Pannes** : un fichier abîmé est refusé, un téléchargement coupé reprend où il en était, et la version qui marche reste en place.
+
+### FreeFlix CLI
+
+- **Accueil** : la nouvelle version s’affiche et s’installe depuis le menu.
+- **Linux et macOS** : la mise à jour se fait sous tes yeux, puis FreeFlix redémarre seul.
+
 ## 3.4.2 — changement de qualité live et mises à jour
 
 ### FreeFlix CLI App
