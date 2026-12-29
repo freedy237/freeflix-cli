@@ -42,7 +42,7 @@ void main() {
     LivePlayers.forget();
   });
 
-  test('a player with one quality does not hide those of the next', () async {
+  test('every player keeps all its qualities', () async {
     final players = [
       _player('single'),
       _player('dead'),
@@ -64,13 +64,22 @@ void main() {
     await choices.start();
     expect(choices.languages, ['VF', 'VO']);
     expect(
-      [for (final one in choices.of('VF')) (one.height, one.player.name)],
-      [(1080, 'all'), (720, 'all'), (360, 'same'), (0, 'single')],
+      [
+        for (final one in choices.of('VF'))
+          (
+            one.player.name,
+            one.choices.map((choice) => choice.height).join(' '),
+          ),
+      ],
+      [('single', '0'), ('all', '1080 720'), ('same', '720 360')],
     );
-    expect(choices.of('VO').single.height, 2160);
+    expect(choices.of('VO').single.choices.single.height, 2160);
     // The one picked first, and never another language behind it.
     expect(
-      [for (final one in choices.candidates(choices.of('VF').first)) one.name],
+      [
+        for (final one in choices.candidates(choices.of('VF')[1].choices.first))
+          one.name,
+      ],
       ['all', 'single', 'dead', 'same'],
     );
     choices.dispose();
@@ -108,6 +117,29 @@ void main() {
     expect(LinkAhead.take('S', player, 1080), isNotNull);
   });
 
+  test('late players get a second try, those thought dead are asked', () async {
+    final late = _player('late');
+    final back = _player('back');
+    LivePlayers.mark('S', back, false);
+    var tries = 0;
+    final choices = DownloadChoices(
+      'S',
+      [back, late],
+      find: (_, player) async {
+        if (player.name == 'back') return _link('movie.720p.mp4', const []);
+        if (tries++ == 0) throw TimeoutException('slow');
+        return _link('late', const [(1920, 1080)]);
+      },
+    );
+    await choices.start();
+    expect(tries, 2);
+    expect(
+      [for (final one in choices.of('VF')) one.choices.single.height],
+      [720, 1080],
+    );
+    choices.dispose();
+  });
+
   testWidgets('the sheet opens at once and nothing moves', (tester) async {
     final slow = Completer<FoundLink>();
     DownloadChoice? picked;
@@ -132,17 +164,61 @@ void main() {
     await tester.pump();
     final hd = find.textContaining('720p');
     final place = tester.getTopLeft(hd);
-    await tester.tap(find.text('1080p'), warnIfMissed: false);
+    expect(find.text('Recherche…'), findsOneWidget);
+    slow.complete(_link('slow', const [(1920, 1080), (1280, 720)]));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Recherche…'), findsNothing);
+    // The same quality is offered by both players.
+    expect(hd, findsNWidgets(2));
+    expect(tester.getTopLeft(hd.first), place);
+    // A tap aimed at what was there before the list settled is ignored.
+    await tester.tap(hd.first);
     expect(picked, isNull);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    slow.complete(_link('slow', const [(1920, 1080)]));
-    await tester.pump();
-    await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(tester.getTopLeft(hd), place);
-    await tester.tap(hd);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 450)),
+    );
+    await tester.tap(hd.first);
     expect(picked!.player.name, 'fast');
     await tester.tap(find.textContaining('1080p'));
     expect(picked!.player.name, 'slow');
+  });
+
+  testWidgets('dead players leave a small phone tidy', (tester) async {
+    tester.view.physicalSize = const Size(320, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DownloadSheet(
+            title: 'Film',
+            usual: 720,
+            choices: DownloadChoices(
+              'S',
+              [
+                _player('dead'),
+                for (var n = 0; n < 6; n++) _player('player $n'),
+              ],
+              find: (_, player) async => player.name == 'dead'
+                  ? throw Exception('404')
+                  : _link(player.name, const [
+                      (1920, 1080),
+                      (1280, 720),
+                      (640, 360),
+                    ]),
+            ),
+            sizeOf: (_) => '1,9 Go',
+            onPick: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('dead'), findsNothing);
+    expect(find.textContaining('1080p'), findsNWidgets(6));
+    // The quality of the settings is put forward.
+    expect(find.byType(FilledButton), findsNWidgets(6));
   });
 }

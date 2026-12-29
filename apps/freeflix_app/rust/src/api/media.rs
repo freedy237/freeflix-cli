@@ -1591,17 +1591,20 @@ async fn open_page(source: String, url: String) -> Result<MediaDetail> {
                     height_of(&right.1.name).cmp(&height_of(&left.1.name))
                 });
                 let mut counts: HashMap<String, usize> = HashMap::new();
+                // A live provider can expose several qualities through the
+                // same stable source marker (YacineTV). Keep each quality,
+                // but still hide an exact duplicate of the same stream.
                 let mut seen_urls = std::collections::HashSet::new();
                 for (channel, quality) in entries {
-                    if !seen_urls.insert(quality.source.url.clone()) {
-                        continue;
-                    }
                     let base = quality
                         .name
                         .split(" (")
                         .next()
                         .unwrap_or(&quality.name)
                         .to_string();
+                    if !seen_urls.insert((quality.source.url.clone(), base.clone())) {
+                        continue;
+                    }
                     let count = counts.entry(base.clone()).or_insert(0);
                     *count += 1;
                     let name = if *count == 1 {

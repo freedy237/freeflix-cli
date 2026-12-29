@@ -6,14 +6,15 @@ import '../../core/download_choices.dart';
 import '../../core/i18n.dart';
 import '../../design/tokens.dart';
 
-/// The qualities of a download. Every quality has its place from the start,
-/// and lights up when a player gives it: nothing moves under the finger.
+/// The qualities of a download, player by player. Each player has its place
+/// from the start.
 class DownloadSheet extends StatefulWidget {
   const DownloadSheet({
     required this.title,
     required this.choices,
     required this.sizeOf,
     required this.onPick,
+    this.usual = 0,
     super.key,
   });
 
@@ -26,6 +27,9 @@ class DownloadSheet extends StatefulWidget {
   final String Function(DownloadChoice choice) sizeOf;
   final ValueChanged<DownloadChoice> onPick;
 
+  /// The quality of the settings, put forward; 0 without one.
+  final int usual;
+
   @override
   State<DownloadSheet> createState() => _DownloadSheetState();
 }
@@ -33,34 +37,85 @@ class DownloadSheet extends StatefulWidget {
 class _DownloadSheetState extends State<DownloadSheet> {
   String? _language;
 
-  /// Few films have them: only shown once found.
-  static const _rare = {2160, 1440};
+  /// The last answer: the players below may have moved under the finger.
+  DateTime? _moved;
 
   @override
   void initState() {
     super.initState();
+    widget.choices.addListener(_changed);
     unawaited(widget.choices.start());
   }
 
   @override
   void dispose() {
+    widget.choices.removeListener(_changed);
     widget.choices.dispose();
     super.dispose();
   }
 
-  Widget _row(int height, DownloadChoice? choice) {
-    final name = height == 0 ? tr('Qualité unique') : '${height}p';
-    final size = choice == null || height == 0 ? '' : widget.sizeOf(choice);
-    return Padding(
-      key: ValueKey(height),
-      padding: const EdgeInsets.only(bottom: 8),
-      child: OutlinedButton.icon(
-        onPressed: choice == null ? null : () => widget.onPick(choice),
-        icon: const Icon(Icons.download_rounded, size: 18),
-        label: Text(size.isEmpty ? name : tr('{0}, environ {1}', [name, size])),
-      ),
-    );
+  void _changed() => _moved = DateTime.now();
+
+  void _pick(DownloadChoice choice) {
+    final moved = _moved;
+    if (moved != null &&
+        DateTime.now().difference(moved) < const Duration(milliseconds: 400)) {
+      return;
+    }
+    widget.onPick(choice);
   }
+
+  Widget _quality(DownloadChoice choice) {
+    final height = choice.height;
+    final size = height == 0 ? '' : widget.sizeOf(choice);
+    final name = height == 0 ? tr('Qualité non indiquée') : '${height}p';
+    final label = Text(size.isEmpty ? name : '$name · $size');
+    const style = ButtonStyle(
+      padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+    );
+    void pick() => _pick(choice);
+    return height != 0 && height == widget.usual
+        ? FilledButton.tonal(onPressed: pick, style: style, child: label)
+        : OutlinedButton(onPressed: pick, style: style, child: label);
+  }
+
+  Widget _player(PlayerChoices one, TextTheme text, TextStyle? muted) =>
+      Padding(
+        key: ObjectKey(one.player),
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              one.player.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.titleSmall,
+            ),
+            const SizedBox(height: 6),
+            // The height of a line of buttons, kept while it is asked.
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: one.choices.isEmpty
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      heightFactor: 1,
+                      child: Text(
+                        one.waiting ? tr('Recherche…') : tr('Ne répond pas'),
+                        style: muted,
+                      ),
+                    )
+                  : Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final choice in one.choices) _quality(choice),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -77,10 +132,7 @@ class _DownloadSheetState extends State<DownloadSheet> {
             final language = languages.contains(_language)
                 ? _language!
                 : languages.firstOrNull ?? '';
-            final found = {
-              for (final choice in choices.of(language)) choice.height: choice,
-            };
-            final nothing = !choices.searching && found.isEmpty;
+            final nothing = !choices.searching && choices.nothing;
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -132,11 +184,8 @@ class _DownloadSheetState extends State<DownloadSheet> {
                             ),
                             const SizedBox(height: 14),
                           ],
-                          for (final height in downloadHeights)
-                            if (!_rare.contains(height) ||
-                                found.containsKey(height))
-                              _row(height, found[height]),
-                          if (found.containsKey(0)) _row(0, found[0]),
+                          for (final one in choices.of(language))
+                            _player(one, text, muted),
                         ],
                       ),
                     ),

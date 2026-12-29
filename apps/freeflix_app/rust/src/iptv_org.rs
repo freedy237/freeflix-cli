@@ -723,7 +723,13 @@ pub(crate) fn merge_into(catalogue: &mut LiveTvCatalogue, playlist: &str) {
             continue;
         }
         let chosen = if unused.len() == 1 {
-            Some(unused[0])
+            let only = unused[0];
+            let brand = &brands[only];
+            let foreign_feed = brand.version_id != brand.base_id
+                && !brand.origin.trim().is_empty()
+                && !channel.origin.trim().is_empty()
+                && brand.origin != channel.origin;
+            (!foreign_feed).then_some(only)
         } else {
             let by_origin: Vec<usize> = unused
                 .iter()
@@ -1182,6 +1188,53 @@ mod tests {
         let snapshot = serde_json::to_string(&catalogue).unwrap();
         merge_into(&mut catalogue, playlist);
         assert_eq!(serde_json::to_string(&catalogue).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn a_lone_foreign_feed_never_attaches_to_the_qatar_channel() {
+        let source = |label: &str, url: &str| LiveTvSource {
+            label: label.into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let mut catalogue = empty_catalogue();
+        let mut qatar = channel(
+            "bein.sports.2",
+            "beIN SPORTS 2",
+            "qa",
+            "beINSports2.qa",
+            &[],
+        );
+        qatar.sources = vec![source(
+            "VIP 2",
+            "Rget@https://wideiptv.top/player/beINAR2",
+        )];
+        catalogue.channels.push(qatar);
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-id=\"beINSports2.qa@France\" group-title=\"Sports\",beIN Sports 2 France\n",
+            "https://france.example/bein2.m3u8\n",
+        );
+        merge_into(&mut catalogue, playlist);
+        assert_catalogue_clean(&catalogue);
+        let qatar = catalogue
+            .channels
+            .iter()
+            .find(|channel| channel.id == "bein.sports.2")
+            .unwrap();
+        assert_eq!(qatar.sources.len(), 1);
+        assert_eq!(qatar.sources[0].label, "VIP 2");
+        let france = catalogue
+            .channels
+            .iter()
+            .find(|channel| channel.id == "iptv:beinsports2.qa@france")
+            .unwrap();
+        assert_eq!(france.origin, "fr");
+        assert_eq!(france.sources[0].url, "https://france.example/bein2.m3u8");
     }
 
     #[test]

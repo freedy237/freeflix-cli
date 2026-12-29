@@ -175,8 +175,7 @@ const english = <String, String>{
   'Installation en cours…': 'Installing…',
   'La mise à jour est prête. Installe-la quand tu veux.':
       'The update is ready. Install it whenever you like.',
-  'Autorise FreeFlix CLI App à installer des applications, puis reviens ici : la suite se fait toute seule.':
-      'Allow FreeFlix CLI App to install applications, then come back here: the rest happens by itself.',
+  'Autorise FreeFlix CLI App à installer des applications, puis reviens ici : la suite se fait toute seule.': 'Allow FreeFlix CLI App to install applications, then come back here: the rest happens by itself.',
   'La source met trop de temps à répondre. Réessaie dans un instant.':
       'The source is taking too long to answer. Try again in a moment.',
   'La source est injoignable. Vérifie ta connexion, puis réessaie.':
@@ -197,7 +196,9 @@ const english = <String, String>{
   'Aucun lecteur de cette source ne répond pour le moment.':
       'No player of this source answers right now.',
   'Qualité du téléchargement': 'Download quality',
-  'Qualité unique': 'Only quality',
+  'Ne répond pas': 'No answer',
+  'Recherche…': 'Searching…',
+  'Qualité non indiquée': 'Quality not given',
   'Recherche des qualités…': 'Looking for the qualities…',
   'Choisis un lecteur': 'Choose a player',
   'Lancer la lecture': 'Play',
@@ -870,7 +871,6 @@ const english = <String, String>{
   'Créer': 'Create',
   'Dans le même genre': 'More like this',
   'De A à Z': 'A to Z',
-  'Demander à chaque fois': 'Ask every time',
   'Disque {0}': 'Drive {0}',
   'Documents': 'Documents',
   'Dossier habituel': 'Usual folder',
@@ -953,7 +953,7 @@ const english = <String, String>{
   'Tu es à jour': 'You are up to date',
   'Télécharger quand même': 'Download anyway',
   'Télécharger sans Wi-Fi ?': 'Download without Wi-Fi?',
-  'Une qualité choisie ici est prise sans demander. Si la vidéo ne l’a pas, la plus proche en dessous est prise.': 'A quality chosen here is taken without asking. If the video does not have it, the closest one below is taken.',
+  'Prise pour les saisons entières, et mise en avant pour un film ou un épisode : là, tu choisis toujours le lecteur et la qualité.': 'Used for whole seasons, and put forward for a film or an episode: there you always choose the player and the quality.',
   'Verrouiller l’écran': 'Lock the screen',
   '{0} images/s, {1} affichées': '{0} pictures/s, {1} shown',
   '{0} images perdues': '{0} pictures lost',

@@ -191,6 +191,21 @@ impl WreqHttpClient {
         Ok(Self { client })
     }
 
+    /// Same as [`Self::application`], but only uses IPv4. Some rotating
+    /// providers answer differently over IPv6 and hand out hosts whose media
+    /// edges only accept the IPv4 catalogue.
+    pub fn application_ipv4(name: &str) -> Result<Self, HttpError> {
+        let client = Client::builder()
+            .user_agent(name)
+            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+            .redirect(wreq::redirect::Policy::limited(5))
+            .timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(7))
+            .build()
+            .map_err(|e| HttpError::Init(e.to_string()))?;
+        Ok(Self { client })
+    }
+
     fn build(cookies: Arc<wreq::cookie::Jar>) -> Result<Client, HttpError> {
         Client::builder()
             .emulation(Emulation::Chrome149)

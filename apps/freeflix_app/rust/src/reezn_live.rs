@@ -1465,6 +1465,15 @@ pub(crate) async fn resolve_stream(
     raw_url: &str,
     base_headers: &[(String, String)],
 ) -> Result<ResolvedStream> {
+    if let Some(channel_id) = crate::live::yacine_channel_id(raw_url) {
+        let stream = crate::live::yacine_channel_stream(http, channel_id).await?;
+        let headers = merge_headers(base_headers, &stream.headers);
+        return Ok(ResolvedStream {
+            url: stream.url,
+            headers,
+            dash: stream.dash,
+        });
+    }
     let (first_url, extra_headers, params) = parse_wrapped(raw_url);
     if first_url.is_empty() {
         bail!("source Live TV vide");
@@ -1691,6 +1700,95 @@ async fn picture(
     })
 }
 
+fn is_qatar_bein_channel(channel: &LiveTvChannel) -> bool {
+    if !channel.name.to_lowercase().contains("bein") {
+        return false;
+    }
+    let origin = channel.origin.trim().to_ascii_lowercase();
+    let iptv = channel.iptv_org_id.trim().to_ascii_lowercase();
+    origin == "qa"
+        || origin == "mena"
+        || iptv.ends_with(".qa")
+        || iptv.contains(".qa@")
+        || channel.id.to_ascii_lowercase().starts_with("bein.")
+}
+
+fn yacine_marker_source(channel_id: &str) -> LiveTvSource {
+    LiveTvSource {
+        label: "YacineTV".to_string(),
+        url: format!("yacine://channel/{channel_id}"),
+        ua: String::new(),
+        referer: String::new(),
+        cookies: String::new(),
+        clear_key_id: String::new(),
+        clear_key_val: String::new(),
+    }
+}
+
+fn with_yacine_source(
+    mut sources: Vec<LiveTvSource>,
+    marker: Option<LiveTvSource>,
+) -> Vec<LiveTvSource> {
+    if let Some(marker) = marker {
+        if !sources.iter().any(|source| source.url.trim() == marker.url.trim()) {
+            sources.push(marker);
+        }
+    }
+    sources
+}
+
+async fn runtime_sources(http: &Arc<dyn HttpClient>, channel: &LiveTvChannel) -> Vec<LiveTvSource> {
+    if is_qatar_bein_channel(channel)
+        && !channel
+            .sources
+            .iter()
+            .any(|source| crate::live::yacine_channel_id(&source.url).is_some())
+    {
+        if let Ok(Some(id)) = tokio::time::timeout(
+            Duration::from_secs(6),
+            crate::live::yacine_bein_channel_id(http, &channel.name),
+        )
+        .await
+        {
+            // The verified YacineTV stream is the reference. The provider's
+            // old Reezn links are only asked if this one does not answer.
+            return vec![yacine_marker_source(&id)];
+        }
+    }
+    channel.sources.clone()
+}
+
+type Probed = (LiveTvSource, Vec<u32>, String);
+
+async fn probe_sources(
+    http: &Arc<dyn HttpClient>,
+    channel: &LiveTvChannel,
+    candidates: Vec<LiveTvSource>,
+) -> (Vec<Probed>, Vec<Probed>) {
+    let looks = candidates.iter().map(|source| async {
+        tokio::time::timeout(ANALYSIS, picture(http, channel, source)).await
+    });
+    let answers = futures::future::join_all(looks).await;
+    let mut found = Vec::new();
+    let mut fallback = Vec::new();
+    for (source, answer) in candidates.into_iter().zip(answers) {
+        match answer {
+            Ok(Ok(PictureResult::Playable {
+                heights,
+                decryption_key,
+            })) => found.push((source, heights, decryption_key)),
+            Ok(Ok(PictureResult::Blocked)) => {}
+            Ok(Err(_)) | Err(_) => {
+                // A connection that hesitates: the player will insist. Keep the
+                // candidate key; resolve_play checks the manifest before using it.
+                let key = effective_clear_key(channel, &source);
+                fallback.push((source, Vec::new(), key));
+            }
+        }
+    }
+    (found, fallback)
+}
+
 /// What the viewer can choose for a channel: each picture once, best first,
 /// from the sources that answer now. Two sources with the same picture are
 /// both kept, the second for the day the first one stops. Clear sources come
@@ -1708,37 +1806,35 @@ pub(crate) async fn qualities(
             return found.clone();
         }
     }
-    let candidates: Vec<&LiveTvSource> = channel.sources.iter().collect();
-    let looks = candidates.iter().map(|source| async {
-        tokio::time::timeout(ANALYSIS, picture(http, channel, source)).await
-    });
-    let answers = futures::future::join_all(looks).await;
-    let mut found = Vec::new();
-    let mut fallback = Vec::new();
-    for (source, answer) in candidates.iter().zip(answers) {
-        let source = (*source).clone();
-        match answer {
-            Ok(Ok(PictureResult::Playable {
-                heights,
-                decryption_key,
-            })) => found.push((source, heights, decryption_key)),
-            Ok(Ok(PictureResult::Blocked)) => {}
-            Ok(Err(_)) | Err(_) => {
-                // A connection that hesitates: the player will insist. Keep the
-                // candidate key; resolve_play checks the manifest before using it.
-                let key = effective_clear_key(channel, &source);
-                fallback.push((source, Vec::new(), key));
+    let primary = runtime_sources(http, channel).await;
+    let had_yacine = primary
+        .iter()
+        .any(|source| crate::live::yacine_channel_id(&source.url).is_some());
+    let (found, fallback) = probe_sources(http, channel, primary).await;
+    if !found.is_empty() {
+        let result = named(found);
+        if let Ok(mut known) = known.lock() {
+            known.insert(channel.id.clone(), (std::time::Instant::now(), result.clone()));
+        }
+        return result;
+    }
+    // YacineTV is the verified reference. Only when it is unavailable do we
+    // ask the historical sources, so a wrong legacy feed can never sit beside
+    // the verified picture.
+    if had_yacine {
+        let legacy = channel.sources.clone();
+        if !legacy.is_empty() {
+            let (found_legacy, fallback_legacy) =
+                probe_sources(http, channel, legacy).await;
+            if !found_legacy.is_empty() {
+                return named(found_legacy);
+            }
+            if fallback.is_empty() {
+                return named(fallback_legacy);
             }
         }
     }
-    let result = named(found);
-    if result.is_empty() {
-        return named(fallback);
-    }
-    if let Ok(mut known) = known.lock() {
-        known.insert(channel.id.clone(), (std::time::Instant::now(), result.clone()));
-    }
-    result
+    named(fallback)
 }
 
 fn named(found: Vec<(LiveTvSource, Vec<u32>, String)>) -> Vec<Quality> {
@@ -1781,6 +1877,133 @@ fn named(found: Vec<(LiveTvSource, Vec<u32>, String)>) -> Vec<Quality> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yacine_fallback_keeps_every_existing_source_and_adds_one_marker() {
+        let source = |label: &str, url: &str| LiveTvSource {
+            label: label.into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let existing = vec![
+            source("FreeFlix HD", "https://old.example/hd.m3u8"),
+            source("VIP 2", "https://old.example/vip.m3u8"),
+        ];
+        let marker = yacine_marker_source("8580808011866035670");
+        let combined = with_yacine_source(existing.clone(), Some(marker.clone()));
+        assert_eq!(combined.len(), 3);
+        assert_eq!(combined[0].url, existing[0].url);
+        assert_eq!(combined[1].url, existing[1].url);
+        assert_eq!(combined[2].url, "yacine://channel/8580808011866035670");
+        assert_eq!(combined[2].label, "YacineTV");
+        assert_eq!(with_yacine_source(combined, Some(marker)).len(), 3);
+    }
+
+    #[test]
+    fn yacine_fallback_scope_covers_all_qatar_bein_channels() {
+        let channel = |id: &str, name: &str, origin: &str| LiveTvChannel {
+            id: id.into(),
+            name: name.into(),
+            category: String::new(),
+            logo: String::new(),
+            origin: origin.into(),
+            network: String::new(),
+            network_logo: String::new(),
+            ua: String::new(),
+            referer: String::new(),
+            epg_id: String::new(),
+            iptv_org_id: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+            is_radio: false,
+            sources: Vec::new(),
+        };
+        assert!(is_qatar_bein_channel(&channel("bein.sports.2", "beIN SPORTS 2", "qa")));
+        assert!(is_qatar_bein_channel(&channel("bein.sports.max.2", "beIN SPORTS MAX 2", "qa")));
+        assert!(is_qatar_bein_channel(&channel("beIN SPORTS XTRA 1", "beIN SPORTS XTRA 1", "qa")));
+        assert!(is_qatar_bein_channel(&channel("beIN ENGLISH 1", "beIN ENGLISH 1", "qa")));
+        assert!(!is_qatar_bein_channel(&channel("fr", "beIN Sports MAX 4 France", "fr")));
+        assert!(!is_qatar_bein_channel(&channel("other", "France 24", "qa")));
+    }
+
+    #[tokio::test]
+    #[ignore = "live: YacineTV fallback through qualities and resolve_stream"]
+    async fn live_bein2_keeps_existing_and_plays_yacine_fallback() {
+        let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().unwrap());
+        let existing = LiveTvSource {
+            label: "VIP 2".into(),
+            url: "https://127.0.0.1:9/old.m3u8".into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let channel = LiveTvChannel {
+            id: "smoke.yacine.bein.2".into(),
+            name: "beIN SPORTS 2".into(),
+            category: String::new(),
+            logo: String::new(),
+            origin: "qa".into(),
+            network: String::new(),
+            network_logo: String::new(),
+            ua: String::new(),
+            referer: String::new(),
+            epg_id: String::new(),
+            iptv_org_id: "beINSports2.qa".into(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+            is_radio: false,
+            sources: vec![existing.clone()],
+        };
+        let found = qualities(&http, &channel).await;
+        assert_eq!(channel.sources.len(), 1);
+        assert_eq!(channel.sources[0].url, existing.url);
+        let yacine = found
+            .iter()
+            .find(|quality| quality.source.url.starts_with("yacine://channel/"))
+            .expect("YacineTV fallback quality");
+        assert_eq!(yacine.source.label, "YacineTV");
+        let resolved = resolve_stream(
+            &http,
+            &yacine.source.url,
+            &source_headers(&channel, &yacine.source),
+        )
+        .await
+        .expect("YacineTV channel stream");
+        let pairs: Vec<(&str, &str)> = resolved
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let playlist = http
+            .get_with_headers(&resolved.url, &pairs)
+            .await
+            .expect("YacineTV playlist");
+        assert_eq!(playlist.status, 200);
+        assert!(playlist.body.contains("#EXTM3U"));
+    }
+
+    #[test]
+    fn adding_the_yacine_marker_keeps_existing_sources() {
+        let source = |label: &str, url: &str| LiveTvSource {
+            label: label.into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let existing = vec![source("VIP 2", "https://example.test/vip")];
+        let combined = with_yacine_source(existing, Some(yacine_marker_source("123")));
+        assert_eq!(combined.len(), 2);
+        assert_eq!(combined[1].url, "yacine://channel/123");
+    }
 
     #[test]
     fn a_channel_of_the_guide_finds_its_catalogue_name() {

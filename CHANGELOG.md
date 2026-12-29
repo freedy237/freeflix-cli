@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.4.4 — beIN Qatar sur YacineTV et téléchargements par lecteur
+
+### FreeFlix CLI App
+
+- **beIN Qatar** : les chaînes beIN Sports 1–9, XTRA, News, English et entertainment disponibles dans YacineTV sont ajoutées comme source vérifiée de secours, avec résolution du flux à la demande et accès IPv4 lorsque le serveur renvoie un ancien miroir en IPv6.
+- **Qualités du direct** : toutes les qualités réellement fournies par le flux YacineTV apparaissent dans la fiche de la chaîne et dans le menu Sport / Programme TV. Les anciennes sources Reezn/FreeFlix restent conservées en secours mais ne s’affichent plus quand YacineTV répond, ce qui supprime le 480p fantôme.
+- **Chaînes** : un flux `@France` isolé ne se rattache plus à la chaîne Qatar correspondante.
+- **Téléchargements** : la feuille de téléchargement montre les qualités lecteur par lecteur, garde toutes les qualités d’un même lecteur, réessaie un lecteur lent et met en avant la qualité choisie dans les réglages.
+
 ## 3.4.3 — mise à jour depuis l’accueil, sur tous les systèmes
 
 L’app 3.4.2 n’a jamais été mise en ligne : tout ce qu’elle annonçait est ici.

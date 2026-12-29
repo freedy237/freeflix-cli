@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -7,7 +8,7 @@ import 'link_ahead.dart';
 import 'live_players.dart';
 
 /// One way to download: a quality given by one player. Without a variant, the
-/// player only has one, and does not say which.
+/// player only has one, and may not say which.
 class DownloadChoice {
   const DownloadChoice(this.player, this.stream, this.variant);
 
@@ -15,10 +16,19 @@ class DownloadChoice {
   final StreamResult stream;
   final StreamVariant? variant;
 
+  static final _written = RegExp(
+    r'(?<!\d)(2160|1440|1080|720|480|360)p',
+    caseSensitive: false,
+  );
+
   /// 1920x800 is the 1080p of a wide film; 0 when nobody knows.
   int get height {
     final variant = this.variant;
-    if (variant == null) return 0;
+    if (variant == null) {
+      final said =
+          _written.firstMatch(player.name) ?? _written.firstMatch(stream.url);
+      return int.parse(said?[1] ?? '0');
+    }
     final wanted = math.max(variant.height, variant.width * 9 ~/ 16);
     if (wanted == 0) return 0;
     for (final step in downloadHeights) {
@@ -30,8 +40,19 @@ class DownloadChoice {
 
 const downloadHeights = [2160, 1440, 1080, 720, 480, 360];
 
-/// The qualities of a video, from all its players at once. The first that
-/// answers often has a single one, when the next has them all.
+/// A player of the list, with what it gives.
+class PlayerChoices {
+  const PlayerChoices(this.player, this.choices, {required this.waiting});
+
+  final PlayOption player;
+
+  /// Best first; empty while [waiting], and for a player that is dead.
+  final List<DownloadChoice> choices;
+  final bool waiting;
+}
+
+/// The qualities of a video, player by player: all of them are asked, and
+/// each keeps its own, even when another gives the same.
 class DownloadChoices extends ChangeNotifier {
   DownloadChoices(
     this.source,
@@ -49,30 +70,34 @@ class DownloadChoices extends ChangeNotifier {
 
   static const _atOnce = 4;
 
-  final Map<int, DownloadChoice> _found = {};
+  /// By place in [_order]; empty for a player that gave nothing.
+  final Map<int, List<DownloadChoice>> _found = {};
   List<PlayOption> _order = const [];
   bool _searching = false;
   bool _closed = false;
 
   bool get searching => _searching;
 
+  bool get nothing => _found.values.every((choices) => choices.isEmpty);
+
   /// Languages on offer, the usual one first.
   List<String> get languages => {
-    for (final index in _found.keys.toList()..sort())
-      _order[index ~/ _slots].language,
+    for (final (index, player) in _order.indexed)
+      if (_searching || (_found[index]?.isNotEmpty ?? false)) player.language,
   }.toList();
 
-  /// Best first; a quality given by several players comes from the preferred.
-  List<DownloadChoice> of(String language) {
-    final heights = <int, DownloadChoice>{};
-    for (final index in _found.keys.toList()..sort()) {
-      final choice = _found[index]!;
-      if (choice.player.language != language) continue;
-      heights.putIfAbsent(choice.height, () => choice);
-    }
-    return heights.values.toList()
-      ..sort((one, other) => other.height.compareTo(one.height));
-  }
+  /// Every player keeps its place during the search; those that gave nothing
+  /// leave at the end.
+  List<PlayerChoices> of(String language) => [
+    for (final (index, player) in _order.indexed)
+      if (player.language == language &&
+          (_searching || (_found[index]?.isNotEmpty ?? false)))
+        PlayerChoices(
+          player,
+          _found[index] ?? const [],
+          waiting: !_found.containsKey(index),
+        ),
+  ];
 
   /// The player picked, then those that may replace it: never in another
   /// language.
@@ -84,20 +109,15 @@ class DownloadChoices extends ChangeNotifier {
         player,
   ];
 
-  /// Room for the qualities of one player.
-  static const _slots = 100;
-
   Future<void> start() async {
     if (_searching || _closed) return;
     _searching = true;
-    _found.clear();
-    notifyListeners();
-    await _ask(LivePlayers.worthTrying(source, players));
+    await _ask(players);
     final more = elsewhere;
-    if (_found.isEmpty && !_closed && more != null) {
+    if (nothing && !_closed && more != null) {
       try {
         final others = await more();
-        if (!_closed) await _ask(others);
+        if (!_closed && others.isNotEmpty) await _ask(others);
       } catch (_) {
         // Nobody has it: said on the screen.
       }
@@ -106,31 +126,47 @@ class DownloadChoices extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
+  static bool _late(Object error) =>
+      error is TimeoutException || '$error'.contains('trop de temps');
+
   Future<void> _ask(List<PlayOption> asked) async {
     _order = asked;
-    var next = 0;
+    _found.clear();
+    notifyListeners();
+    // One that failed a moment ago may be back: it is asked last.
+    final trusted = LivePlayers.worthTrying(source, asked).toSet();
+    final queue = [
+      for (final wanted in [true, false])
+        for (final (index, player) in asked.indexed)
+          if (trusted.contains(player) == wanted) index,
+    ];
+    final again = <int>{};
     Future<void> worker() async {
-      while (next < asked.length && !_closed) {
-        final at = next++;
+      while (queue.isNotEmpty && !_closed) {
+        final at = queue.removeAt(0);
         final player = asked[at];
         try {
           final (stream, probe) = await find(source, player);
           LivePlayers.mark(source, player, true);
-          if (_closed) return;
-          if (probe.variants.isEmpty) {
-            _found[at * _slots] = DownloadChoice(player, stream, null);
+          final heights = <int, DownloadChoice>{};
+          for (final variant in <StreamVariant?>[
+            ...probe.variants,
+            if (probe.variants.isEmpty) null,
+          ]) {
+            final choice = DownloadChoice(player, stream, variant);
+            heights.putIfAbsent(choice.height, () => choice);
           }
-          for (final (index, variant) in probe.variants.take(_slots).indexed) {
-            _found[at * _slots + index] = DownloadChoice(
-              player,
-              stream,
-              variant,
-            );
+          _found[at] = heights.values.toList()
+            ..sort((one, other) => other.height.compareTo(one.height));
+        } catch (error) {
+          // A slow connection makes a good player look dead: a second try.
+          if (_late(error) && again.add(at)) {
+            queue.add(at);
+            continue;
           }
-          notifyListeners();
-        } catch (_) {
-          // This one gives nothing: the others are asked.
+          _found[at] = const [];
         }
+        if (!_closed) notifyListeners();
       }
     }
 

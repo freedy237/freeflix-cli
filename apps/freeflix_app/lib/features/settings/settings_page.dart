@@ -8,7 +8,6 @@ import '../../core/channels.dart';
 import '../../core/error_text.dart';
 import '../../core/demo.dart';
 import '../../core/anilist_link.dart';
-import '../../core/prefs.dart';
 import '../../core/releases.dart';
 import '../../core/updates.dart';
 import '../../design/columns.dart';
@@ -312,21 +311,15 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  /// What is asked at each download, or the quality always taken.
   Future<void> _chooseQuality(String value) async {
-    await prefs.set('download.ask', value == 'ask');
-    await _save(downloadQuality: value == 'ask' ? 'auto' : value);
+    await _save(downloadQuality: value);
   }
 
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
     final kept = settings?.downloadQuality ?? 'auto';
-    final quality = int.tryParse(kept) != null
-        ? kept
-        : prefs.askQuality
-        ? 'ask'
-        : 'auto';
+    final quality = int.tryParse(kept) != null ? kept : 'auto';
     return SafeArea(
       child: PageScroll(
         padding: pagePadding(context, top: 34),
@@ -535,7 +528,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           children: [
                             Text(
                               tr(
-                                'Une qualité choisie ici est prise sans demander. Si la vidéo ne l’a pas, la plus proche en dessous est prise.',
+                                'Prise pour les saisons entières, et mise en avant pour un film ou un épisode : là, tu choisis toujours le lecteur et la qualité.',
                               ),
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(color: AppColors.muted),
@@ -546,7 +539,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               runSpacing: 10,
                               children: [
                                 for (final (value, label) in [
-                                  ('ask', tr('Demander à chaque fois')),
                                   ('auto', tr('La meilleure')),
                                   for (final height in const [
                                     2160,

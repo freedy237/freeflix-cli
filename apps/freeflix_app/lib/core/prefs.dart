@@ -40,9 +40,6 @@ class Prefs extends ChangeNotifier {
   int get subtitleColor => _store?.getInt(_key('subtitle.color')) ?? 0;
   bool get subtitleBackground => _bool('subtitle.background');
 
-  /// Ask for the quality of every download.
-  bool get askQuality => _store?.getBool(_key('download.ask')) ?? true;
-
   /// See [WindowPlace].
   String get window => _store?.getString(_key('window.place')) ?? '';
 

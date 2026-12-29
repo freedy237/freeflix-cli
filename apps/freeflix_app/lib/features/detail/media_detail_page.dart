@@ -1292,31 +1292,15 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       return;
     }
     if (!mounted) return;
-    var preferred = prefs.askQuality ? null : 0;
+    var usual = 0;
     try {
       final settings = await appSettings().timeout(const Duration(seconds: 5));
-      preferred = int.tryParse(settings.downloadQuality) ?? preferred;
+      usual = int.tryParse(settings.downloadQuality) ?? 0;
     } catch (_) {
-      // Then it is asked.
+      // Then none is put forward.
     }
     if (!mounted) return;
-    if (preferred != null) {
-      // Nothing to ask: the download looks for this quality by itself, among
-      // the players of the usual language.
-      final usual = LivePlayers.worthTrying(_source, players);
-      return _startDownload(
-        null,
-        [
-          for (final player in usual)
-            if (player.language == usual.first.language) player,
-        ],
-        title,
-        subfolder,
-        height: preferred,
-        quality: preferred == 0 ? 'Auto' : '${preferred}p',
-      );
-    }
-    _showDownloadQuality(players, title, subfolder);
+    _showDownloadQuality(players, title, subfolder, usual);
   }
 
   Future<List<PlayOption>> _playersElsewhere(
@@ -1346,6 +1330,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     List<PlayOption> players,
     String title,
     String subfolder,
+    int usual,
   ) {
     final choices = DownloadChoices(
       _source,
@@ -1364,6 +1349,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       builder: (sheetContext) => DownloadSheet(
         title: title,
         choices: choices,
+        usual: usual,
         sizeOf: (choice) => sizeLabel(
           estimatedSize(
             height: choice.height,
@@ -1381,7 +1367,9 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
             title,
             subfolder,
             height: variant?.height ?? 0,
-            quality: variant?.label ?? 'Auto',
+            quality:
+                variant?.label ??
+                (choice.height == 0 ? 'Auto' : '${choice.height}p'),
             // A variant without a height can only be designated by its link.
             url: variant != null && variant.height == 0 ? variant.url : null,
           );
@@ -1390,7 +1378,6 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     );
   }
 
-  /// Without a [stream], the download looks for one when its turn comes.
   Future<void> _startDownload(
     StreamResult? stream,
     List<PlayOption> players,

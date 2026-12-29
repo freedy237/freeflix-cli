@@ -3,6 +3,7 @@
 //! The API host rotates; Firebase Remote Config points at the live one. Payloads
 //! are base64 + XOR encrypted with a key plus the server timestamp header.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +20,33 @@ const UA: &str = "okhttp/4.12.0";
 const RC_ANDROID_PACKAGE: &str = "com.ytv.pronew";
 const RC_ANDROID_CERT: &str = "5088D66753061B1B1D7698E91EDADB4DE2C378D7";
 const FALLBACK_HOSTS: &[&str] = &["def111.ycnapi.com", "def001.ycnapi.com", "def.yacinelive.com"];
+const CATALOG_FALLBACK_HOSTS: &[&str] = &["xxx004.ycnapi.com"];
 const RC_URL: &str = "https://firebaseremoteconfig.googleapis.com/v1/projects/ycntv-7a08e/namespaces/firebase:fetch?key=AIzaSyDRKL14PPiXzk7qNUNLgV2IsjasxNpWLeU";
+
+#[derive(Clone, Copy)]
+struct RcProfile {
+    app_id: &'static str,
+    package: &'static str,
+    cert: &'static str,
+    version: &'static str,
+    fallbacks: &'static [&'static str],
+}
+
+const PLAYBACK_PROFILE: RcProfile = RcProfile {
+    app_id: "1:692330584196:android:df021404468b881f04cad1",
+    package: RC_ANDROID_PACKAGE,
+    cert: RC_ANDROID_CERT,
+    version: "15.0",
+    fallbacks: FALLBACK_HOSTS,
+};
+
+const CATALOG_PROFILE: RcProfile = RcProfile {
+    app_id: "1:692330584196:android:68ea9f0c920aa17904cad1",
+    package: "ver3.ycntivi.off",
+    cert: "81E2354EE2CCF71ADA90394F6C8BF74C66B01DB6",
+    version: "3.1",
+    fallbacks: CATALOG_FALLBACK_HOSTS,
+};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(9);
 const SECOND_CHANCE: Duration = Duration::from_millis(2500);
@@ -75,15 +102,15 @@ pub(crate) fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-async fn remote_config_host(http: &Arc<dyn HttpClient>) -> Option<String> {
+async fn remote_config_host_for(http: &Arc<dyn HttpClient>, profile: RcProfile) -> Option<String> {
     let now = unix_now();
     let body = serde_json::json!({
-        "app_id": "1:692330584196:android:df021404468b881f04cad1",
-        "package_name": "com.ytv.pronew",
+        "app_id": profile.app_id,
+        "package_name": profile.package,
         "language_code": "en",
         "platform_version": "14",
         "sdk_version": "22.0.0",
-        "app_version": "15.0",
+        "app_version": profile.version,
         "app_instance_id": format!("{now:x}freeflix"),
         "time_zone": "Africa/Douala",
     })
@@ -96,9 +123,9 @@ async fn remote_config_host(http: &Arc<dyn HttpClient>) -> Option<String> {
                 ("User-Agent", UA),
                 ("Content-Type", "application/json"),
                 // Firebase API-key restrictions check the calling Android app.
-                // The real YTV PRO client gets these headers from the Firebase SDK.
-                ("X-Android-Package", RC_ANDROID_PACKAGE),
-                ("X-Android-Cert", RC_ANDROID_CERT),
+                // The real clients get these headers from the Firebase SDK.
+                ("X-Android-Package", profile.package),
+                ("X-Android-Cert", profile.cert),
             ],
             &body,
         ),
@@ -125,6 +152,47 @@ async fn remote_config_host(http: &Arc<dyn HttpClient>) -> Option<String> {
     } else {
         None
     }
+}
+
+async fn remote_config_host(http: &Arc<dyn HttpClient>) -> Option<String> {
+    remote_config_host_for(http, PLAYBACK_PROFILE).await
+}
+
+fn unique_hosts(candidates: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut hosts = Vec::new();
+    for host in candidates {
+        if valid_host(&host) && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
+fn ipv4_http(http: &Arc<dyn HttpClient>) -> Arc<dyn HttpClient> {
+    WreqHttpClient::application_ipv4(UA)
+        .map(|client| Arc::new(client) as Arc<dyn HttpClient>)
+        .unwrap_or_else(|_| http.clone())
+}
+
+async fn catalog_hosts(http: &Arc<dyn HttpClient>) -> Vec<String> {
+    let rc_http = ipv4_http(http);
+    let configured = remote_config_host_for(&rc_http, CATALOG_PROFILE).await;
+    unique_hosts(
+        configured
+            .into_iter()
+            .chain(CATALOG_PROFILE.fallbacks.iter().map(|host| (*host).to_string())),
+    )
+}
+
+async fn playback_hosts(http: &Arc<dyn HttpClient>) -> Vec<String> {
+    let rc_http = ipv4_http(http);
+    let configured = remote_config_host_for(&rc_http, PLAYBACK_PROFILE).await;
+    unique_hosts(
+        configured
+            .into_iter()
+            .chain(cached_host())
+            .chain(PLAYBACK_PROFILE.fallbacks.iter().map(|host| (*host).to_string())),
+    )
 }
 
 /// Next address to try: the last one that worked, the one the service
@@ -194,7 +262,7 @@ async fn request_json(host: &str, path: &str) -> Result<Value> {
 }
 
 async fn request_scheme(scheme: &str, host: &str, path: &str) -> Result<Value> {
-    let http = WreqHttpClient::new()?;
+    let http = WreqHttpClient::application_ipv4(UA)?;
     let url = format!("{scheme}://{host}{path}");
     let (status, stamp, body) = tokio::time::timeout(REQUEST_TIMEOUT, async {
         let answer = http
@@ -219,6 +287,308 @@ async fn request_scheme(scheme: &str, host: &str, path: &str) -> Result<Value> {
         .filter(|stamp| !stamp.is_empty())
         .find_map(|stamp| decrypt_payload(&body, &stamp).ok())
         .ok_or_else(|| anyhow!("{scheme}: payload decryption failed"))
+}
+
+/// The catalog is served by the Yacine TV app (HTTPS), while playback
+/// descriptors are served by the YTV PRO playback app (HTTP preferred).
+async fn request_yacine_on(host: &str, path: &str, prefer_https: bool) -> Result<Value> {
+    let schemes = if prefer_https { ["https", "http"] } else { ["http", "https"] };
+    let mut last = None;
+    for scheme in schemes {
+        match tokio::time::timeout(
+            Duration::from_secs(8),
+            request_scheme(scheme, host, path),
+        )
+        .await
+        {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) => last = Some(error),
+            Err(_) => last = Some(anyhow!("{scheme}: timeout")),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow!("serveur YacineTV indisponible")))
+}
+
+fn value_string(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    match value {
+        Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_string()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// Keys used to match a catalogue beIN channel with its YacineTV entry, even
+/// when the provider prefixes `SPORTS` or adds a country/feed suffix.
+pub(crate) fn yacine_bein_keys(name: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = name
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect();
+    if tokens.first().is_some_and(|token| token == "BEIN") {
+        tokens.remove(0);
+    }
+    tokens.retain(|token| token != "SPORTS");
+    let primary = tokens.join(" ");
+    let mut keys = vec![primary.clone()];
+    if primary == "QATAR" {
+        keys.push(String::new());
+    } else if let Some(rest) = primary.strip_suffix(" QATAR") {
+        keys.push(rest.to_string());
+    }
+    if tokens.len() >= 3
+        && tokens[0] == "MOVIES"
+        && tokens[1].chars().all(|character| character.is_ascii_digit())
+    {
+        keys.push(format!("{} {}", tokens[0], tokens[1]));
+    }
+    keys.dedup();
+    keys
+}
+
+fn yacine_bein_category_rank(name: &str) -> Option<u8> {
+    let upper = name.to_ascii_uppercase();
+    if !upper.contains("BEIN") {
+        return None;
+    }
+    if upper.contains("1080") {
+        Some(0)
+    } else if upper.contains("ENTERTAINMENT") {
+        Some(1)
+    } else if upper.contains("720") {
+        Some(2)
+    } else if upper.contains("360") {
+        Some(3)
+    } else if upper.contains("244") {
+        Some(4)
+    } else {
+        Some(5)
+    }
+}
+
+/// Fetch the YacineTV channel identifiers for every beIN entry, keyed by the
+/// canonical names above. Catalog results are short-lived and kept in memory.
+pub(crate) async fn yacine_bein_channels(
+    http: &Arc<dyn HttpClient>,
+) -> Option<HashMap<String, String>> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, HashMap<String, String>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((at, values)) = guard.as_ref() {
+            if at.elapsed() < Duration::from_secs(10 * 60) {
+                return Some(values.clone());
+            }
+        }
+    }
+    for host in catalog_hosts(http).await {
+        let Ok(categories) = request_yacine_on(&host, "/api/categories", true).await else {
+            continue;
+        };
+        let mut packages: Vec<(u8, String)> = categories
+            .get("data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|category| {
+                let name = category.get("name")?.as_str()?;
+                let rank = yacine_bein_category_rank(name)?;
+                let id = value_string(category.get("id"))?;
+                Some((rank, id))
+            })
+            .collect();
+        packages.sort_by_key(|(rank, _)| *rank);
+        if packages.is_empty() {
+            continue;
+        }
+        let mut found = HashMap::new();
+        let mut answered = false;
+        for (_, package_id) in packages {
+            let path = format!("/api/categories/{package_id}/channels");
+            let Ok(channels) = request_yacine_on(&host, &path, true).await else {
+                continue;
+            };
+            answered = true;
+            for channel in channels
+                .get("data")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(name) = channel.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(id) = value_string(channel.get("id")) else {
+                    continue;
+                };
+                for key in yacine_bein_keys(name) {
+                    found.entry(key).or_insert_with(|| id.clone());
+                }
+            }
+        }
+        if answered && !found.is_empty() {
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some((Instant::now(), found.clone()));
+            }
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub(crate) async fn yacine_bein_channel_id(
+    http: &Arc<dyn HttpClient>,
+    channel_name: &str,
+) -> Option<String> {
+    let channels = yacine_bein_channels(http).await?;
+    yacine_bein_keys(channel_name)
+        .into_iter()
+        .find_map(|key| channels.get(&key).filter(|id| !id.is_empty()).cloned())
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct YacineChannelStream {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub dash: bool,
+}
+
+pub(crate) fn yacine_channel_id(raw: &str) -> Option<&str> {
+    raw.strip_prefix("yacine://channel/").filter(|id| {
+        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+fn put_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if name.is_empty() || value.is_empty() || name.contains(['\r', '\n', ':']) || value.contains(['\r', '\n']) {
+        return;
+    }
+    if let Some(existing) = headers
+        .iter_mut()
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
+    {
+        existing.1 = value.to_string();
+    } else {
+        headers.push((name.to_string(), value.to_string()));
+    }
+}
+
+fn parse_yacine_channel_stream(value: &Value, default_ua: &str) -> Option<YacineChannelStream> {
+    let items = value.get("data")?.as_array()?;
+    for item in items {
+        let url = item.get("url").and_then(Value::as_str)?.trim();
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            continue;
+        }
+        let url_type = item
+            .get("url_type")
+            .and_then(|value| {
+                value
+                    .as_u64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+            })
+            .unwrap_or(1);
+        if !matches!(url_type, 1 | 3) {
+            continue;
+        }
+        if item
+            .get("drm")
+            .is_some_and(|drm| !drm.is_null() && drm.as_bool() != Some(false))
+        {
+            continue;
+        }
+        let mut headers = Vec::new();
+        if let Some(map) = item.get("headers").and_then(Value::as_object) {
+            for (name, value) in map {
+                if let Some(value) = value.as_str() {
+                    put_header(&mut headers, name, value);
+                }
+            }
+        }
+        let has = |headers: &[(String, String)], wanted: &str| {
+            headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
+        };
+        if !has(&headers, "Referer") {
+            if let Some(referer) = item.get("referer").and_then(Value::as_str) {
+                put_header(&mut headers, "Referer", referer.trim());
+            }
+        }
+        if !has(&headers, "User-Agent") {
+            if let Some(agent) = item.get("user_agent").and_then(Value::as_str) {
+                put_header(&mut headers, "User-Agent", agent.trim());
+            } else {
+                put_header(&mut headers, "User-Agent", default_ua);
+            }
+        }
+        let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+        return Some(YacineChannelStream {
+            url: url.to_string(),
+            headers,
+            dash: path.ends_with(".mpd"),
+        });
+    }
+    None
+}
+
+pub(crate) async fn yacine_channel_stream(
+    http: &Arc<dyn HttpClient>,
+    channel_id: &str,
+) -> Result<YacineChannelStream> {
+    if channel_id.is_empty() || !channel_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        bail!("identifiant de chaîne YacineTV invalide");
+    }
+    let mut last = None;
+    for host in playback_hosts(http).await {
+        let path = format!("/api/channel/{channel_id}");
+        // The provider rotates both the API host and the media edge. A
+        // descriptor can answer while its edge refuses, so ask again for a
+        // fresh descriptor before giving up on this host.
+        for _ in 0..4 {
+            match request_yacine_on(&host, &path, false).await {
+                Ok(value) => {
+                    let Some(stream) = parse_yacine_channel_stream(&value, UA) else {
+                        last = Some(anyhow!("flux YacineTV illisible"));
+                        continue;
+                    };
+                    let pairs: Vec<(&str, &str)> = stream
+                        .headers
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), value.as_str()))
+                        .collect();
+                    match tokio::time::timeout(
+                        Duration::from_secs(6),
+                        http.get_with_headers(&stream.url, &pairs),
+                    )
+                    .await
+                    {
+                        Ok(Ok(answer))
+                            if answer.status == 200
+                                && (answer.body.contains("#EXTM3U")
+                                    || answer.body.contains("<MPD")) =>
+                        {
+                            remember_host(&host);
+                            return Ok(stream);
+                        }
+                        Ok(Ok(answer)) => {
+                            last = Some(anyhow!(
+                                "flux YacineTV refusé (HTTP {})",
+                                answer.status
+                            ));
+                        }
+                        Ok(Err(error)) => last = Some(anyhow!("flux YacineTV: {error}")),
+                        Err(_) => last = Some(anyhow!("flux YacineTV: délai dépassé")),
+                    }
+                }
+                Err(error) => {
+                    last = Some(error);
+                    break;
+                }
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow!("flux YacineTV indisponible")))
 }
 
 /// The order to try the streams in. "Multi" is the official feed and holds
@@ -1138,6 +1508,80 @@ mod tests {
         let mut names = ["Low", "SD", "HD", "4K", "Multi"];
         names.sort_by_key(|name| stream_rank(name));
         assert_eq!(names, ["Multi", "4K", "HD", "SD", "Low"]);
+    }
+
+    #[test]
+    fn yacine_bein_names_match_with_or_without_sports_or_suffixes() {
+        let keys = |name: &str| yacine_bein_keys(name);
+        assert_eq!(keys("beIN SPORTS 2"), ["2"]);
+        assert_eq!(keys("beIN XTRA 1"), ["XTRA 1"]);
+        assert_eq!(keys("beIN SPORTS XTRA 1"), ["XTRA 1"]);
+        assert_eq!(keys("beIN SPORTS NEWS"), ["NEWS"]);
+        assert_eq!(keys("beIN English 2"), ["ENGLISH 2"]);
+        assert_eq!(keys("beIN SPORTS MAX 2"), ["MAX 2"]);
+        assert_eq!(keys("beIN Movies 1"), ["MOVIES 1"]);
+        assert_eq!(keys("beIN MOVIES 1 PREMIERE"), ["MOVIES 1 PREMIERE", "MOVIES 1"]);
+        assert_eq!(keys("beIN SPORTS QATAR"), ["QATAR", ""]);
+        assert_eq!(keys("beIN SPORTS"), [""]);
+        assert_eq!(yacine_bein_category_rank("beIN SPORTS (1080P)"), Some(0));
+        assert_eq!(yacine_bein_category_rank("beIN SPORTS (720P)"), Some(2));
+        assert_eq!(yacine_bein_category_rank("beIN ENTERTAINMENT"), Some(1));
+        assert_eq!(yacine_bein_category_rank("MBC CHANNELS"), None);
+    }
+
+    #[test]
+    fn parses_a_playable_yacine_channel_with_its_headers() {
+        let value = serde_json::json!({
+            "data": [{
+                "url": "https://media.example/bein2/index.m3u8",
+                "url_type": 3,
+                "drm": null,
+                "headers": {"Referer": "https://ref.example/"},
+                "user_agent": "PlaybackAgent/1"
+            }]
+        });
+        let stream = parse_yacine_channel_stream(&value, UA).expect("playable stream");
+        assert_eq!(stream.url, "https://media.example/bein2/index.m3u8");
+        assert!(!stream.dash);
+        assert!(stream
+            .headers
+            .contains(&("Referer".into(), "https://ref.example/".into())));
+        assert!(stream
+            .headers
+            .contains(&("User-Agent".into(), "PlaybackAgent/1".into())));
+
+        let protected = serde_json::json!({
+            "data": [
+                {"url": "https://media.example/drm.mpd", "url_type": 3, "drm": {"scheme": "cenc"}},
+                {"url": "https://media.example/web", "url_type": 2}
+            ]
+        });
+        assert!(parse_yacine_channel_stream(&protected, UA).is_none());
+    }
+
+    #[test]
+    fn yacine_markers_only_accept_numeric_channel_ids() {
+        assert_eq!(yacine_channel_id("yacine://channel/8580808011866035670"), Some("8580808011866035670"));
+        assert_eq!(yacine_channel_id("yacine://channel/abc"), None);
+        assert_eq!(yacine_channel_id("https://example.test/live.m3u8"), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "live: YacineTV beIN catalog and playback"]
+    async fn live_yacine_bein2_smoke() {
+        let http: Arc<dyn HttpClient> = Arc::new(WreqHttpClient::new().expect("http"));
+        let id = yacine_bein_channel_id(&http, "beIN SPORTS 2")
+            .await
+            .expect("beIN SPORTS 2 in YacineTV catalog");
+        let stream = yacine_channel_stream(&http, &id).await.expect("beIN SPORTS 2 stream");
+        assert!(stream.url.starts_with("http"));
+        assert!(!stream.url.is_empty());
+        assert!(stream
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("User-Agent")));
+        let heights = heights_of(&stream.url, &stream.headers).await.unwrap();
+        eprintln!("beIN SPORTS 2 YacineTV picture: {heights:?}");
     }
 
     #[tokio::test]
