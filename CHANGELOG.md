@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.4.5 — beIN Sports 2 rétabli et 480 fantôme corrigé
+
+### FreeFlix CLI App
+
+- **beIN Sports 2** : quand YacineTV ne répond pas, FreeFlix teste les sources existantes et n’affiche que celles qui répondent réellement, soit les flux vérifiés **1080p** et **480p** de beIN Sports 2 ; les liens morts sont écartés.
+- **480 fantôme** : la mesure de qualité garde toute l’adresse du flux, y compris sa query. Un flux FHD ne réutilise plus la mesure 480p d’un autre flux et affiche sa vraie qualité **1080p**.
+- **Qualités** : les chaînes beIN Qatar gardent YacineTV en priorité ; en secours, seules les qualités réellement lisibles sont proposées.
+
 ## 3.4.4 — beIN Qatar sur YacineTV et téléchargements par lecteur
 
 ### FreeFlix CLI App

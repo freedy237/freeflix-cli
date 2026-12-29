@@ -1738,21 +1738,29 @@ fn with_yacine_source(
 }
 
 async fn runtime_sources(http: &Arc<dyn HttpClient>, channel: &LiveTvChannel) -> Vec<LiveTvSource> {
-    if is_qatar_bein_channel(channel)
-        && !channel
+    if is_qatar_bein_channel(channel) {
+        if channel
             .sources
             .iter()
             .any(|source| crate::live::yacine_channel_id(&source.url).is_some())
-    {
-        if let Ok(Some(id)) = tokio::time::timeout(
+        {
+            return channel
+                .sources
+                .iter()
+                .filter(|source| crate::live::yacine_channel_id(&source.url).is_some())
+                .cloned()
+                .collect();
+        }
+        match tokio::time::timeout(
             Duration::from_secs(6),
             crate::live::yacine_bein_channel_id(http, &channel.name),
         )
         .await
         {
-            // The verified YacineTV stream is the reference. The provider's
-            // old Reezn links are only asked if this one does not answer.
-            return vec![yacine_marker_source(&id)];
+            // The verified YacineTV stream is the reference; its old Reezn
+            // links are only asked when this one does not answer.
+            Ok(Some(id)) => return vec![yacine_marker_source(&id)],
+            _ => return channel.sources.clone(),
         }
     }
     channel.sources.clone()
@@ -1818,14 +1826,12 @@ pub(crate) async fn qualities(
         }
         return result;
     }
-    // YacineTV is the verified reference. Only when it is unavailable do we
-    // ask the historical sources, so a wrong legacy feed can never sit beside
-    // the verified picture.
+    // YacineTV is the verified reference. When its stream is unavailable, the
+    // existing sources are probed so only the ones that answer are shown.
     if had_yacine {
         let legacy = channel.sources.clone();
         if !legacy.is_empty() {
-            let (found_legacy, fallback_legacy) =
-                probe_sources(http, channel, legacy).await;
+            let (found_legacy, fallback_legacy) = probe_sources(http, channel, legacy).await;
             if !found_legacy.is_empty() {
                 return named(found_legacy);
             }

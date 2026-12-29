@@ -895,11 +895,18 @@ pub(crate) async fn heights_of(url: &str, headers: &[(String, String)]) -> Resul
 const MEASURE_LIFETIME: Duration = Duration::from_secs(3 * 60);
 const MEASURE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Query parameters can name the channel itself, not just the session token:
+/// stripping them made an FHD feed reuse the 480p measure of another feed on
+/// the same path. Keep the whole address for that cache.
+fn measured_key(url: &str) -> String {
+    url.to_string()
+}
+
 /// Heights of the pictures sent now; none when the stream answers but cannot be
 /// read, an error when it does not answer.
 async fn measured_heights(stream: &LiveStream) -> Result<Vec<u32>> {
     static KNOWN: Mutex<Vec<(String, Instant, Vec<u32>)>> = Mutex::new(Vec::new());
-    let place = address(&stream.url);
+    let place = measured_key(&stream.url);
     if let Ok(mut known) = KNOWN.lock() {
         known.retain(|(_, at, _)| at.elapsed() < MEASURE_LIFETIME);
         if let Some((_, _, heights)) = known.iter().find(|(url, _, _)| *url == place) {
@@ -1564,6 +1571,14 @@ mod tests {
         assert_eq!(yacine_channel_id("yacine://channel/8580808011866035670"), Some("8580808011866035670"));
         assert_eq!(yacine_channel_id("yacine://channel/abc"), None);
         assert_eq!(yacine_channel_id("https://example.test/live.m3u8"), None);
+    }
+
+    #[test]
+    fn measured_cache_keeps_the_channel_query() {
+        assert_ne!(
+            measured_key("https://redperch.space/dramacardinalv2.php?id=one"),
+            measured_key("https://redperch.space/dramacardinalv2.php?id=two"),
+        );
     }
 
     #[tokio::test]
