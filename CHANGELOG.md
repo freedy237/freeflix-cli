@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.4.6 — lecture YacineTV réparée et secours vidéo fiable
+
+### FreeFlix CLI App
+
+- **YacineTV** : une qualité n’est plus annoncée sur la seule réponse du catalogue. FreeFlix vérifie que le flux contient réellement une piste vidéo ; si YacineTV ne sert que l’audio ou annonce des qualités sans image, les sources FreeFlix vérifiées prennent le relais.
+- **Proxy du direct** : les playlists live sont limitées aux derniers segments encore disponibles, les listes et segments sont retentés en cas de 502/503 passager, et un segment disparu est remplacé par le bord live au lieu de bloquer la lecture.
+- **beIN Qatar** : les chaînes beIN Sports 1 à 8 retrouvent une lecture vidéo réelle via les sources de secours vérifiées quand YacineTV est incomplet ; les qualités sans image ne sont plus proposées.
+
 ## 3.4.5 — beIN Sports 2 rétabli et 480 fantôme corrigé
 
 ### FreeFlix CLI App

@@ -214,7 +214,73 @@ fn register(
     key
 }
 
+/// How many live pieces are kept in a media playlist. YacineTV still lists
+/// old pieces at the front of its lists; they have already disappeared from
+/// the edge and answer 502/404, while mpv tries to start on them. Serving only
+/// the fresh tail avoids handing the player dead pieces at all.
+const LIVE_TAIL: usize = 3;
+
+fn trim_live_tail(body: &str) -> String {
+    if body.contains("#EXT-X-STREAM-INF") || body.contains("#EXT-X-ENDLIST") {
+        return body.to_string();
+    }
+    let lines: Vec<&str> = body.lines().collect();
+    let Some(first_segment) = lines
+        .iter()
+        .position(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty() && !trimmed.starts_with('#')
+        })
+    else {
+        return body.to_string();
+    };
+    let header_end = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("#EXTINF"))
+        .unwrap_or(first_segment);
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for line in &lines[header_end..] {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        current.push(line);
+        if !trimmed.starts_with('#') {
+            blocks.push(std::mem::take(&mut current));
+        }
+    }
+    if blocks.len() <= LIVE_TAIL {
+        return body.to_string();
+    }
+    let drop = blocks.len() - LIVE_TAIL;
+    let mut out = String::with_capacity(body.len());
+    for line in &lines[..header_end] {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            if let Ok(sequence) = rest.trim().parse::<u64>() {
+                out.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{}\n", sequence + drop as u64));
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    for block in blocks.into_iter().skip(drop) {
+        for line in block {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 fn rewrite_playlist(session: &Session, base: &str, body: &str) -> Result<String> {
+    let cleaned = trim_live_tail(body);
+    let body = cleaned.as_str();
     let base_url = url::Url::parse(base)?;
     let master = body.contains("#EXT-X-STREAM-INF");
     let fragmented = body.contains("#EXT-X-MAP");
@@ -306,23 +372,34 @@ async fn fetch_playlist(
     headers: &[(String, String)],
 ) -> Result<(String, String)> {
     let pairs = header_pairs(headers);
-    let response = match http.get_with_headers(url, &pairs).await {
-        Ok(response) if response.status < 400 => response,
-        // These hosts often miss one request and answer the next.
-        _ => {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            http.get_with_headers(url, &pairs).await?
+    let mut last: Option<anyhow::Error> = None;
+    for attempt in 0..3 {
+        match http.get_with_headers(url, &pairs).await {
+            Ok(response) if response.status == 200 => {
+                let final_url = if response.final_url.is_empty() {
+                    url.to_string()
+                } else {
+                    response.final_url
+                };
+                return Ok((response.body, final_url));
+            }
+            Ok(response) if response.status < 400 => {
+                last = Some(anyhow!("upstream HTTP {}", response.status));
+            }
+            Ok(response) => {
+                last = Some(Refusal(response.status).into());
+            }
+            Err(error) => {
+                last = Some(anyhow!(error));
+            }
         }
-    };
-    if response.status != 200 {
-        return Err(Refusal(response.status).into());
+        // These hosts often miss one request and answer the next: a short
+        // pause often turns a 502/503 into the live list.
+        if attempt < 2 {
+            tokio::time::sleep(Duration::from_millis(250 * (attempt as u64 + 1))).await;
+        }
     }
-    let final_url = if response.final_url.is_empty() {
-        url.to_string()
-    } else {
-        response.final_url
-    };
-    Ok((response.body, final_url))
+    Err(last.unwrap_or_else(|| anyhow!("upstream unavailable")))
 }
 
 /// The list as it was sent a moment ago, when it is still current.
@@ -410,11 +487,18 @@ async fn open_piece(
     if let Some(range) = range {
         pairs.push(("Range", range));
     }
-    let response = tokio::time::timeout(STALL, http.open(url, &pairs)).await;
-    response
-        .ok()?
-        .ok()
-        .filter(|response| matches!(response.status, 200 | 206))
+    for attempt in 0..2 {
+        let response = tokio::time::timeout(STALL, http.open(url, &pairs)).await;
+        if let Ok(Ok(response)) = response {
+            if matches!(response.status, 200 | 206) {
+                return Some(response);
+            }
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    None
 }
 
 async fn open_segment(
@@ -439,13 +523,24 @@ async fn open_segment(
     } else {
         item.parent.as_str()
     };
-    let candidates = fresh_segments(http, session, parent).await;
+    let mut candidates = fresh_segments(http, session, parent).await;
     let same = candidates
-        .into_iter()
-        .find(|url| *url != item.url && piece_name(url) == piece_name(&item.url));
-    if let Some(url) = same {
+        .iter()
+        .position(|url| *url != item.url && piece_name(url) == piece_name(&item.url));
+    if let Some(index) = same {
+        let url = candidates.remove(index);
         if let Some(response) = open_piece(http, session, &url, None).await {
             return Ok(response);
+        }
+    }
+    // The requested piece may have fallen off the live edge: give the
+    // player a fresh tail piece instead of a permanent 502, so the picture
+    // starts at the live edge and the next playlist is current again.
+    for url in candidates.iter().rev().take(LIVE_TAIL) {
+        if url != &item.url {
+            if let Some(response) = open_piece(http, session, url, None).await {
+                return Ok(response);
+            }
         }
     }
     bail!("upstream segment unavailable")
@@ -891,7 +986,24 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_piece_is_never_replaced_by_another() {
+    fn live_lists_keep_only_the_fresh_tail() {
+        let list = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:3754\n\
+                    #EXTINF:6,\n1.ts\n#EXTINF:6,\n2.ts\n#EXTINF:6,\n3.ts\n\
+                    #EXTINF:6,\n4.ts\n#EXTINF:6,\n5.ts\n";
+        let trimmed = trim_live_tail(list);
+        assert!(trimmed.contains("#EXT-X-MEDIA-SEQUENCE:3756"), "{trimmed}");
+        let pieces: Vec<&str> = trimmed
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        assert_eq!(pieces, vec!["3.ts", "4.ts", "5.ts"]);
+        let complete = format!("{list}#EXT-X-ENDLIST\n");
+        assert_eq!(trim_live_tail(&complete), complete);
+    }
+
+    #[test]
+    fn a_missing_piece_falls_back_to_the_live_edge() {
         let site = site(|path| match path {
             "/live.m3u8" => Some("#EXTM3U\n#EXTINF:6,\n1.ts?t=new\n#EXTINF:6,\n9.ts?t=new\n".into()),
             "/1.ts?t=new" => Some("one".into()),
@@ -907,9 +1019,11 @@ mod tests {
             let key = register(&mut found.state.lock().unwrap(), url, Kind::Segment, &parent, false);
             local_get(&local.replace("index.m3u8", &key))
         };
-        // Signed again: the same piece. Gone: nothing else in its place.
+        // Signed again: the same piece. Gone: a fresh live piece starts the picture.
         assert_eq!(ask("1.ts?t=old").1, b"one");
-        assert!(ask("5.ts?t=old").0.starts_with("HTTP/1.1 502"));
+        let (head, body) = ask("5.ts?t=old");
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert_eq!(body, b"nine");
     }
 
     #[test]

@@ -1467,6 +1467,9 @@ pub(crate) async fn resolve_stream(
 ) -> Result<ResolvedStream> {
     if let Some(channel_id) = crate::live::yacine_channel_id(raw_url) {
         let stream = crate::live::yacine_channel_stream(http, channel_id).await?;
+        if !crate::live::yacine_stream_has_video(http, &stream).await {
+            bail!("flux YacineTV sans vidéo");
+        }
         let headers = merge_headers(base_headers, &stream.headers);
         return Ok(ResolvedStream {
             url: stream.url,
@@ -1831,14 +1834,10 @@ pub(crate) async fn qualities(
     if had_yacine {
         let legacy = channel.sources.clone();
         if !legacy.is_empty() {
-            let (found_legacy, fallback_legacy) = probe_sources(http, channel, legacy).await;
-            if !found_legacy.is_empty() {
-                return named(found_legacy);
-            }
-            if fallback.is_empty() {
-                return named(fallback_legacy);
-            }
+            let (found_legacy, _) = probe_sources(http, channel, legacy).await;
+            return named(found_legacy);
         }
+        return Vec::new();
     }
     named(fallback)
 }

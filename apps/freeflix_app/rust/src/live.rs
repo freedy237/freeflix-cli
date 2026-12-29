@@ -591,6 +591,158 @@ pub(crate) async fn yacine_channel_stream(
     Err(last.unwrap_or_else(|| anyhow!("flux YacineTV indisponible")))
 }
 
+/// Whether a transport stream piece carries at least one video PES packet.
+/// The provider sometimes announces video renditions in the master playlist
+/// while the media edge only serves audio and timed metadata: the qualities
+/// look fine, then the player never gets a picture.
+fn ts_has_video_pes(data: &[u8]) -> bool {
+    let mut offset = 0;
+    while offset + 188 <= data.len() {
+        let packet = &data[offset..offset + 188];
+        if packet[0] != 0x47 {
+            return false;
+        }
+        if packet[1] & 0x40 != 0 {
+            let control = (packet[3] >> 4) & 3;
+            let mut start = 4;
+            if control == 2 || control == 3 {
+                let adaptation = packet.get(4).copied().unwrap_or(0) as usize;
+                start += 1 + adaptation;
+            }
+            if let Some(payload) = packet.get(start..) {
+                if payload.len() >= 4
+                    && payload[0] == 0
+                    && payload[1] == 0
+                    && payload[2] == 1
+                    && (0xE0..=0xEF).contains(&payload[3])
+                {
+                    return true;
+                }
+            }
+        }
+        offset += 188;
+    }
+    false
+}
+
+fn segment_has_video(data: &[u8]) -> bool {
+    if data.len() >= 188 && data[0] == 0x47 {
+        return ts_has_video_pes(data);
+    }
+    picture_size(data).is_some()
+}
+
+async fn yacine_segment_has_video(url: &str, headers: &[(String, String)]) -> bool {
+    let Ok(http) = WreqHttpClient::application_ipv4(UA) else {
+        return false;
+    };
+    let pairs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let Ok(Ok(mut response)) =
+        tokio::time::timeout(Duration::from_secs(6), http.open(url, &pairs)).await
+    else {
+        return false;
+    };
+    if !matches!(response.status, 200 | 206) {
+        return false;
+    }
+    let mut data = Vec::new();
+    while data.len() < 128 * 1024 {
+        match tokio::time::timeout(Duration::from_secs(4), response.chunk()).await {
+            Ok(Ok(Some(piece))) => {
+                data.extend(piece);
+                if segment_has_video(&data) {
+                    return true;
+                }
+            }
+            _ => break,
+        }
+    }
+    segment_has_video(&data)
+}
+
+async fn yacine_media_has_video(
+    base: &str,
+    body: &str,
+    headers: &[(String, String)],
+) -> bool {
+    let Ok(base) = url::Url::parse(base) else {
+        return false;
+    };
+    let segments: Vec<String> = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| base.join(line).ok().map(|url| url.to_string()))
+        .collect();
+    for segment in segments.iter().rev().take(2) {
+        if yacine_segment_has_video(segment, headers).await {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) async fn yacine_stream_has_video(
+    http: &Arc<dyn HttpClient>,
+    stream: &YacineChannelStream,
+) -> bool {
+    if stream.dash {
+        return true;
+    }
+    let pairs: Vec<(&str, &str)> = stream
+        .headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let Ok(Ok(master)) =
+        tokio::time::timeout(Duration::from_secs(6), http.get_with_headers(&stream.url, &pairs))
+            .await
+    else {
+        return false;
+    };
+    if master.status != 200 || !master.body.contains("#EXTM3U") {
+        return false;
+    }
+    let Ok(base) = url::Url::parse(&stream.url) else {
+        return false;
+    };
+    let mut variants = Vec::new();
+    let mut expect_variant = false;
+    for line in master.body.lines().map(str::trim) {
+        if line.starts_with("#EXT-X-STREAM-INF") {
+            expect_variant = true;
+        } else if expect_variant && !line.is_empty() && !line.starts_with('#') {
+            if let Ok(variant) = base.join(line) {
+                variants.push(variant.to_string());
+            }
+            expect_variant = false;
+        }
+    }
+    if variants.is_empty() {
+        return yacine_media_has_video(&stream.url, &master.body, &stream.headers).await;
+    }
+    for variant in variants.into_iter().take(2) {
+        let Ok(Ok(media)) = tokio::time::timeout(
+            Duration::from_secs(6),
+            http.get_with_headers(&variant, &pairs),
+        )
+        .await
+        else {
+            continue;
+        };
+        if media.status != 200 || !media.body.contains("#EXTM3U") {
+            continue;
+        }
+        if yacine_media_has_video(&variant, &media.body, &stream.headers).await {
+            return true;
+        }
+    }
+    false
+}
+
 /// The order to try the streams in. "Multi" is the official feed and holds
 /// when the others are overloaded.
 fn stream_rank(name: &str) -> u8 {
@@ -1579,6 +1731,21 @@ mod tests {
             measured_key("https://redperch.space/dramacardinalv2.php?id=one"),
             measured_key("https://redperch.space/dramacardinalv2.php?id=two"),
         );
+    }
+
+    #[test]
+    fn audio_only_transport_stream_is_not_a_video_stream() {
+        let packet = |stream_id: u8| {
+            let mut packet = vec![0u8; 188];
+            packet[0] = 0x47;
+            packet[1] = 0x40;
+            packet[2] = 0x01;
+            packet[3] = 0x10;
+            packet[4..8].copy_from_slice(&[0, 0, 1, stream_id]);
+            packet
+        };
+        assert!(!segment_has_video(&packet(0xC0)));
+        assert!(segment_has_video(&packet(0xE0)));
     }
 
     #[tokio::test]

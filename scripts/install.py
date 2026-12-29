@@ -299,7 +299,7 @@ HEADER = r"""
 """
 
 # Keep in sync with pyproject.toml `[project] version`.
-VERSION = "3.4.5"
+VERSION = "3.4.6"
 
 
 def _usage():
