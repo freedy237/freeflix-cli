@@ -17,6 +17,7 @@ from .anime_sama import anime_sama
 from . import goldenanime
 from ..i18n import t
 from ..icons import icon
+from ..skip import episode_number
 
 
 def handle_anilist_continue():
@@ -24,6 +25,7 @@ def handle_anilist_continue():
     token = tracker.get_anilist_token()
     if not token:
         print_error(t("Please configure your AniList token in Settings > AniList first."))
+        pause()
         return
 
     anilist_client.set_token(token)
@@ -32,12 +34,17 @@ def handle_anilist_continue():
     # Needs user ID first
     user = anilist_client.validate_token()
     if not user:
-        print_error(t("Invalid AniList token."))
+        # The reason was told just above; the token may be fine, and the
+        # connection down.
+        if anilist_client.last_status in (400, 401, 403):
+            print_error(t("Invalid AniList token."))
+        pause()
         return
 
     entries = anilist_client.get_user_watching(user["id"])
     if not entries:
         print_warning(t("No anime currently watching found on AniList."))
+        pause()
         return
 
     # Selection list WITH sixel posters, like the regular source flows.
@@ -130,26 +137,35 @@ def _anilist_target_season(media_title, romaji_title):
     return None
 
 
+def _search(query):
+    """Results of Anime-Sama, [] when it does not answer."""
+    try:
+        return anime_sama.search(query)
+    except Exception as e:
+        print_warning(f"{t('Search failed (network/source issue):')} {type(e).__name__}")
+        return []
+
+
 def _anilist_anime_sama_flow(media_title, romaji_title, media_id, next_episode_num):
     """Anime-Sama leg of 'Continue from AniList', with a one-level Back stack."""
     anime_sama.get_website_url()
     cleaned_title = clean_title(media_title)
 
     print_info(f"{t('Searching for')} '{media_title}' {t('on Anime-Sama')}...")
-    results = anime_sama.search(media_title)
+    results = _search(media_title)
     if not results and cleaned_title != media_title:
         print_info(f"{t('No results for full title. Trying cleaned:')} '{cleaned_title}'...")
-        results = anime_sama.search(cleaned_title)
+        results = _search(cleaned_title)
     if not results and romaji_title and romaji_title != media_title:
         print_warning(
             f"{t('No results for English title. Trying Romaji:')} '{romaji_title}'..."
         )
-        results = anime_sama.search(romaji_title)
+        results = _search(romaji_title)
     if not results:
         cleaned_romaji = clean_title(romaji_title)
         if cleaned_romaji and cleaned_romaji != romaji_title:
             print_info(f"{t('Trying cleaned Romaji:')} '{cleaned_romaji}'...")
-            results = anime_sama.search(cleaned_romaji)
+            results = _search(cleaned_romaji)
 
     if not results:
         print_warning(t("No results found on Anime-Sama."))
@@ -162,13 +178,15 @@ def _anilist_anime_sama_flow(media_title, romaji_title, media_id, next_episode_n
         manual_query = get_user_input(t("Enter search query"))
         if not manual_query:
             return
-        results = anime_sama.search(manual_query)
+        results = _search(manual_query)
         if not results:
             print_error(t("Still no results found."))
+            pause()
             return
 
     target_season_num = _anilist_target_season(media_title, romaji_title)
     from .playback import go_to_next, play_episode_flow
+    from ..player_manager import episode_badges
 
     previews = [
         make_preview(
@@ -271,8 +289,7 @@ def _anilist_anime_sama_flow(media_title, romaji_title, media_id, next_episode_n
                 # Default cursor on the episode AniList says comes next.
                 start_ep_idx = 0
                 for i, ep in enumerate(episodes):
-                    m = re.search(r"(\d+)", ep.title)
-                    if m and int(m.group(1)) == next_episode_num:
+                    if episode_number(ep.title) == next_episode_num:
                         start_ep_idx = i
                         break
 
@@ -286,9 +303,9 @@ def _anilist_anime_sama_flow(media_title, romaji_title, media_id, next_episode_n
                     selected_episode = episodes[ep_idx]
 
                     def _anilist_update(ep=selected_episode):
-                        m = re.search(r"(\d+)", ep.title)
-                        if m and anilist_client.update_progress(
-                                media_id, int(m.group(1))):
+                        number = episode_number(ep.title)
+                        if number and anilist_client.update_progress(
+                                media_id, number):
                             print_success(t("AniList updated!"))
 
                     success = play_episode_flow(
@@ -311,7 +328,8 @@ def _anilist_anime_sama_flow(media_title, romaji_title, media_id, next_episode_n
                     # Back from the players, or the episode finished: show the
                     # episode list (one level up) so the flow stays coherent.
                     chosen = select_from_list(
-                        [e.title for e in episodes] + [t("← Back")],
+                        [e.title + episode_badges(series.title, season.title, e.title)
+                         for e in episodes] + [t("← Back")],
                         f"{icon('tv')} {t('Select Episode:')}",
                         default_index=min(ep_idx, len(episodes) - 1),
                         clear_on_back=False, inline=True,

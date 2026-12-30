@@ -401,11 +401,14 @@ async fn search_goldenms(
     query: &str,
 ) -> Result<Vec<SearchHit>> {
     let (movies, series) = tokio::join!(
-        cinemeta::search(http, query, true),
-        cinemeta::search(http, query, false)
+        cinemeta::try_search(http, query, true),
+        cinemeta::try_search(http, query, false)
     );
+    if movies.is_none() && series.is_none() {
+        return Err(anyhow!("le catalogue ne répond pas"));
+    }
     let mut hits = Vec::new();
-    for item in movies {
+    for item in movies.unwrap_or_default() {
         if item.id.is_empty() || item.name.is_empty() {
             continue;
         }
@@ -419,7 +422,7 @@ async fn search_goldenms(
             kind: "movie".to_string(),
         });
     }
-    for item in series {
+    for item in series.unwrap_or_default() {
         if item.id.is_empty() || item.name.is_empty() {
             continue;
         }
@@ -462,6 +465,9 @@ mod live_tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "network: health of every source"]
     async fn every_source_answers() {
+        // Coflix answers at home and says nothing to GitHub's machines: there it
+        // is only a warning, or the check is red every day and nobody reads it.
+        let on_github = std::env::var_os("GITHUB_ACTIONS").is_some();
         let mut silent = Vec::new();
         for (source, title) in [
             ("Anime-Sama", "naruto"),
@@ -472,17 +478,22 @@ mod live_tests {
             ("GoldenMS", "from"),
         ] {
             let mut found = 0;
+            let mut reason = String::from("aucun titre");
             for _ in 0..3 {
-                let hits = search_source_inner(title.into(), source.into(), false).await;
-                found = hits.map_or(0, |hits| hits.len());
+                match search_source_inner(title.into(), source.into(), false).await {
+                    Ok(hits) => found = hits.len(),
+                    Err(error) => reason = error.to_string(),
+                }
                 if found > 0 {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
             eprintln!("SOURCE {source}: {found}");
-            if found == 0 {
-                silent.push(source);
+            if found == 0 && on_github && source == "Coflix" {
+                println!("::warning::Coflix ne répond pas à GitHub ({reason})");
+            } else if found == 0 {
+                silent.push(format!("{source} ({reason})"));
             }
         }
         assert!(silent.is_empty(), "sans réponse : {silent:?}");

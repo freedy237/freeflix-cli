@@ -78,8 +78,23 @@ def _cfg(tmp_path, monkeypatch):
     return sa
 
 
+def test_modernz_of_the_package_needs_no_connection(tmp_path, monkeypatch):
+    sa = _cfg(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(sa, "_download", lambda *a, **k: calls.append(a) or False)
+    monkeypatch.setattr(sa, "print_success", lambda *a, **k: None)
+    monkeypatch.setattr(sa, "print_info", lambda *a, **k: None)
+    assert sa.install_modernz(quiet=True) is True
+    assert calls == []
+    assert (tmp_path / "scripts" / "modernz.lua").stat().st_size > 50_000
+
+
 def test_modernz_is_downloaded_into_the_freeflix_mpv_dir(tmp_path, monkeypatch):
     sa = _cfg(tmp_path, monkeypatch)
+    # A package that came without its copy, except our own script.
+    own = sa._bundled_modernz
+    monkeypatch.setattr(sa, "_bundled_modernz",
+                        lambda dest: dest.name == sa._FF_OSC and own(dest))
     saved = []
 
     def fake_download(url, dest, quiet=False):

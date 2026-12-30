@@ -88,7 +88,16 @@ fn plain_words(text: &str) -> String {
 }
 
 pub(crate) fn episode_number(title: &str) -> Option<u32> {
-    number_after(title, &["episode", "ep."]).or_else(|| numbers(title).next())
+    number_after(title, &["episode", "ep."])
+        .or_else(|| after_season_mark(title))
+        .or_else(|| numbers(title).next())
+}
+
+/// "S02E05": the first number is the one of the season.
+fn after_season_mark(title: &str) -> Option<u32> {
+    static MARK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let mark = MARK.get_or_init(|| regex::Regex::new(r"(?i)\bs\d{1,2}\s?e(\d{1,4})\b").expect("static"));
+    mark.captures(title)?[1].parse().ok()
 }
 
 pub(crate) fn season_number(title: &str) -> Option<u32> {

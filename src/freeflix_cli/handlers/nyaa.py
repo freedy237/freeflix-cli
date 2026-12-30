@@ -3,13 +3,15 @@ Nyaa.si torrent provider for FreeFlix.
 
 Searches nyaa.si (anime-first), lets the user pick a result, then either
 downloads it via aria2c (BitTorrent) or downloads it *while watching*
-(sequential pieces + mpv on the growing file). Output directory is
+(the start first + mpv on the growing file). Output directory is
 ~/Downloads/FreeFlix/Torrents/ (scanned by the Local Downloads browser).
 """
 
 import os
+import re
 import shutil
 import subprocess
+import threading
 import time
 
 from ..cli_utils import (
@@ -79,7 +81,8 @@ def _scope_labels():
 
 
 def _aria2c_path():
-    return shutil.which("aria2c")
+    from ..player_manager import _resolve_tool
+    return _resolve_tool("aria2c")
 
 
 def _format_row(r: dict) -> str:
@@ -89,7 +92,7 @@ def _format_row(r: dict) -> str:
             f"[{trust}] {r['size']:>10}  {r['title']}{dead}")
 
 
-def _base_aria_cmd(magnet: str, sequential: bool = False) -> list:
+def _base_aria_cmd(magnet: str, head: float = 0) -> list:
     # `_aria2c_path()` is None when aria2c is missing. Keep the command a list
     # of STRINGS in that case: callers that forgot the guard would otherwise
     # crash on subprocess/Popen with a None argv element instead of showing the
@@ -116,11 +119,10 @@ def _base_aria_cmd(magnet: str, sequential: bool = False) -> list:
         "--console-log-level=warn",
         f"--dir={TORRENT_DIR}",
     ]
-    if sequential:
-        # Sequential pieces + head priority => playable before completion.
+    if head:
+        # The start of the file first: aria2 knows no fully sequential mode.
         cmd += [
-            "--bt-sequential-download=true",
-            "--bt-prioritize-piece=head=32M,tail=32M",
+            f"--bt-prioritize-piece=head={int(head) >> 20}M,tail={_TAIL >> 20}M",
             "--file-allocation=none",
         ]
     cmd.append(magnet)
@@ -166,10 +168,54 @@ def _new_video_files(since: float):
     return [f for _s, f in found]
 
 
-def _download_and_watch(magnet: str, title: str) -> bool:
-    """Stream-while-downloading: sequential aria2 in background, mpv on the
-    growing file. Stopping the player stops aria2 ; progress is kept in the
-    .aria2 control files and resumes on re-download."""
+def _in_bytes(size: str) -> float:
+    """"1.4 GiB" -> bytes, 0 when unreadable."""
+    found = re.match(r"\s*([\d.]+)\s*([KMGT]?)i?B", str(size or ""), re.I)
+    if not found:
+        return 0.0
+    return float(found.group(1)) * 1024 ** " KMGT".index(found.group(2).upper() or " ")
+
+
+def _in_seconds(eta: str) -> float | None:
+    """"1h2m3s" -> seconds, None when the tool gives none."""
+    parts = dict((unit, int(n)) for n, unit in re.findall(r"(\d+)([dhms])", eta or ""))
+    if not parts:
+        return None
+    return sum(parts.get(u, 0) * k for u, k in
+               (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)))
+
+
+def _can_start(info: dict, head: float, length: float) -> bool:
+    """Whether the player can be opened without catching up the download.
+
+    aria2 brings the head of the file first, then the rest in no order: a
+    player that goes past the head only finds holes. The rest must be there by
+    the time the head has been watched.
+    """
+    if (info.get("frac") or 0) >= 0.99:
+        return True
+    done, total = _in_bytes(info.get("downloaded")), _in_bytes(info.get("total"))
+    left = _in_seconds(info.get("eta"))
+    if not total or left is None:
+        return False
+    head = min(head, total)
+    return done >= head * 1.1 + _TAIL and left <= 0.8 * length * head / total
+
+
+_TAIL = 8 * 1024 * 1024
+#: Length of an episode when the file does not say it.
+_EPISODE = 1300.0
+
+
+def _download_and_watch(magnet: str, title: str, size: str = "") -> bool:
+    """Watch while downloading: aria2 in the background, mpv on the file as
+    soon as the rest will come in time. Closing the player stops aria2; what is
+    there stays, and downloading the same torrent again goes on from it."""
+    from ..cli_utils import console
+    from ..player_manager import _ffprobe_file_info, _mpv_config_args
+    from ..procenv import child_env
+    from ..progress import parse_progress
+
     mpv = None
     try:
         mpv = get_mpv_path()
@@ -180,51 +226,69 @@ def _download_and_watch(magnet: str, title: str) -> bool:
         print_error(t("mpv is not installed (required to watch while downloading)."))
         return False
 
+    os.makedirs(TORRENT_DIR, exist_ok=True)
     t0 = time.time()
-    print_info(t("Starting download (sequential pieces for early playback)..."))
+    # A third first: with that much ahead, the rest arrives in time as soon as
+    # the connection is twice as fast as the video.
+    head = max(64 * 1024 * 1024, _in_bytes(size) * 0.35 or 300 * 1024 * 1024)
+    print_info(t("Starting the download, the start of the video first…"))
     try:
         proc = subprocess.Popen(
-            _base_aria_cmd(magnet, sequential=True),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.STDOUT,
+            _base_aria_cmd(magnet, head=head),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=child_env(),
         )
     except Exception as e:
         print_error(f"{t('Download error:')} {e}")
         return False
 
-    target = None
+    info: dict = {}
+
+    def _read():
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace")
+            if line.lstrip().startswith("[#"):
+                info.update(parse_progress(line))
+
+    reader = threading.Thread(target=_read, daemon=True)
+    reader.start()
+
+    target, length = None, _EPISODE
     try:
-        # Wait for a playable prefix: biggest fresh video file ≥ 25 MB.
-        deadline = time.time() + 180
-        while time.time() < deadline:
-            if proc.poll() is not None:
-                break  # tiny torrent already finished
-            cands = _new_video_files(t0)
-            if cands and os.path.getsize(cands[0]) >= 25 * 1024 * 1024:
-                target = cands[0]
-                if len(cands) > 1:
-                    print_warning(t("Multi-file torrent: playing the largest file."))
-                break
-            time.sleep(2)
+        with console.status(t("fetching metadata…")) as status:
+            while target is None:
+                over = proc.poll() is not None
+                if over and proc.returncode:
+                    print_error(f"aria2c {t('exited with code')} {proc.returncode}")
+                    return False
+                videos = _new_video_files(t0)
+                if videos and (over or _can_start(info, head, length)):
+                    seconds = _ffprobe_file_info(videos[0], timeout=15)[0]
+                    length = seconds or length
+                    if over or _can_start(info, head, length):
+                        target = videos[0]
+                        if len(videos) > 1:
+                            print_warning(t("Multi-file torrent: playing the largest file."))
+                        break
+                if over:
+                    print_warning(t("The download produced no playable file."))
+                    return False
+                if info.get("frac") is not None:
+                    status.update(" · ".join(x for x in (
+                        f"{t('The video opens as soon as the rest can follow')}  "
+                        f"{info['frac'] * 100:.0f}%",
+                        info.get("speed"), info.get("eta")) if x))
+                time.sleep(1)
 
-        if target is None:
-            cands = _new_video_files(t0)
-            if proc.poll() is not None and cands:
-                target = cands[0]  # finished quickly, play the result
-            else:
-                print_warning(t("Not enough data yet — leaving the download running in the foreground."))
-                proc.wait()
-                print_success(f"{t('Torrent download finished:')} {title}")
-                push_toast(f"{t('Torrent download finished:')} {title}", bell=True)
-                return proc.returncode == 0
-
-        print_info(f"{t('Playing (download continues in background):')} {os.path.basename(target)}")
-        print_info(t("(Close the player to stop the download ; progress is kept and resumable)"))
-        try:
-            subprocess.run([mpv, f"--force-media-title={title}", target], check=False)
-        except KeyboardInterrupt:
-            pass
+        if proc.poll() is None:
+            print_info(f"{t('Playing (download continues in background):')} {os.path.basename(target)}")
+            print_info(t("(Close the player to stop the download ; progress is kept and resumable)"))
+        subprocess.run([mpv, *_mpv_config_args(),
+                        f"--force-media-title={title}", target], check=False)
         return True
+    except KeyboardInterrupt:
+        print_info(t("(Re-select the same torrent later to resume an interrupted download)"))
+        return False
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -232,6 +296,8 @@ def _download_and_watch(magnet: str, title: str) -> bool:
                 proc.wait(timeout=10)
             except Exception:
                 proc.kill()
+        reader.join(timeout=1)
+        proc.stdout.close()
 
 
 def handle_nyaa():
@@ -334,7 +400,8 @@ def _nyaa_results_flow(results: list) -> None:
             elif act == 1:
                 _download_torrent(chosen["magnet"], chosen["title"], watch=False)
             elif act == 2:
-                _download_and_watch(chosen["magnet"], chosen["title"])
+                _download_and_watch(chosen["magnet"], chosen["title"],
+                                    size=chosen.get("size", ""))
             elif act == 3:
                 _batch_download(results)
             pause()
@@ -353,9 +420,9 @@ def _batch_download(results: list) -> None:
     if not picked:
         return
     ok, fail = 0, 0
-    for i in picked:
+    for n, i in enumerate(picked):
         r = results[i]
-        print_info(f"\n[{i + 1}/{len(picked)}] {r['title'][:70]}")
+        print_info(f"\n[{n + 1}/{len(picked)}] {r['title'][:70]}")
         if _download_torrent(r["magnet"], r["title"], watch=False):
             ok += 1
         else:

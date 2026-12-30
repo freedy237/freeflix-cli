@@ -71,6 +71,21 @@ def detect_arch() -> str:
 
 
 # ─── GPU detection ────────────────────────────────────────────────────
+def _display_makers(root: str = "/sys/bus/pci/devices") -> set:
+    """PCI maker of each display card; empty when it cannot be read."""
+    found = set()
+    try:
+        for device in os.scandir(root):
+            with open(os.path.join(device.path, "class")) as f:
+                if not f.read().startswith("0x03"):
+                    continue
+            with open(os.path.join(device.path, "vendor")) as f:
+                found.add(f.read().strip())
+    except OSError:
+        return set()
+    return found
+
+
 def detect_gpus() -> Dict[str, bool]:
     """Return flags : nvidia, amd_discrete, intel_integrated, apple_silicon."""
     flags = {
@@ -94,7 +109,13 @@ def detect_gpus() -> Dict[str, bool]:
             pass
 
     if os_name == "linux":
-        if shutil.which("lspci"):
+        # lspci wakes every device of the computer, which takes seconds: the
+        # kernel already knows the makers of the display cards.
+        makers = _display_makers()
+        if makers:
+            flags["amd_discrete"] = "0x1002" in makers
+            flags["intel_integrated"] = "0x8086" in makers
+        elif shutil.which("lspci"):
             try:
                 r = subprocess.run(
                     ["lspci", "-nn"], capture_output=True, text=True, timeout=3,
@@ -1530,9 +1551,7 @@ def _bundled_modernz(dest: Path) -> bool:
     """Install ModernZ from the copy shipped INSIDE the package.
 
     The files are vendored in ``config/`` and packaged as data, so a fresh
-    install and an offline machine both get them without any download. This is
-    also the fallback when the repo copy is not available yet (an unreleased
-    version, or a fork whose main branch does not have it).
+    install and an offline machine both get them without any download.
     """
     try:
         from importlib import resources
@@ -1635,9 +1654,9 @@ def install_modernz(quiet: bool = False) -> bool:
                 print_info(f"  • {dest.name} {t('already installed — kept')}")
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        # Our own script goes with this very version of the package.
-        if (dest.name == _FF_OSC and _bundled_modernz(dest)) \
-                or _download(url, dest, quiet=True) or _bundled_modernz(dest):
+        # The copy of the package goes with this very version, and needs no
+        # connection: the first launch no longer waits for the network.
+        if _bundled_modernz(dest) or _download(url, dest, quiet=True):
             if not quiet:
                 print_success(f"  ✓ {dest.name}")
         else:
@@ -2463,9 +2482,14 @@ def ensure_icon_font_fallback() -> bool:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(_ICON_FALLBACK_XML)
         os.replace(tmp, path)
+        # The rule is read by each program when it starts; only a font that was
+        # just added needs the cache. Rebuilding everything (-f), and waiting
+        # for it, left the very first launch on an empty screen for 20 s.
         try:
-            subprocess.run(["fc-cache", "-f"], capture_output=True,
-                           timeout=60, stdin=subprocess.DEVNULL)
+            subprocess.Popen(
+                ["fc-cache"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
         except Exception:
             pass
         return True

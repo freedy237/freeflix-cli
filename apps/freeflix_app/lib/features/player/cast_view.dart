@@ -20,7 +20,7 @@ class CastChoice {
 Future<CastChoice?> chooseTelevision(BuildContext context) =>
     showModalBottomSheet<CastChoice>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       isScrollControlled: true,
       builder: (_) => const _Televisions(),
     );
@@ -74,7 +74,7 @@ class _TelevisionsState extends State<_Televisions> {
             padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
             child: Row(
               children: [
-                const Icon(Icons.cast_rounded, color: AppColors.accent),
+                Icon(Icons.cast_rounded, color: Look.accent),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -92,7 +92,7 @@ class _TelevisionsState extends State<_Televisions> {
           ),
           for (final device in _devices)
             ListTile(
-              leading: const Icon(Icons.tv_rounded, color: AppColors.accent),
+              leading: Icon(Icons.tv_rounded, color: Look.accent),
               title: Text(device.name),
               subtitle: device.model.isEmpty || device.model == device.name
                   ? null
@@ -237,7 +237,7 @@ class _CastRemoteState extends State<CastRemote> {
         status.phase == CastPhase.connecting ||
         status.phase == CastPhase.loading;
     return ColoredBox(
-      color: AppColors.bg,
+      color: Look.bg,
       child: SafeArea(
         child: Stack(
           children: [
@@ -262,10 +262,10 @@ class _CastRemoteState extends State<CastRemote> {
                           ),
                         )
                       else
-                        const Icon(
+                        Icon(
                           Icons.cast_connected_rounded,
                           size: 64,
-                          color: AppColors.accent,
+                          color: Look.accent,
                         ),
                       const SizedBox(height: 16),
                       Text(
@@ -287,9 +287,7 @@ class _CastRemoteState extends State<CastRemote> {
                             ? tr('Connexion à {0}…', [widget.name])
                             : tr('Sur {0}', [widget.name]),
                         textAlign: TextAlign.center,
-                        style: text.bodyMedium?.copyWith(
-                          color: AppColors.accent,
-                        ),
+                        style: text.bodyMedium?.copyWith(color: Look.accent),
                       ),
                       if (address != null &&
                           status.phase == CastPhase.connecting) ...[
@@ -305,7 +303,7 @@ class _CastRemoteState extends State<CastRemote> {
                           address,
                           textAlign: TextAlign.center,
                           style: text.headlineMedium?.copyWith(
-                            color: AppColors.accent,
+                            color: Look.accent,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -412,7 +410,7 @@ class _CastRemoteState extends State<CastRemote> {
             child: IconButton.filled(
               tooltip: playing ? tr('Pause') : tr('Lecture'),
               style: IconButton.styleFrom(
-                backgroundColor: AppColors.accent,
+                backgroundColor: Look.accent,
                 foregroundColor: Colors.black,
               ),
               onPressed: waiting
@@ -421,11 +419,11 @@ class _CastRemoteState extends State<CastRemote> {
                       (screen) => playing ? screen.pause() : screen.play(),
                     ),
               icon: waiting
-                  ? const SizedBox.square(
+                  ? SizedBox.square(
                       dimension: 26,
                       child: CircularProgressIndicator(
                         strokeWidth: 3,
-                        color: AppColors.accent,
+                        color: Look.accent,
                       ),
                     )
                   : Icon(

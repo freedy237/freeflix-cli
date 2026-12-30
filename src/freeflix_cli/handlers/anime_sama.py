@@ -22,9 +22,13 @@ from ..icons import icon
 from .playback import (
     play_episode_flow, download_episodes_batch, _pick_player_for_batch, go_to_next,
 )
-from ..player_manager import episode_badges, next_episode_asked
-import re
+from ..player_manager import episode_badges
+from ..skip import episode_number, find_episode
 import threading
+
+
+#: Seasons the viewer did not want to link: not asked again after each episode.
+_NOT_LINKED: set = set()
 
 
 def _update_anilist_progress(series, season, selected_episode):
@@ -33,15 +37,14 @@ def _update_anilist_progress(series, season, selected_episode):
     if not anilist_token:
         return
 
-    # Try to extract episode number
-    episode_num = 1
-    match = re.search(r"(\d+)", selected_episode.title)
-    if match:
-        episode_num = int(match.group(1))
+    # "Top 10 Ep 5" is the 5th.
+    episode_num = episode_number(selected_episode.title) or 1
 
     # Check if we have a mapping
     media_id = tracker.get_anilist_mapping("Anime-Sama", series.title, season.title)
 
+    if not media_id and (series.title, season.title) in _NOT_LINKED:
+        return
     if not media_id:
         # Ask user if they want to link
         link_choice = select_from_list(
@@ -70,6 +73,8 @@ def _update_anilist_progress(series, season, selected_episode):
                     )
             else:
                 print_warning(t("No matches found on AniList."))
+        if not media_id:
+            _NOT_LINKED.add((series.title, season.title))
 
     if media_id:
         # Update progress with overflow detection
@@ -438,7 +443,7 @@ def _follow_latest_episode(series) -> None:
         episodes = season.episodes.get(lang) or []
         if not episodes:
             continue
-        if season_access is ordered[0] and len(ordered) > 1:
+        if season_access is not ordered[0]:
             # Newest season is announced but still empty → be explicit.
             print_info(t("The announced episode isn't online yet."))
         ep = episodes[-1]
@@ -673,21 +678,8 @@ def _anime_sama_series_flow(series) -> bool:
                     if not success:
                         break  # play returned Back → episode picker
                     if ep_idx + 1 < len(episodes):
-                        from ..player_manager import last_playback_finished_naturally
-                        from ..cli_utils import confirm_or_timeout
                         nxt = episodes[ep_idx + 1].title
-                        if next_episode_asked():
-                            go = True
-                        elif last_playback_finished_naturally():
-                            go = confirm_or_timeout(
-                                f"{t('Next episode')}: {nxt}", seconds=6, default=True)
-                        else:
-                            go = select_from_list(
-                                [t("Yes"), t("No")],
-                                f"{t('Play next episode:')} {nxt}?",
-                                clear_on_back=False, inline=True,
-                            ) == 0
-                        if go:
+                        if go_to_next(f"{t('Play next episode:')} {nxt}?"):
                             ep_idx += 1
                             continue
                     break  # declined, or no next → back to episode picker
@@ -714,10 +706,13 @@ def resume_anime_sama(data):
         season = anime_sama.get_season(season_url)
     except Exception as e:
         print_error(f"{t('Could not load season:')} {e}")
+        pause()
         return
 
     langs = list(season.episodes.keys())
     if not langs:
+        print_warning(t("No episodes found."))
+        pause()
         return
 
     # If only one language, pick it. If multiple, ask.
@@ -736,13 +731,8 @@ def resume_anime_sama(data):
     episodes = season.episodes[selected_lang]
 
     # Find the episode index
-    start_ep_idx = 0
     saved_ep_title = data["episode_title"]
-
-    for i, ep in enumerate(episodes):
-        if ep.title == saved_ep_title:
-            start_ep_idx = i
-            break
+    start_ep_idx = find_episode(episodes, saved_ep_title)
 
     # Propose to continue (next episode) or watch again
     options = [

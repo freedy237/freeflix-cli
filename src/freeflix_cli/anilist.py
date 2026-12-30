@@ -194,7 +194,34 @@ class AniListClient:
 
 
     def update_progress(self, media_id: int, progress: int) -> bool:
-        """Update the progress for a media item. Also sets status to CURRENT if not already."""
+        """Write the episode just watched, by the same rule as the application.
+
+        Watching an old episode again changes nothing: it used to bring the
+        list back to that episode, and a finished show back to "watching".
+        """
+        look = self._query("""
+        query ($id: Int) {
+            Media(id: $id) {
+                episodes
+                status
+                mediaListEntry { progress status }
+            }
+        }
+        """, {"id": media_id})
+        if look is None:
+            return False
+        media = look.get("Media") or {}
+        entry = media.get("mediaListEntry") or {}
+        if (entry.get("status") == "COMPLETED"
+                or (entry.get("progress") or 0) >= progress):
+            return True
+        total = media.get("episodes") or 0
+        if total and progress >= total and media.get("status") == "FINISHED":
+            status = "COMPLETED"
+        elif entry.get("status") == "REPEATING":
+            status = "REPEATING"
+        else:
+            status = "CURRENT"
         query = """
         mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus) {
             SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) {
@@ -204,9 +231,7 @@ class AniListClient:
             }
         }
         """
-        # We enforce status to CURRENT whenever we update progress,
-        # unless it's already completed (logic could be refined)
-        variables = {"mediaId": media_id, "progress": progress, "status": "CURRENT"}
+        variables = {"mediaId": media_id, "progress": progress, "status": status}
         data = self._query(query, variables)
         return data is not None and "SaveMediaListEntry" in data
 

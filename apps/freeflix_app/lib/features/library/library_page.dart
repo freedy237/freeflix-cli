@@ -4,7 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../design/smooth_scroll.dart';
+import '../../core/clock.dart';
+import '../../core/device.dart';
 import '../../core/i18n.dart';
+import '../../core/prefs.dart';
+import '../../core/shelf.dart';
 import '../../core/releases.dart';
 import '../../core/shown.dart';
 import '../../core/titles.dart';
@@ -15,6 +19,7 @@ import '../../design/poster.dart';
 import '../../design/rail.dart';
 import '../../design/columns.dart';
 import '../../design/tokens.dart';
+import '../../design/touches.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/state.dart';
 
@@ -38,8 +43,21 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
   int _shown = _step;
   final _search = TextEditingController();
 
-  /// 'recent', 'title' or 'unfinished'.
-  String _order = 'recent';
+  /// 'recent', 'title' or 'unfinished', the one of the last time.
+  String _kept = prefs.historyOrder;
+
+  /// Its buttons are only there for a history of some length: without them,
+  /// nothing must be hidden.
+  String get _order =>
+      _history.length > 6 && _kept.isNotEmpty ? _kept : 'recent';
+
+  void _show(String order) {
+    setState(() {
+      _kept = order;
+      _shown = _step;
+    });
+    unawaited(prefs.set('library.order', order, quietly: true));
+  }
 
   @override
   void dispose() {
@@ -60,6 +78,62 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
     }
     return found;
   }
+
+  /// Today, yesterday… in the order of the history only; one part without a
+  /// name otherwise.
+  List<(String, List<HistoryEntry>)> _byDay(List<HistoryEntry> entries) {
+    if (_order == 'title') return [('', entries)];
+    final now = DateTime.now();
+    final parts = <String, List<HistoryEntry>>{};
+    for (final entry in entries) {
+      final part = dayPart(DateTime.tryParse(entry.lastWatched), now);
+      parts.putIfAbsent(part, () => []).add(entry);
+    }
+    if (parts.length == 1 && parts.containsKey('before')) {
+      return [('', entries)];
+    }
+    return [for (final MapEntry(:key, :value) in parts.entries) (key, value)];
+  }
+
+  Widget _historyGrid(List<HistoryEntry> entries) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = (constraints.maxWidth / (Rail.posterWidth(context) + 14))
+          .floor()
+          .clamp(2, 12);
+      final width = (constraints.maxWidth - (columns - 1) * 14) / columns;
+      return Wrap(
+        spacing: 14,
+        runSpacing: 14,
+        children: [
+          for (final entry in entries)
+            SizedBox(
+              // The last of a line must not be pushed by a rounding.
+              width: width.floorToDouble(),
+              height: width * 1.5 + PosterCard.textHeight(context),
+              child: PosterCard(
+                image: entry.image,
+                title: entry.seriesTitle,
+                subtitle: isFilm(entry)
+                    ? tr('Film')
+                    : trName(entry.episodeTitle),
+                icon: Icons.play_circle_outline_rounded,
+                watched: entry.watched,
+                progress: entry.duration > 0
+                    ? (entry.position / entry.duration).clamp(0.0, 1.0)
+                    : 0,
+                onTap: () => _resume(entry),
+                onTitle: () => _openPage(entry),
+                onMenu: () => unawaited(
+                  showHistoryMenu(context, entry, () {
+                    if (mounted) unawaited(_load());
+                  }),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
 
   @override
   void onShown() => _load();
@@ -104,6 +178,7 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
       _loading = false;
       _error = failure == null ? null : errorText(failure!);
     });
+    unawaited(shelf.load());
     // Shown now: the badge of the menu has done its work.
     unawaited(releasesSeen());
   }
@@ -127,6 +202,22 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
       forgetHistoryEntry(context, entry, () {
         if (mounted) unawaited(_load());
       });
+
+  /// Swept away: it leaves the page at once, and comes back with "Annuler".
+  Future<void> _sweep(HistoryEntry entry) async {
+    setState(
+      () => _history = [
+        for (final one in _history)
+          if (one != entry) one,
+      ],
+    );
+    final deleted = _deleteHistory(entry);
+    // The line is gone from the page before the list is read again: one that
+    // could not be deleted then comes back as a new line.
+    await WidgetsBinding.instance.endOfFrame;
+    await deleted;
+    if (mounted) await _load();
+  }
 
   Future<void> _follow(FollowedSeries entry, bool followed) => setFollowed(
     provider: entry.source,
@@ -170,6 +261,7 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
 
   Widget _followedRail(String title, List<FollowedSeries> entries) => Rail(
     title: title,
+    note: '${entries.length}',
     gutter: 0,
     itemCount: entries.length,
     itemBuilder: (context, index) => PosterCard(
@@ -187,7 +279,7 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
   Future<void> _followedMenu(FollowedSeries entry) async {
     final chosen = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       showDragHandle: true,
       builder: (sheet) => SafeArea(
         child: Column(
@@ -218,8 +310,8 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
     final sorted = _sorted;
     return SafeArea(
       child: RefreshIndicator(
-        color: AppColors.accent,
-        backgroundColor: AppColors.surface,
+        color: Look.accent,
+        backgroundColor: Look.surface,
         onRefresh: _load,
         child: PageScroll(
           padding: pagePadding(context, top: 34),
@@ -239,12 +331,7 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                     ),
                   ),
                   if (_loading)
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(34),
-                        child: CircularProgressIndicator(),
-                      ),
-                    )
+                    const GhostLines()
                   else if (_error != null &&
                       _history.isEmpty &&
                       _followed.isEmpty)
@@ -335,6 +422,7 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             for (final (value, label) in [
                               ('recent', tr('Récents')),
@@ -345,27 +433,78 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
                                 label: Text(label),
                                 showCheckmark: false,
                                 selected: _order == value,
-                                onSelected: (_) => setState(() {
-                                  _order = value;
-                                  _shown = _step;
-                                }),
+                                onSelected: (_) => _show(value),
                               ),
+                            ViewSwitch(
+                              grid: prefs.historyGrid,
+                              onChanged: (grid) async {
+                                await prefs.set(
+                                  'library.grid',
+                                  grid,
+                                  quietly: true,
+                                );
+                                if (mounted) setState(() {});
+                              },
+                            ),
                           ],
                         ),
                         const SizedBox(height: 14),
                       ],
-                      if (sorted.isEmpty) Text(tr('Aucun résultat')),
-                      ColumnsLayout(
-                        children: [
-                          for (final entry in sorted.take(_shown))
-                            _HistoryTile(
-                              entry: entry,
-                              onTap: () => _resume(entry),
-                              onDetails: () => _openPage(entry),
-                              onDelete: () => _deleteHistory(entry),
+                      if (sorted.isEmpty)
+                        EmptyState(
+                          icon: Icons.search_off_rounded,
+                          title: tr('Aucun résultat'),
+                          message: _search.text.trim().isEmpty
+                              ? tr('Tout ce que tu as commencé est terminé.')
+                              : tr('Rien dans l’historique pour « {0} ».', [
+                                  _search.text.trim(),
+                                ]),
+                          action: OutlinedButton.icon(
+                            onPressed: () {
+                              _search.clear();
+                              _show('recent');
+                            },
+                            icon: const Icon(Icons.history_rounded, size: 18),
+                            label: Text(tr('Voir tout l’historique')),
+                          ),
+                        ),
+                      for (final (part, entries) in _byDay(
+                        sorted.take(_shown).toList(),
+                      )) ...[
+                        if (part.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 6),
+                            child: Text(
+                              dayPartLabel(part),
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(color: Look.accent),
                             ),
-                        ],
-                      ),
+                          ),
+                        if (prefs.historyGrid && _history.length > 6)
+                          _historyGrid(entries)
+                        else
+                          ColumnsLayout(
+                            children: [
+                              for (final entry in entries)
+                                SweepAway(
+                                  key: ValueKey(
+                                    '${entry.source}|${entry.seriesTitle}',
+                                  ),
+                                  onSwept: isPhone && !isTv
+                                      ? () => unawaited(_sweep(entry))
+                                      : null,
+                                  child: _HistoryTile(
+                                    entry: entry,
+                                    // No day above says it.
+                                    alone: part.isEmpty,
+                                    onTap: () => _resume(entry),
+                                    onDetails: () => _openPage(entry),
+                                    onDelete: () => _deleteHistory(entry),
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
                       // Shown as it is asked for: a long history stays light.
                       if (sorted.length > _shown)
                         Center(
@@ -392,12 +531,16 @@ class _LibraryPageState extends State<LibraryPage> with ShownAware {
 class _HistoryTile extends StatelessWidget {
   const _HistoryTile({
     required this.entry,
+    required this.alone,
     required this.onTap,
     required this.onDetails,
     required this.onDelete,
   });
 
   final HistoryEntry entry;
+
+  /// See [whenLabel].
+  final bool alone;
   final VoidCallback onTap;
   final VoidCallback onDetails;
   final VoidCallback onDelete;
@@ -411,6 +554,16 @@ class _HistoryTile extends StatelessWidget {
     final season = entry.seasonTitle == 'Movie' || entry.seasonTitle == 'Film'
         ? tr('Film')
         : entry.seasonTitle;
+    final minutes = ((entry.duration - entry.position) / 60).round();
+    final facts = [
+      whenLabel(
+        DateTime.tryParse(entry.lastWatched),
+        DateTime.now(),
+        alone: alone,
+      ),
+      if (!entry.watched && entry.position > 0 && minutes > 0)
+        tr('Reste {0} min', [minutes]),
+    ].where((fact) => fact.isNotEmpty).join(' · ');
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -427,6 +580,7 @@ class _HistoryTile extends StatelessWidget {
                   height: 81,
                   child: PosterImage(
                     image: entry.image,
+                    title: entry.seriesTitle,
                     icon: Icons.play_circle_outline_rounded,
                   ),
                 ),
@@ -461,20 +615,30 @@ class _HistoryTile extends StatelessWidget {
                         color: AppColors.muted,
                       ),
                     ),
+                    if (facts.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          facts,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.labelMedium,
+                        ),
+                      ),
                     if (entry.position > 0) ...[
                       const SizedBox(height: 9),
                       LinearProgressIndicator(
                         value: progress,
                         minHeight: 4,
-                        color: AppColors.accent,
-                        backgroundColor: AppColors.surfaceAlt,
+                        color: Look.accent,
+                        backgroundColor: Look.surfaceAlt,
                       ),
                     ],
                   ],
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.play_arrow_rounded, color: AppColors.accent),
+              Icon(Icons.play_arrow_rounded, color: Look.accent),
               IconButton(
                 tooltip: tr('Supprimer de l’historique'),
                 onPressed: onDelete,

@@ -21,6 +21,7 @@ from .themes import color
 from .cli_utils import (
     MouseEvent,
     _fit_w,
+    _fold,
     _mouse_set,
     _read_menu_key,
     _scrollbar,
@@ -41,6 +42,9 @@ __all__ = ["select_with_preview"]
 # ~2 key-repeat intervals: navigation is never delayed, the image follows as
 # soon as the hand stops.
 _PAINT_SETTLE = 0.10
+
+# Covers fetched as soon as a list opens.
+_NEAR = 16
 
 
 def _poster_paint_due(quiet, painted, target, ready):
@@ -133,6 +137,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
     # instead of being blocked forever ("sometimes the poster never shows").
     submitted = {}
     dl_submitted = {}
+    warmed = {}
     _RETRY_AFTER = 6.0
 
     def _submit(cover, cols, rows):
@@ -171,6 +176,10 @@ def select_with_preview(labels, prompt, previews, default_index=0):
         if not cover or not overlay[0]:
             return
         pc, pr = _sixel_size()
+        now = _time.time()
+        if now - warmed.get((cover, pc, pr), 0) < _RETRY_AFTER:
+            return  # asked at each frame while the cursor stays there
+        warmed[(cover, pc, pr)] = now
         dl_pool.submit(lambda: (terminal_image.prefetch(cover),
                                 terminal_image.warm_sixel(cover, pc, pr)))
 
@@ -246,9 +255,10 @@ def select_with_preview(labels, prompt, previews, default_index=0):
 
         Rendering 50+ covers in the background (even with only
         2 workers) competed with the input loop and made the first seconds of
-        a long list sluggish. We now DOWNLOAD every cover (cheap, I/O-bound)
-        but RENDER only the selected one ±7; a distant row is rendered on
-        demand when the cursor reaches it.
+        a long list sluggish, and downloading the cover of every result cost
+        megabytes for a list nobody scrolls to its end. The covers around the
+        cursor are fetched, the closest ones rendered; the others follow the
+        cursor (see _look_ahead).
         """
         if not terminal_image.posters_available():
             return
@@ -258,19 +268,34 @@ def select_with_preview(labels, prompt, previews, default_index=0):
         # Prioritise what the user is actually looking at: render the visible
         # poster and its closest neighbours first; only download the rest.
         cur = visible[selected] if visible else 0
-        order = sorted(range(len(previews)), key=lambda i: abs(i - cur))
+        order = sorted(range(len(previews)), key=lambda i: abs(i - cur))[:_NEAR]
         for rank, i in enumerate(order):
             cover = previews[i].get("cover", "")
-            if rank < 8:
-                _submit(cover, p_cols, p_rows)
+            if rank < 8 and overlay[0]:
                 _warm_cover(cover)      # instant first paint when landing on it
+            elif rank < 8:
+                _submit(cover, p_cols, p_rows)
             else:
                 _prefetch_cover(cover)
 
+    def _look_ahead():
+        """Covers of the next rows, on disk before the cursor gets there."""
+        if not terminal_image.posters_available():
+            return
+        now = _time.time()
+        for pos in range(selected - 3, selected + 9):
+            if not 0 <= pos < len(visible):
+                continue
+            cover = previews[visible[pos]].get("cover", "")
+            if (cover and now - dl_submitted.get(cover, 0) >= _RETRY_AFTER
+                    and terminal_image.get_download_path(cover) is None):
+                dl_submitted[cover] = now
+                dl_pool.submit(terminal_image.prefetch, cover)
+
     def _apply_filter():
         nonlocal visible, selected, start
-        q = query.lower()
-        visible = [i for i in range(n) if q in labels[i].lower()] if q else list(range(n))
+        q = _fold(query)
+        visible = [i for i in range(n) if q in _fold(labels[i])] if q else list(range(n))
         selected = 0
         start = 0
 
@@ -390,6 +415,7 @@ def select_with_preview(labels, prompt, previews, default_index=0):
 
         pv = previews[vis[sel]] if vis else {}
         cover = pv.get("cover", "")
+        _look_ahead()
 
         if overlay[0]:
             # Reserve a blank block the poster's height; the sixel is painted
@@ -591,8 +617,6 @@ def select_with_preview(labels, prompt, previews, default_index=0):
             cover, ov_region["cols"], ov_region["rows"],
             ov_region["row"], ov_region["col"], sys.stdout.fileno())
 
-    _prewarm()  # start downloading/rendering every poster in the background
-
     import sys
 
     use_raw = False
@@ -623,6 +647,10 @@ def select_with_preview(labels, prompt, previews, default_index=0):
         overlay[0] = bool(use_raw) and terminal_image.detect_image_protocol() == "sixel"
     except Exception:
         overlay[0] = False
+
+    # Once the renderer is known: blocks were made for nothing on a terminal
+    # that shows real pictures.
+    _prewarm()
 
     chosen = {"idx": None}
 
@@ -681,7 +709,9 @@ def select_with_preview(labels, prompt, previews, default_index=0):
                         # the hand and (with the old decoder) DROP the queued
                         # presses. We now apply the whole batch and repaint once.
                         quiet = _ltime.monotonic() - last_input_at[0]
-                        timeout = 0.06 if (anim or overlay[0] or quiet < 0.5) else 0.25
+                        # Settled and painted: nothing to look for 16 times a
+                        # second any more.
+                        timeout = 0.06 if (anim or quiet < 0.5) else 0.25
                         key = _read_menu_key(timeout=timeout)
                         batch = [] if key is None else [key]
                         if key is not None:

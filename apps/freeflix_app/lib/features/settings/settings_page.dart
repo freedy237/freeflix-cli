@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +20,7 @@ import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/state.dart';
 import 'connection_panel.dart';
 import 'donate_panel.dart';
+import 'look_panel.dart';
 import 'playback_panel.dart';
 import 'transfer_panel.dart';
 import 'version_panel.dart';
@@ -315,6 +318,37 @@ class _SettingsPageState extends State<SettingsPage> {
     await _save(downloadQuality: value);
   }
 
+  /// The panels that the buttons at the top lead to.
+  final _places = {
+    for (final place in const [
+      'languages', 'look', 'player', 'downloads', 'history', 'anilist', //
+      'version',
+    ])
+      place: GlobalKey(debugLabel: place),
+  };
+
+  void _goTo(String place) {
+    final target = _places[place]?.currentContext;
+    if (target == null) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.04,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 420),
+        curve: Curves.easeInOutCubic,
+      ),
+    );
+  }
+
+  Future<void> _copyVersion() async {
+    await Clipboard.setData(
+      ClipboardData(text: 'FreeFlix CLI App $appVersionLabel'),
+    );
+    if (mounted) _message(tr('Version copiée.'));
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = _settings;
@@ -351,7 +385,25 @@ class _SettingsPageState extends State<SettingsPage> {
                       label: Text(tr('Réessayer')),
                     ),
                   )
-                else if (settings != null)
+                else if (settings != null) ...[
+                  _Shortcuts(
+                    children: [
+                      for (final (place, label) in [
+                        ('languages', tr('Langues')),
+                        ('look', tr('Apparence')),
+                        ('player', tr('Lecteur')),
+                        ('downloads', tr('Téléchargements')),
+                        ('history', tr('Historique')),
+                        ('anilist', 'AniList'),
+                        ('version', tr('Version')),
+                      ])
+                        ActionChip(
+                          label: Text(label),
+                          onPressed: () => _goTo(place),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
                   ColumnsLayout(
                     minWidth: 520,
                     spacing: 16,
@@ -360,10 +412,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       // The badge of the menu leads here: first thing seen.
                       if (_updating)
                         _SettingsPanel(
+                          icon: Icons.system_update_rounded,
                           title: tr('Mise à jour'),
                           child: const VersionPanel(),
                         ),
                       _SettingsPanel(
+                        key: _places['languages'],
+                        icon: Icons.translate_rounded,
                         title: tr('Langues'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -389,10 +444,18 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       _SettingsPanel(
+                        key: _places['look'],
+                        icon: Icons.palette_outlined,
+                        title: tr('Apparence'),
+                        child: const LookPanel(),
+                      ),
+                      _SettingsPanel(
+                        icon: Icons.volunteer_activism_outlined,
                         title: tr('Soutenir FreeFlix'),
                         child: const DonatePanel(),
                       ),
                       _SettingsPanel(
+                        icon: Icons.notifications_active_outlined,
                         title: tr('Rappels'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -424,10 +487,13 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       _SettingsPanel(
+                        key: _places['player'],
+                        icon: Icons.smart_display_outlined,
                         title: tr('Lecteur'),
                         child: const PlaybackPanel(),
                       ),
                       _SettingsPanel(
+                        icon: Icons.key_rounded,
                         title: tr('Chaînes chiffrées'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -518,10 +584,13 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       _SettingsPanel(
+                        key: _places['downloads'],
+                        icon: Icons.download_for_offline_outlined,
                         title: tr('Connexion et téléchargements'),
                         child: const ConnectionPanel(),
                       ),
                       _SettingsPanel(
+                        icon: Icons.hd_outlined,
                         title: tr('Qualité de téléchargement'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -563,10 +632,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       _SettingsPanel(
+                        key: _places['history'],
+                        icon: Icons.devices_rounded,
                         title: tr('Historique sur plusieurs appareils'),
                         child: const TransferPanel(),
                       ),
                       _SettingsPanel(
+                        key: _places['anilist'],
+                        icon: Icons.account_circle_outlined,
                         title: tr('Compte AniList'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -580,10 +653,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                             const SizedBox(height: 14),
                             if (_anilistAsked)
-                              const LinearProgressIndicator(
+                              LinearProgressIndicator(
                                 minHeight: 2,
-                                color: AppColors.accent,
-                                backgroundColor: AppColors.surfaceAlt,
+                                color: Look.accent,
+                                backgroundColor: Look.surfaceAlt,
                               )
                             else
                               _AniListStatusView(status: _anilistStatus),
@@ -682,6 +755,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       // A phone has no terminal.
                       if (!isPhone)
                         _SettingsCard(
+                          icon: Icons.sync_rounded,
                           title: tr('Synchronisation'),
                           rows: [
                             _SettingsRow(
@@ -694,6 +768,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           ],
                         ),
                       _SettingsPanel(
+                        icon: Icons.fiber_new_outlined,
                         title: tr('Nouveaux épisodes'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -718,6 +793,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                       _SettingsCard(
+                        icon: Icons.travel_explore_rounded,
                         title: tr('Sources'),
                         rows: [
                           _SettingsRow(
@@ -755,6 +831,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ],
                       ),
                       _SettingsCard(
+                        icon: Icons.info_outline_rounded,
                         title: tr('Application'),
                         rows: [
                           _SettingsRow(
@@ -764,28 +841,27 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                         ],
                       ),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(22),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(color: AppColors.borderSoft),
-                        ),
+                      _SettingsPanel(
+                        key: _places['version'],
+                        icon: Icons.verified_outlined,
+                        title: tr('Version'),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              tr('Version'),
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 10),
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
                               children: [
-                                InfoPill(
-                                  label: 'FreeFlix CLI App $appVersionLabel',
+                                Tooltip(
+                                  message: tr('Copier'),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(99),
+                                    onTap: _copyVersion,
+                                    child: InfoPill(
+                                      label:
+                                          'FreeFlix CLI App $appVersionLabel',
+                                    ),
+                                  ),
                                 ),
                                 InfoPill(label: tr('Logiciel libre')),
                               ],
@@ -800,6 +876,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                     ],
                   ),
+                ],
               ],
             ),
           ),
@@ -810,8 +887,14 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 class _SettingsPanel extends StatelessWidget {
-  const _SettingsPanel({required this.title, required this.child});
+  const _SettingsPanel({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.child,
+  });
 
+  final IconData icon;
   final String title;
   final Widget child;
 
@@ -821,15 +904,15 @@ class _SettingsPanel extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: Look.surface,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.borderSoft),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 12),
+          _PanelTitle(icon: icon, title: title),
+          const SizedBox(height: 14),
           // Switches and rows draw their touches on it.
           Material(type: MaterialType.transparency, child: child),
         ],
@@ -838,9 +921,32 @@ class _SettingsPanel extends StatelessWidget {
   }
 }
 
-class _SettingsCard extends StatelessWidget {
-  const _SettingsCard({required this.title, required this.rows});
+class _PanelTitle extends StatelessWidget {
+  const _PanelTitle({required this.icon, required this.title});
 
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Icon(icon, size: 20, color: Look.accent),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+      ),
+    ],
+  );
+}
+
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({
+    required this.icon,
+    required this.title,
+    required this.rows,
+  });
+
+  final IconData icon;
   final String title;
   final List<_SettingsRow> rows;
 
@@ -850,14 +956,14 @@ class _SettingsCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(22, 20, 22, 8),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: Look.surface,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.borderSoft),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          _PanelTitle(icon: icon, title: title),
           const SizedBox(height: 6),
           ...rows,
         ],
@@ -905,7 +1011,7 @@ class _AniListStatusView extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surfaceAlt,
+        color: Look.surfaceAlt,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.borderSoft),
       ),
@@ -955,10 +1061,10 @@ class _SettingsRow extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: AppColors.surfaceAlt,
+              color: Look.surfaceAlt,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, size: 19, color: AppColors.accent),
+            child: Icon(icon, size: 19, color: Look.accent),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -1122,4 +1228,20 @@ class _AniListStepsState extends State<_AniListSteps> {
       ],
     );
   }
+}
+
+/// On one line under the finger, on several with a mouse.
+class _Shortcuts extends StatelessWidget {
+  const _Shortcuts({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => isPhone
+      ? SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          child: Row(spacing: 8, children: children),
+        )
+      : Wrap(spacing: 8, runSpacing: 8, children: children);
 }

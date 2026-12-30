@@ -20,11 +20,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.4.6">
-    <img src="https://img.shields.io/badge/FreeFlix_CLI_App-3.4.6-E8B44A?style=for-the-badge" alt="FreeFlix CLI App 3.4.6">
+  <a href="https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.5.0">
+    <img src="https://img.shields.io/badge/FreeFlix_CLI_App-3.5.0-E8B44A?style=for-the-badge" alt="FreeFlix CLI App 3.5.0">
   </a>
   <a href="https://pypi.org/project/freeflix-cli/">
-    <img src="https://img.shields.io/badge/FreeFlix_CLI-3.4.6-E8B44A?style=for-the-badge" alt="FreeFlix CLI 3.4.6">
+    <img src="https://img.shields.io/badge/FreeFlix_CLI-3.5.0-E8B44A?style=for-the-badge" alt="FreeFlix CLI 3.5.0">
   </a>
 </p>
 
@@ -55,15 +55,15 @@
 
 **FreeFlix CLI App** se télécharge, **FreeFlix CLI** s’installe avec une commande.
 
-| Système | Fichier à prendre dans la [version 3.4.6](https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.4.6) |
+| Système | Fichier à prendre dans la [version 3.5.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.5.0) |
 | --- | --- |
 | Android 7 ou plus récent | `app-release.apk` |
-| Windows | `freeflix-app-3.4.6-windows-x86_64-setup.exe` |
-| macOS (Apple Silicon) | `freeflix-app-3.4.6-macos-arm64.dmg` |
-| Debian, Ubuntu | `freeflix-app_3.4.6-1_amd64.deb` |
-| Fedora | `freeflix-app-3.4.6-1.x86_64.rpm` |
-| iPhone, iPad (iOS 15 ou plus récent) | `freeflix-app-3.4.6-ios.ipa` ([mode d’emploi](packaging/app-ios/LIRE-MOI.md)) |
-| Windows 11 ARM, Linux ARM | [version ARM](https://github.com/freedy237/freeflix-cli/releases/tag/arm-v3.4.6) |
+| Windows | `freeflix-app-3.5.0-windows-x86_64-setup.exe` |
+| macOS (Apple Silicon) | `freeflix-app-3.5.0-macos-arm64.dmg` |
+| Debian, Ubuntu | `freeflix-app_3.5.0-1_amd64.deb` |
+| Fedora | `freeflix-app-3.5.0-1.x86_64.rpm` |
+| iPhone, iPad (iOS 15 ou plus récent) | `freeflix-app-3.5.0-ios.ipa` ([mode d’emploi](packaging/app-ios/LIRE-MOI.md)) |
+| Windows 11 ARM, Linux ARM | [version ARM](https://github.com/freedy237/freeflix-cli/releases/tag/arm-v3.5.0) |
 | Terminal (**FreeFlix CLI**) | `uv tool install --upgrade freeflix-cli` |
 
 ## Sur téléphone
@@ -89,7 +89,7 @@ terminal. [Voir la vidéo en haute qualité](docs/demo-cli.mp4).
 
 ## Deux façons de regarder
 
-| **FreeFlix CLI App 3.4.6** | **FreeFlix CLI 3.4.6** |
+| **FreeFlix CLI App 3.5.0** | **FreeFlix CLI 3.5.0** |
 | --- | --- |
 | Six sources sélectionnables et mémorisées | Les dix sources du terminal |
 | Fiches : synopsis, genres, année, casting, saisons, langues | Menu TUI complet, VF/VOSTFR/VO |
@@ -101,13 +101,13 @@ terminal. [Voir la vidéo en haute qualité](docs/demo-cli.mp4).
 
 ### L’application, en images
 
-![Accueil de FreeFlix CLI App 3.4.6](docs/screenshots/home.webp)
+![Accueil de FreeFlix CLI App 3.5.0](docs/screenshots/home.webp)
 
 ![Recherche multi-sources avec filtres et affiches](docs/screenshots/search_results.webp)
 
 ![Programme : animes de la semaine et matchs](docs/screenshots/schedule.webp)
 
-**FreeFlix CLI App 3.4.6** est la version stable de l’application :
+**FreeFlix CLI App 3.5.0** est la version stable de l’application :
 
 - **Programme** : les animes de la semaine, jour par jour, avec un rappel à
   l’heure de l’épisode, et les matchs en direct, à venir et terminés.
@@ -136,21 +136,21 @@ terminal. [Voir la vidéo en haute qualité](docs/demo-cli.mp4).
 
 ### Le terminal, en image
 
-![Interface TUI de FreeFlix CLI 3.4.6](docs/screenshots/cli.webp)
+![Interface TUI de FreeFlix CLI 3.5.0](docs/screenshots/cli.webp)
 
-**FreeFlix CLI 3.4.6** est le client historique : TUI complète, téléchargements
+**FreeFlix CLI 3.5.0** est le client historique : TUI complète, téléchargements
 (torrents inclus), Live TV, Anime4K, diagnostic `freeflix --doctor` et
 notifications de nouveaux épisodes.
 
 ## Les versions en détail
 
-- **FreeFlix CLI App 3.4.6** :
-  [release app-v3.4.6](https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.4.6).
+- **FreeFlix CLI App 3.5.0** :
+  [release app-v3.5.0](https://github.com/freedy237/freeflix-cli/releases/tag/app-v3.5.0).
   Linux `.deb` et `.rpm` (amd64), Windows `.exe` (x86_64), macOS `.dmg` (Apple
   Silicon), Android `.apk` et iPhone `.ipa`. Windows et Linux sur processeur ARM :
-  [release arm-v3.4.6](https://github.com/freedy237/freeflix-cli/releases/tag/arm-v3.4.6). Le RPM dépend de `gtk3`,
+  [release arm-v3.5.0](https://github.com/freedy237/freeflix-cli/releases/tag/arm-v3.5.0). Le RPM dépend de `gtk3`,
   `mpv-libs`, `ffmpeg` et `yt-dlp` (RPM Fusion pour `mpv-libs`/`ffmpeg`).
-- **FreeFlix CLI 3.4.6** :
+- **FreeFlix CLI 3.5.0** :
   sur [PyPI](https://pypi.org/project/freeflix-cli/). Il s’installe seulement par
   commande :
 

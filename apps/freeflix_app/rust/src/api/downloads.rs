@@ -471,7 +471,7 @@ fn write_state_file(
     let mut tmp_name = path.as_os_str().to_os_string();
     tmp_name.push(".tmp");
     let tmp = PathBuf::from(tmp_name);
-    fs::write(&tmp, serde_json::to_string_pretty(&value)?)?;
+    fs::write(&tmp, value.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -873,8 +873,16 @@ fn owns_queue() -> bool {
 pub fn resume_interrupted_downloads() {
     // What failed the last time deserves another chance, without a button.
     let mut again = false;
+    let known: HashSet<String> =
+        specs().lock().map(|all| all.keys().cloned().collect()).unwrap_or_default();
+    let recent = now_unix() - RETRY_DAYS * 86_400;
     if let Ok(mut all) = jobs().lock() {
-        for job in all.iter_mut().filter(|job| job.status == "error" && job.error != DAMAGED) {
+        for job in all.iter_mut().filter(|job| {
+            job.status == "error"
+                && job.error != DAMAGED
+                && job.created_at > recent
+                && known.contains(&job.id)
+        }) {
             if job.error.contains("Disque plein") || job.error.contains(native_download::NO_SPACE) {
                 continue;
             }
@@ -1844,7 +1852,11 @@ pub fn start_download(
     if url.trim().is_empty() && players.is_empty() {
         return Err(anyhow!("URL de téléchargement vide"));
     }
-    enqueue(source, players, String::new(), height, url, headers, title, subfolder, quality, image)
+    let id =
+        enqueue(source, players, String::new(), height, url, headers, title, subfolder, quality, image);
+    persist_state();
+    pump_queue();
+    id
 }
 
 /// Queue every episode of a season that is neither there nor already queued.
@@ -1864,6 +1876,7 @@ pub fn download_season(
     };
     let folder = folder_name(&subfolder);
     let mut added = 0;
+    let mut failed = None;
     for episode in episodes {
         let known = jobs()
             .lock()
@@ -1879,7 +1892,7 @@ pub fn download_season(
         if known || already_there(&downloads_root().join(&folder), &episode.title) {
             continue;
         }
-        enqueue(
+        let queued = enqueue(
             source.clone(),
             episode.players,
             episode.url,
@@ -1890,12 +1903,22 @@ pub fn download_season(
             subfolder.clone(),
             quality.clone(),
             image.clone(),
-        )?;
+        );
+        if let Err(error) = queued {
+            failed = Some(error);
+            break;
+        }
         added += 1;
     }
-    Ok(added)
+    persist_state();
+    pump_queue();
+    match failed {
+        Some(error) if added == 0 => Err(error),
+        _ => Ok(added),
+    }
 }
 
+/// Add it to the list; the caller writes the list and starts the queue, once.
 #[allow(clippy::too_many_arguments)]
 fn enqueue(
     source: String,
@@ -1952,7 +1975,14 @@ fn enqueue(
                     }
                 }
             }
-            resume_download(existing.clone());
+            // Finished, then deleted by hand: it is asked for again.
+            if let Ok(mut all) = jobs().lock() {
+                if let Some(job) = all.iter_mut().find(|job| job.id == existing) {
+                    judge(job);
+                }
+            }
+            clear_damaged(&existing);
+            update_job(&existing, resume);
             return Ok(existing);
         }
     }
@@ -1971,6 +2001,7 @@ fn enqueue(
         if let Some(id) = listed {
             return Ok(id);
         }
+        let size = fs::metadata(&existing).map_or(0.0, |file| file.len() as f64);
         jobs()
             .lock()
             .map_err(|_| anyhow!("état des téléchargements verrouillé"))?
@@ -1984,8 +2015,8 @@ fn enqueue(
                     percent: 100.0,
                     speed: String::new(),
                     eta: String::new(),
-                    received: 0.0,
-                    total: 0.0,
+                    received: size,
+                    total: size,
                     path: existing,
                     error: String::new(),
                     quality,
@@ -1995,7 +2026,6 @@ fn enqueue(
                     created_at: now_unix(),
                 },
             );
-        persist_state();
         return Ok(id);
     }
 
@@ -2052,8 +2082,6 @@ fn enqueue(
                 created_at: now_unix(),
             },
         );
-    persist_state();
-    pump_queue();
     Ok(id)
 }
 
@@ -2115,6 +2143,12 @@ pub fn download_folder() -> String {
 #[flutter_rust_bridge::frb(sync)]
 pub fn download_space_left() -> f64 {
     limits::free_space(&downloads_root()).unwrap_or(0) as f64
+}
+
+/// Bytes of the whole disk where the videos go, 0 when unknown.
+#[flutter_rust_bridge::frb(sync)]
+pub fn download_space_total() -> f64 {
+    limits::whole_space(&downloads_root()).unwrap_or(0) as f64
 }
 
 /// Bytes downloaded since the application started.
@@ -2185,20 +2219,26 @@ pub fn repair_video(path: String) -> Result<bool> {
 }
 
 pub fn pause_all_downloads() {
-    for job in download_jobs() {
-        if matches!(job.status.as_str(), "queued" | "running") {
-            pause_download(job.id);
-        }
+    // All at once: one by one, a waiting one would start in the meantime.
+    if let Ok(mut all) = jobs().lock() {
+        all.iter_mut().for_each(pause);
     }
+    persist_state();
+    pump_queue();
 }
 
 pub fn resume_all_downloads() {
-    // The oldest first, as they were.
-    for job in download_jobs().into_iter().rev() {
-        if matches!(job.status.as_str(), "paused" | "error") {
-            resume_download(job.id);
-        }
+    let stopped: Vec<String> = download_jobs()
+        .into_iter()
+        .filter(|job| matches!(job.status.as_str(), "paused" | "error"))
+        .map(|job| job.id)
+        .collect();
+    for id in &stopped {
+        clear_damaged(id);
+        update_job(id, resume);
     }
+    persist_state();
+    pump_queue();
 }
 
 /// Next in line, before the others that wait.
@@ -2320,29 +2360,32 @@ fn forgotten_job(root: &Path, path: &Path) -> Option<DownloadJob> {
 }
 
 pub fn pause_download(id: String) {
-    update_job_and_persist(&id, |job| {
-        // The worker stops yt-dlp, then turns "pausing" into "paused".
-        match job.status.as_str() {
-            "running" => job.status = "pausing".to_string(),
-            "queued" => job.status = "paused".to_string(),
-            _ => return,
-        }
-        job.speed.clear();
-        job.eta.clear();
-    });
+    update_job_and_persist(&id, pause);
     pump_queue();
+}
+
+fn pause(job: &mut DownloadJob) {
+    // The worker stops yt-dlp, then turns "pausing" into "paused".
+    match job.status.as_str() {
+        "running" => job.status = "pausing".to_string(),
+        "queued" => job.status = "paused".to_string(),
+        _ => return,
+    }
+    job.speed.clear();
+    job.eta.clear();
 }
 
 pub fn resume_download(id: String) {
     clear_damaged(&id);
-    update_job_and_persist(&id, |job| {
-        match job.status.as_str() {
-            "error" | "paused" | "cancelled" => job.error.clear(),
-            _ => return,
-        }
-        job.status = "queued".to_string();
-    });
+    update_job_and_persist(&id, resume);
     pump_queue();
+}
+
+fn resume(job: &mut DownloadJob) {
+    if matches!(job.status.as_str(), "error" | "paused" | "cancelled") {
+        job.error.clear();
+        job.status = "queued".to_string();
+    }
 }
 
 fn is_active(id: &str) -> bool {
@@ -2805,8 +2848,11 @@ mod tests {
         specs.insert("job-paused".to_string(), test_spec("job-paused"));
         write_state_file(&path, &jobs, &specs).expect("write state");
 
-        // This is the only test that initializes the process-wide queues; all
-        // others stay on the file helpers so the environment stays isolated.
+        // The queues are shared by the whole process: another test may have
+        // opened them first, on its own folder.
+        let state = startup_state(Some(&path));
+        *super::jobs().lock().unwrap() = state.jobs.clone();
+        *super::specs().lock().unwrap() = state.specs.clone();
         let listed = download_jobs();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "job-paused");
@@ -3422,5 +3468,41 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(500));
         }
+    }
+
+    /// Opening the application tries again what failed lately, not what was
+    /// given up long ago nor what nobody knows how to ask for any more.
+    #[test]
+    fn the_whole_list_is_changed_at_once() {
+        let _lock = lock_env();
+        let dir = temp_dir("list");
+        let mut env = EnvGuard::new();
+        env.set("FREEFLIX_DOWNLOAD_STATE", dir.0.join("state.json").as_os_str());
+        env.set("FREEFLIX_DOWNLOAD_DIR", dir.0.join("out").as_os_str());
+        limits::set(2, 0, true);
+        let now = now_unix();
+        let names = ["list-old", "list-lost", "list-new", "list-waiting"];
+        {
+            let mut all = jobs().lock().unwrap();
+            all.push(test_job(names[0], "error", now - 30 * 86_400));
+            all.push(test_job(names[1], "error", now));
+            all.push(test_job(names[2], "error", now));
+            all.push(test_job(names[3], "queued", now));
+            let mut known = specs().lock().unwrap();
+            for name in [names[0], names[2], names[3]] {
+                known.insert(name.to_string(), test_spec(name));
+            }
+        }
+        let now_are = || names.map(current_status);
+        resume_interrupted_downloads();
+        assert_eq!(now_are(), ["error", "error", "queued", "queued"]);
+        pause_all_downloads();
+        assert_eq!(now_are(), ["error", "error", "paused", "paused"]);
+        resume_all_downloads();
+        assert_eq!(now_are(), ["queued"; 4]);
+        for name in names {
+            remove_download(name.to_string(), false).unwrap();
+        }
+        limits::set(2, 0, false);
     }
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
@@ -6,8 +7,11 @@ import 'package:go_router/go_router.dart';
 import '../design/tokens.dart';
 import 'error_text.dart';
 import 'i18n.dart';
+import '../src/rust/api/downloads.dart';
 import '../src/rust/api/media.dart';
 import '../src/rust/api/state.dart';
+import 'local_episodes.dart';
+import 'local_pages.dart';
 import 'playback_session.dart';
 import 'series_memory.dart';
 
@@ -29,7 +33,33 @@ Future<void> resumeHistoryEntry(
   }
 }
 
+/// The file of an episode already started, when it is on this device.
+Future<DownloadJob?> _onDevice(HistoryEntry entry) async {
+  try {
+    final jobs = await downloadJobs().timeout(const Duration(seconds: 3));
+    final job = DownloadIndex(jobs).ready(
+      LocalPage(
+        source: entry.source,
+        series: entry.seriesTitle,
+        season: entry.seasonTitle,
+        episode: entry.episodeTitle,
+        language: SeriesMemory.get(entry.source, entry.seriesTitle, 'language'),
+      ),
+    );
+    return job != null && await File(job.path).exists() ? job : null;
+  } catch (_) {
+    // It is then looked for online.
+    return null;
+  }
+}
+
 Future<void> _resume(BuildContext context, HistoryEntry entry) async {
+  final file = await _onDevice(entry);
+  if (!context.mounted) return;
+  if (file != null) {
+    await context.push(localRoute(file));
+    return;
+  }
   var cancelled = false;
   final cancel = Completer<Never>();
   // Nobody listens any more once the video is open.
@@ -150,7 +180,7 @@ Future<void> showHistoryMenu(
 ) async {
   final chosen = await showModalBottomSheet<String>(
     context: context,
-    backgroundColor: AppColors.surface,
+    backgroundColor: Look.surface,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (sheet) => SafeArea(

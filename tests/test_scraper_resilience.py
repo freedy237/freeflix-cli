@@ -499,8 +499,17 @@ class TestPlayerMatching:
 
     def test_unknown_host_resolves_none_without_network(self):
         from freeflix_cli.scraping import player as player_mod
-        assert player_mod.get_hls_link("not a url", {}) is None
-        assert player_mod.get_hls_link("https://unknown-host-xyz.test/e/1", {}) is None
+        original_get = player_mod._get
+
+        def offline(*_a, **_k):
+            raise ConnectionError("no network")
+
+        player_mod._get = offline
+        try:
+            assert player_mod.get_hls_link("not a url", {}) is None
+            assert player_mod.get_hls_link("https://unknown-host-xyz.test/e/1", {}) is None
+        finally:
+            player_mod._get = original_get
 
     def test_xtremestream_missing_data_returns_none(self):
         from freeflix_cli.scraping import player as player_mod
@@ -592,7 +601,10 @@ class TestAnimeSamaSeasonLang:
                 return self._fake_get(url)
 
         orig = anime_sama.cffi_requests.get
+        orig_pages = anime_sama._fetch_inline_pages
         anime_sama.cffi_requests.get = _FakeCffi.get
+        # The episodes are not written in the page itself here.
+        anime_sama._fetch_inline_pages = lambda *a, **k: {}
         try:
             season = anime_sama.get_season(
                 "https://anime-sama.to/catalogue/test/saison1/vf/")
@@ -600,6 +612,7 @@ class TestAnimeSamaSeasonLang:
             assert len(season.episodes["vf"]) == 1
         finally:
             anime_sama.cffi_requests.get = orig
+            anime_sama._fetch_inline_pages = orig_pages
 
 
 class TestCoflixPlayersSkipBadLi:
@@ -810,14 +823,17 @@ class TestSearchDiagnostics:
         html = "<html><body>verification anti-robot in progress</body></html>"
         orig = french_stream._post
         orig_rec = french_stream._recover_session
+        orig_sitemap = french_stream.sitemap_search
         french_stream._post = lambda *a, **k: _mock_response(html)
         french_stream._recover_session = lambda *a, **k: None
+        french_stream.sitemap_search = lambda q: []
         try:
             msgs = self._logged(lambda: french_stream.search("matrix"))
             assert any("anti-robot" in m for m in msgs)
         finally:
             french_stream._post = orig
             french_stream._recover_session = orig_rec
+            french_stream.sitemap_search = orig_sitemap
 
     def test_search_empty_parse_logged(self):
         from freeflix_cli.scraping import french_stream

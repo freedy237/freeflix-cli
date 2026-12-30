@@ -82,7 +82,7 @@ class _TransferPanelState extends State<TransferPanel> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: AppColors.surface,
+        backgroundColor: Look.surface,
         title: Text(question),
         content: Text(detail),
         actions: [

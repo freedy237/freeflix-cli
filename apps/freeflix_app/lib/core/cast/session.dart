@@ -57,13 +57,13 @@ class CastSession {
     final relay = CastRelay(
       decrypt: (data, key, iv) => openPiece(data: data, key: key, iv: iv),
     );
+    final CastScreen screen = device == null
+        ? BrowserScreen(relay, invitation: tr('Appuie sur OK pour lancer'))
+        : device.dlna == null
+        ? Chromecast(device, relay)
+        : DlnaScreen(device, relay);
     try {
       await relay.open();
-      final screen = device == null
-          ? BrowserScreen(relay, invitation: tr('Appuie sur OK pour lancer'))
-          : device.dlna == null
-          ? Chromecast(device, relay)
-          : DlnaScreen(device, relay);
       final session = CastSession._(
         device?.name ?? tr('Navigateur de la télé'),
         relay,
@@ -72,6 +72,12 @@ class CastSession {
       await screen.connect();
       return session;
     } catch (_) {
+      try {
+        // It may have opened a line already, and would go on asking.
+        await screen.close();
+      } catch (_) {
+        // Nothing was open.
+      }
       await relay.close();
       await holdCastNetwork(hold: false);
       rethrow;

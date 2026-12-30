@@ -1,7 +1,5 @@
 """Batch/download stability: no nested full-screen UI, resume, no fake 100 %."""
 
-import os
-import threading
 
 import pytest
 

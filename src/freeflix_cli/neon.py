@@ -142,12 +142,15 @@ class NeonPanel:
         duration = self._loop
         if self._cell_speed:
             duration = total / max(1.0, float(self._cell_speed))
+        resting = motion.resting()
         center = (self._clock() * total / max(1.0, duration)) % total
 
         def glow(x, y):
             """Comet style at a border cell: white-hot head, short halo
             ahead, long gradient tail melting into the theme accent.
             Reduced motion already fell back to the static panel above."""
+            if resting:
+                return None
             idx = index_of[(x, y)]
             behind = (center - idx) % total
             ahead = (idx - center) % total

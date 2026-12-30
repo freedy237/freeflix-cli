@@ -110,6 +110,8 @@ def _fetch(path: str, params: dict) -> list[dict]:
             if out:
                 httpcache.store(ckey, _json.dumps(out))
                 return out
+            if "query_term" in params:
+                return []  # it answered: the film is not there, nor elsewhere
         except Exception:
             continue
     return []

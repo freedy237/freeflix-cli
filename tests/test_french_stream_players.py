@@ -6,6 +6,7 @@ only ever offered fsvid + vidzy and a download with no working premium row
 failed with no fallback at all.
 """
 
+import pytest
 import base64
 
 
@@ -37,6 +38,18 @@ def test_unwrap_protect_embed_handles_bad_token():
 
     bad = "https://fsprotect.link/protect/embed.php?t=not-base64!!"
     assert unwrap_protect_embed(bad) == bad
+
+
+@pytest.fixture(autouse=True)
+def _no_probe(monkeypatch):
+    """An unknown host is asked over the network: here it does not answer."""
+    from freeflix_cli.scraping import player
+
+    def silent(*a, **k):
+        raise TimeoutError("no network in the tests")
+
+    monkeypatch.setattr(player, "_get", silent)
+    monkeypatch.setattr(player, "_VOE_UNKNOWN", {})
 
 
 def test_wrapped_uqload_is_supported_and_dead_target_is_not():

@@ -66,7 +66,7 @@ def _app_version() -> str:
 
         return CODE_VERSION
     except Exception:
-        return "3.4.6"
+        return "3.5.0"
 
 
 def _release_tag() -> str:
@@ -622,11 +622,23 @@ def _report_no_terminal() -> None:
         pass
 
 
+def _is_appimage(path: str) -> bool:
+    """By its content: the copy we download is just called "wezterm", and did
+    not open on a system without FUSE (Ubuntu since 22.04)."""
+    if path.lower().endswith(".appimage"):
+        return True
+    try:
+        with open(path, "rb") as f:
+            return f.read(11)[8:10] == b"AI"
+    except OSError:
+        return False
+
+
 def _appimage_env(bin_path: str, env: dict) -> None:
     """Make a downloaded AppImage runnable without FUSE (no root, no fuse).
     APPIMAGE_EXTRACT_AND_RUN makes the runtime extract itself first."""
     try:
-        if bin_path.lower().endswith(".appimage"):
+        if _is_appimage(bin_path):
             env.setdefault("APPIMAGE_EXTRACT_AND_RUN", "1")
     except Exception:
         pass

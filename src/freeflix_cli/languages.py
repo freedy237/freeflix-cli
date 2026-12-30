@@ -1,8 +1,10 @@
 from typing import Dict
 
+from .icons import icon
+
 LANGUAGES: Dict[str, Dict[str, str]] = {
-    "fr": {"display": "Français", "label": "French", "flag": "🇫🇷"},
-    "en": {"display": "English", "label": "English", "flag": "🇺🇸"},
+    "fr": {"display": "Français", "label": "French", "flag": "flag_fr"},
+    "en": {"display": "English", "label": "English", "flag": "flag_us"},
 }
 
 
@@ -24,5 +26,5 @@ def get_language_aliases() -> Dict[str, str]:
 def get_all_languages():
     """Returns all registered languages as a list of tuples (code, display_with_flag)."""
     return [
-        (code, f"{lang['flag']} {lang['display']}") for code, lang in LANGUAGES.items()
+        (code, f"{icon(lang['flag'])} {lang['display']}") for code, lang in LANGUAGES.items()
     ]

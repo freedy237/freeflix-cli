@@ -17,4 +17,13 @@ void main() {
       'Un père retrouve son fils.',
     );
   });
+
+  test('the language of a subtitle is written the same way everywhere', () {
+    expect(subtitleLanguage('fre'), 'Français');
+    expect(subtitleLanguage('fr-FR'), 'Français');
+    expect(subtitleLanguage('eng'), 'English');
+    expect(subtitleLanguage('ger'), 'GER');
+    expect(subtitleLanguage('Forced'), 'Forced');
+    expect(subtitleLanguage(''), '');
+  });
 }

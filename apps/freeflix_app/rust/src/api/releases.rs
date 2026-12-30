@@ -13,7 +13,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::media::{open_media_inner, open_season_inner};
+use super::media::{open_page, open_season_inner};
 use super::state::{followed_series, state_dir, FollowedSeries};
 use crate::live::unix_now;
 
@@ -207,7 +207,7 @@ fn check(series: &FollowedSeries, now: i64) -> Option<Release> {
 
 /// Titles of the seasons, the latest one, and its number of episodes.
 pub(crate) async fn look(series: &FollowedSeries) -> Option<(Vec<String>, String, u32)> {
-    let detail = open_media_inner(series.source.clone(), series.series_url.clone())
+    let detail = open_page(series.source.clone(), series.series_url.clone())
         .await
         .ok()?;
     let latest = detail

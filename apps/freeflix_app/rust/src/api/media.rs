@@ -405,6 +405,7 @@ impl PapyUrl {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn papystreaming_url(media_type: &str, tmdb_id: i64, title: &str, year: &str) -> String {
     PapyUrl {
         media_type: media_type.to_string(),
@@ -473,6 +474,7 @@ fn encode_url_field(value: &str) -> String {
 /// Synthetic YTS movie URL: `yts:<imdb>:<base64(title)>:<base64(year)>`.
 /// The title/year fields are URL-safe base64 so titles with separators
 /// (`:`, `-`, unicode…) round-trip without ambiguity.
+#[cfg(test)]
 pub(crate) fn yts_url(imdb_id: &str, title: &str, year: &str) -> String {
     format!(
         "yts:{}:{}:{}",
@@ -1310,7 +1312,7 @@ async fn enrich_media_info(
     {
         return;
     }
-    let Some(meta) = cinemeta_meta(http, title, kind == "movie").await else {
+    let Some(meta) = cinemeta_meta(http, title, &info.year, kind == "movie").await else {
         return;
     };
     let string_field = |name: &str| {
@@ -1462,6 +1464,7 @@ pub async fn open_media(source: String, url: String) -> Result<MediaDetail> {
 }
 
 /// The page with everything known about the title.
+#[cfg(test)]
 pub(crate) async fn open_media_inner(source: String, url: String) -> Result<MediaDetail> {
     let mut page = open_page(source, url).await?;
     complete(&mut page).await?;
@@ -1478,15 +1481,16 @@ const LACONIC: &[&str] = &[
     "GoldenAnime",
 ];
 
-async fn complete(page: &mut MediaDetail) -> Result<()> {
+pub(crate) async fn complete(page: &mut MediaDetail) -> Result<()> {
     if LACONIC.contains(&page.source.as_str()) {
         enrich_media_info(&client()?, &page.title, &page.kind, &mut page.info).await;
     }
     Ok(())
 }
 
-/// The page as its source gives it.
-async fn open_page(source: String, url: String) -> Result<MediaDetail> {
+/// The page as its source gives it: its players, its seasons and its names,
+/// without the four requests that the cast and the rating may cost.
+pub(crate) async fn open_page(source: String, url: String) -> Result<MediaDetail> {
     let url = super::state::current_address(&source, &url);
     let http = client()?;
     match source.as_str() {
@@ -2412,10 +2416,11 @@ async fn resume_episode_inner(
         )
         .await;
     }
+    // The pages are opened without their cast: only the players are needed.
     let movie = season_title.eq_ignore_ascii_case("movie")
         || (source == "Coflix" && series_url.contains("/film/"));
     if movie {
-        let detail = open_media_inner(source.clone(), series_url.clone()).await?;
+        let detail = open_page(source.clone(), series_url.clone()).await?;
         if detail.players.is_empty() {
             bail!("ce film n'a plus de lecteur disponible");
         }
@@ -2437,7 +2442,7 @@ async fn resume_episode_inner(
     }
 
     let season_url_to_use = if source == "Coflix" && !season_url.contains("#panel=") {
-        let detail = open_media_inner(source.clone(), series_url.clone()).await?;
+        let detail = open_page(source.clone(), series_url.clone()).await?;
         detail
             .seasons
             .iter()
@@ -2450,17 +2455,16 @@ async fn resume_episode_inner(
     };
 
     let season = open_season_inner(source.clone(), season_url_to_use.clone()).await?;
-    let mut found: Option<EpisodeOption> = None;
-    for group in in_version_first(season.groups, &language, &episode_url) {
-        if let Some(episode) = group
-            .episodes
-            .iter()
-            .find(|episode| episode.title == episode_title)
-        {
-            found = Some(episode.clone());
-            break;
-        }
-    }
+    let episodes: Vec<EpisodeOption> = in_version_first(season.groups, &language, &episode_url)
+        .into_iter()
+        .flat_map(|group| group.episodes)
+        .collect();
+    // A source may have written its title otherwise since then.
+    let found = episodes
+        .iter()
+        .find(|episode| episode.title == episode_title)
+        .or_else(|| episodes.iter().find(|one| !one.url.is_empty() && one.url == episode_url))
+        .cloned();
     let Some(episode) = found else {
         bail!("épisode introuvable dans cette saison");
     };
@@ -2988,7 +2992,16 @@ async fn next_episode_inner(
     if episode_title.trim().is_empty() || season_url.trim().is_empty() {
         return Ok(None);
     }
-    let season = open_season_inner(source.clone(), season_url.clone()).await?;
+    // The page of the season was often opened a moment ago.
+    let key = (source.clone(), season_url);
+    let season = match cached_page(opened_seasons(), &key) {
+        Some(season) => season,
+        None => {
+            let season = open_season_inner(key.0.clone(), key.1.clone()).await?;
+            keep_season(&key.0, &key.1, &season);
+            season
+        }
+    };
     // Never from the end of a version to the beginning of another.
     let episodes = in_version_first(season.groups, &language, &episode_url)
         .into_iter()
@@ -3003,7 +3016,10 @@ async fn next_episode_inner(
         .unwrap_or_default();
     let mut index = episodes
         .iter()
-        .position(|episode| episode.title == episode_title);
+        .position(|episode| episode.title == episode_title)
+        .or_else(|| {
+            episodes.iter().position(|one| !one.url.is_empty() && one.url == episode_url)
+        });
     if index.is_none() && (source == "GoldenMS" || source == "Papystreaming") {
         // History entries written by the terminal use "Episode N" while the
         // app display includes the Cinemeta episode name.
@@ -3029,7 +3045,7 @@ async fn next_episode_inner(
     if players.is_empty() {
         return Ok(None);
     }
-    let _ = (series_title, series_url, episode_url, image);
+    let _ = (series_title, season_title, series_url, episode_url, image);
     Ok(Some(NextEpisode {
         episode_title: next.title,
         episode_url: next.url,

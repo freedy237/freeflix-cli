@@ -285,7 +285,7 @@ class DlnaScreen implements CastScreen {
     await _playWhenReady();
     if (!_joined && !facts.live && start > Duration.zero) {
       // It only accepts to jump once it plays.
-      if (!await _begins()) return;
+      if (!await _begins()) throw const CastRefusal(CastReason.format);
       try {
         await _jump(start);
       } catch (_) {
@@ -401,13 +401,29 @@ class DlnaScreen implements CastScreen {
     }
   }
 
+  /// The last one wanted while the television takes the one before.
+  double? _louder;
+  bool _tuning = false;
+
   @override
   Future<void> setVolume(double level) async {
     status.value = status.value.copyWith(volume: level);
-    await _call(_rendering, 'SetVolume', {
-      'Channel': 'Master',
-      'DesiredVolume': '${(level * 100).round()}',
-    });
+    _louder = level;
+    // A finger on the slider gives dozens of values a second.
+    if (_tuning) return;
+    _tuning = true;
+    try {
+      while (_louder != null && !_closed) {
+        final wanted = _louder!;
+        _louder = null;
+        await _call(_rendering, 'SetVolume', {
+          'Channel': 'Master',
+          'DesiredVolume': '${(wanted * 100).round()}',
+        });
+      }
+    } finally {
+      _tuning = false;
+    }
   }
 
   @override

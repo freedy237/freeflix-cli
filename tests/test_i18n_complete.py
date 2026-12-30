@@ -94,7 +94,7 @@ TECHNICAL = {
     "Après l'installation, lance FreeFlix depuis l'icône du menu Démarrer / Applications.",
     "[dim]Serveurs/SSH : freeflix --cli[/]",
     "✓ chafa",
-    "🎴 Anime language  /  Langue des animes",
+    "Anime language  /  Langue des animes",
     "Choice / Choix:",
     "[bold",
     "[/bold",

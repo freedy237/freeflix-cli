@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/smooth_scroll.dart';
+import '../../core/clock.dart';
 import '../../core/error_text.dart';
 import '../../core/i18n.dart';
 import '../../core/releases.dart';
@@ -11,6 +12,7 @@ import '../../core/shown.dart';
 import '../../design/columns.dart';
 import '../../design/poster.dart';
 import '../../design/tokens.dart';
+import '../../design/touches.dart';
 import '../../design/widgets.dart';
 import '../../src/rust/api/notifications.dart';
 import '../../src/rust/api/releases.dart';
@@ -31,6 +33,11 @@ class _NotificationsPageState extends State<NotificationsPage> with ShownAware {
   String? _error;
   DateTime? _at;
 
+  /// New when the page was opened: they stay marked while it is read.
+  final Set<String> _fresh = {};
+
+  static String _keyOf(Release one) => '${one.source}|${one.title}';
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +46,8 @@ class _NotificationsPageState extends State<NotificationsPage> with ShownAware {
 
   @override
   void onShown() {
+    // Coming back before the end does not start everything again.
+    if (_loading) return;
     final at = _at;
     if (at == null || DateTime.now().difference(at).inMinutes > 30) _load();
   }
@@ -48,6 +57,10 @@ class _NotificationsPageState extends State<NotificationsPage> with ShownAware {
       _loading = true;
       _error = null;
       _releases = _known();
+      _fresh.addAll([
+        for (final one in _releases)
+          if (!one.seen) _keyOf(one),
+      ]);
     });
     // Seen now: the badge of the menu has done its work.
     unawaited(releasesSeen());
@@ -88,8 +101,8 @@ class _NotificationsPageState extends State<NotificationsPage> with ShownAware {
     final nothing = _releases.isEmpty && others.isEmpty;
     return SafeArea(
       child: RefreshIndicator(
-        color: AppColors.accent,
-        backgroundColor: AppColors.surface,
+        color: Look.accent,
+        backgroundColor: Look.surface,
         onRefresh: _load,
         child: PageScroll(
           padding: pagePadding(context, top: 34),
@@ -101,26 +114,37 @@ class _NotificationsPageState extends State<NotificationsPage> with ShownAware {
                 subtitle: tr(
                   'Tes séries suivies et celles que tu as commencées',
                 ),
-                trailing: IconButton(
-                  tooltip: tr('Actualiser'),
-                  onPressed: _loading ? null : _load,
-                  icon: const Icon(Icons.refresh_rounded),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_fresh.isNotEmpty)
+                      _NewLabel(
+                        trCount(_fresh.length, '{0} nouveau', '{0} nouveaux'),
+                      ),
+                    IconButton(
+                      tooltip: tr('Actualiser'),
+                      onPressed: _loading ? null : _load,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
                 ),
               ),
               if (_loading) ...[
-                const LinearProgressIndicator(
+                LinearProgressIndicator(
                   minHeight: 2,
-                  color: AppColors.accent,
-                  backgroundColor: AppColors.surfaceAlt,
+                  color: Look.accent,
+                  backgroundColor: Look.surfaceAlt,
                 ),
                 const SizedBox(height: 18),
               ],
-              if (nothing && _loading)
+              if (nothing && _loading) ...[
                 Text(
                   tr('Recherche des nouveaux épisodes…'),
                   style: const TextStyle(color: AppColors.muted),
-                )
-              else if (nothing && _error != null)
+                ),
+                const SizedBox(height: 10),
+                const GhostLines(count: 4),
+              ] else if (nothing && _error != null)
                 EmptyState(
                   icon: Icons.cloud_off_rounded,
                   title: tr('Vérification impossible'),
@@ -149,7 +173,7 @@ class _NotificationsPageState extends State<NotificationsPage> with ShownAware {
                         image: release.image,
                         title: release.title,
                         text: releaseLabel(release),
-                        fresh: !release.seen,
+                        fresh: _fresh.contains(_keyOf(release)),
                         onTap: () => context.push(releasePage(release)),
                       ),
                     for (final finding in others)
@@ -175,12 +199,48 @@ class _NotificationsPageState extends State<NotificationsPage> with ShownAware {
                       ),
                   ],
                 ),
+              if (_at case final at? when !_loading)
+                Padding(
+                  padding: const EdgeInsets.only(top: 18),
+                  child: Center(
+                    child: Ticking(
+                      builder: (context) => Text(
+                        tr('Vérifié {0}', [agoLabel(at, DateTime.now())]),
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+class _NewLabel extends StatelessWidget {
+  const _NewLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: Look.accent,
+      borderRadius: BorderRadius.circular(7),
+    ),
+    child: Text(
+      text,
+      style: const TextStyle(
+        fontSize: 11,
+        height: 1.1,
+        fontWeight: FontWeight.w800,
+        color: AppColors.bg,
+      ),
+    ),
+  );
 }
 
 class _Card extends StatelessWidget {
@@ -202,13 +262,11 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Material(
-      color: AppColors.surface,
+      color: Look.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: fresh ? AppColors.accent : AppColors.borderSoft,
-        ),
+        side: BorderSide(color: fresh ? Look.accent : AppColors.borderSoft),
       ),
       child: InkWell(
         onTap: onTap,
@@ -217,18 +275,33 @@ class _Card extends StatelessWidget {
             SizedBox(
               width: 64,
               height: 96,
-              child: PosterImage(image: image, icon: Icons.tv_rounded),
+              child: PosterImage(
+                image: image,
+                title: title,
+                icon: Icons.tv_rounded,
+                decodeWidth: 200,
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.titleMedium,
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleMedium,
+                        ),
+                      ),
+                      if (fresh) ...[
+                        const SizedBox(width: 10),
+                        _NewLabel(tr('Nouveau')),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 4),
                   Text(

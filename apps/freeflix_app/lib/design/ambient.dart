@@ -42,22 +42,26 @@ class AmbientLight extends StatelessWidget {
                       const SizedBox(),
                 ),
               ),
-            const DecoratedBox(
+            DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   stops: [0, 0.45, 0.96],
-                  colors: [Color(0x330B0B0F), Color(0x8C0B0B0F), AppColors.bg],
+                  colors: [
+                    Look.bg.withValues(alpha: 0.2),
+                    Look.bg.withValues(alpha: 0.55),
+                    Look.bg,
+                  ],
                 ),
               ),
             ),
             // No hard edge along the menu.
-            const DecoratedBox(
+            DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   stops: [0, 0.16],
-                  colors: [AppColors.bg, Color(0x000B0B0F)],
+                  colors: [Look.bg, Look.bg.withValues(alpha: 0)],
                 ),
               ),
             ),

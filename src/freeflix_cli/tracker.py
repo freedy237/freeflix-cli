@@ -1,8 +1,8 @@
 import contextlib
 import copy
 import json
-import re
 import os
+import shutil
 import tempfile
 import time
 from datetime import datetime
@@ -11,6 +11,7 @@ from typing import Optional, Dict, Any
 from platformdirs import user_data_dir
 from urllib.parse import urlparse
 from .i18n import t
+from .skip import episode_number
 
 
 @contextlib.contextmanager
@@ -135,14 +136,26 @@ class ProgressTracker:
         try:
             with open(self.data_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-        except (json.JSONDecodeError, OSError, ValueError):
+        except OSError:
+            return {}
+        except ValueError:
+            self._keep_aside()
             return {}
         if not isinstance(data, dict):
+            self._keep_aside()
             return {}
         for key, typ in self._CONTAINERS.items():
             if key in data and not isinstance(data[key], typ):
                 data.pop(key, None)
         return data
+
+    def _keep_aside(self):
+        """An unreadable file is about to be replaced: keep it, it holds the
+        whole history."""
+        with contextlib.suppress(OSError):
+            if self.data_file.stat().st_size:
+                shutil.copy2(self.data_file,
+                             self.data_file.with_name("progress.broken.json"))
 
     def _stamp(self):
         try:
@@ -249,6 +262,9 @@ class ProgressTracker:
 
         # Update specific series progress
         key = f"{provider}|{series_title}"
+        if not logo_url:
+            # Some pages do not give it again: the poster known stays.
+            logo_url = (self.data["history"].get(key) or {}).get("logo_url")
         entry = {
             "provider": provider,
             "series_title": series_title,
@@ -261,8 +277,7 @@ class ProgressTracker:
             "logo_url": logo_url,
         }
         self.data["history"][key] = entry
-        self.update_followed_progress(provider, series_title, season_title,
-                                      episode_title)
+        self._note_followed(provider, series_title, season_title, episode_title)
 
         # Update last global watched for "Quick Resume"
         self.data["last_watched_global"] = entry
@@ -317,18 +332,21 @@ class ProgressTracker:
     def update_followed_progress(self, provider: str, series_title: str,
                                  season_title: str, episode_title: str):
         """Keep the follow baseline in sync when an episode is watched."""
+        if self._note_followed(provider, series_title, season_title,
+                               episode_title):
+            self._save_data()
+
+    def _note_followed(self, provider: str, series_title: str,
+                       season_title: str, episode_title: str) -> bool:
+        """The same without writing the file; False when it is not followed."""
         followed = self.data.get("followed_series") or {}
         entry = followed.get(f"{provider}|{series_title}")
         if not isinstance(entry, dict):
-            return
-        nums = re.findall(r"\d+", str(episode_title or ""))
+            return False
         entry["last_season"] = season_title
         entry["last_episode_title"] = episode_title
-        try:
-            entry["last_episode_num"] = int(nums[-1]) if nums else 0
-        except (TypeError, ValueError):
-            entry["last_episode_num"] = 0
-        self._save_data()
+        entry["last_episode_num"] = episode_number(str(episode_title or "")) or 0
+        return True
 
     def get_history(self) -> list[Dict[str, Any]]:
         """Get all history entries sorted by last_watched (descending)."""
@@ -685,7 +703,7 @@ class ProgressTracker:
         self._save_data()
 
     def clear_episode_position(self, key: str):
-        if "episode_positions" in self.data:
+        if key in (self.data.get("episode_positions") or {}):
             self.data["episode_positions"].pop(key, None)
             self._save_data()
 
@@ -701,9 +719,13 @@ class ProgressTracker:
     def set_episode_duration(self, key: str, seconds: float):
         if not seconds or seconds <= 0:
             return
-        if "episode_durations" not in self.data:
-            self.data["episode_durations"] = {}
-        self.data["episode_durations"][key] = float(seconds)
+        known = self.data.setdefault("episode_durations", {})
+        # The length does not change while the episode plays: the whole file
+        # is not written again every time.
+        before = known.get(key)
+        if isinstance(before, (int, float)) and abs(before - seconds) < 1:
+            return
+        known[key] = float(seconds)
         self._save_data()
 
     # --- Search history (most-recent-first, deduped, capped) ---

@@ -39,6 +39,7 @@ class PlaybackMetadata {
     this.image = '',
     this.genres = const [],
     this.playlist = const [],
+    this.language = '',
   });
 
   final String seriesTitle;
@@ -50,6 +51,9 @@ class PlaybackMetadata {
   final String image;
   final List<String> genres;
   final List<PlaylistEntry> playlist;
+
+  /// Of a downloaded file; the players say it otherwise.
+  final String language;
 
   bool get resumable => seriesTitle.isNotEmpty;
 
@@ -74,6 +78,7 @@ class PlaybackMetadata {
       image: image ?? this.image,
       genres: genres ?? this.genres,
       playlist: playlist ?? this.playlist,
+      language: language,
     );
   }
 }

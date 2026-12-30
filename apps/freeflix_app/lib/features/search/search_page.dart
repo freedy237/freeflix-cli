@@ -14,6 +14,9 @@ import '../../core/error_text.dart';
 import '../../core/prefs.dart';
 import '../../design/rail.dart';
 import '../../design/tokens.dart';
+import '../../design/columns.dart';
+import '../../design/poster.dart';
+import '../../design/touches.dart';
 import '../home/home_page.dart' show suggestedSections;
 import '../../design/widgets.dart';
 import '../../src/rust/api/search.dart';
@@ -99,6 +102,12 @@ String _lastQuery = '';
 /// A title to look for on every source, asked by another page.
 final searchRequest = ValueNotifier<String>('');
 
+/// Moves when the keyboard asks to type a title, from any page.
+final searchAsked = ValueNotifier<int>(0);
+
+/// The last of them that was answered: the first one opens the page too.
+int _answeredAsk = 0;
+
 String _cacheKey(String source, String query) =>
     '$source|${query.toLowerCase()}';
 
@@ -144,21 +153,41 @@ SearchHit? sameTitle(List<SearchHit> hits, String title, {int? season}) {
       same.firstOrNull;
 }
 
+final _season = RegExp(r'\s*[-–:(]?\s*(saison|season)\s*\d+.*$');
+final _lastYear = RegExp(r'\s*\(?(19|20)\d\d\)?$');
+final _signs = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+/// The titles of the results are compared again at every letter typed and at
+/// every poster that arrives: each is only cleaned once.
+final _bareTitles = <String, String>{};
+
+String _bare(String title) {
+  if (_bareTitles.length > 4000) _bareTitles.clear();
+  return _bareTitles[title] ??= plain(withoutLabels(title))
+      .replaceAll(_season, '')
+      .replaceAll(_lastYear, '')
+      .replaceAll(_signs, ' ')
+      .trim();
+}
+
 /// How well a title answers the query: 0 exact, 1 starts with it, 2 contains
 /// it as a word, 3 anything else.
 int titleMatchRank(String query, String title) {
-  String clean(String value) =>
-      plain(withoutLabels(value))
-          .replaceAll(RegExp(r'\s*[-–:(]?\s*(saison|season)\s*\d+.*$'), '')
-          .replaceAll(RegExp(r'\s*\(?(19|20)\d\d\)?$'), '')
-          .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
-          .trim();
-  final wanted = clean(query);
-  final found = clean(title);
+  final wanted = _bare(query);
+  final found = _bare(title);
   if (wanted.isEmpty) return 3;
   if (found == wanted) return 0;
   if (found.startsWith('$wanted ')) return 1;
   return ' $found '.contains(' $wanted ') ? 2 : 3;
+}
+
+final _wholeTitles = <String, String>{};
+
+String _whole(String title) {
+  if (_wholeTitles.length > 4000) _wholeTitles.clear();
+  return _wholeTitles[title] ??= plain(withoutLabels(title))
+      .replaceAll(_signs, ' ')
+      .trim();
 }
 
 /// The same title on several sources makes one group, the first hit leading.
@@ -168,9 +197,7 @@ List<List<SearchHit>> groupHits(List<SearchHit> hits) {
   final groups = <String, List<SearchHit>>{};
   var alone = 0;
   for (final hit in hits) {
-    final title = plain(withoutLabels(hit.title))
-        .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
-        .trim();
+    final title = _whole(hit.title);
     final key = '${hit.kind}|$title';
     final group = groups.putIfAbsent(key, () => []);
     if (title.isEmpty || group.any((other) => other.source == hit.source)) {
@@ -210,7 +237,13 @@ class _SearchPageState extends State<SearchPage> {
     super.initState();
     _loadRecent();
     searchRequest.addListener(_answerRequest);
-    if (searchRequest.value.isNotEmpty) _lastQuery = searchRequest.value;
+    searchAsked.addListener(_startTyping);
+    if (searchAsked.value != _answeredAsk) _startTyping();
+    if (searchRequest.value.isNotEmpty) {
+      _lastQuery = searchRequest.value;
+      // Answered: the same title may be asked again.
+      searchRequest.value = '';
+    }
     _controller.text = _lastQuery;
     _loadSources().whenComplete(() {
       if (!mounted) return;
@@ -221,6 +254,32 @@ class _SearchPageState extends State<SearchPage> {
       }
     });
   }
+
+  final _field = FocusNode(debugLabel: 'search');
+
+  /// What was typed is selected: another title takes its place at once.
+  void _startTyping() {
+    _answeredAsk = searchAsked.value;
+    // The page is only being shown: its field sleeps until then.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        _field.requestFocus();
+        _controller.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _controller.text.length,
+        );
+      })
+      ..ensureVisualUpdate();
+  }
+
+  bool get _filtered =>
+      _typeFilter != 'all' || _yearFilter.isNotEmpty || _genreFilter.isNotEmpty;
+
+  void _dropFilters() => setState(() {
+    _typeFilter = 'all';
+    _yearFilter = _genreFilter = '';
+  });
 
   Future<void> _prewarm() async {
     if (!mounted || !_selectedSources.contains('French-Stream')) return;
@@ -327,7 +386,12 @@ class _SearchPageState extends State<SearchPage> {
   late SourcePace _paceOfSearch = SourcePace.read(prefs.sourcePace);
 
   void _keepPace() =>
-      unawaited(prefs.set('search.pace', _pace.write()).catchError((_) {}));
+      // Nothing on the screen depends on it.
+      unawaited(
+        prefs
+            .set('search.pace', _pace.write(), quietly: true)
+            .catchError((_) {}),
+      );
 
   int _sourceRank(String source) {
     final index = _recommendedSources.indexOf(source);
@@ -348,6 +412,8 @@ class _SearchPageState extends State<SearchPage> {
   void dispose() {
     _typing?.cancel();
     searchRequest.removeListener(_answerRequest);
+    searchAsked.removeListener(_startTyping);
+    _field.dispose();
     _controller.dispose();
     _suggesting?.cancel();
     super.dispose();
@@ -398,6 +464,8 @@ class _SearchPageState extends State<SearchPage> {
 
   void _use(String title) {
     _controller.text = title;
+    // The keyboard would hide the results.
+    if (isPhone && !isTv) FocusManager.instance.primaryFocus?.unfocus();
     unawaited(_submit());
   }
 
@@ -413,7 +481,27 @@ class _SearchPageState extends State<SearchPage> {
     ]);
   }
 
+  Future<void> _remember(List<String> queries) async {
+    if (mounted) setState(() => _recent = queries);
+    try {
+      // The last one said is the first of the list.
+      for (final query in queries.reversed) {
+        await rememberSearch(query: query);
+      }
+    } catch (_) {
+      // Only a help.
+    }
+  }
+
   Future<void> _forget(String query) async {
+    final before = _recent;
+    showUndo(
+      context,
+      query.isEmpty
+          ? tr('Recherches effacées.')
+          : tr('« {0} » effacé.', [query]),
+      () => unawaited(_remember(before)),
+    );
     setState(
       () => _recent = query.isEmpty
           ? const []
@@ -485,12 +573,20 @@ class _SearchPageState extends State<SearchPage> {
     ];
   }
 
-  Widget _titles(Iterable<String> titles) => Wrap(
+  Widget _titles(Iterable<String> titles, {bool meant = false}) => Wrap(
     spacing: 8,
     runSpacing: 8,
     children: [
       for (final title in titles)
-        ActionChip(label: Text(title), onPressed: () => _use(title)),
+        ActionChip(
+          avatar: Icon(
+            meant ? Icons.auto_fix_high_rounded : Icons.search_rounded,
+            size: 16,
+            color: meant ? Look.accent : AppColors.muted,
+          ),
+          label: Text(title),
+          onPressed: () => _use(title),
+        ),
     ],
   );
 
@@ -686,13 +782,15 @@ class _SearchPageState extends State<SearchPage> {
         hit,
   ];
 
+  /// Of the year and the genre chosen.
+  bool _ofValues(SearchHit hit) =>
+      (_yearFilter.isEmpty || hit.year == _yearFilter) &&
+      (_genreFilter.isEmpty || hit.genres.contains(_genreFilter));
+
   List<SearchHit> _visibleResults() {
     final filtered = _hits
         .where((hit) => _typeFilter == 'all' || hit.kind == _typeFilter)
-        .where((hit) => _yearFilter.isEmpty || hit.year == _yearFilter)
-        .where(
-          (hit) => _genreFilter.isEmpty || hit.genres.contains(_genreFilter),
-        )
+        .where(_ofValues)
         .toList();
     const kindOrder = {'movie': 0, 'series': 1, 'anime': 2};
     final indexed = filtered.asMap().entries.toList();
@@ -728,6 +826,13 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final visible = _visibleResults();
     final groups = groupHits(visible);
+    // One title on several sources counts once.
+    final kinds = <String, int>{};
+    for (final group in groupHits(_hits.where(_ofValues).toList())) {
+      for (final kind in ['all', group.first.kind]) {
+        kinds[kind] = (kinds[kind] ?? 0) + 1;
+      }
+    }
     final meant = _correction(visible);
     final hasHits = _hits.isNotEmpty;
     final loading = _loading;
@@ -755,6 +860,7 @@ class _SearchPageState extends State<SearchPage> {
                         ),
                         TextField(
                           controller: _controller,
+                          focusNode: _field,
                           onSubmitted: (_) => _submit(),
                           onChanged: _onChanged,
                           autofocus: _lastQuery.isEmpty && !isPhone,
@@ -783,9 +889,7 @@ class _SearchPageState extends State<SearchPage> {
                                   ),
                                   icon: Icon(
                                     Icons.tune_rounded,
-                                    color: _showSources
-                                        ? AppColors.accent
-                                        : null,
+                                    color: _showSources ? Look.accent : null,
                                   ),
                                 ),
                               ],
@@ -796,10 +900,10 @@ class _SearchPageState extends State<SearchPage> {
                           const SizedBox(height: 16),
                           Row(
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.auto_awesome_rounded,
                                 size: 15,
-                                color: AppColors.accent,
+                                color: Look.accent,
                               ),
                               const SizedBox(width: 6),
                               Expanded(
@@ -816,7 +920,7 @@ class _SearchPageState extends State<SearchPage> {
                                           _recommendedSources.first,
                                         ]),
                                   style: Theme.of(context).textTheme.labelMedium
-                                      ?.copyWith(color: AppColors.accent),
+                                      ?.copyWith(color: Look.accent),
                                 ),
                               ),
                               TextButton(
@@ -876,7 +980,7 @@ class _SearchPageState extends State<SearchPage> {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(tr('Tu voulais peut-être dire')),
-                              _titles([meant]),
+                              _titles([meant], meant: true),
                             ],
                           ),
                         ],
@@ -905,6 +1009,11 @@ class _SearchPageState extends State<SearchPage> {
                             children: [
                               for (final query in _recent.take(8))
                                 InputChip(
+                                  avatar: const Icon(
+                                    Icons.history_rounded,
+                                    size: 16,
+                                    color: AppColors.muted,
+                                  ),
                                   label: Text(query),
                                   onPressed: () => _use(query),
                                   deleteButtonTooltipMessage: tr('Effacer'),
@@ -914,12 +1023,12 @@ class _SearchPageState extends State<SearchPage> {
                           ),
                         ],
                         if (loading && hasHits)
-                          const Padding(
+                          Padding(
                             padding: EdgeInsets.only(top: 14),
                             child: LinearProgressIndicator(
                               minHeight: 2,
-                              color: AppColors.accent,
-                              backgroundColor: AppColors.surfaceAlt,
+                              color: Look.accent,
+                              backgroundColor: Look.surfaceAlt,
                             ),
                           ),
                         // Technical details only on demand: a source without
@@ -944,7 +1053,7 @@ class _SearchPageState extends State<SearchPage> {
                         ],
                         const SizedBox(height: 28),
                         if (_query.isNotEmpty && !hasHits && loading)
-                          _Searching(query: _query)
+                          _Searching(query: _query, width: width)
                         else if (!hasHits && allFailed)
                           EmptyState(
                             icon: Icons.cloud_off_rounded,
@@ -1001,8 +1110,21 @@ class _SearchPageState extends State<SearchPage> {
                             ),
                           )
                         else ...[
-                          Text(
-                            '${trCount(groups.length, '{0} résultat pour « {1} »', '{0} résultats pour « {1} »', [_query])}${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
+                          Text.rich(
+                            TextSpan(
+                              text:
+                                  '${trCount(groups.length, '{0} résultat pour « {1} »', '{0} résultats pour « {1} »', [_query])}${_typeFilter == 'all' ? '' : ' · ${_kindLabel(_typeFilter)}'}',
+                              children: [
+                                if (visible.isNotEmpty)
+                                  TextSpan(
+                                    text:
+                                        '   ${trCount({for (final hit in visible) hit.source}.length, 'sur {0} source', 'sur {0} sources')}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium,
+                                  ),
+                              ],
+                            ),
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const SizedBox(height: 14),
@@ -1018,13 +1140,35 @@ class _SearchPageState extends State<SearchPage> {
                                 ('anime', tr('Animes')),
                               ])
                                 ChoiceChip(
-                                  label: Text(option.$2),
+                                  label: Text(
+                                    '${option.$2} (${kinds[option.$1] ?? 0})',
+                                  ),
                                   selected: _typeFilter == option.$1,
                                   onSelected: (_) {
                                     setState(() => _typeFilter = option.$1);
                                   },
                                 ),
                               ..._valueFilters(),
+                              if (_filtered)
+                                TextButton.icon(
+                                  onPressed: _dropFilters,
+                                  icon: const Icon(
+                                    Icons.filter_alt_off_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(tr('Effacer les filtres')),
+                                ),
+                              ViewSwitch(
+                                grid: !prefs.searchList,
+                                onChanged: (grid) async {
+                                  await prefs.set(
+                                    'search.list',
+                                    !grid,
+                                    quietly: true,
+                                  );
+                                  if (mounted) setState(() {});
+                                },
+                              ),
                             ],
                           ),
                           const SizedBox(height: 18),
@@ -1041,6 +1185,16 @@ class _SearchPageState extends State<SearchPage> {
                                   : tr(
                                       'Change le type, l’année ou le genre choisi au-dessus.',
                                     ),
+                              action: _selectedSources.isEmpty
+                                  ? null
+                                  : FilledButton.icon(
+                                      onPressed: _dropFilters,
+                                      icon: const Icon(
+                                        Icons.filter_alt_off_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text(tr('Effacer les filtres')),
+                                    ),
                             ),
                         ],
                       ],
@@ -1050,7 +1204,28 @@ class _SearchPageState extends State<SearchPage> {
                 if (hasHits && visible.isNotEmpty)
                   SliverPadding(
                     padding: EdgeInsets.symmetric(horizontal: side),
-                    sliver: _ResultGrid(results: groups, width: width),
+                    sliver: prefs.searchList
+                        ? SliverColumns(
+                            itemCount: groups.length,
+                            minWidth: 420,
+                            spacing: 24,
+                            runSpacing: 6,
+                            itemBuilder: (context, index) => _SearchResultCard(
+                              key: ValueKey(
+                                '${groups[index].first.source}|'
+                                '${groups[index].first.url}',
+                              ),
+                              hit: groups[index].first,
+                              others: groups[index].skip(1).toList(),
+                              typed: _query,
+                              line: true,
+                            ),
+                          )
+                        : _ResultGrid(
+                            results: groups,
+                            width: width,
+                            typed: _query,
+                          ),
                   ),
                 if (hasHits &&
                     hianime != null &&
@@ -1101,9 +1276,10 @@ class _ProviderStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final failed = !run.loading && run.error != null;
-    final seconds = (run.elapsed.inMilliseconds / 1000)
-        .toStringAsFixed(1)
-        .replaceAll('.', ',');
+    final spent = (run.elapsed.inMilliseconds / 1000).toStringAsFixed(1);
+    final seconds = interfaceLanguage.value == 'en'
+        ? spent
+        : spent.replaceAll('.', ',');
     final count = run.hits.length;
     final text = run.loading
         ? tr('{0} · en cours…', [source])
@@ -1113,7 +1289,7 @@ class _ProviderStatus extends StatelessWidget {
     final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: Look.surface,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: failed ? AppColors.error : AppColors.borderSoft,
@@ -1151,56 +1327,91 @@ class _ProviderStatus extends StatelessWidget {
   }
 }
 
+/// The shape of the results, at the place where they will be.
 class _Searching extends StatelessWidget {
-  const _Searching({required this.query});
+  const _Searching({required this.query, required this.width});
 
   final String query;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(26),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.borderSoft),
-      ),
-      child: Column(
-        children: [
-          const LinearProgressIndicator(
-            color: AppColors.accent,
-            backgroundColor: AppColors.surfaceAlt,
+    final columns = _ResultGrid.columnsFor(width);
+    final poster = ((width - (columns - 1) * 16) / columns).floorToDouble();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Look.accent,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                tr('Recherche de « {0} » sur les sources…', [query]),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: AppColors.muted),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        if (prefs.searchList)
+          const GhostLines()
+        else
+          Ghosts(
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 60,
+              children: [
+                for (var index = 0; index < columns * 2; index++)
+                  GhostBlock(width: poster, height: poster * 1.5),
+              ],
+            ),
           ),
-          const SizedBox(height: 18),
-          Text(
-            tr('Recherche de « {0} » sur les sources…', [query]),
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: AppColors.muted),
-          ),
-        ],
-      ),
+      ],
     );
   }
 }
 
 /// Only builds (and downloads the posters of) the cards near the viewport.
 class _ResultGrid extends StatelessWidget {
-  const _ResultGrid({required this.results, required this.width});
+  const _ResultGrid({
+    required this.results,
+    required this.width,
+    required this.typed,
+  });
+
+  final String typed;
 
   final List<List<SearchHit>> results;
   final double width;
 
-  @override
-  Widget build(BuildContext context) {
-    final columns = width >= 1000
-        ? (width / 190).floor()
-        : width >= 780
+  static int columnsFor(double width) {
+    final size = prefs.posters;
+    final usual = width >= 780
         ? 4
         : width >= 560
         ? 3
         : 2;
+    return width >= 1000
+        ? (width / (190 * size)).floor()
+        : (size < 1
+                  ? usual + 1
+                  : size > 1
+                  ? usual - 1
+                  : usual)
+              .clamp(2, 5);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final columns = columnsFor(width);
     final cardWidth = (width - (columns - 1) * 16) / columns;
     final textHeight = MediaQuery.textScalerOf(context).scale(46);
     return SliverGrid.builder(
@@ -1218,6 +1429,7 @@ class _ResultGrid extends StatelessWidget {
           key: ValueKey('${hit.source}|${hit.url}'),
           hit: hit,
           others: group.skip(1).toList(),
+          typed: typed,
         );
       },
     );
@@ -1229,8 +1441,14 @@ class _SearchResultCard extends StatelessWidget {
     super.key,
     required this.hit,
     this.others = const [],
+    this.typed = '',
+    this.line = false,
   });
 
+  final String typed;
+
+  /// On a line rather than a poster.
+  final bool line;
   final SearchHit hit;
 
   /// The same title elsewhere.
@@ -1239,7 +1457,7 @@ class _SearchResultCard extends StatelessWidget {
   Future<void> _choose(BuildContext context) async {
     final chosen = await showModalBottomSheet<SearchHit>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: ListView(
@@ -1264,38 +1482,68 @@ class _SearchResultCard extends StatelessWidget {
     final image = [hit, ...others]
         .map((each) => each.image)
         .firstWhere((i) => i.isNotEmpty, orElse: () => '');
-    final card = PosterCard(
-      image: image,
-      title: hit.title,
-      subtitle: [
-        _kindLabel(hit.kind),
-        ...[
-          hit,
-          ...others,
-        ].map((each) => each.year).where((y) => y.isNotEmpty).take(1),
-      ].join(', '),
-      icon: _sourceIcon(hit.source),
-      onTap: () => _openDetail(context, hit),
-    );
-    if (others.isEmpty) return card;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        card,
-        Positioned(
-          top: 6,
-          right: 6,
-          child: TextButton(
+    final about = [
+      _kindLabel(hit.kind),
+      ...[
+        hit,
+        ...others,
+      ].map((each) => each.year).where((y) => y.isNotEmpty).take(1),
+    ].join(', ');
+    final versions = others.isEmpty
+        ? null
+        : TextButton(
             onPressed: () => _choose(context),
             style: TextButton.styleFrom(
-              backgroundColor: const Color(0xD90B0B0F),
+              backgroundColor: line ? null : const Color(0xD90B0B0F),
               foregroundColor: AppColors.text,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               minimumSize: const Size(0, 32),
             ),
             child: Text(tr('{0} versions', [others.length + 1])),
+          );
+    if (line) {
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: 44,
+            height: 66,
+            child: PosterImage(
+              image: image,
+              title: hit.title,
+              icon: _sourceIcon(hit.source),
+              decodeWidth: 132,
+            ),
           ),
         ),
+        minTileHeight: 78,
+        title: Text.rich(
+          highlighted(hit.title, typed),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(about, style: const TextStyle(color: AppColors.muted)),
+        trailing: versions,
+        onTap: () => _openDetail(context, hit),
+      );
+    }
+    final card = PosterCard(
+      image: image,
+      title: hit.title,
+      kind: hit.kind,
+      typed: typed,
+      subtitle: about,
+      icon: _sourceIcon(hit.source),
+      onTap: () => _openDetail(context, hit),
+    );
+    if (versions == null) return card;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        card,
+        Positioned(top: 6, right: 6, child: versions),
       ],
     );
   }

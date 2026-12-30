@@ -14,7 +14,7 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 
 use super::anilist_sync::season_after;
-use super::media::{goldenms_media_url, open_media_inner, MediaCard};
+use super::media::{complete, goldenms_media_url, open_page, MediaCard};
 use super::search::{search_source_inner, SearchHit};
 use super::skip::{anime_season, is_later_part, season_number};
 use super::state::{load_progress, progress_lock, save_progress};
@@ -321,11 +321,16 @@ pub(crate) fn without_season(title: &str) -> String {
 
 async fn film_to_english(http: &Arc<dyn HttpClient>, card: &MediaCard) -> Option<MediaCard> {
     let title = without_season(&card.title);
-    // The page of the source holds the original title and the year.
-    let (page, by_title) = tokio::join!(
-        open_media_inner(card.source.clone(), card.url.clone()),
-        imdb_search(http, &title)
-    );
+    // The page of the source holds the original title and, most often, the
+    // year: only without it is somebody else asked.
+    let page = async {
+        let mut page = open_page(card.source.clone(), card.url.clone()).await?;
+        if page.info.year.is_empty() {
+            complete(&mut page).await?;
+        }
+        anyhow::Ok(page)
+    };
+    let (page, by_title) = tokio::join!(page, imdb_search(http, &title));
     let info = page.ok().map(|page| page.info);
     let original = info
         .as_ref()
@@ -448,7 +453,7 @@ async fn find_by_original_title(
         .filter(|hit| hit.kind == kind && fits_year(year, &hit.title))
         .take(5);
     let checks = candidates.map(|hit| async move {
-        let page = open_media_inner(hit.source.clone(), hit.url.clone()).await.ok()?;
+        let page = open_page(hit.source.clone(), hit.url.clone()).await.ok()?;
         let original = without_season(&page.info.original_title);
         (same_title(&original, title) || same_title(&hit.title, title)).then_some(hit)
     });
@@ -1005,7 +1010,7 @@ mod tests {
                 let names: Vec<_> = hits.iter().take(6).map(|hit| hit.title.clone()).collect();
                 println!("REP {query} @ {source}: {names:?}");
                 if let Some(hit) = hits.first() {
-                    let page = open_media_inner(hit.source.clone(), hit.url.clone()).await;
+                    let page = open_page(hit.source.clone(), hit.url.clone()).await;
                     println!("REP    autre nom: {:?}", page.map(|page| page.info.original_title));
                 }
             }

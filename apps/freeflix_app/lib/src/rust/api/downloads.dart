@@ -85,6 +85,10 @@ String downloadFolder() =>
 double downloadSpaceLeft() =>
     RustLib.instance.api.crateApiDownloadsDownloadSpaceLeft();
 
+/// Bytes of the whole disk where the videos go, 0 when unknown.
+double downloadSpaceTotal() =>
+    RustLib.instance.api.crateApiDownloadsDownloadSpaceTotal();
+
 /// Bytes downloaded since the application started.
 double downloadedBytes() =>
     RustLib.instance.api.crateApiDownloadsDownloadedBytes();

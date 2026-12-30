@@ -129,9 +129,13 @@ def _play_results(results, prompt_title):
                 if act == 0:
                     _stream_movie(movie)
                 elif act == 1:
-                    nyaa_handler._download_torrent(q["magnet"], movie["title"], watch=False)
+                    if not nyaa_handler._download_torrent(
+                            q["magnet"], movie["title"], watch=False):
+                        pause()  # the reason would be erased at once
                 elif act == 2:
-                    nyaa_handler._download_and_watch(q["magnet"], movie["title"])
+                    if not nyaa_handler._download_and_watch(
+                            q["magnet"], movie["title"], size=q.get("size", "")):
+                        pause()
                 break  # action done → results list
         # (no pause here: Back must come straight back to the results list)
 
@@ -253,10 +257,13 @@ def _play_latest(latest: list) -> None:
                     is_movie=False, logo_url="",
                 )
             elif act == 1:
-                nyaa_handler._download_torrent(r["magnet"], r["filename"], watch=False)
+                if not nyaa_handler._download_torrent(
+                        r["magnet"], r["filename"], watch=False):
+                    pause()  # the reason would be erased at once
             elif act == 2:
-                nyaa_handler._download_and_watch(r["magnet"], r["filename"])
-            pause()
+                if not nyaa_handler._download_and_watch(
+                        r["magnet"], r["filename"], size=r.get("size", "")):
+                    pause()
             break  # action done → episode list
 
 
@@ -360,8 +367,12 @@ def _handle_series():
                             logo_url="",
                         )
                     elif act == 1:
-                        nyaa_handler._download_torrent(rel["magnet"], rel["filename"], watch=False)
+                        if not nyaa_handler._download_torrent(
+                                rel["magnet"], rel["filename"], watch=False):
+                            pause()
                     elif act == 2:
-                        nyaa_handler._download_and_watch(rel["magnet"], rel["filename"])
-                    pause()
+                        if not nyaa_handler._download_and_watch(
+                                rel["magnet"], rel["filename"],
+                                size=rel.get("size", "")):
+                            pause()
                     break  # action done → releases

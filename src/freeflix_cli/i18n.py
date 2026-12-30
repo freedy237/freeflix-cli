@@ -43,11 +43,6 @@ _FR = {
     "What would you like to do?": "Que veux-tu faire ?",
     "▶ Continue from AniList": "▶ Continuer depuis AniList",
     "▶ Download + Watch": "▶ Télécharger + Regarder",
-    "⬇ Download": "⬇ Télécharger",
-    "📜 My History": "📜 Mon historique",
-    "📁 My Downloads": "📁 Mes téléchargements",
-    "📊 My Stats": "📊 Mes stats",
-    "📊 My Stats:": "📊 Mes stats",
     # ── Theme ──
     "Theme": "Thème",
     "Select theme:": "Choisis un thème :",
@@ -64,9 +59,6 @@ _FR = {
     "By source": "Par source",
     "Favorite genres": "Genres favoris",
     "Most watched": "Les plus regardés",
-    "🌍 Browse Providers": "🌍 Parcourir les sources",
-    "⚙ Settings (AniList)": "⚙ Paramètres",
-    "❌ Exit": "❌ Quitter",
     "Select a Provider:": "Choisis une source :",
     "Goodbye!": "Au revoir !",
 
@@ -102,7 +94,6 @@ _FR = {
     "Select an entry to resume or delete:": "Choisis une entrée à reprendre ou à supprimer :",
     "Action:": "Action :",
     "▶ Resume": "▶ Reprendre",
-    "❌ Delete": "❌ Supprimer",
     "Entry deleted.": "Entrée supprimée.",
 
     # ── Downloads browser ───────────────────────────────────────
@@ -111,7 +102,6 @@ _FR = {
     # ── Provider flows ──────────────────────────────────────────
     "🎌 Anime-Sama": "🎌 Anime-Sama",
     "Search query (or 'exit' to back)": "Recherche (ou « exit » pour revenir)",
-    "📺 Search Results:": "📺 Résultats de recherche :",
     "Search Results:": "Résultats de recherche :",
     "Select Match:": "Choisis un résultat :",
     "Select AniList Match:": "Choisis le résultat AniList :",
@@ -125,17 +115,11 @@ _FR = {
     "Episode number": "Numéro d'épisode",
     "Season": "Saison",
     "Loading seasons…": "Chargement des saisons…",
-    "📺 Select Season:": "📺 Choisis la saison :",
-    "🌍 Select Language:": "🌍 Choisis la langue :",
-    "📺 Select Episode:": "📺 Choisis l'épisode :",
-    "🎮 Select video player:": "🎮 Choisis le lecteur :",
-    "📺 Choisis la qualité :": "📺 Choisis la qualité :",
     "Auto (best)": "Auto (meilleure)",
     "This source is Cloudflare-protected and can't be played from the terminal.":
         "Cette source est protégée par Cloudflare et ne peut pas être lue depuis le terminal.",
     "→ Pick ANOTHER source from the list (e.g. Vidlink, another server), or try again later.":
         "→ Choisis une AUTRE source dans la liste (ex: Vidlink, un autre serveur), ou réessaie plus tard.",
-    "🎮 Select Player:": "🎮 Choisis le lecteur :",
     "Select Player:": "Choisis le lecteur :",
     "Select video player:": "Choisis le lecteur vidéo :",
     "Nyaa.si Torrents": "Torrents Nyaa.si",
@@ -818,7 +802,9 @@ _FR = {
     'Some mpv files could not be downloaded. Setup will retry on the next launch (network or GitHub may be blocked right now).':
         "Certains fichiers mpv n'ont pas pu être téléchargés. L'installation réessaiera au prochain lancement (réseau ou GitHub bloqué pour le moment).",
     'Skipped': 'Ignoré(s)',
-    'Starting download (sequential pieces for early playback)...': 'Démarrage du téléchargement (morceaux séquentiels pour lecture anticipée)…',
+    'Starting the download, the start of the video first…': 'Démarrage du téléchargement, le début de la vidéo en premier…',
+    'The video opens as soon as the rest can follow': 'La vidéo s’ouvre dès que le reste peut suivre',
+    'fetching metadata…': 'recherche des pairs…',
     'Starting playback:': 'Démarrage de la lecture :',
     'sudo apt install aria2 / sudo dnf install aria2 / brew install aria2': 'sudo apt install aria2 / sudo dnf install aria2 / brew install aria2',
     'Stream URL:': 'URL du flux :',
@@ -918,7 +904,6 @@ _FR = {
     "winget not found. Install 'App Installer' from the Microsoft Store, or install mpv and VLC manually, so FreeFlix CLI can launch them.": 'winget introuvable. Installe « App Installer » depuis le Microsoft Store, ou installe mpv et VLC manuellement, pour que FreeFlix CLI puisse les lancer.',
     'yt-dlp is required for HLS streams but is not installed.': "yt-dlp est requis pour les flux HLS mais n'est pas installé.",
     '↑/↓ navigate · type to filter · Enter · Esc': '↑/↓ naviguer · taper pour filtrer · Entrée · Échap',
-    '🌊 Nyaa.si Torrents': '🌊 Torrents Nyaa.si',
     'launch the TUI': "lance l'interface",
     're-run setup : anime + interface language, then deps':
         "relance l'install : langue anime + interface, puis dépendances",
@@ -944,9 +929,7 @@ _FR = {
     'Menus': 'Menus',
     'Latest EN movies, torrents': 'Derniers films EN, torrents',
     'Latest uploads': 'Derniers ajouts',
-    '🆕 Latest uploads': '🆕 Derniers ajouts',
     'Search by title': 'Recherche par titre',
-    '🔍 Search by title': '🔍 Recherche par titre',
     'Latest movies:': 'Derniers films :',
     'Loading latest movies…': 'Chargement des derniers films…',
     'Select quality:': 'Choisis la qualité :',
@@ -976,7 +959,6 @@ _FR = {
     'Batch download (multi-select)': 'Téléchargement groupé (multi-sélection)',
     'Stream via GoldenAnime?': 'Lire via GoldenAnime ?',
     'Stream:': 'Streaming :',
-    '📺 Series episodes (EZTV)': '📺 Épisodes séries (EZTV)',
     'Searching EZTV…': 'Recherche EZTV…',
     'No releases found (try another episode).':
         'Aucune release (essaie un autre épisode).',
@@ -1076,7 +1058,6 @@ _FR = {
     'Fetching torrent metadata…': 'Récupération des métadonnées du torrent…',
     'Batch finished:': 'Téléchargements terminés :',
     'Select torrents to download:': 'Choisis les torrents à télécharger :',
-    '☰ Batch download (multi-select)': '☰ Téléchargement groupé (multi-sélection)',
     'Week activity': 'Activité 7j',
     'Tip: press / to filter any long list':
         'Astuce : / filtre les longues listes',

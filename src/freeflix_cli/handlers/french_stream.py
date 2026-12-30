@@ -21,7 +21,8 @@ from ..i18n import t
 from .playback import (
     play_episode_flow, download_episodes_batch, _pick_player_for_batch, go_to_next,
 )
-from ..player_manager import episode_badges, next_episode_asked
+from ..player_manager import episode_badges
+from ..skip import find_episode
 
 
 def _series_from_season_page(title: str) -> str:
@@ -308,10 +309,13 @@ def handle_french_stream():
                         season_title=season_name,
                         series_url=content.url,
                         season_url=content.url,
+                        logo_url=getattr(content, "img", None) or season_poster,
                         headers={"Referer": french_stream.website_origin},
                         episode=episodes[ep_idx],
                         has_next=ep_idx + 1 < len(episodes),
-                    ) and ep_idx + 1 < len(episodes) and next_episode_asked():
+                    ) and ep_idx + 1 < len(episodes) and go_to_next(
+                        f"{t('Play next:')} {episodes[ep_idx + 1].title} ?"
+                    ):
                         ep_idx += 1
                     # Back from players → episodes list again.
 
@@ -336,19 +340,20 @@ def resume_french_stream(data):
     except Exception:
         # Including the anti-robot challenge: report it instead of crashing.
         print_warning(t("Failed to load (network/source issue)."))
+        pause()
         return
 
     if getattr(content, "blocked", False):
         print_warning(t(
             "French-Stream is blocking requests (anti-robot). "
             "Wait a few seconds and try again."))
+        pause()
         return
 
     if isinstance(content, FrenchStreamMovie):
         if not content.players:
-            return
-        # Movie Resume
-        if not content.players:
+            print_warning(t("No players found."))
+            pause()
             return
 
         play_episode_flow(
@@ -366,6 +371,8 @@ def resume_french_stream(data):
     elif isinstance(content, FrenchStreamSeason):
         langs = list(content.episodes.keys())
         if not langs:
+            print_warning(t("No episodes found."))
+            pause()
             return
 
         # Ask language (simple assumption: user knows which lang they watched, or we could save it)
@@ -385,11 +392,7 @@ def resume_french_stream(data):
         series_name = _series_from_season_page(content.title)
         season_name = content.title
 
-        start_ep_idx = 0
-        for i, ep in enumerate(episodes):
-            if ep.title == data["episode_title"]:
-                start_ep_idx = i
-                break
+        start_ep_idx = find_episode(episodes, data["episode_title"])
 
         options = [
             (
@@ -416,6 +419,8 @@ def resume_french_stream(data):
         while True:
             selected_episode = episodes[ep_idx]
             if not selected_episode.players:
+                print_warning(t("No players found."))
+                pause()
                 return
 
             success = play_episode_flow(
@@ -424,6 +429,7 @@ def resume_french_stream(data):
                 season_title=season_name,
                 series_url=content.url,
                 season_url=content.url,
+                logo_url=getattr(content, "img", None) or data.get("logo_url"),
                 headers={"Referer": french_stream.website_origin},
                 episode=selected_episode,
                 has_next=ep_idx + 1 < len(episodes),

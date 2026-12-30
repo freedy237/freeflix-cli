@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:freeflix_app/core/local_pages.dart';
 import 'package:freeflix_app/app/theme.dart';
 import 'package:freeflix_app/core/i18n.dart';
 import 'package:freeflix_app/features/detail/media_detail_page.dart';
@@ -99,6 +100,9 @@ class FakeEngine implements RustLibApi {
     createdAt: 0,
   );
 
+  /// Downloads of the series on screen, when a test needs some.
+  List<DownloadJob>? downloads;
+
   /// The episodes of the last time are kept, and the source is slow.
   bool knownBefore = false;
   Duration seasonDelay = Duration.zero;
@@ -148,8 +152,10 @@ class FakeEngine implements RustLibApi {
     if (isIt('StateSearchHistory')) return Future.value(['dune', 'naruto']);
     if (isIt('DownloadsDownloadFolder')) return '/home/moi/Videos/FreeFlix';
     if (isIt('DownloadsDownloadSpaceLeft')) return 5e10;
+    if (isIt('DownloadsDownloadSpaceTotal')) return 5e11;
     if (isIt('DownloadsDownloadedBytes')) return 0.0;
     if (isIt('DownloadsDownloadJobs')) {
+      if (downloads case final jobs?) return Future.value(jobs);
       return Future.value([
         _job(1, 'completed'),
         _job(2, 'completed'),
@@ -368,6 +374,62 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Épisode 3', skipOffstage: false), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 4));
+  });
+
+  testWidgets('downloads are marked, until they are deleted', (tester) async {
+    DownloadJob job(int episode, String status) => DownloadJob(
+      id: 'mark$episode',
+      title: 'Série 1 - S01E${'$episode'.padLeft(2, '0')}',
+      folder: 'Série 1/Saison 1',
+      status: status,
+      percent: 40,
+      speed: '',
+      eta: '',
+      received: 1,
+      total: 1,
+      path: '/nowhere/$episode.mp4',
+      error: '',
+      quality: '',
+      image: '',
+      source: 'French-Stream',
+      watched: false,
+      createdAt: 0,
+    );
+    engine.downloads = [job(51, 'completed'), job(52, 'running')];
+    addTearDown(() => engine.downloads = null);
+    await show(tester, detail, const Size(1280, 1400));
+    expect(find.byIcon(Icons.download_done_rounded), findsOneWidget);
+    expect(find.byTooltip('Téléchargement : 40 %'), findsOneWidget);
+    // The ring follows the download.
+    CircularProgressIndicator ring() => tester.widget(
+      find.descendant(
+        of: find.byTooltip('Téléchargement : 40 %'),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(ring().value, closeTo(0.4, 0.001));
+    // They enter the history under the page they come from.
+    expect(LocalPages.of('mark51')!.seriesUrl, 's1');
+    if (_views.isNotEmpty) {
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('$_views/marks.png'),
+      );
+    }
+    await tester.tap(find.byIcon(Icons.download_done_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Supprimer du disque'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pump(const Duration(seconds: 1));
+    engine.downloads = [];
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(find.byIcon(Icons.download_done_rounded), findsNothing);
+    expect(find.byTooltip('Téléchargement : 40 %'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 4));
   });

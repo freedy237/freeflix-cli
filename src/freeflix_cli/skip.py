@@ -25,16 +25,34 @@ def _plain(text: str) -> str:
 
 
 def _after(text: str, words: str):
-    found = re.search(rf"(?:{words})\s*(\d+)", _plain(text))
+    found = re.search(rf"\b(?:{words})\s*(\d+)", _plain(text))
     return int(found.group(1)) if found else None
 
 
 def episode_number(title: str):
     number = _after(title, "episode|ep")
     if number is None:
+        # "S02E05": the season comes first.
+        found = re.search(r"\bs\d+ ?e(\d+)", _plain(title))
+        number = int(found.group(1)) if found else None
+    if number is None:
         found = re.search(r"\d+", title or "")
         number = int(found.group()) if found else None
     return number
+
+
+def find_episode(episodes, title: str) -> int:
+    """Index of the episode called *title*: exact name first, then its number
+    (a source may rename "Episode 5" to "Épisode 5 VF"); 0 when unknown."""
+    for index, episode in enumerate(episodes):
+        if episode.title == title:
+            return index
+    wanted = episode_number(title or "")
+    if wanted is not None:
+        for index, episode in enumerate(episodes):
+            if episode_number(episode.title) == wanted:
+                return index
+    return 0
 
 
 def season_number(title: str):

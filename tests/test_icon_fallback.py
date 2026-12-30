@@ -35,6 +35,8 @@ def _linux(monkeypatch, tmp_path, font=True, tracker_data=None):
         return _Done()
 
     monkeypatch.setattr(sa.subprocess, "run", fake_run)
+    # The first launch must not wait for the fonts of the whole computer.
+    monkeypatch.setattr(sa.subprocess, "Popen", fake_run)
     return calls
 
 
@@ -51,7 +53,7 @@ def test_installs_the_rule_when_a_nerd_font_is_present(monkeypatch, tmp_path):
     text = rule.read_text(encoding="utf-8")
     assert "msttcorefonts" in text and "DejaVu" in text
     assert "0xe000" in text and "0xf8ff" in text
-    assert any("fc-cache" in cmd for cmd in calls)
+    assert ["fc-cache"] in calls  # never "-f": it rebuilds everything
 
 
 def test_is_idempotent_and_does_not_refresh_twice(monkeypatch, tmp_path):

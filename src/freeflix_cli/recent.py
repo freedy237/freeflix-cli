@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 
 _state = {"items": [], "ready": False, "started": False}
@@ -152,11 +151,9 @@ def _abs_url(url: str) -> str:
 
 def _ep_num(title: str) -> int:
     """Episode number from a title ('Episode 12' → 12); 0 when absent."""
-    nums = re.findall(r"\d+", str(title or ""))
-    try:
-        return int(nums[-1]) if nums else 0
-    except (TypeError, ValueError):
-        return 0
+    from .skip import episode_number
+
+    return episode_number(str(title or "")) or 0
 
 
 def _latest_episode(season) -> tuple[str, int]:
@@ -218,6 +215,7 @@ def _candidate_item(cand, planning, seen_keys):
     try:
         series = anime_sama.get_series(series_url)
     except Exception:
+        cand["unreachable"] = True
         return None
     seasons = getattr(series, "seasons", None) or []
     if not seasons:
@@ -227,6 +225,7 @@ def _candidate_item(cand, planning, seen_keys):
     try:
         season = anime_sama.get_season(_abs_url(latest.url))
     except Exception:
+        cand["unreachable"] = True
         return None
     if not (getattr(season, "episodes", None) or {}):
         return None
@@ -270,7 +269,11 @@ def _candidate_item(cand, planning, seen_keys):
 
 
 def _fetch():
-    items = []
+    with _lock:
+        known = list(_state["items"])
+    # Without a connection, what was found the last time stays.
+    items = known
+    complete = False
     try:
         from .tracker import tracker
         from .scraping import anime_sama
@@ -338,7 +341,16 @@ def _fetch():
                     lambda c: _candidate_item(c, planning, seen_keys),
                     candidates,
                 ))
-            items = [i for i in found if i]
+            # A show that did not answer keeps its news of the last time.
+            silent = {c["title"] for c in candidates if c.get("unreachable")}
+            items = [i for i in found if i] + [
+                i for i in known
+                if i.get("title") in silent and i.get("key") not in seen_keys
+            ]
+            complete = len(silent) < len(candidates)
+        else:
+            items = []
+            complete = True
     except Exception:
         pass
     finally:
@@ -346,4 +358,5 @@ def _fetch():
             _state["items"] = items
             _state["ready"] = True
         _ready.set()
-        _save_cache(items)
+        if complete:
+            _save_cache(items)

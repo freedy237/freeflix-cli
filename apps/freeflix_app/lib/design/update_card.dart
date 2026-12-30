@@ -64,8 +64,8 @@ class UpdateActions extends StatelessWidget {
           value: received == null || received == 0 ? null : received,
           minHeight: 6,
           borderRadius: BorderRadius.circular(3),
-          color: AppColors.accent,
-          backgroundColor: AppColors.surfaceAlt,
+          color: Look.accent,
+          backgroundColor: Look.surfaceAlt,
         ),
         const SizedBox(height: 8),
         Text(
@@ -251,14 +251,14 @@ class _Card extends StatelessWidget {
       margin: EdgeInsets.fromLTRB(wide ? 32 : 12, 10, wide ? 32 : 12, 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: Look.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.accentSoft),
+        border: Border.all(color: Look.accentSoft),
       ),
       child: wide
           ? Row(
               children: [
-                Icon(icon, color: AppColors.accent, size: 26),
+                Icon(icon, color: Look.accent, size: 26),
                 const SizedBox(width: 14),
                 Expanded(child: words),
                 const SizedBox(width: 24),
@@ -270,7 +270,7 @@ class _Card extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(icon, color: AppColors.accent, size: 26),
+                    Icon(icon, color: Look.accent, size: 26),
                     const SizedBox(width: 12),
                     Expanded(child: words),
                   ],
@@ -302,9 +302,7 @@ class VersionMark extends StatelessWidget {
         fontSize: 11,
         height: 1,
         fontWeight: FontWeight.w600,
-        color: update == null && before.isEmpty
-            ? AppColors.muted
-            : AppColors.accent,
+        color: update == null && before.isEmpty ? AppColors.muted : Look.accent,
       ),
     ),
   );

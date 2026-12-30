@@ -64,6 +64,12 @@ fn due(next: Option<Instant>, now: Instant, bytes: usize, limit: u64) -> (Instan
     (at, at - now)
 }
 
+/// Bytes of the whole disk that holds `path`.
+pub(crate) fn whole_space(path: &Path) -> Option<u64> {
+    let existing = path.ancestors().find(|one| one.exists())?;
+    fs4::total_space(existing).ok()
+}
+
 /// Bytes free where `path` is, `None` when the system does not say.
 pub(crate) fn free_space(path: &Path) -> Option<u64> {
     // The folder of a new season does not exist yet.

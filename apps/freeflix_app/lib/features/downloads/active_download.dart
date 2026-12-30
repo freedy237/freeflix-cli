@@ -21,8 +21,12 @@ class ActiveDownload extends StatelessWidget {
     required this.onRemove,
     required this.removeLabel,
     this.error = '',
+    this.note = '',
     this.onFirst,
   });
+
+  /// Beside the percentage: the hour at which it will be over.
+  final String note;
 
   /// Pass before the others that wait.
   final VoidCallback? onFirst;
@@ -46,12 +50,9 @@ class ActiveDownload extends StatelessWidget {
   static const _height = 132.0;
 
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(end: progress.clamp(0, 1)),
-    duration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 600),
-    builder: (context, shown, _) => Padding(
+  Widget build(BuildContext context) => Sliding(
+    progress: progress.clamp(0, 1),
+    builder: (context, shown) => Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(14),
@@ -60,14 +61,14 @@ class ActiveDownload extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              const ColoredBox(color: AppColors.surface),
+              ColoredBox(color: Look.surface),
               ClipRect(
                 clipper: _From(left: shown),
                 child: _Light(image: image, active: active),
               ),
               Row(
                 children: [
-                  _Poster(image: image, shown: shown),
+                  _Poster(image: image, title: title, shown: shown),
                   Expanded(child: _buildText(context, shown)),
                 ],
               ),
@@ -78,7 +79,7 @@ class ActiveDownload extends StatelessWidget {
                   child: SizedBox(
                     height: 5,
                     child: ColoredBox(
-                      color: active ? AppColors.accent : AppColors.muted,
+                      color: active ? Look.accent : AppColors.muted,
                     ),
                   ),
                 ),
@@ -134,15 +135,35 @@ class ActiveDownload extends StatelessWidget {
               style: textTheme.bodyMedium?.copyWith(color: AppColors.error),
             )
           else ...[
-            Text(
-              '${(shown * 100).toStringAsFixed(shown < 0.1 ? 1 : 0)} %',
-              style: textTheme.headlineSmall?.copyWith(
-                fontSize: 32,
-                height: 1,
-                color: active ? AppColors.text : AppColors.muted,
-                // The digits change without moving the rest.
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${(shown * 100).toStringAsFixed(shown < 0.1 ? 1 : 0)} %',
+                  style: textTheme.headlineSmall?.copyWith(
+                    fontSize: 32,
+                    height: 1,
+                    color: active ? AppColors.text : AppColors.muted,
+                    // The digits change without moving the rest.
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (note.isNotEmpty)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 12, right: 10),
+                      child: Text(
+                        note,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: textTheme.labelMedium?.copyWith(
+                          color: AppColors.text.withValues(alpha: 0.78),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 5),
             Text(
@@ -160,6 +181,40 @@ class ActiveDownload extends StatelessWidget {
   }
 }
 
+/// Slides to [progress] when it moved by a visible step. A download says where
+/// it is all the time: sliding for each thousandth would redraw the page
+/// without end.
+class Sliding extends StatefulWidget {
+  const Sliding({super.key, required this.progress, required this.builder});
+
+  final double progress;
+  final Widget Function(BuildContext context, double shown) builder;
+
+  @override
+  State<Sliding> createState() => _SlidingState();
+}
+
+class _SlidingState extends State<Sliding> {
+  bool _step = true;
+
+  @override
+  void didUpdateWidget(Sliding old) {
+    super.didUpdateWidget(old);
+    if (old.progress != widget.progress) {
+      _step = (old.progress - widget.progress).abs() >= 0.01;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(end: widget.progress),
+    duration: _step && !MediaQuery.disableAnimationsOf(context)
+        ? const Duration(milliseconds: 600)
+        : Duration.zero,
+    builder: (context, shown, _) => widget.builder(context, shown),
+  );
+}
+
 /// The colours of the poster, stretched over the card.
 class _Light extends StatelessWidget {
   const _Light({required this.image, required this.active});
@@ -169,7 +224,7 @@ class _Light extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => image.isEmpty
-      ? ColoredBox(color: active ? AppColors.accentSoft : AppColors.surfaceAlt)
+      ? ColoredBox(color: active ? Look.accentSoft : Look.surfaceAlt)
       : Image(
           image: ResizeImage(PosterProvider(image), width: 6),
           // Dark enough for the text, dimmer while nothing moves.
@@ -178,14 +233,19 @@ class _Light extends StatelessWidget {
           filterQuality: FilterQuality.high,
           gaplessPlayback: true,
           errorBuilder: (context, error, stackTrace) =>
-              const ColoredBox(color: AppColors.accentSoft),
+              ColoredBox(color: Look.accentSoft),
         );
 }
 
 class _Poster extends StatelessWidget {
-  const _Poster({required this.image, required this.shown});
+  const _Poster({
+    required this.image,
+    required this.title,
+    required this.shown,
+  });
 
   final String image;
+  final String title;
   final double shown;
 
   static const _grey = ColorFilter.matrix([
@@ -197,7 +257,7 @@ class _Poster extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final poster = PosterImage(image: image, decodeWidth: 264);
+    final poster = PosterImage(image: image, title: title, decodeWidth: 264);
     return SizedBox(
       width: 88,
       height: double.infinity,

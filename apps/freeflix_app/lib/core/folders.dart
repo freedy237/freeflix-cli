@@ -97,6 +97,17 @@ Future<List<Place>> usualPlaces() async {
   return places;
 }
 
+/// Where a computer keeps its pictures.
+Future<String?> picturesFolder() async {
+  final env = Platform.environment;
+  final home = env['HOME'] ?? env['USERPROFILE'] ?? '';
+  if (home.isEmpty) return null;
+  final named = Platform.isLinux
+      ? (await _linuxFolders(home))['PICTURES']
+      : null;
+  return named ?? joined(home, 'Pictures');
+}
+
 /// Their names depend on the language of the system.
 Future<Map<String, String>> _linuxFolders(String home) async {
   try {

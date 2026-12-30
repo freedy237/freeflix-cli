@@ -1893,21 +1893,14 @@ def is_supported(url: str) -> bool:
     host = _url_host(url)
     if not host:
         return False
+    if _host_matches(host, "kakaflix"):
+        return any(_host_matches(host, sub) for sub in kakaflix_players)
+    if any(_host_matches(host, known) for known in players):
+        return True
     # Unknown host but the page speaks Voe → it is a rotating Anime-Sama
     # mirror, so the row must be offered instead of hidden as unsupported.
-    if is_voe_url(url):
-        return True
-    if _host_matches(host, "kakaflix"):
-        for sub in kakaflix_players.keys():
-            if _host_matches(host, sub):
-                return True
-        return False
-
-    for player in players.keys():
-        if _host_matches(host, player):
-            return True
-
-    return False
+    # Last: this one asks the site, which takes seconds on a slow connection.
+    return is_voe_url(url)
 
 
 # ── Rotating Voe mirrors (Anime-Sama) ────────────────────────────────
@@ -1955,6 +1948,25 @@ def voe_family_host(host: str) -> bool:
     with _VOE_LOCK:
         _VOE_UNKNOWN[host] = ok
     return ok
+
+
+def learn_hosts(urls) -> None:
+    """Ask the unknown hosts of a list at the same time, before they are judged
+    one after the other: each silent one took its whole timeout."""
+    hosts = set()
+    for url in urls:
+        url = unwrap_protect_embed(url or "")
+        host = _url_host(url)
+        if (host and "/e/" in url and host not in _VOE_UNKNOWN
+                and not _is_voe_known(host)
+                and not _host_matches(host, "kakaflix")
+                and not any(_host_matches(host, known) for known in players)):
+            hosts.add(host)
+    if len(hosts) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(voe_family_host, hosts))
 
 
 def is_voe_url(url: str) -> bool:

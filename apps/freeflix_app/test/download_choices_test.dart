@@ -143,6 +143,9 @@ void main() {
   testWidgets('the sheet opens at once and nothing moves', (tester) async {
     final slow = Completer<FoundLink>();
     DownloadChoice? picked;
+    var now = DateTime(2026);
+    DownloadSheet.now = () => now;
+    addTearDown(() => DownloadSheet.now = DateTime.now);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -155,7 +158,7 @@ void main() {
                   ? slow.future
                   : Future.value(_link('fast', const [(1280, 720)])),
             ),
-            sizeOf: (_) => '1 Go',
+            bytesOf: (_) => 1e9,
             onPick: (choice) => picked = choice,
           ),
         ),
@@ -175,9 +178,7 @@ void main() {
     // A tap aimed at what was there before the list settled is ignored.
     await tester.tap(hd.first);
     expect(picked, isNull);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 450)),
-    );
+    now = now.add(const Duration(milliseconds: 450));
     await tester.tap(hd.first);
     expect(picked!.player.name, 'fast');
     await tester.tap(find.textContaining('1080p'));
@@ -208,7 +209,7 @@ void main() {
                       (640, 360),
                     ]),
             ),
-            sizeOf: (_) => '1,9 Go',
+            bytesOf: (_) => 1.9e9,
             onPick: (_) {},
           ),
         ),

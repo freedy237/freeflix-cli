@@ -4,6 +4,7 @@ import readchar
 import re
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
 from rich.console import Console, Group
 from rich.panel import Panel
@@ -28,11 +29,47 @@ def _pulse(period: float = 2.4, duty: float = 0.6) -> bool:
     it with zero threads. Reduced motion keeps it steadily bright."""
     try:
         from . import motion
-        if motion.reduced():
+        if motion.reduced() or motion.resting():
             return True
         return (time.monotonic() % period) < period * duty
     except Exception:
         return True
+
+
+@contextmanager
+def _repaint_on_change(live, fps: int = 0):
+    """Draw a menu again when something on it changes (size of the window,
+    message, breathing cursor), instead of 8 times a second whatever happens.
+    ``fps`` is for an animated top panel, and only while somebody is there."""
+    from . import motion
+    stop = threading.Event()
+
+    def look(moving):
+        size = console.size
+        return size.width, size.height, _pulse(), _current_toast(), moving
+
+    def run():
+        seen = None
+        while True:
+            moving = bool(fps) and not motion.resting()
+            if stop.wait(1 / fps if moving else 0.25):
+                return
+            try:
+                now = look(moving)
+                if moving or (seen is not None and now != seen):
+                    live.refresh()
+                seen = now
+            except Exception:
+                pass
+
+    motion.touch()
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=0.5)
 
 
 # ─── Toasts ──────────────────────────────────────────────────────────
@@ -205,7 +242,7 @@ def _input_fullscreen(prompt: str, default: str, header: str,
     # Click-only: a text field needs the OK/Cancel buttons, not a motion
     # flood that can split SGR reports into the typed text.
     with mouse_tracking(all_motion=False):
-        with Live(render(), console=console, refresh_per_second=20,
+        with Live(render(), console=console, auto_refresh=False,
                   screen=True) as live:
             while result["val"] is None:
                 key = _read_menu_key()
@@ -225,7 +262,7 @@ def _input_fullscreen(prompt: str, default: str, header: str,
                             elif act == "cancel":
                                 cancelled["v"] = True
                                 result["val"] = ""
-                    live.update(render())
+                    live.update(render(), refresh=True)
                     continue
                 if key == readchar.key.ESC:
                     cancelled["v"] = True
@@ -253,7 +290,7 @@ def _input_fullscreen(prompt: str, default: str, header: str,
                         if c.isprintable():
                             text += c
                             hist_idx["i"] = -1  # back to live editing
-                live.update(render())
+                live.update(render(), refresh=True)
 
     return _finish_input(result["val"], default, cancelled["v"], cancel_value)
 
@@ -312,7 +349,7 @@ def ask_yes_no(message: str, default: bool = True,
         return None
 
     with mouse_tracking():
-        with Live(render(), console=console, refresh_per_second=8,
+        with Live(render(), console=console, auto_refresh=False,
                   transient=True) as live:
             while True:
                 key = _read_menu_key()
@@ -323,7 +360,7 @@ def ask_yes_no(message: str, default: bool = True,
                         val = _action(key.x, render().plain)
                         if val is not None:
                             return val
-                    live.update(render())
+                    live.update(render(), refresh=True)
                     continue
                 if key == readchar.key.ENTER:
                     return default
@@ -335,7 +372,7 @@ def ask_yes_no(message: str, default: bool = True,
                     return True
                 if key == readchar.key.CTRL_C:
                     raise KeyboardInterrupt("cancelled")
-                live.update(render())
+                live.update(render(), refresh=True)
 
 
 def confirm_or_timeout(message: str, seconds: int = 6, default: bool = True) -> bool:
@@ -1456,7 +1493,8 @@ def _read_menu_key_raw(timeout: float = None):
     try:
         if not outer_raw:
             old = termios.tcgetattr(fd)
-            tty.setcbreak(fd)
+            # The usual TCSAFLUSH threw away what was typed since the last key.
+            tty.setcbreak(fd, termios.TCSANOW)
         pending = _take_raw_carry()
         if pending.startswith(b"\x1b[<"):
             seq = pending
@@ -1491,8 +1529,19 @@ def _read_menu_key_raw(timeout: float = None):
             # an empty read that no branch handles.
             return readchar.key.ESC
         if pending[:1] != b"\x1b":
-            ch = pending[:1]
-            rest = pending[1:]
+            # "é" is two bytes, an emoji four: read one at a time, they were
+            # all lost, and "forêt" was searched as "fort".
+            lead = pending[0]
+            need = 4 if lead >= 0xF0 else 3 if lead >= 0xE0 else \
+                2 if lead >= 0xC0 else 1
+            while len(pending) < need:
+                ready, _, _ = _sel.select([fd], [], [], 0.05)
+                more = os.read(fd, need - len(pending)) if ready else b""
+                if not more:
+                    break
+                pending += more
+            ch = pending[:need]
+            rest = pending[need:]
             if rest:
                 # Bytes queued behind this key (typed text after a mouse
                 # report in the same read): replay them on the next call.
@@ -1609,7 +1658,11 @@ def _read_menu_key(timeout: float = None):
     """
     if _take_esc_carry():
         return readchar.key.ESC
-    return _read_menu_key_raw(timeout=timeout)
+    key = _read_menu_key_raw(timeout=timeout)
+    if key is not None:
+        from . import motion
+        motion.touch()
+    return key
 
 
 # Language / quality badges + status glyphs get their own colours in every
@@ -1652,6 +1705,13 @@ def _kbd(label: str) -> Text:
     return out
 
 
+def _fold(text: str) -> str:
+    """Accents and case do not matter when somebody types. Same length as
+    ``text``, so that a place found in one is the same in the other."""
+    return "".join(
+        (unicodedata.normalize("NFD", c)[0].lower() or c)[0] for c in text)
+
+
 def _hl_match(text: str, q: str, base: str = "") -> Text:
     """Render `text` with the type-to-filter query `q` highlighted (bold
     accent, first case-insensitive match) so the user sees WHY a row matched.
@@ -1660,7 +1720,7 @@ def _hl_match(text: str, q: str, base: str = "") -> Text:
     if not q:
         out.append_text(_styled_option(text, base=base))
         return out
-    i = text.lower().find(q.lower())
+    i = _fold(text).find(_fold(q))
     if i < 0:
         out.append_text(_styled_option(text, base=base))
         return out
@@ -1791,8 +1851,8 @@ def select_from_list(options: list[str], prompt: str, default_index: int = 0,
     def _view():
         """Original indices currently shown (all, or the '/' filter matches)."""
         if flt["on"] and flt["q"]:
-            q = flt["q"].lower()
-            return [i for i, o in enumerate(options) if q in str(o).lower()]
+            q = _fold(flt["q"])
+            return [i for i, o in enumerate(options) if q in _fold(str(o))]
         return list(range(len(options)))
 
     def _fit(text: str) -> str:
@@ -1942,21 +2002,17 @@ def select_from_list(options: list[str], prompt: str, default_index: int = 0,
         else:
             mouse_top[0] = anchor
     use_screen = bool(header) or (mouse_on and not inline)
-    # get_renderable=... : re-evaluate the frame on every auto-refresh so the
+    # get_renderable=... : re-evaluate the frame on every repaint so the
     # breathing cursor, the toast rail and the status line actually update
-    # while the menu sits idle (previously the same frozen renderable was
-    # repainted, so a toast posted by a background job only appeared after a
-    # keypress). Refresh stays modest for big lists, but an animated top panel
+    # while the menu sits idle (see _repaint_on_change). An animated top panel
     # (the home dashboard's travelling light) asks for 30 fps so it glides
     # instead of stepping cell by cell.
-    screen_fps = 8
-    if top is not None:
-        screen_fps = max(screen_fps, int(getattr(top, "animation_fps", 0) or 0))
+    screen_fps = int(getattr(top, "animation_fps", 0) or 0)
     live_kwargs = (
-        dict(console=console, refresh_per_second=screen_fps, screen=True,
+        dict(console=console, auto_refresh=False, screen=True,
              get_renderable=generate_renderable)
         if use_screen
-        else dict(refresh_per_second=6, transient=True,
+        else dict(auto_refresh=False, transient=True,
                   get_renderable=generate_renderable)
     )
     result = None  # ORIGINAL index chosen
@@ -1968,7 +2024,8 @@ def select_from_list(options: list[str], prompt: str, default_index: int = 0,
         # Kept for compat — already covered by the settled flush above.
         drain_stdin()
     with mouse_tracking(all_motion=mouse_motion):
-        with Live(generate_renderable(), **live_kwargs) as live:
+        with Live(generate_renderable(), **live_kwargs) as live, \
+                _repaint_on_change(live, screen_fps):
             while result is None:
                 key = _read_menu_key()
                 view = _view()
@@ -2213,7 +2270,7 @@ def select_multiple(options, prompt, preselected=None, disabled=None):
 
     use_screen = bool(mouse_on)
     with mouse_tracking():
-        with Live(render(), refresh_per_second=20,
+        with Live(render(), auto_refresh=False,
                   screen=use_screen, transient=not use_screen) as live:
             while True:
                 key = _read_menu_key()

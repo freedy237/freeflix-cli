@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/poster_provider.dart';
 import '../core/prefs.dart';
+import '../core/titles.dart';
 import 'rail.dart';
 import 'tokens.dart';
 
@@ -14,11 +15,15 @@ class PosterImage extends StatelessWidget {
     this.icon = Icons.movie_rounded,
     this.fit = BoxFit.cover,
     this.decodeWidth,
+    this.title = '',
   });
 
   final String image;
   final IconData icon;
   final BoxFit fit;
+
+  /// Its initials stand for a picture that is missing.
+  final String title;
 
   /// Posters are published up to 2000 px wide; decoding them at the size of a
   /// card divides the memory they take and keeps scrolling smooth.
@@ -68,13 +73,65 @@ class PosterImage extends StatelessWidget {
     );
   }
 
-  Widget _fallback() {
+  /// "Le Seigneur des anneaux" is "SA": the small words say nothing.
+  @visibleForTesting
+  static String initials(String title) {
+    final words = title
+        .split(RegExp(r"[^\p{L}\p{N}]+", unicode: true))
+        .where((word) => word.isNotEmpty)
+        .toList();
+    final telling = words
+        .where((word) => !_small.contains(plain(word)))
+        .toList();
+    return (telling.isEmpty ? words : telling)
+        .take(2)
+        .map((word) => word.characters.first.toUpperCase())
+        .join();
+  }
+
+  static const _small = {
+    'le', 'la', 'les', 'l', 'un', 'une', 'de', 'des', 'du', 'd', 'et', 'a',
+    'au', 'aux', 'en', 'the', 'of', 'and', 'an', //
+  };
+
+  Widget _lettered() {
+    // The same title always has the same colour.
+    final hue = plain(title).codeUnits.fold(7, (a, b) => (a * 31 + b) % 360);
+    Color tone(double light) =>
+        HSLColor.fromAHSL(1, hue.toDouble(), 0.32, light).toColor();
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [AppColors.surfaceAlt, AppColors.surface],
+          colors: [tone(0.3), tone(0.13)],
+        ),
+      ),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(6),
+      child: FittedBox(
+        child: Text(
+          initials(title),
+          style: TextStyle(
+            fontFamily: 'Fraunces',
+            fontSize: 44,
+            fontWeight: FontWeight.w700,
+            decoration: TextDecoration.none,
+            color: Colors.white.withValues(alpha: 0.82),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _fallback() {
+    if (initials(title).isNotEmpty) return _lettered();
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Look.surfaceAlt, Look.surface],
         ),
       ),
       alignment: Alignment.center,

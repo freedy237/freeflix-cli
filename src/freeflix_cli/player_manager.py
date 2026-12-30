@@ -449,6 +449,23 @@ def _proxy_request_headers(url: str, player_config: dict, is_direct: bool,
     return out
 
 
+#: What the menu has just read about a stream: playing it needs the same.
+_probe_kept: Dict[str, tuple] = {}
+
+
+def _keep_probe(stream_url: str, probe: dict) -> None:
+    now = time.time()
+    for old in [u for u, (at, _) in list(_probe_kept.items())
+                if now - at > _RESOLVE_TTL]:
+        _probe_kept.pop(old, None)
+    _probe_kept[stream_url] = (now, probe)
+
+
+def _kept_probe(stream_url: str) -> dict | None:
+    at, probe = _probe_kept.get(stream_url, (0.0, None))
+    return probe if time.time() - at < _RESOLVE_TTL else None
+
+
 def _probe_stream(stream_url: str, headers: dict,
                   session=None, timeout: int = 12) -> dict:
     """
@@ -493,6 +510,8 @@ def _probe_stream(stream_url: str, headers: dict,
         # annonce > 2 Mo c'est une vidéo directe sans extension, pas une
         # playlist — on ne la charge pas en RAM.
         try:
+            if path_lower.endswith(".m3u8"):
+                raise ValueError("a playlist: no need to ask for its size")
             _h = sess.head(stream_url, headers=headers or {}, timeout=timeout)
             _cl = _h.headers.get("Content-Length") or _h.headers.get("content-length")
             if _cl is not None and int(_cl) > _PROBE_MAX_BYTES:
@@ -582,6 +601,8 @@ def _safe_probe_text(sess, url: str, headers: dict, timeout: int = 12,
     (playlist texte volumineuse). Fail-open : en cas de doute on tente le GET."""
     limit = _HLS_LIST_MAX_BYTES if sloppy else _PROBE_MAX_BYTES
     try:
+        if url.split("?")[0].lower().endswith(".m3u8"):
+            raise ValueError("a playlist: no need to ask for its size")
         h = sess.head(url, headers=headers or {}, timeout=timeout)
         cl = h.headers.get("Content-Length") or h.headers.get("content-length")
         if cl is not None and int(cl) > limit:
@@ -842,7 +863,10 @@ def _analyze_stream_quality_uncached(url: str, headers: dict = None, timeout: in
         # First, and briefly: the menu waits for the slowest of them all.
         if stream_is_dead(stream_url, probe_headers, timeout=min(8, timeout)):
             return out
+        _note_alive(stream_url)
         probe = _probe_stream(stream_url, probe_headers, timeout=timeout)
+        if not probe.get("blocked"):
+            _keep_probe(stream_url, probe)
         blocked = probe.get("blocked")
         if blocked == "cloudflare":
             out["blocked"] = True
@@ -1668,7 +1692,7 @@ def episode_badges(series_title, season_title, episode_title) -> str:
         clean_episode_title(series_title, season_title or "", episode_title or ""),
         download_subfolder(series_title, season_title or ""),
     ):
-        tags.append("⬇")
+        tags.append(icon("arrow_down"))
     pos = tracker.get_episode_position(key)
     if pos and pos > 30:
         tags.append(f"▸{int(pos // 60)}m")
@@ -1823,10 +1847,18 @@ def _mpv_ipc_args(key: str):
         return [], None
 
     path = mpv_ipc.make_ipc_path()
+    kept = None
 
     def _save(pos, dur):
+        nonlocal kept
         if pos is None:
             return
+        # The player is asked every ten seconds for the credits. The history is
+        # written every half minute: only a crash needs this copy.
+        if kept is not None and abs(pos - kept) < 25 and not (
+                dur and pos / dur >= 0.95):
+            return
+        kept = pos
         try:
             if dur and dur > 0:
                 tracker.set_episode_duration(key, dur)   # for the home progress bar
@@ -2586,6 +2618,8 @@ def _retry_hls_sequential(stream_url: str, attempts: int = 3,
                 shutil.move(staged, dst)
             _invalidate_download_index()
             _ytdlp_meta.pop(stream_url, None)
+            # Left there, the episode stayed listed as an interrupted download.
+            shutil.rmtree(frag_tmp, ignore_errors=True)
             return True
         except Exception:
             continue
@@ -2662,7 +2696,8 @@ def _download_stream(
     # Use user-selected quality from probe, or fall back to tracker default.
     # Toute hauteur numérique est honorée (2160/1440/480/360…), pas seulement
     # le trio historique — sinon le choix batch était silencieusement ignoré.
-    quality_str = str(quality) if quality else tracker.get_download_quality()
+    quality_str = str(quality or getattr(batch_view, "quality", None)
+                      or tracker.get_download_quality())
     format_arg = None
     if quality_str.isdigit() and 144 <= int(quality_str) <= 4320:
         format_arg = (
@@ -3058,15 +3093,16 @@ _dl_index_cache: dict = {}   # out_dir -> (timestamp, set_of_filenames)
 _DL_INDEX_TTL = 5.0
 
 
-def _downloaded_names(out_dir: str) -> set:
+def _downloaded_names(out_dir: str) -> dict:
+    """Names in *out_dir*: lower case -> as written."""
     now = time.time()
     ent = _dl_index_cache.get(out_dir)
     if ent and now - ent[0] < _DL_INDEX_TTL:
         return ent[1]
     try:
-        names = set(os.listdir(out_dir))
+        names = {name.lower(): name for name in os.listdir(out_dir)}
     except OSError:
-        names = set()
+        names = {}
     _dl_index_cache[out_dir] = (now, names)
     return names
 
@@ -3084,7 +3120,7 @@ def is_already_downloaded(title: str, subfolder: str = None) -> bool:
     """
     out_dir = _download_out_dir(subfolder)
     base = _download_stem(title, subfolder).lower()
-    names = {n.lower() for n in _downloaded_names(out_dir)}
+    names = _downloaded_names(out_dir)
     return any(base + ext in names
                for ext in (".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v"))
 
@@ -3100,11 +3136,10 @@ def is_download_usable(title: str, subfolder: str = None,
     out_dir = _download_out_dir(subfolder)
     base = _download_stem(title, subfolder).lower()
     path = None
-    for name in _downloaded_names(out_dir):
-        low = name.lower()
-        if low == base or any(low == base + ext for ext in
-                              (".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v")):
-            path = os.path.join(out_dir, name)
+    names = _downloaded_names(out_dir)
+    for ext in ("", ".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v"):
+        if base + ext in names:
+            path = os.path.join(out_dir, names[base + ext])
             break
     if not path or not os.path.isfile(path):
         return False
@@ -3705,6 +3740,22 @@ def _play_vlc_http_ts(player_executable, stream_url: str, headers: dict,
         relay.close()
 
 
+#: Streams the menu has just checked down to their first piece.
+_alive_at: Dict[str, float] = {}
+_ALIVE_FOR = 60.0
+
+
+def _note_alive(stream_url: str) -> None:
+    now = time.time()
+    for old in [u for u, at in list(_alive_at.items()) if now - at > _ALIVE_FOR]:
+        _alive_at.pop(old, None)
+    _alive_at[stream_url] = now
+
+
+def _seen_alive(stream_url: str) -> bool:
+    return time.time() - _alive_at.get(stream_url, 0) < _ALIVE_FOR
+
+
 def stream_is_dead(stream_url: str, headers: dict = None,
                    timeout: int = 8) -> bool:
     """Whether a stream gives no video, down to its first piece.
@@ -3794,6 +3845,8 @@ def probe_hls_playable(stream_url: str, headers: dict = None,
 
     if ".m3u8" not in (stream_url or "").lower():
         return True, ""
+    if _seen_alive(stream_url):
+        return True, ""
     hdrs = {k: v for k, v in (headers or {}).items() if v}
     hdrs.setdefault("User-Agent", DEFAULT_USER_AGENT)
     try:
@@ -3828,9 +3881,14 @@ def probe_hls_playable(stream_url: str, headers: dict = None,
         return True, ""  # empty live playlist: nothing to verify yet
     first = _up.urljoin(base, segments[0])
     try:
-        seg = shared_session().get(first, headers=hdrs, timeout=timeout,
-                                   allow_redirects=True)
+        # Its first bytes are enough: a whole piece weighs several megabytes,
+        # paid before every playback.
+        seg = shared_session().get(first,
+                                   headers={**hdrs, "Range": "bytes=0-1023"},
+                                   timeout=timeout, allow_redirects=True)
         code = getattr(seg, "status_code", 200)
+        if code in (416, 429):
+            return True, ""  # alive, it only refuses the way of asking
     except Exception:  # noqa: BLE001
         return True, ""
     if code in (401, 403, 410):
@@ -4464,7 +4522,8 @@ def play_video(
             probe_headers = _proxy_request_headers(
                 url, player_config, is_direct, headers
             )
-            probe = _probe_stream(stream_url, probe_headers)
+            probe = (_kept_probe(stream_url)
+                     or _probe_stream(stream_url, probe_headers))
             if probe.get("blocked") == "cloudflare":
                 print_error(t(
                     "This source is Cloudflare-protected and can't be played "
@@ -4735,8 +4794,10 @@ def play_video(
                         )
                         return True
 
-                    # Check heartbeat timeout (e.g., > 6 seconds without heartbeat)
-                    if time.time() - proxy.player_heartbeat_time > 6.0:
+                    # A browser that starts cold takes its time, and one that
+                    # hides the tab only lets it speak once a minute. A closed
+                    # tab says so itself.
+                    if time.time() - proxy.player_heartbeat_time > 75.0:
                         print_success(t("Browser tab closed or playback stopped."))
                         return True
             except KeyboardInterrupt:
@@ -4765,6 +4826,7 @@ def play_video(
                     print_info(t("Reopen the episode or pick another source to get a fresh link."))
                 else:
                     print_error(t("The stream is offline (no playable data)."))
+                _LAST_PLAYBACK["dead"] = True
                 return False
 
             print_info(
@@ -4886,7 +4948,10 @@ def play_video(
                         _LAST_PLAYBACK["dead"] = True
                         return False
                     print_info(t("mpv closed immediately — retrying once."))
-                    _run_with_data_meter(cmd, env=run_env, quiet=False)
+                    try:
+                        _run_with_data_meter(cmd, env=run_env, quiet=False)
+                    finally:
+                        _save_mpv_position(pos_file, pos_key)
                 print_success(t("Playback completed successfully!"))
                 return True
             except Exception as e:

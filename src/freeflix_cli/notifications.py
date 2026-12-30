@@ -7,8 +7,8 @@ A systemd user timer at ~/.config/systemd/user/freeflix-notify.timer
 invokes it once a day. See `install_systemd_timer()` for setup.
 """
 
+import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import List, Dict
 
 from .i18n import t
+from .skip import episode_number
 
 
 def _extract_max_episode_number(episodes_dict: dict) -> int:
@@ -72,10 +73,9 @@ def scan_for_new_episodes() -> List[Dict]:
         except Exception:
             continue
 
-        last_match = re.search(r"(\d+)", entry.get("episode_title", ""))
-        if not last_match:
+        last_ep_num = episode_number(entry.get("episode_title") or "")
+        if last_ep_num is None:
             continue
-        last_ep_num = int(last_match.group(1))
 
         for season_access in series.seasons:
             if season_access.title != season_title:
@@ -232,8 +232,40 @@ def _notify(title: str, body: str):
         pass
 
 
+def _announced_path() -> Path:
+    from platformdirs import user_cache_dir
+
+    return Path(user_cache_dir("freeflix-cli", "PaulExplorer")) / "announced.json"
+
+
+def only_news(findings: List[Dict]) -> List[Dict]:
+    """Those that were not announced yet: a season left halfway is told once,
+    not every day until it is watched."""
+    path = _announced_path()
+    try:
+        told = json.loads(path.read_text(encoding="utf-8"))
+        told = told if isinstance(told, dict) else {}
+    except (OSError, ValueError):
+        told = {}
+    news, now = [], {}
+    for found in findings:
+        key = f"{found['series']}|{found['season']}"
+        before = told.get(key)
+        if not isinstance(before, int) or found["available"] > before:
+            news.append(found)
+        now[key] = found["available"]
+    if news:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({**told, **now}, ensure_ascii=False),
+                            encoding="utf-8")
+        except OSError:
+            pass
+    return news
+
+
 def main():
-    findings = scan_for_new_episodes()
+    findings = only_news(scan_for_new_episodes())
     if not findings:
         return 0
 

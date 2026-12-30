@@ -18,6 +18,7 @@ from .playback import (
     play_episode_flow, download_episodes_batch, _pick_player_for_batch, go_to_next,
 )
 from ..i18n import t
+from ..player_manager import episode_badges
 from ..icons import icon
 from ..tracker import tracker
 
@@ -156,7 +157,10 @@ def handle_french_manga():
 
                 while True:  # ── Episodes level ──
                     ep_options = [
-                        f"{t('Episode')} {n}" for n in ep_nums
+                        f"{t('Episode')} {n}" + episode_badges(
+                            data.get("title") or selection.title,
+                            selected_lang.upper(), f"{t('Episode')} {n}")
+                        for n in ep_nums
                     ] + [f"{icon('download')} {t('Download')}", t("← Back")]
                     with crumb(selection.title), crumb(selected_lang.upper()):
                         ep_idx = select_from_list(
@@ -215,8 +219,13 @@ def resume_french_manga(data):
         pause()
         return
 
-    with spinner(f"{t('Loading')} {series_title}…"):
-        epdata = french_manga.get_episodes(series_url)
+    try:
+        with spinner(f"{t('Loading')} {series_title}…"):
+            epdata = french_manga.get_episodes(series_url)
+    except Exception:
+        print_warning(t("Failed to load (network/source issue)."))
+        pause()
+        return
     episodes = epdata.get(lang) or {}
     if not episodes:
         # The stored language has no episodes anymore — fall back to the other.

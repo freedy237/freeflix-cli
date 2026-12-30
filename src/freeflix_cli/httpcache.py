@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -66,7 +67,8 @@ def store(url: str, text: str) -> None:
     try:
         _DIR.mkdir(parents=True, exist_ok=True)
         p = _path(url)
-        tmp = p.with_suffix(".tmp")
+        # A name of its own: two threads may store the same page at once.
+        tmp = p.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"url": url, "ts": time.time(), "text": text}, f, ensure_ascii=False)
         os.replace(tmp, p)
@@ -123,6 +125,10 @@ def prune(max_age_s: int = MAX_AGE_S, max_mb: float = MAX_MB) -> int:
     kept: list[tuple[float, int, Path]] = []  # (mtime, size, path) for survivors
     try:
         entries = list(_DIR.glob("*.json"))
+        # Left by a write that never ended.
+        for p in _DIR.glob("*.tmp"):
+            if now - p.stat().st_mtime > 3600:
+                p.unlink()
     except OSError:
         return 0
     for p in entries:
@@ -157,5 +163,4 @@ def prune(max_age_s: int = MAX_AGE_S, max_mb: float = MAX_MB) -> int:
 
 def prune_async() -> None:
     """Fire prune() on a daemon thread so startup never waits on cache I/O."""
-    import threading
     threading.Thread(target=prune, name="freeflix-cache-prune", daemon=True).start()

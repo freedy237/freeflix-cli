@@ -10,7 +10,7 @@ use freeflix_sources::anilist;
 
 use super::language::{anime_names, distinct, same_anime, same_title, without_season};
 use super::media::{
-    episode_players_inner, open_media_inner, open_season_inner, Header, LanguageEpisodes,
+    episode_players_inner, open_page, open_season_inner, Header, LanguageEpisodes,
     PlayOption, SeasonDetail,
 };
 use super::search::search_source_inner;
@@ -140,7 +140,7 @@ impl Wanted<'_> {
     }
 
     async fn in_page(&self, source: &str, url: String) -> Vec<PlayOption> {
-        let Ok(detail) = open_media_inner(source.to_string(), url).await else {
+        let Ok(detail) = open_page(source.to_string(), url).await else {
             return Vec::new();
         };
         if self.film {

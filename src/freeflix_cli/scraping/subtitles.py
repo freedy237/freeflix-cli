@@ -95,11 +95,15 @@ class SubtitleExtractor:
         :param lang_filter: Language code or name (e.g., 'French', 'fr').
         :return: Sorted list of dictionaries.
         """
-        all_subs = []
-        all_subs.extend(self.get_opensubtitles_stremio(imdb_id, season, episode))
-        all_subs.extend(self.get_opensubtitles_ai(imdb_id, season, episode))
-        all_subs.extend(self.get_wyzie(imdb_id, season, episode))
-        all_subs.extend(self.get_subsense(imdb_id, season, episode))
+        # All at the same time: one after the other, a slow site made the
+        # viewer wait for the sum of them.
+        from concurrent.futures import ThreadPoolExecutor
+
+        sites = (self.get_opensubtitles_stremio, self.get_opensubtitles_ai,
+                 self.get_wyzie, self.get_subsense)
+        with ThreadPoolExecutor(max_workers=len(sites)) as pool:
+            answers = pool.map(lambda ask: ask(imdb_id, season, episode), sites)
+            all_subs = [sub for answer in answers for sub in answer]
 
         # 1. Filter by language (case insensitive)
         if lang_filter:

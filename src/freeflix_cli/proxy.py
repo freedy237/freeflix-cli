@@ -1029,6 +1029,7 @@ _PLAYER_HTML = """<!DOCTYPE html>
                 });
             }
             video.addEventListener('ended', endPlayback);
+            window.addEventListener('pagehide', () => { fetch('/player/end', { keepalive: true }).catch(e => {}); });
             closeBtn.addEventListener('click', endPlayback);
         });
     </script>

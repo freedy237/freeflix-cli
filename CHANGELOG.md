@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.5.0 — interface FreeFlix 3.5 et directs mobiles fiables
+
+### FreeFlix CLI App
+
+- **Interface 3.5** : posters avec menu au clic droit ou à l’appui long, transition du poster vers sa fiche, marqueur de téléchargement, horloge localisée, chargements animés, panneau Apparence (couleurs et tailles des posters) et pages locales pour retrouver les vidéos téléchargées.
+- **Bibliothèque et lecture** : suivi des titres et de l’historique harmonisé, reprise locale des téléchargements, meilleure réactivité tactile, télécommande et affichage Cast.
+- **Téléchargements et recherche** : états de téléchargement plus fiables, reprise et lecture locale, recherche et fiches enrichies.
+- **Direct sur téléphone** : les playlists complètes FreeFlix gardent tout leur tampon de segments au lieu d’être réduites à trois ; les lecteurs mobiles ne redémarrent plus en boucle sur quelques secondes.
+- **Proxy du direct** : seuls les vieux segments de tête réellement refusés sont retirés ; un segment manquant n’est plus remplacé par un autre moment de la chaîne, ce qui provoquait des répétitions à l’écran.
+- **YacineTV et beIN Qatar** : les qualités ne sont annoncées que si le flux contient réellement une piste vidéo ; les sources vérifiées prennent le relais quand YacineTV ne fournit que l’audio.
+
+### FreeFlix CLI
+
+- **Terminal** : images et sixel plus fiables, animations mesurées, sélecteur de prévisualisation et affichage des langues améliorés.
+- **Sources et lecture** : gestion des pannes et des formats renforcée sur les handlers, sous-titres, French-Stream, anime et YTS ; lecteur plus stable et reprise plus propre.
+- **Suivi et notifications** : AniList, progression, historique, reprise et notifications mieux synchronisés.
+
 ## 3.4.6 — lecture YacineTV réparée et secours vidéo fiable
 
 ### FreeFlix CLI App

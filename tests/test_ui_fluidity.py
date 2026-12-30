@@ -60,8 +60,9 @@ def _install_fake_tty(monkeypatch, data: bytes):
     fake_termios.tcgetattr = lambda fd: ["saved"]
     fake_termios.tcsetattr = lambda fd, when, attrs: None
     fake_termios.TCSADRAIN = 0
+    fake_termios.TCSANOW = 0
     fake_tty_mod = types.ModuleType("tty")
-    fake_tty_mod.setcbreak = lambda fd: None
+    fake_tty_mod.setcbreak = lambda fd, when=0: None
     monkeypatch.setitem(sys.modules, "termios", fake_termios)
     monkeypatch.setitem(sys.modules, "tty", fake_tty_mod)
     return tty

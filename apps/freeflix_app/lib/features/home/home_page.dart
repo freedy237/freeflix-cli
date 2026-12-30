@@ -5,8 +5,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../design/smooth_scroll.dart';
 import '../../core/anilist_link.dart';
+import '../../core/clock.dart';
+import '../../core/downloads_awake.dart';
 import '../../core/i18n.dart';
 import '../../core/prefs.dart';
+import '../../core/ratings.dart';
+import '../../core/releases.dart';
+import '../../core/shelf.dart';
 import '../../core/shown.dart';
 import '../../core/watching.dart';
 import '../../core/error_text.dart';
@@ -14,6 +19,7 @@ import '../../design/brand_mark.dart';
 import '../../design/ambient.dart';
 import '../../design/rail.dart';
 import '../../design/tokens.dart';
+import '../../design/touches.dart';
 import '../../design/update_card.dart';
 import '../../core/history_actions.dart';
 import '../../core/poster_provider.dart';
@@ -59,6 +65,8 @@ const _railOrder = [
   'Animes VO',
   'Live TV',
 ];
+
+const _newRails = {'Nouveaux films', 'Nouvelles séries'};
 
 /// Titles of the last home page, to suggest something elsewhere.
 List<HomeSection> get suggestedSections => [
@@ -109,9 +117,12 @@ class _HomePageState extends State<HomePage> with ShownAware {
     final hidden =
         state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     if (!shown || hidden || watching.value) return;
-    final lifetime = savingData ? _feedLifetime * 4 : _feedLifetime;
-    if (DateTime.now().difference(_asked) > lifetime) unawaited(_load());
+    if (DateTime.now().difference(_asked) > _lifetime) unawaited(_load());
   }
+
+  /// Asked less often on a connection that is counted.
+  static Duration get _lifetime =>
+      savingData ? _feedLifetime * 4 : _feedLifetime;
 
   @override
   void dispose() {
@@ -126,8 +137,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
       unawaited(_loadAniList());
     }
     final loadedAt = _sessionFeedAt;
-    if (loadedAt == null ||
-        DateTime.now().difference(loadedAt) > _feedLifetime) {
+    if (loadedAt == null || DateTime.now().difference(loadedAt) > _lifetime) {
       unawaited(_load());
     } else {
       unawaited(_refreshHistory());
@@ -142,7 +152,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
     final loadedAt = _sessionFeedAt;
     if (loadedAt != null &&
         _feed != null &&
-        DateTime.now().difference(loadedAt) < _feedLifetime) {
+        DateTime.now().difference(loadedAt) < _lifetime) {
       _loading = false;
       unawaited(_refreshHistory());
       unawaited(_loadAniList());
@@ -152,6 +162,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
   }
 
   Future<void> _refreshHistory() async {
+    unawaited(shelf.load());
     final history = await _loadHistory();
     if (mounted) setState(() => _history = history);
   }
@@ -166,6 +177,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
         _feed = cached;
         _loading = false;
       });
+      _tellFresh();
     } catch (_) {
       // First launch or unreadable cache: wait for the network.
     }
@@ -177,8 +189,15 @@ class _HomePageState extends State<HomePage> with ShownAware {
       _feed = _mergeFeed(part);
       _loading = false;
     });
+    _tellFresh();
     if (_lacksMatchDetails) unawaited(_loadMatchDetails());
   }
+
+  void _tellFresh() => shelf.setFresh({
+    for (final section in _feed?.sections ?? const <HomeSection>[])
+      if (_newRails.contains(section.title))
+        for (final card in section.items) card.url,
+  });
 
   void _dropMatches() {
     final feed = _feed;
@@ -422,7 +441,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
   /// Only those of the rails of new titles.
   bool _isNew(MediaCard card) => (_feed?.sections ?? const <HomeSection>[]).any(
     (section) =>
-        const {'Nouveaux films', 'Nouvelles séries'}.contains(section.title) &&
+        _newRails.contains(section.title) &&
         section.items.any((item) => item.url == card.url),
   );
 
@@ -438,161 +457,280 @@ class _HomePageState extends State<HomePage> with ShownAware {
     final gutter = pagePadding(context).left;
     return HomeUpdate(
       builder: (context, update) => RefreshIndicator(
-        color: AppColors.accent,
-        backgroundColor: AppColors.surface,
+        color: Look.accent,
+        backgroundColor: Look.surface,
         onRefresh: _load,
-        child: SmoothScroll(
-          builder: (context, controller) => CustomScrollView(
-            controller: controller,
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              // In every case: a new version often repairs an empty page.
-              if (update != null) SliverToBoxAdapter(child: update),
-              if (_loading)
-                const SliverToBoxAdapter(child: _HomeLoading())
-              else if (_error != null)
-                SliverPadding(
-                  padding:
-                      pagePadding(context) +
-                      EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                  sliver: SliverToBoxAdapter(
-                    child: EmptyState(
-                      icon: Icons.cloud_off_rounded,
-                      title: tr('Le catalogue n’a pas répondu'),
-                      message: _error!,
-                      action: FilledButton.icon(
-                        onPressed: _load,
-                        icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: Text(tr('Réessayer')),
-                      ),
-                    ),
-                  ),
-                )
-              else if (feed == null || feed.sections.isEmpty)
-                SliverPadding(
-                  padding:
-                      pagePadding(context) +
-                      EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                  sliver: SliverToBoxAdapter(
-                    child: EmptyState(
-                      icon: Icons.movie_filter_rounded,
-                      title: tr('Rien à afficher pour le moment'),
-                      message: tr(
-                        'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
-                      ),
-                      action: FilledButton.icon(
-                        onPressed: _load,
-                        icon: const Icon(Icons.refresh_rounded, size: 18),
-                        label: Text(tr('Réessayer')),
-                      ),
-                    ),
-                  ),
-                )
-              else ...[
-                if (_old)
-                  SliverToBoxAdapter(
-                    child: SafeArea(
-                      bottom: false,
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 4),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.cloud_off_rounded,
-                              size: 18,
-                              color: AppColors.warning,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                tr(
-                                  'Pas de connexion : voici le dernier catalogue connu.',
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _load,
-                              child: Text(tr('Réessayer')),
-                            ),
-                          ],
+        child: BackToTop(
+          child: SmoothScroll(
+            builder: (context, controller) => CustomScrollView(
+              controller: controller,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                // In every case: a new version often repairs an empty page.
+                if (update != null) SliverToBoxAdapter(child: update),
+                if (_loading)
+                  const SliverToBoxAdapter(child: _HomeLoading())
+                else if (_error != null)
+                  SliverPadding(
+                    padding:
+                        pagePadding(context) +
+                        EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+                    sliver: SliverToBoxAdapter(
+                      child: EmptyState(
+                        icon: Icons.cloud_off_rounded,
+                        title: tr('Le catalogue n’a pas répondu'),
+                        message: _error!,
+                        action: FilledButton.icon(
+                          onPressed: _load,
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: Text(tr('Réessayer')),
                         ),
                       ),
                     ),
-                  ),
-                SliverToBoxAdapter(
-                  child: RepaintBoundary(
-                    child: _HeroCarousel(
-                      cards: _heroCards(),
-                      isNew: _isNew,
-                      onPlay: (card) =>
-                          _openDetail(context, card, autoplay: true),
-                      onDetails: (card) => _openDetail(context, card),
-                      onSearch: () => context.go('/search'),
+                  )
+                else if (feed == null || feed.sections.isEmpty)
+                  SliverPadding(
+                    padding:
+                        pagePadding(context) +
+                        EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+                    sliver: SliverToBoxAdapter(
+                      child: EmptyState(
+                        icon: Icons.movie_filter_rounded,
+                        title: tr('Rien à afficher pour le moment'),
+                        message: tr(
+                          'Les sources sont peut-être momentanément indisponibles. Réessaie dans un instant.',
+                        ),
+                        action: FilledButton.icon(
+                          onPressed: _load,
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: Text(tr('Réessayer')),
+                        ),
+                      ),
+                    ),
+                  )
+                else ...[
+                  if (_old)
+                    SliverToBoxAdapter(
+                      child: SafeArea(
+                        bottom: false,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 4),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.cloud_off_rounded,
+                                size: 18,
+                                color: AppColors.warning,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  tr(
+                                    'Pas de connexion : voici le dernier catalogue connu.',
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _load,
+                                child: Text(tr('Réessayer')),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  SliverToBoxAdapter(
+                    child: RepaintBoundary(
+                      child: _HeroCarousel(
+                        cards: _heroCards(),
+                        isNew: _isNew,
+                        onPlay: (card) =>
+                            _openDetail(context, card, autoplay: true),
+                        onDetails: (card) => _openDetail(context, card),
+                        onSearch: () => context.go('/search'),
+                      ),
                     ),
                   ),
-                ),
-                const SliverToBoxAdapter(child: SizedBox(height: 26)),
-                // Built as they come into view.
-                SliverList.list(
-                  children: [
-                    if (_history.isNotEmpty)
-                      _HistoryRail(
-                        history: _history,
-                        onTap: _resumeHistory,
-                        onTitle: _openHistory,
-                        onMenu: _historyMenu,
-                        gutter: gutter,
-                      ),
-                    if (_anilistContinue.isNotEmpty)
-                      _AniListRail(
-                        title: tr('Continuer depuis AniList'),
-                        gutter: gutter,
-                        items: [
-                          for (final entry in _anilistContinue)
-                            _AniListItem(
-                              id: entry.mediaId.toString(),
-                              title: entry.title,
-                              image: entry.image,
-                              subtitle: _anilistProgress(entry),
-                            ),
-                        ],
-                        onTap: _openAniList,
-                      ),
-                    for (final section in feed.sections)
-                      _Rail(
-                        section: section,
-                        gutter: gutter,
-                        matchDetails: _matchDetails,
-                      ),
-                    if (_anilistTrending.isNotEmpty)
-                      _AniListRail(
-                        title: tr('Tendances AniList'),
-                        gutter: gutter,
-                        items: [
-                          for (final media in _anilistTrending)
-                            _AniListItem(
-                              id: media.id.toString(),
-                              title: media.title,
-                              image: media.image,
-                              subtitle: media.year,
-                              rating: media.rating,
-                            ),
-                        ],
-                        onTap: _openAniList,
-                      ),
-                  ],
-                ),
-                // The end of the page stops above the menu.
-                SliverToBoxAdapter(
-                  child: SizedBox(height: MediaQuery.paddingOf(context).bottom),
-                ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(gutter, 22, gutter, 14),
+                      child: const _Today(),
+                    ),
+                  ),
+                  // Built as they come into view.
+                  SliverList.list(
+                    children: [
+                      if (_history.isNotEmpty)
+                        _HistoryRail(
+                          history: _history,
+                          onTap: _resumeHistory,
+                          onTitle: _openHistory,
+                          onMenu: _historyMenu,
+                          gutter: gutter,
+                        ),
+                      if (_anilistContinue.isNotEmpty)
+                        _AniListRail(
+                          title: tr('Continuer depuis AniList'),
+                          gutter: gutter,
+                          items: [
+                            for (final entry in _anilistContinue)
+                              _AniListItem(
+                                id: entry.mediaId.toString(),
+                                title: entry.title,
+                                image: entry.image,
+                                subtitle: _anilistProgress(entry),
+                              ),
+                          ],
+                          onTap: _openAniList,
+                        ),
+                      for (final section in feed.sections)
+                        _Rail(
+                          section: section,
+                          gutter: gutter,
+                          matchDetails: _matchDetails,
+                        ),
+                      if (_anilistTrending.isNotEmpty)
+                        _AniListRail(
+                          title: tr('Tendances AniList'),
+                          ranked: true,
+                          gutter: gutter,
+                          items: [
+                            for (final media in _anilistTrending)
+                              _AniListItem(
+                                id: media.id.toString(),
+                                title: media.title,
+                                image: media.image,
+                                subtitle: media.year,
+                                rating: media.rating,
+                              ),
+                          ],
+                          onTap: _openAniList,
+                        ),
+                    ],
+                  ),
+                  if (_sessionFeedAt case final at?)
+                    SliverToBoxAdapter(
+                      child: _LastLook(at: at, onAgain: _load),
+                    ),
+                  // The end of the page stops above the menu.
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: MediaQuery.paddingOf(context).bottom,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// The day, and what waits for the viewer elsewhere in the application.
+class _Today extends StatelessWidget {
+  const _Today();
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    Widget link(IconData icon, String text, String page) => InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => context.go(page),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: Look.accent),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                text,
+                style: textTheme.bodyMedium?.copyWith(color: Look.accent),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(greeting(now), style: textTheme.headlineSmall),
+        const SizedBox(height: 4),
+        ListenableBuilder(
+          listenable: Listenable.merge([unseenReleases, activeDownloads]),
+          builder: (context, _) => Wrap(
+            spacing: 18,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                dateLabel(now),
+                style: textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+              ),
+              if (unseenReleases.value > 0)
+                link(
+                  Icons.fiber_new_rounded,
+                  trCount(
+                    unseenReleases.value,
+                    '{0} nouveauté pour toi',
+                    '{0} nouveautés pour toi',
+                  ),
+                  '/notifications',
+                ),
+              if (activeDownloads.value > 0)
+                link(
+                  Icons.downloading_rounded,
+                  trCount(
+                    activeDownloads.value,
+                    '{0} téléchargement en cours',
+                    '{0} téléchargements en cours',
+                  ),
+                  '/downloads',
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// How old the page is, and a way to ask again.
+class _LastLook extends StatelessWidget {
+  const _LastLook({required this.at, required this.onAgain});
+
+  final DateTime at;
+  final VoidCallback onAgain;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 18),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Flexible(
+          child: Ticking(
+            builder: (context) => Text(
+              tr('Mis à jour {0}', [agoLabel(at, DateTime.now())]),
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: tr('Actualiser'),
+          onPressed: onAgain,
+          iconSize: 18,
+          color: AppColors.muted,
+          icon: const Icon(Icons.refresh_rounded),
+        ),
+      ],
+    ),
+  );
 }
 
 void _openDetail(
@@ -645,9 +783,24 @@ class _HistoryRail extends StatelessWidget {
 
   static String _where(HistoryEntry entry) {
     final episode = entry.episodeTitle;
+    final minutes = ((entry.duration - entry.position) / 60).round();
+    final left = entry.watched || minutes <= 0
+        ? ''
+        : tr('Reste {0} min', [minutes]);
     if (entry.seasonTitle == 'Movie' || entry.seasonTitle == 'Film') {
-      final left = ((entry.duration - entry.position) / 60).round();
-      return entry.watched || left <= 0 ? '' : tr('Reste {0} min', [left]);
+      return left;
+    }
+    // One short line: the season and the episode by their numbers.
+    final season = RegExp(r'\d+').firstMatch(entry.seasonTitle)?[0];
+    final number = RegExp(
+      r'^\s*[EÉ]pisode\s+(\d+)',
+      caseSensitive: false,
+    ).firstMatch(episode)?[1];
+    if (left.isNotEmpty && number != null) {
+      final place = season == null
+          ? tr('É{0}', [number])
+          : tr('S{0} É{1}', [season, number]);
+      return '$place · $left';
     }
     if (episode.isEmpty) return trName(entry.seasonTitle);
     return entry.seasonTitle == entry.seriesTitle
@@ -673,6 +826,7 @@ class _HistoryRail extends StatelessWidget {
             ? (entry.position / entry.duration).clamp(0.0, 1.0)
             : 0,
         onTap: () => onTap(entry),
+        onPlay: () => onTap(entry),
         onTitle: () => onTitle(entry),
         onMenu: () => onMenu(entry),
       );
@@ -688,54 +842,50 @@ class _HomeLoading extends StatelessWidget {
   Widget build(BuildContext context) {
     final gutter = pagePadding(context).left;
     final width = Rail.posterWidth(context);
-    Widget block(double width, double height) => Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(10),
-      ),
-    );
+    Widget block(double width, double height) =>
+        GhostBlock(width: width, height: height);
     return Semantics(
       label: tr('Chargement des films et séries…'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const LinearProgressIndicator(
-            minHeight: 2,
-            color: AppColors.accent,
-            backgroundColor: Colors.transparent,
-          ),
-          SizedBox(
-            height: _heroHeight(context),
-            child: Align(
-              alignment: Alignment.bottomLeft,
-              child: Padding(
-                padding: EdgeInsets.all(gutter),
-                child: block(280, 46),
-              ),
-            ),
-          ),
-          for (var row = 0; row < 2; row++) ...[
-            Padding(
-              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 14),
-              child: block(180, 22),
+      child: Ghosts(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LinearProgressIndicator(
+              minHeight: 2,
+              color: Look.accent,
+              backgroundColor: Colors.transparent,
             ),
             SizedBox(
-              height: width * 1.5 + 40,
-              child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: EdgeInsets.only(left: gutter),
-                itemExtent: width + 12,
-                itemBuilder: (context, index) => Align(
-                  alignment: Alignment.topLeft,
-                  child: block(width, width * 1.5),
+              height: _heroHeight(context),
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(
+                  padding: EdgeInsets.all(gutter),
+                  child: block(280, 46),
                 ),
               ),
             ),
+            for (var row = 0; row < 2; row++) ...[
+              Padding(
+                padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 14),
+                child: block(180, 22),
+              ),
+              SizedBox(
+                height: width * 1.5 + 40,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsets.only(left: gutter),
+                  itemExtent: width + 12,
+                  itemBuilder: (context, index) => Align(
+                    alignment: Alignment.topLeft,
+                    child: block(width, width * 1.5),
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -775,6 +925,11 @@ class _HeroCarouselState extends State<_HeroCarousel> {
   bool _hovered = false;
   Timer? _timer;
 
+  /// Steps rather than a picture at every frame: the banner is on screen for
+  /// as long as the page is.
+  static const _steps = 20;
+  final _step = ValueNotifier(0);
+
   @override
   void initState() {
     super.initState();
@@ -790,21 +945,24 @@ class _HeroCarouselState extends State<_HeroCarousel> {
   @override
   void dispose() {
     _timer?.cancel();
+    _step.dispose();
     super.dispose();
   }
 
   void _schedule() {
     _timer?.cancel();
-    _timer = Timer(const Duration(seconds: 8), () {
+    _step.value = 0;
+    _timer = Timer.periodic(const Duration(milliseconds: 400), (_) {
       if (!mounted) return;
       // Stay put under the mouse and while another page covers this one.
       final shown = TickerMode.getNotifier(context).value;
       // Nothing moves by itself for those who asked for less movement.
       final still = MediaQuery.disableAnimationsOf(context);
-      if (_hovered || !shown || still) {
-        _schedule();
-      } else {
+      if (_hovered || !shown || still) return;
+      if (_step.value + 1 >= _steps) {
         _go(1);
+      } else {
+        _step.value++;
       }
     });
   }
@@ -880,12 +1038,28 @@ class _HeroCarouselState extends State<_HeroCarousel> {
                             duration: const Duration(milliseconds: 250),
                             width: index == _index ? 26 : 12,
                             height: 6,
+                            clipBehavior: Clip.antiAlias,
                             decoration: BoxDecoration(
-                              color: index == _index
-                                  ? AppColors.accent
-                                  : Colors.white30,
+                              color: Colors.white30,
                               borderRadius: BorderRadius.circular(3),
                             ),
+                            // It fills until the next title comes.
+                            child: index != _index
+                                ? null
+                                : ValueListenableBuilder(
+                                    valueListenable: _step,
+                                    builder: (context, step, _) =>
+                                        FractionallySizedBox(
+                                          alignment: Alignment.centerLeft,
+                                          widthFactor:
+                                              MediaQuery.disableAnimationsOf(
+                                                context,
+                                              )
+                                              ? 1
+                                              : (step + 1) / _steps,
+                                          child: ColoredBox(color: Look.accent),
+                                        ),
+                                  ),
                           ),
                         ),
                       ),
@@ -973,6 +1147,7 @@ class _Hero extends StatelessWidget {
     final wide = MediaQuery.sizeOf(context).width >= 760;
     final gutter = pagePadding(context).left;
     final height = _heroHeight(context);
+    final quiet = AppColors.text.withValues(alpha: 0.75);
     final copy = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: wide
@@ -989,18 +1164,61 @@ class _Hero extends StatelessWidget {
               : textTheme.headlineSmall,
         ),
         const SizedBox(height: 10),
-        Text(
-          card == null
-              ? tr(
-                  'Films, séries et live TV réunis dans une interface lisible.',
-                )
-              : card.kind == 'series'
-              ? (isNew ? tr('Nouvelle série') : tr('Série'))
-              : (isNew ? tr('Nouveau film') : tr('Film')),
-          style: textTheme.bodyLarge?.copyWith(
-            color: AppColors.text.withValues(alpha: 0.75),
+        if (card == null)
+          Text(
+            tr('Films, séries et live TV réunis dans une interface lisible.'),
+            style: textTheme.bodyLarge?.copyWith(color: quiet),
+          )
+        else
+          Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                card.kind == 'series'
+                    ? (isNew ? tr('Nouvelle série') : tr('Série'))
+                    : (isNew ? tr('Nouveau film') : tr('Film')),
+                style: textTheme.bodyLarge?.copyWith(color: quiet),
+              ),
+              ListenableBuilder(
+                listenable: Ratings.instance,
+                builder: (context, _) {
+                  final rating = Ratings.instance.of(card);
+                  if (rating.isEmpty) return const SizedBox.shrink();
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.star_rounded, size: 19, color: Look.accent),
+                      const SizedBox(width: 4),
+                      Text(
+                        rating,
+                        style: textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              if (languagesIn(card.subtitle) case final languages
+                  when languages.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: quiet),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    languages,
+                    style: textTheme.labelMedium?.copyWith(color: quiet),
+                  ),
+                ),
+            ],
           ),
-        ),
         const SizedBox(height: 22),
         Wrap(
           spacing: 12,
@@ -1035,13 +1253,17 @@ class _Hero extends StatelessWidget {
           // A phone is as upright as a poster: it fills the screen.
           if (hasImage && !wide) ...[
             _HeroImage(card.image, alignment: Alignment.topCenter),
-            const DecoratedBox(
+            DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   stops: [0.4, 0.76, 0.98],
-                  colors: [Color(0x000B0B0F), Color(0xD90B0B0F), AppColors.bg],
+                  colors: [
+                    Look.bg.withValues(alpha: 0),
+                    Look.bg.withValues(alpha: 0.85),
+                    Look.bg,
+                  ],
                 ),
               ),
             ),
@@ -1114,6 +1336,7 @@ class _Rail extends StatelessWidget {
               ? null
               : () => context.push('/collection', extra: section),
       },
+      count: live || section.title == 'Animes' ? 0 : section.items.length,
       itemCount: section.items.length,
       itemBuilder: (context, index) {
         final card = section.items[index];
@@ -1124,13 +1347,21 @@ class _Rail extends StatelessWidget {
           card: card,
           image: card.image,
           title: card.title,
-          // The languages of an anime help to choose; the name of the source
-          // does not.
-          subtitle: card.subtitle.startsWith('Anime · ')
+          // The name of the source does not help; the languages are in the
+          // corner of the poster.
+          subtitle:
+              card.subtitle.startsWith('Anime · ') &&
+                  languagesIn(card.subtitle).isEmpty
               ? card.subtitle.substring('Anime · '.length)
               : '',
           icon: card.kind == 'movie' ? Icons.movie_rounded : Icons.tv_rounded,
+          // The row is in the order of what is watched the most.
+          rank: section.title == 'Films du moment' && index < 10
+              ? index + 1
+              : 0,
+          tellFresh: !_newRails.contains(section.title),
           onTap: () => _openDetail(context, card),
+          onPlay: () => _openDetail(context, card, autoplay: true),
         );
       },
     );
@@ -1156,10 +1387,10 @@ class _LiveCard extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF241C2E), AppColors.surface],
+              colors: [Color(0xFF241C2E), Look.surface],
             ),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: AppColors.borderSoft),
@@ -1196,9 +1427,9 @@ class _LiveCard extends StatelessWidget {
                           ),
                         ),
                         const Spacer(),
-                        const Icon(
+                        Icon(
                           Icons.sports_soccer_rounded,
-                          color: AppColors.accent,
+                          color: Look.accent,
                           size: 20,
                         ),
                       ],
@@ -1268,9 +1499,11 @@ class _AniListRail extends StatelessWidget {
     required this.gutter,
     required this.items,
     required this.onTap,
+    this.ranked = false,
   });
 
   final String title;
+  final bool ranked;
   final double gutter;
   final List<_AniListItem> items;
   final void Function(_AniListItem item) onTap;
@@ -1285,6 +1518,7 @@ class _AniListRail extends StatelessWidget {
       title: items[index].title,
       subtitle: items[index].subtitle,
       rating: items[index].rating,
+      rank: ranked && index < 10 ? index + 1 : 0,
       icon: Icons.auto_awesome_rounded,
       onTap: () => onTap(items[index]),
     ),

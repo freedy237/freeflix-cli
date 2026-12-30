@@ -47,22 +47,26 @@ pub(crate) async fn search(
     title: &str,
     is_movie: bool,
 ) -> Vec<CinemetaItem> {
+    try_search(http, title, is_movie).await.unwrap_or_default()
+}
+
+/// Same, `None` when the site did not answer: that is not "nothing found".
+pub(crate) async fn try_search(
+    http: &Arc<dyn HttpClient>,
+    title: &str,
+    is_movie: bool,
+) -> Option<Vec<CinemetaItem>> {
     let title = title.trim();
     if title.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let url = format!(
         "{BASE}/catalog/{}/top/search={}.json",
         media_type(is_movie),
         encoded(title)
     );
-    let Ok(response) = http.get(&url).await else {
-        return Vec::new();
-    };
-    if response.status != 200 {
-        return Vec::new();
-    }
-    parse_search(&response.body)
+    let response = http.get(&url).await.ok()?;
+    (response.status == 200).then(|| parse_search(&response.body))
 }
 
 /// The most watched titles of a genre.

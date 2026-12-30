@@ -1,6 +1,5 @@
 from ..scraping import coflix, player
 from ..scraping.objects import CoflixMovie, CoflixSeries
-import re as _re
 from ..cli_utils import (
     clear_screen,
     select_from_list,
@@ -52,6 +51,25 @@ def _connect() -> bool:
             except Exception:
                 pass
     return False
+
+
+def _load_episodes(episodes: list) -> list:
+    """The page of every episode, four at a time: one after the other, a long
+    season took minutes before the download started."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def load(episode):
+        try:
+            return coflix.get_episode(episode.url)
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        pages = list(pool.map(load, episodes))
+    for episode, page in zip(episodes, pages):
+        if page is None:
+            print_warning(f"{t('Could not load')} {episode.title}, {t('skipping')}.")
+    return [page for page in pages if page is not None]
 
 
 def handle_coflix():
@@ -223,13 +241,7 @@ def handle_coflix():
                         if ep_idx == len(season.episodes):  # Download ALL
                             headers = {"Referer": "https://lecteurvideo.com/"}
                             with spinner(t("Preparing episodes for download…")):
-                                full_episodes = []
-                                for e in season.episodes:
-                                    try:
-                                        ep_details = coflix.get_episode(e.url)
-                                        full_episodes.append(ep_details)
-                                    except Exception:
-                                        print_warning(f"{t('Could not load')} {e.title}, {t('skipping')}.")
+                                full_episodes = _load_episodes(season.episodes)
                             preferred = _pick_player_for_batch(full_episodes, headers)
                             if preferred is None:
                                 continue
@@ -350,24 +362,10 @@ def resume_coflix(data):
     # Find episode index : exact title first, then by trailing episode number
     # (titles like "Épisode 5 VF" used to match the FIRST episode because only
     # the last whitespace token was compared).
-    start_ep_idx = 0
+    from ..skip import find_episode
+
     saved_ep_title = data["episode_title"]
-
-    def _ep_num(title):
-        nums = _re.findall(r"\d+", title or "")
-        return nums[-1] if nums else None
-
-    for i, ep in enumerate(season.episodes):
-        if ep.title == saved_ep_title:
-            start_ep_idx = i
-            break
-    else:
-        target = _ep_num(saved_ep_title)
-        if target is not None:
-            for i, ep in enumerate(season.episodes):
-                if _ep_num(ep.title) == target:
-                    start_ep_idx = i
-                    break
+    start_ep_idx = find_episode(season.episodes, saved_ep_title)
 
     options = [
         (

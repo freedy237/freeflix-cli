@@ -338,20 +338,23 @@ fn clean_season_title(series_title: &str, season_title: &str) -> String {
     }
 }
 
+/// What follows `start`, counted in letters like the terminal: "İ" and "i̇" do
+/// not take the same room.
+fn after(text: &str, start: &str) -> String {
+    let rest: String = text.chars().skip(start.chars().count()).collect();
+    rest.trim_matches(|c: char| c == ' ' || c == '-').to_string()
+}
+
 fn clean_episode_title(series_title: &str, season_title: &str, episode_title: &str) -> String {
     let mut episode = episode_title.to_string();
     if !series_title.is_empty()
         && episode.to_lowercase().starts_with(&series_title.to_lowercase())
     {
-        episode = episode[series_title.len()..]
-            .trim_matches(|c: char| c == ' ' || c == '-')
-            .to_string();
+        episode = after(&episode, series_title);
     }
     let season = clean_season_title(series_title, season_title);
     if !season.is_empty() && episode.to_lowercase().starts_with(&season.to_lowercase()) {
-        episode = episode[season.len()..]
-            .trim_matches(|c: char| c == ' ' || c == '-')
-            .to_string();
+        episode = after(&episode, &season);
     }
     if episode.is_empty() {
         episode_title.to_string()
@@ -610,9 +613,13 @@ pub fn forget_search(query: String) -> Result<()> {
 
 /// Empty the history. What was watched, the list and the statistics stay.
 pub fn clear_history() -> Result<()> {
-    // A mistake can be repaired from the copy of the day.
-    back_up_history();
     let _guard = progress_lock();
+    // A mistake can be repaired: this copy is the one of the moment, that of
+    // the day may be from this morning.
+    if let (Ok(path), Some(folder)) = (progress_path(), backup_folder()) {
+        let moment = Local::now().format("%Y-%m-%d-%H%M%S").to_string();
+        crate::backup::keep(&path, &folder, &moment);
+    }
     let mut progress = load_progress();
     let object = progress
         .as_object_mut()
@@ -789,6 +796,8 @@ pub fn episode_resume(
     season_title: String,
     episode_title: String,
 ) -> ResumeInfo {
+    // The place in an episode is the same whatever the source.
+    let _ = provider;
     let progress = load_progress();
     let key = resume_key(&series_title, &season_title, &episode_title);
     ResumeInfo {
@@ -1116,5 +1125,14 @@ mod shared_file_tests {
             watched.as_array_mut().unwrap().push(json!(format!("app-{number}")));
             save_progress(&progress).unwrap();
         }
+    }
+
+    /// The size in bytes changes with the case: no cut in the middle.
+    #[test]
+    fn strange_letters_do_not_break_the_titles() {
+        // Cut by letters, as the terminal does: the two must find the same place.
+        assert_eq!(clean_episode_title("İstanbul", "Saison 1", "i̇stanbul - Épisode 2"), "l - Épisode 2");
+        assert_eq!(clean_episode_title("Été", "Saison 1", "ÉTÉ - Saison 1 - Épisode 3"), "Épisode 3");
+        assert_eq!(clean_episode_title("From", "Saison 1", "From"), "From");
     }
 }

@@ -8,7 +8,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::api::media::{open_media_inner, open_season_inner};
+use crate::api::media::{open_page, open_season_inner};
+use crate::api::skip::episode_number;
 use crate::api::state::{continue_watching, HistoryEntry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,24 +23,8 @@ pub struct NewEpisode {
     pub available: u32,
 }
 
-fn first_number(value: &str) -> Option<u32> {
-    let mut digits = String::new();
-    for character in value.chars() {
-        if character.is_ascii_digit() {
-            digits.push(character);
-        } else if !digits.is_empty() {
-            break;
-        }
-    }
-    if digits.is_empty() {
-        None
-    } else {
-        digits.parse().ok()
-    }
-}
-
 fn finding_for(entry: &HistoryEntry, available: u32) -> Option<NewEpisode> {
-    let current = first_number(&entry.episode_title)?;
+    let current = episode_number(&entry.episode_title)?;
     (available > current).then(|| NewEpisode {
         source: entry.source.clone(),
         url: entry.series_url.clone(),
@@ -66,7 +51,7 @@ pub async fn scan_new_episodes() -> Vec<NewEpisode> {
     let series = continue_watching(u32::MAX).into_iter().filter(|entry| {
         !matches!(entry.season_title.as_str(), "Movie" | "Film")
             && !entry.series_url.trim().is_empty()
-            && first_number(&entry.episode_title).is_some()
+            && episode_number(&entry.episode_title).is_some()
             && seen.insert((entry.source.clone(), entry.series_title.clone()))
     });
     for entry in series.take(SCAN_LIMIT) {
@@ -91,7 +76,7 @@ fn look_at(entry: HistoryEntry) -> Option<NewEpisode> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     let work = async {
         let detail =
-            open_media_inner(entry.source.clone(), entry.series_url.clone()).await.ok()?;
+            open_page(entry.source.clone(), entry.series_url.clone()).await.ok()?;
         let season = detail.seasons.iter().find(|season| {
             season.title == entry.season_title
                 || (!entry.season_url.is_empty() && season.url == entry.season_url)
@@ -129,11 +114,16 @@ mod tests {
     }
 
     #[test]
-    fn first_number_matches_the_terminal_regex() {
-        assert_eq!(first_number("Episode 12"), Some(12));
-        assert_eq!(first_number("Saison 2 - Episode 5"), Some(2));
-        assert_eq!(first_number("Sans numéro"), None);
-        assert_eq!(first_number(""), None);
+    fn the_season_is_not_taken_for_the_episode() {
+        for (title, number) in [
+            ("Episode 12", Some(12)),
+            ("Saison 2 - Episode 5", Some(5)),
+            ("S02E05 - Le retour", Some(5)),
+            ("Sans numéro", None),
+            ("", None),
+        ] {
+            assert_eq!(episode_number(title), number, "{title}");
+        }
     }
 
     #[test]

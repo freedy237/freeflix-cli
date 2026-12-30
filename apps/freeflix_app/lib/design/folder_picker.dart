@@ -105,7 +105,7 @@ class _FolderPickerState extends State<_FolderPicker> {
               _row(Icons.folder_rounded, nameOf(folder), folder),
           ];
     return AlertDialog(
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       title: Text(tr('Où ranger les vidéos ?')),
       contentPadding: const EdgeInsets.fromLTRB(12, 14, 12, 0),
       content: SizedBox(
@@ -189,7 +189,7 @@ class _FolderPickerState extends State<_FolderPicker> {
   }
 
   Widget _row(IconData icon, String name, String path) => ListTile(
-    leading: Icon(icon, color: AppColors.accent),
+    leading: Icon(icon, color: Look.accent),
     title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
     trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
     onTap: _loading ? null : () => _open(path),
@@ -220,7 +220,7 @@ class _NameDialogState extends State<_NameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: AppColors.surface,
+    backgroundColor: Look.surface,
     title: Text(tr('Nouveau dossier')),
     content: TextField(
       controller: _name,

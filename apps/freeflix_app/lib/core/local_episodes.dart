@@ -2,11 +2,26 @@ import 'dart:convert';
 
 import '../src/rust/api/downloads.dart';
 import 'download_names.dart';
+import 'local_pages.dart';
 import 'playback_session.dart';
 import 'prefs.dart';
 
-/// What a downloaded video is, null for a film.
+/// What a downloaded video is. Without its page, the names of the folders say
+/// it, and a film stays unknown.
 PlaybackMetadata? localMetadata(DownloadJob job) {
+  final page = LocalPages.of(job.id);
+  if (page != null) {
+    return PlaybackMetadata(
+      seriesTitle: page.series,
+      seasonTitle: page.season,
+      episodeTitle: page.episode,
+      seriesUrl: page.seriesUrl,
+      seasonUrl: page.seasonUrl,
+      episodeUrl: page.episodeUrl,
+      image: page.image.isEmpty ? job.image : page.image,
+      language: page.language,
+    );
+  }
   final (series, season) = seriesAndSeason(job.folder);
   if (season.isEmpty) return null;
   return PlaybackMetadata(
@@ -14,6 +29,32 @@ PlaybackMetadata? localMetadata(DownloadJob job) {
     seasonTitle: season,
     episodeTitle: episodeOf(job.title),
   );
+}
+
+String localSource(DownloadJob job) =>
+    LocalPages.of(job.id)?.source ?? sourceOf(job.source, job.image);
+
+/// To play a downloaded video.
+String localRoute(DownloadJob job) {
+  final about = localMetadata(job);
+  return Uri(
+    path: '/player',
+    queryParameters: {
+      'url': job.path,
+      'title': job.title,
+      if (about != null) ...{
+        'source': localSource(job),
+        'series': about.seriesTitle,
+        'season': about.seasonTitle,
+        'episode': about.episodeTitle,
+        'seriesUrl': about.seriesUrl,
+        'seasonUrl': about.seasonUrl,
+        'episodeUrl': about.episodeUrl,
+        'image': about.image,
+        'language': about.language,
+      },
+    },
+  ).toString();
 }
 
 final _version = RegExp(r'\(([^)]+)\)\s*$');
@@ -61,8 +102,8 @@ List<PlaylistEntry> localEntries(List<DownloadJob> episodes) {
   ];
 }
 
-/// Where each downloaded video was left. They are not in the history, which
-/// leads to the pages of the sources.
+/// Where each downloaded video was left, for those whose page is unknown: the
+/// history leads to the pages of the sources.
 class LocalPositions {
   static const _most = 200;
 
@@ -78,6 +119,12 @@ class LocalPositions {
     final int seconds => Duration(seconds: seconds),
     _ => null,
   };
+
+  static Future<void> forget(String path) async {
+    final all = _read();
+    if (all.remove(path) == null) return;
+    await prefs.set('play.local', jsonEncode(all), quietly: true);
+  }
 
   static Future<void> save(
     String path,

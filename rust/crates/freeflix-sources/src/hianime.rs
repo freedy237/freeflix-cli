@@ -103,8 +103,11 @@ impl HiAnime {
                 "{}/search?keyword={encoded}&page={page}",
                 self.origin
             );
-            let Ok(response) = self.get(&url).await else {
-                break;
+            let response = match self.get(&url).await {
+                Ok(response) => response,
+                // Not "no anime of that name": the site did not answer.
+                Err(error) if page == 1 => return Err(error),
+                Err(_) => break,
             };
             let document = Html::parse_document(&response.body);
             let item_selector = Selector::parse(".flw-item").unwrap();
@@ -477,3 +480,42 @@ mod version_tests {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use freeflix_http::HttpError;
+
+    struct Down;
+
+    #[async_trait::async_trait]
+    impl HttpClient for Down {
+        async fn get(&self, _url: &str) -> std::result::Result<HttpResponse, HttpError> {
+            Err(HttpError::Request("no route".into()))
+        }
+
+        async fn get_with_headers(
+            &self,
+            url: &str,
+            _headers: &[(&str, &str)],
+        ) -> std::result::Result<HttpResponse, HttpError> {
+            self.get(url).await
+        }
+
+        async fn post_json(
+            &self,
+            url: &str,
+            _headers: &[(&str, &str)],
+            _body: &str,
+        ) -> std::result::Result<HttpResponse, HttpError> {
+            self.get(url).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_site_that_does_not_answer_is_not_an_empty_result() {
+        let source = HiAnime::new(Arc::new(Down), "https://hianime.test");
+        assert!(source.search("naruto").await.is_err());
+        assert!(source.search("  ").await.unwrap().is_empty());
+    }
+}

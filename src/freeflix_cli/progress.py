@@ -929,7 +929,7 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
         try:
             with _EscCancel() as esc, Live(
                 _frame(last, 0, esc.hint()), console=console,
-                refresh_per_second=12, screen=True,
+                auto_refresh=False, screen=True,
             ) as live:
                 while not state["done"] or proc.poll() is None:
                     if esc.poll():
@@ -943,7 +943,10 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
                         stalled = True
                         _terminate(proc)
                         break
-                    live.update(_frame(last, tick, esc.hint()))
+                    # Esc is looked at often, the screen drawn four times a
+                    # second: an hour of download must not heat the computer.
+                    if tick % 3 == 1:
+                        live.update(_frame(last, tick, esc.hint()), refresh=True)
                     time.sleep(0.08)
             if last["frac"] is not None and last["frac"] > 0:
                 last["frac"] = max(last["frac"], 0.999)
@@ -954,7 +957,7 @@ def run_download_with_bar(cmd: list, title: str, extra_env: dict = None,
                 last["frac"] = 1.0
                 last["downloaded"] = last.get("downloaded") or "✓"
                 last["speed"] = last.get("speed") or t("done")
-            live.update(_frame(last, tick))
+            live.update(_frame(last, tick), refresh=True)
         except KeyboardInterrupt:
             _terminate(proc)
             raise

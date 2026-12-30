@@ -15,10 +15,10 @@ from ..cli_utils import (
     spinner,
 )
 from ..player_manager import (
-    analyze_stream_quality, format_quality_label, next_episode_asked,
+    analyze_stream_quality, format_quality_label,
     play_video, prepare_playback,
 )
-from .playback import hide_dead_streams
+from .playback import _as_found, _plays, go_to_next, hide_dead_streams
 from ..tracker import tracker
 from ..icons import icon
 from ..i18n import t
@@ -288,9 +288,7 @@ def _flow_goldenanime_stream(
 
     quality_map = {}
     if tracker.get_analyze_players():
-        from concurrent.futures import (
-            ThreadPoolExecutor, as_completed, TimeoutError as _FT,
-        )
+        from concurrent.futures import ThreadPoolExecutor
 
         ex = ThreadPoolExecutor(max_workers=min(16, max(1, len(valid_results))))
         futs = {
@@ -299,15 +297,12 @@ def _flow_goldenanime_stream(
             for r in valid_results
         }
         with spinner(t("Analyzing streams (resolutions, bitrate)…")):
-            try:
-                for fut in as_completed(futs, timeout=40):
-                    url = futs[fut]
-                    try:
-                        quality_map[url] = format_quality_label(fut.result())
-                    except Exception:
-                        quality_map[url] = "✗"
-            except _FT:
-                pass
+            for fut in _as_found(futs, 40, _plays):
+                url = futs[fut]
+                try:
+                    quality_map[url] = format_quality_label(fut.result())
+                except Exception:
+                    quality_map[url] = "✗"
         ex.shutdown(wait=False)
 
     valid_results = hide_dead_streams(valid_results, quality_map)
@@ -531,15 +526,7 @@ def handle_goldenanime_episode(
         )
         if success:
             next_ep = episode + 1
-            if next_episode_asked():
-                episode = next_ep
-                continue
-            choice = select_from_list(
-                [f"{icon('play')} {t('Play Episode')} {next_ep}", t("← Back")],
-                f"{t('Episode')} {episode} {t('finished:')}",
-                clear_on_back=False, inline=True,
-            )
-            if choice == 0:
+            if go_to_next(f"{t('Play next episode:')} {t('Episode')} {next_ep}?"):
                 episode = next_ep
                 continue
         break
@@ -587,5 +574,6 @@ def resume_goldenanime(data):
         episode += 1
 
     handle_goldenanime_episode(
-        title=title, anilist_id=anilist_id, start_episode=episode
+        title=title, anilist_id=anilist_id, start_episode=episode,
+        cover_url=data.get("logo_url"),
     )

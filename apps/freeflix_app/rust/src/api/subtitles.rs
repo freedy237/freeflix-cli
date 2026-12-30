@@ -51,13 +51,27 @@ fn clean_title(title: &str) -> String {
         Some(_) => title.rsplit_once('(').map_or(title, |(name, _)| name).trim(),
         None => title,
     };
-    let lower = title.to_lowercase();
+    let lower = same_size_lowercase(title);
     for marker in [" - saison", " - season", " - série", " - serie"] {
         if let Some(index) = lower.find(marker) {
             return title[..index].trim().to_string();
         }
     }
     title.trim().to_string()
+}
+
+/// In lower case, every letter keeping its size: a place found here is the same
+/// in the text itself ("İ" would take one byte more).
+pub(crate) fn same_size_lowercase(text: &str) -> String {
+    text.chars()
+        .map(|letter| {
+            let mut small = letter.to_lowercase();
+            match (small.next(), small.next()) {
+                (Some(one), None) if one.len_utf8() == letter.len_utf8() => one,
+                _ => letter,
+            }
+        })
+        .collect()
 }
 
 fn last_number(text: &str) -> u32 {
@@ -69,7 +83,7 @@ fn last_number(text: &str) -> u32 {
 }
 
 fn season_number(title: &str) -> u32 {
-    let lower = title.to_lowercase();
+    let lower = same_size_lowercase(title);
     for marker in ["saison", "season"] {
         if let Some(index) = lower.find(marker) {
             let rest = &title[index + marker.len()..];
@@ -157,8 +171,10 @@ async fn cinemeta_id(
 pub(crate) async fn cinemeta_meta(
     http: &Arc<dyn HttpClient>,
     title: &str,
+    year: &str,
     is_movie: bool,
 ) -> Option<Value> {
+    let year = year_in(title).or(Some(year).filter(|year| year.len() == 4));
     let kinds: &[(&str, bool)] = if is_movie {
         &[("movie", true), ("series", false)]
     } else {
@@ -180,7 +196,9 @@ pub(crate) async fn cinemeta_meta(
             let Ok(value) = serde_json::from_str::<Value>(&response.body) else {
                 continue;
             };
-            if let Some(meta) = value.get("metas").and_then(|metas| metas.get(0)) {
+            // The first answer is often a namesake.
+            let metas = value.get("metas").and_then(Value::as_array);
+            if let Some(meta) = metas.and_then(|metas| best_meta(metas, &candidate, year)) {
                 let imdb = meta.get("imdb_id").and_then(|id| id.as_str()).unwrap_or("");
                 if imdb.is_empty() {
                     return Some(meta.clone());
@@ -267,20 +285,22 @@ async fn fetch_stremio(
     episode: Option<u32>,
     source: &str,
     wanted: &str,
-    out: &mut Vec<SubtitleOption>,
-) {
+) -> Vec<SubtitleOption> {
+    let mut found = Vec::new();
     let url = stremio_url(base, imdb, season, episode);
-    let Ok(response) = http.get(&url).await else {
-        return;
-    };
-    if response.status != 200 {
-        return;
+    let answer = http.get(&url).await.ok().filter(|answer| answer.status == 200);
+    if let Some(value) = answer.and_then(|answer| serde_json::from_str::<Value>(&answer.body).ok()) {
+        collect_stremio(&value, source, wanted, &mut found);
     }
-    let Ok(value) = serde_json::from_str::<Value>(&response.body) else {
-        return;
-    };
-    collect_stremio(&value, source, wanted, out);
+    found
 }
+
+/// What a service gives before the viewer loses patience.
+async fn in_time(work: impl std::future::Future<Output = Vec<SubtitleOption>>) -> Vec<SubtitleOption> {
+    tokio::time::timeout(PATIENCE, work).await.unwrap_or_default()
+}
+
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(12);
 
 async fn fetch_wyzie(
     http: &Arc<dyn HttpClient>,
@@ -288,20 +308,20 @@ async fn fetch_wyzie(
     season: Option<u32>,
     episode: Option<u32>,
     wanted: &str,
-    out: &mut Vec<SubtitleOption>,
-) {
+) -> Vec<SubtitleOption> {
+    let mut out = Vec::new();
     let mut url = format!("https://sub.wyzie.io/search?id={imdb}&source=all");
     if let (Some(season), Some(episode)) = (season, episode) {
         url.push_str(&format!("&season={season}&episode={episode}"));
     }
     let Ok(response) = http.get(&url).await else {
-        return;
+        return out;
     };
     if response.status != 200 {
-        return;
+        return out;
     }
     let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&response.body) else {
-        return;
+        return out;
     };
     for item in items {
         let Some(url) = item.get("url").and_then(Value::as_str).filter(|url| !url.is_empty()) else {
@@ -323,6 +343,7 @@ async fn fetch_wyzie(
             url: url.to_string(),
         });
     }
+    out
 }
 
 async fn find_inner(
@@ -357,42 +378,25 @@ async fn find_inner(
         )
     };
     let wanted = language.trim().to_string();
-    let mut results = Vec::new();
-    fetch_stremio(
-        &http,
-        "https://opensubtitles-v3.strem.io",
-        &imdb,
-        season,
-        episode,
-        "OpenSubtitles (Stremio)",
-        &wanted,
-        &mut results,
-    )
-    .await;
-    fetch_stremio(
-        &http,
-        "https://opensubtitles.stremio.homes/en%7Cfr%7Chi%7Cde%7Car%7Ctr%7Ces%7Cta%7Cte%7Cru%7Cko/ai-translated=true%7Cfrom=all%7Cauto-adjustment=true",
-        &imdb,
-        season,
-        episode,
-        "OpenSubtitles (AI)",
-        &wanted,
-        &mut results,
-    )
-    .await;
-    fetch_wyzie(&http, &imdb, season, episode, &wanted, &mut results).await;
-    let subsense_config = encoded(r#"{"languages":["en","fr","hi","ta","es","ar"],"maxSubtitles":10}"#);
-    fetch_stremio(
-        &http,
-        &format!("https://subsense.nepiraw.com/n0tcjfba-{subsense_config}"),
-        &imdb,
-        season,
-        episode,
-        "Subsense",
-        &wanted,
-        &mut results,
-    )
-    .await;
+    let subsense = format!(
+        "https://subsense.nepiraw.com/n0tcjfba-{}",
+        encoded(r#"{"languages":["en","fr","hi","ta","es","ar"],"maxSubtitles":10}"#)
+    );
+    let stremio = |base: &'static str, name: &'static str| {
+        let (http, imdb, wanted) = (&http, &imdb, &wanted);
+        in_time(async move { fetch_stremio(http, base, imdb, season, episode, name, wanted).await })
+    };
+    // All at once: the slowest one alone is waited for, and not for ever.
+    let found = tokio::join!(
+        stremio("https://opensubtitles-v3.strem.io", "OpenSubtitles (Stremio)"),
+        stremio(
+            "https://opensubtitles.stremio.homes/en%7Cfr%7Chi%7Cde%7Car%7Ctr%7Ces%7Cta%7Cte%7Cru%7Cko/ai-translated=true%7Cfrom=all%7Cauto-adjustment=true",
+            "OpenSubtitles (AI)",
+        ),
+        in_time(fetch_wyzie(&http, &imdb, season, episode, &wanted)),
+        in_time(fetch_stremio(&http, &subsense, &imdb, season, episode, "Subsense", &wanted)),
+    );
+    let mut results = [found.0, found.1, found.2, found.3].concat();
 
     results.sort_by_key(|subtitle| match subtitle.source.as_str() {
         "OpenSubtitles (Stremio)" => 0,
@@ -435,6 +439,7 @@ pub async fn find_subtitles(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn only_the_wanted_language_is_kept() {
@@ -494,5 +499,26 @@ mod tests {
             eprintln!("  {} | {} | {}", item.label, item.language, item.url);
         }
         assert!(!items.is_empty());
+    }
+
+    #[test]
+    fn strange_letters_do_not_break_the_search() {
+        let title = "İİİ İstanbul é - SAISON 3";
+        assert_eq!(same_size_lowercase(title).len(), title.len());
+        assert_eq!(season_number(title), 3);
+        assert_eq!(clean_title(title), "İİİ İstanbul é");
+    }
+
+    #[test]
+    fn a_namesake_is_not_taken_for_the_title() {
+        let found = [
+            json!({"name": "Dune: Part Two", "releaseInfo": "2024", "imdb_id": "tt2"}),
+            json!({"name": "Dune", "releaseInfo": "1984", "imdb_id": "tt3"}),
+            json!({"name": "Dune", "releaseInfo": "2021", "imdb_id": "tt1"}),
+        ];
+        let id = |title: &str, year| best_meta(&found, title, year).unwrap()["imdb_id"].clone();
+        assert_eq!(id("Dune", Some("2021")), "tt1");
+        assert_eq!(id("Dune", None), "tt3");
+        assert_eq!(id("Le Désert", Some("2024")), "tt2");
     }
 }

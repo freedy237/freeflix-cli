@@ -123,6 +123,11 @@ def cf_get(session, url, **kw):
     # DNS-over-HTTPS (bypasses ISP DNS blocks) as a last resort.
     resp = None
     last_exc = None
+    # A refusal comes at once and deserves all these tries. A host that never
+    # answers does not: five times the timeout held a whole menu.
+    started = _t.monotonic()
+    asked = kw["timeout"]
+    patience = 1.5 * (max(asked) if isinstance(asked, (tuple, list)) else asked)
     for attempt in range(3):
         try:
             resp = _fetch()
@@ -130,17 +135,22 @@ def cf_get(session, url, **kw):
             break
         except Exception as e:
             last_exc = e
+            if _t.monotonic() - started > patience:
+                raise
             # Exponential backoff (0.4s, 0.8s, 1.6s) + jitter: spacing out
             # retries recovers better from a flaky link than a fixed pause and
             # avoids hammering a struggling host in lock-step.
             import random as _r
             _t.sleep(0.4 * (2 ** attempt) + _r.uniform(0, 0.3))
     if last_exc is not None:
+        kw.pop("impersonate", None)  # given below, and only once
         try:
             from curl_cffi import requests as _rq
             h = _headers()
             resp = _rq.get(url, impersonate="chrome", headers=h or None, **kw)
         except Exception:
+            if _t.monotonic() - started > patience:
+                raise last_exc from None
             try:
                 _doh = _rq.Session(
                     impersonate="chrome",

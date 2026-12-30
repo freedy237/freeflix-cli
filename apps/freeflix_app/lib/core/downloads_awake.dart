@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import '../src/rust/api/downloads.dart';
 import 'i18n.dart';
@@ -36,13 +37,28 @@ class DownloadBell {
   }
 }
 
+/// Videos being downloaded or waiting, for the menu.
+final activeDownloads = ValueNotifier(0);
+
 /// Android tells it by itself, see Notices.kt. Nothing rings during a film.
 void tellFinishedDownloads() {
-  if (Platform.isAndroid) return;
   final bell = DownloadBell();
   Timer.periodic(const Duration(seconds: 5), (_) async {
     try {
-      final ready = bell.look(await downloadJobs(), quiet: watching.value);
+      // Nobody sees the menu of an application in the background.
+      if (Platform.isAndroid &&
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final jobs = await downloadJobs();
+      activeDownloads.value = jobs
+          .where(
+            (job) =>
+                const {'queued', 'running', 'pausing'}.contains(job.status),
+          )
+          .length;
+      if (Platform.isAndroid) return;
+      final ready = bell.look(jobs, quiet: watching.value);
       if (ready.isEmpty) return;
       await notifySystem(
         ready.length == 1

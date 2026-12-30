@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use super::anilist::read_token;
 use super::language::{listed_names, same_title, without_season};
-use super::media::open_media_inner;
+use super::media::open_page;
 use super::skip::{anime_season, episode_number, is_anime, is_later_part, pick_anime, season_number};
 use super::state::{load_progress, progress_lock, save_progress, state_dir};
 
@@ -26,6 +26,8 @@ const API: &str = "https://graphql.anilist.co";
 const FILE: &str = "anilist_sync.json";
 /// Episodes waiting for a connection, at most.
 const WAITING: usize = 100;
+
+const GONE: &str = "AniList: this page does not exist";
 
 const LOOK: &str = "query ($id: Int) { Media(id: $id, type: ANIME) { id episodes status \
     title { romaji english } mediaListEntry { progress status } \
@@ -199,7 +201,15 @@ async fn send(
         .or_else(|| season_number(&watched.series))
         .unwrap_or(1);
     let mut episode = watched.episode;
-    let mut media = ask(http, token, LOOK, json!({ "id": id })).await?["Media"].clone();
+    let Some(mut media) = look(http, token, id).await? else {
+        // AniList took this page away: one episode that can never be written
+        // must not keep the others waiting behind it.
+        let key = format!("{}|{}|{}", watched.source, watched.series, watched.season);
+        change(|book| {
+            book.found.remove(&key);
+        });
+        return Ok(Sent::Unknown);
+    };
     // One season of a source may be two entries there: "Part 2" goes on.
     for _ in 0..3 {
         let total = media["episodes"].as_u64().unwrap_or(0) as u32;
@@ -211,7 +221,10 @@ async fn send(
         };
         episode -= total;
         id = next;
-        media = ask(http, token, LOOK, json!({ "id": id })).await?["Media"].clone();
+        let Some(following) = look(http, token, id).await? else {
+            return Ok(Sent::Unknown);
+        };
+        media = following;
     }
     let Some(status) = new_status(&media, episode) else {
         return Ok(Sent::Nothing);
@@ -223,6 +236,15 @@ async fn send(
         .find_map(|language| media["title"][*language].as_str())
         .unwrap_or(&watched.series);
     Ok(Sent::Written(format!("{title}, {episode}")))
+}
+
+/// The page of an anime, `None` when it does not exist any more.
+async fn look(http: &Arc<dyn HttpClient>, token: &str, id: i64) -> Result<Option<Value>> {
+    match ask(http, token, LOOK, json!({ "id": id })).await {
+        Ok(data) => Ok(Some(data["Media"].clone())),
+        Err(error) if error.to_string() == GONE => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Status to write with the progress, `None` when the list is already there.
@@ -279,7 +301,7 @@ async fn find_media(
     let mut id = look_for(http, token, &title, season).await?;
     if id.is_none() && !watched.url.is_empty() {
         // The page of the source often holds the original title.
-        if let Ok(page) = open_media_inner(watched.source.clone(), watched.url.clone()).await {
+        if let Ok(page) = open_page(watched.source.clone(), watched.url.clone()).await {
             let names = listed_names(&page.title, &page.info.original_title);
             for name in names.iter().filter(|name| !same_title(name, &title)).take(4) {
                 if id.is_none() {
@@ -434,6 +456,9 @@ pub(crate) async fn ask(
     }
     let body = json!({ "query": query, "variables": variables }).to_string();
     let answer = http.post_json(API, &headers, &body).await?;
+    if answer.status == 404 {
+        bail!(GONE);
+    }
     if answer.status != 200 {
         return Err(anyhow!("AniList: HTTP {}", answer.status));
     }
@@ -548,6 +573,9 @@ mod tests {
             assert!(headers.contains(&("Authorization", "Bearer secret")));
             let body: Value = serde_json::from_str(body).unwrap();
             let id = body["variables"]["id"].as_i64().unwrap();
+            if id == 404 {
+                return Ok(HttpResponse { status: 404, final_url: url.into(), body: "{}".into() });
+            }
             let data = if body["query"].as_str().unwrap().starts_with("mutation") {
                 self.0.lock().unwrap().push(body["variables"].clone());
                 json!({"SaveMediaListEntry": {"id": 1}})
@@ -604,6 +632,19 @@ mod tests {
                 json!({"id": 8, "progress": 3, "status": "CURRENT"}),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_page_taken_away_does_not_block_the_others() {
+        let http: Arc<dyn HttpClient> = Arc::new(Account(Mutex::new(Vec::new())));
+        let watched = Watched {
+            source: "GoldenAnime".into(),
+            series: "Disparu".into(),
+            season: "Season 1".into(),
+            episode: 4,
+            url: "anilist:404".into(),
+        };
+        assert_eq!(send(&http, "secret", &watched).await.unwrap(), Sent::Unknown);
     }
 
     #[test]
@@ -671,7 +712,7 @@ mod tests {
                 _ => Ok(String::new()),
             };
             if matches!(found, Ok(None)) {
-                let page = open_media_inner(watched.source.clone(), watched.url.clone()).await;
+                let page = open_page(watched.source.clone(), watched.url.clone()).await;
                 println!("PAGE {:?}", page.map(|page| (page.title, page.info.original_title)));
             }
             println!("HISTORY {line} => {found:?} {title:?}");

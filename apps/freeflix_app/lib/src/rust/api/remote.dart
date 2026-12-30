@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `address`, `fetch_update`, `fingerprint`, `get`, `linux_packages`, `newer`, `numbers`, `parse_addresses`, `published`, `receive`
+// These functions are ignored because they are not marked as `pub`: `address`, `fetch_update`, `fingerprint`, `get`, `has_tool`, `linux_local_kind`, `linux_packages`, `look_for`, `newer_in_feed`, `newer`, `numbers`, `own_version`, `page_of`, `page_only`, `parse_addresses`, `published`, `receive`, `usual_file`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 /// Twice a day at most.

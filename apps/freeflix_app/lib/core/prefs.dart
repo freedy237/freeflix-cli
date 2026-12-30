@@ -40,6 +40,41 @@ class Prefs extends ChangeNotifier {
   int get subtitleColor => _store?.getInt(_key('subtitle.color')) ?? 0;
   bool get subtitleBackground => _bool('subtitle.background');
 
+  /// Colour of the buttons, see `Look.accents`.
+  int get accent => _store?.getInt(_key('look.accent')) ?? 0;
+
+  /// Pure black, which costs nothing on an OLED screen.
+  bool get black => _bool('look.black');
+
+  /// Size of the posters, 1 for the usual one.
+  double get posters => _store?.getDouble(_key('look.posters')) ?? 1;
+
+  /// The history as posters rather than lines.
+  bool get historyGrid => _bool('library.grid');
+
+  /// The results of a search as lines rather than posters.
+  bool get searchList => _bool('search.list');
+
+  /// 'recent', 'title' or 'unfinished', for the history.
+  String get historyOrder => _store?.getString(_key('library.order')) ?? '';
+
+  /// 'recent', 'title' or 'size', for the downloads.
+  String get downloadOrder => _store?.getString(_key('download.order')) ?? '';
+
+  /// Seasons whose downloads are folded away.
+  Set<String> get foldedSeasons =>
+      (_store?.getStringList(_key('download.folded')) ?? const []).toSet();
+
+  /// The last episode at the top of its season.
+  bool get lastFirst => _bool('episodes.last');
+
+  /// What is left of a video rather than its whole length.
+  bool get showLeft => _bool('play.left');
+
+  /// Seasons watched to their end, each with its source and its title.
+  Set<String> get seasonsDone =>
+      (_store?.getStringList(_key('seasons.done')) ?? const []).toSet();
+
   /// See [WindowPlace].
   String get window => _store?.getString(_key('window.place')) ?? '';
 
@@ -47,6 +82,7 @@ class Prefs extends ChangeNotifier {
   String get sourcePace => _store?.getString(_key('search.pace')) ?? '';
 
   /// Places in the downloaded videos, see [LocalPositions].
+  String get localPages => _store?.getString(_key('download.pages')) ?? '{}';
   String get localPositions => _store?.getString(_key('play.local')) ?? '{}';
 
   /// Of the player, on a computer: 100 is what the file holds.

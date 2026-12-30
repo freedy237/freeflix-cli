@@ -168,11 +168,11 @@ class _ConnectionPanelState extends State<ConnectionPanel> with ShownAware {
         ]),
         const SizedBox(height: 18),
         Material(
-          color: AppColors.surfaceAlt,
+          color: Look.surfaceAlt,
           borderRadius: BorderRadius.circular(14),
           clipBehavior: Clip.antiAlias,
           child: ListTile(
-            leading: const Icon(Icons.folder_rounded, color: AppColors.accent),
+            leading: Icon(Icons.folder_rounded, color: Look.accent),
             title: Text(tr('Dossier des vidéos')),
             subtitle: Text(
               Platform.isIOS

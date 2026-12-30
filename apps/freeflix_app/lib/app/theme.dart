@@ -3,12 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import '../design/tokens.dart';
 
 ThemeData buildAppTheme() {
-  const scheme = ColorScheme.dark(
-    primary: AppColors.accent,
-    onPrimary: AppColors.bg,
+  final scheme = ColorScheme.dark(
+    primary: Look.accent,
+    onPrimary: Look.bg,
     secondary: AppColors.info,
-    onSecondary: AppColors.bg,
-    surface: AppColors.surface,
+    onSecondary: Look.bg,
+    surface: Look.surface,
     onSurface: AppColors.text,
     error: AppColors.error,
     onError: Colors.white,
@@ -97,12 +97,12 @@ ThemeData buildAppTheme() {
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: scheme,
-    scaffoldBackgroundColor: AppColors.bg,
-    canvasColor: AppColors.bg,
+    scaffoldBackgroundColor: Look.bg,
+    canvasColor: Look.bg,
     fontFamily: 'Inter',
     textTheme: textTheme,
-    appBarTheme: const AppBarTheme(
-      backgroundColor: AppColors.bg,
+    appBarTheme: AppBarTheme(
+      backgroundColor: Look.bg,
       foregroundColor: AppColors.text,
       elevation: 0,
       scrolledUnderElevation: 0,
@@ -115,7 +115,7 @@ ThemeData buildAppTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: AppColors.surface,
+      fillColor: Look.surface,
       hintStyle: const TextStyle(color: AppColors.muted, fontFamily: 'Inter'),
       labelStyle: const TextStyle(color: AppColors.muted, fontFamily: 'Inter'),
       prefixIconColor: AppColors.muted,
@@ -131,13 +131,13 @@ ThemeData buildAppTheme() {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+        borderSide: BorderSide(color: Look.accent, width: 1.5),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: AppColors.accent,
-        foregroundColor: AppColors.bg,
+        backgroundColor: Look.accent,
+        foregroundColor: Look.bg,
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(
@@ -162,7 +162,7 @@ ThemeData buildAppTheme() {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: AppColors.accent,
+        foregroundColor: Look.accent,
         textStyle: const TextStyle(
           fontFamily: 'Inter',
           fontSize: 14,
@@ -171,8 +171,8 @@ ThemeData buildAppTheme() {
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: AppColors.surfaceAlt,
-      selectedColor: AppColors.accentSoft,
+      backgroundColor: Look.surfaceAlt,
+      selectedColor: Look.accentSoft,
       side: const BorderSide(color: AppColors.borderSoft),
       labelStyle: const TextStyle(
         color: AppColors.text,
@@ -183,10 +183,10 @@ ThemeData buildAppTheme() {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
     ),
-    navigationRailTheme: const NavigationRailThemeData(
-      backgroundColor: AppColors.surface,
-      indicatorColor: AppColors.accentSoft,
-      selectedIconTheme: IconThemeData(color: AppColors.accent),
+    navigationRailTheme: NavigationRailThemeData(
+      backgroundColor: Look.surface,
+      indicatorColor: Look.accentSoft,
+      selectedIconTheme: IconThemeData(color: Look.accent),
       unselectedIconTheme: IconThemeData(color: AppColors.muted),
       selectedLabelTextStyle: TextStyle(
         color: AppColors.text,
@@ -201,8 +201,8 @@ ThemeData buildAppTheme() {
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: AppColors.surface,
-      indicatorColor: AppColors.accentSoft,
+      backgroundColor: Look.surface,
+      indicatorColor: Look.accentSoft,
       height: 70,
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
@@ -215,9 +215,7 @@ ThemeData buildAppTheme() {
       }),
       iconTheme: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
-        return IconThemeData(
-          color: selected ? AppColors.accent : AppColors.muted,
-        );
+        return IconThemeData(color: selected ? Look.accent : AppColors.muted);
       }),
     ),
   );
@@ -227,7 +225,7 @@ class _FadePageTransitionsBuilder extends PageTransitionsBuilder {
   const _FadePageTransitionsBuilder();
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 180);
+  Duration get transitionDuration => const Duration(milliseconds: 230);
 
   @override
   Widget buildTransitions<T>(

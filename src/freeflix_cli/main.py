@@ -29,10 +29,11 @@ from . import history_ui
 # NB: proxy is imported lazily (on first playback) so Flask stays out of
 # FreeFlix startup — see player_manager.play_video / _stop_proxy_if_running.
 import logging
-import sys
-import traceback
 import os
+import re
+import sys
 import time
+import traceback
 
 
 def _stop_proxy_if_running():
@@ -187,6 +188,26 @@ def _downloads_summary(files, interrupted, DOWNLOAD_DIR):
                  title=f"[{color('header')}]{t('Downloads manager')}[/]", title_align="left")
 
 
+def _remove_companions(video: str) -> None:
+    """The subtitles of a deleted video go with it, and so does its folder
+    once it is empty."""
+    from .player_manager import DOWNLOAD_DIR
+
+    folder, stem = os.path.dirname(video), os.path.splitext(video)[0]
+    try:
+        for name in os.listdir(folder):
+            beside = os.path.join(folder, name)
+            if beside.startswith(stem + ".") and name.lower().endswith(
+                    (".srt", ".vtt", ".ass")):
+                os.remove(beside)
+        root = os.path.realpath(DOWNLOAD_DIR)
+        while os.path.realpath(folder).startswith(root + os.sep):
+            os.rmdir(folder)  # refuses one that still holds something
+            folder = os.path.dirname(folder)
+    except OSError:
+        pass
+
+
 def _browse_local_downloads():
     """Downloads manager: completed files (play/delete), interrupted downloads
     (resume/delete), and a disk-space summary."""
@@ -212,7 +233,11 @@ def _browse_local_downloads():
                         except OSError:
                             size_mb = 0
                         files.append((rel, full, size_mb))
-        files.sort(key=lambda x: x[0].lower())
+        # "Episode 2" before "Episode 10".
+        files.sort(key=lambda x: [
+            int(part) if part.isdigit() else part
+            for part in re.split(r"(\d+)", x[0].lower())
+        ])
         interrupted = list_interrupted_downloads()
 
         if not files and not interrupted:
@@ -254,6 +279,7 @@ def _browse_local_downloads():
         if act == 1:
             try:
                 os.remove(payload)
+                _remove_companions(payload)
                 toast(t("Deleted."))
             except OSError as e:
                 print_error(f"{e}")
@@ -898,7 +924,7 @@ def _prompt_anime_language(force=False):
         return
 
     clear_screen()
-    print_header("🎴 Anime language  /  Langue des animes")
+    print_header(f"{icon('anime')} Anime language  /  Langue des animes")
     print_info(
         "Do you want anime in English (VO/sub) or in French (VF/VOSTFR)?"
     )
@@ -909,8 +935,8 @@ def _prompt_anime_language(force=False):
 
     # Order: English first, then French (codes map to anime_language).
     options = [
-        ("en", "🇺🇸 English  (VO / Subtitles)"),
-        ("fr", "🇫🇷 Français  (VF / VOSTFR)"),
+        ("en", f"{icon('flag_us')} English  (VO / Subtitles)"),
+        ("fr", f"{icon('flag_fr')} Français  (VF / VOSTFR)"),
     ]
     choice = select_from_list([label for _, label in options], "Choice / Choix:")
     code, label = options[choice]

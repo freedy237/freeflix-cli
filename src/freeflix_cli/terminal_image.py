@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 
 from .tracker import tracker
@@ -787,6 +788,8 @@ _img_cache = {}
 _cover_index = None
 _cover_lock = threading.Lock()
 _COVER_TTL = 7 * 24 * 3600  # untouched covers are pruned after a week
+_RETRY_COVER = 45.0
+_failed_at = {}  # url -> when every address of it failed
 
 
 
@@ -837,9 +840,10 @@ def _save_cover_index() -> None:
         import json
         tmp = path + ".tmp"
         with _cover_lock:
+            # A copy: other threads go on adding covers meanwhile.
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(_cover_index or {}, f)
-        os.replace(tmp, path)
+                json.dump(dict(_cover_index or {}), f)
+            os.replace(tmp, path)
     except Exception:
         pass
 
@@ -924,8 +928,13 @@ def forget(url: str) -> None:
     index = _load_cover_index()
     ent = index.pop(url, None)
     _img_cache.pop(url, None)
-    for key in [k for k in _text_cache if k[0] == url]:
-        _text_cache.pop(key, None)
+    global _sixel_cache_size
+    with _text_lock:
+        for key in [k for k in _TEXT_CACHE if k[0] == url]:
+            _TEXT_CACHE.pop(key, None)
+    with _sixel_lock:
+        for key in [k for k in _SIXEL_CACHE if k[0] == url]:
+            _sixel_cache_size -= len(_SIXEL_CACHE.pop(key))
     if ent:
         p = ent.get("path")
         d = _cover_dir()
@@ -939,7 +948,6 @@ def forget(url: str) -> None:
 
 def _prune_covers(index: dict) -> None:
     """Delete covers not seen for a week (and their stale temp files)."""
-    import time
     d = _cover_dir()
     if not d:
         return
@@ -965,13 +973,24 @@ def _is_fast_cdn(url: str) -> bool:
             or "m.media-amazon.com" in u)
 
 
+def _tall_window() -> bool:
+    """True when a poster can be drawn taller than a 780 px wide one."""
+    try:
+        rows = (_console.size.height if _console is not None
+                else shutil.get_terminal_size((80, 24)).lines)
+        return rows * _cell_pixels()[1] > 1300
+    except Exception:
+        return False
+
+
 def _upgrade_source(url: str) -> str:
     """Bump a low-res cover URL to full resolution so a LARGE on-screen poster
     keeps real detail (faces, small text) instead of an upscaled blur. Covers
     every CDN our sources use; unknown hosts are returned unchanged.
 
       • TMDB (Coflix/French-Stream/Papystreaming/French-Manga):
-            …/t/p/w400/…  →  …/t/p/original/…   (full ~1500–2000 px scan)
+            …/t/p/w400/…  →  …/t/p/w780/…   (the full scan only when the
+            window shows more than that: it weighs several times as much)
       • IMDB / Amazon via Cinemeta (GoldenMS):
             …._V1_SX250.jpg  →  …._V1_SX1000.jpg  (250 px → 1000 px)
 
@@ -981,7 +1000,9 @@ def _upgrade_source(url: str) -> str:
     cached, and the renderer scales it to the pane — so it only ever helps."""
     if not url:
         return url
-    url = re.sub(r"(image\.tmdb\.org/t/p/)(?:w\d+|original)/", r"\1original/", url)
+    size = "original" if _tall_window() else "w780"
+    url = re.sub(r"(image\.tmdb\.org/t/p/)(?:w\d+|original)/",
+                 rf"\g<1>{size}/", url)
     url = re.sub(r"(m\.media-amazon\.com/images/[^ ]*?\._V1_)[A-Za-z0-9_,]*(\.jpg)",
                  r"\1SX1000\2", url, flags=re.IGNORECASE)
     return url
@@ -1019,7 +1040,12 @@ def _download(url: str, attempts: int = 3):
     p_path = ent.get("path")
     if p_path and os.path.exists(p_path):
         _img_cache[key] = p_path
+        # Seen today: a poster in use is not fetched again every week.
+        ent["ts"] = time.time()
         return p_path
+    # A host that has just failed would hold the page for nothing.
+    if time.monotonic() - _failed_at.get(key, -_RETRY_COVER) < _RETRY_COVER:
+        return None
 
     # Fetch a HIGHER-RESOLUTION source when we can, so a large on-screen poster
     # keeps real detail (faces, small text) instead of an upscaled blur. Many
@@ -1050,13 +1076,15 @@ def _download(url: str, attempts: int = 3):
                     return _img_cache[key]
             except Exception:
                 pass
+    if len(_failed_at) > 500:
+        _failed_at.clear()
+    _failed_at[key] = time.monotonic()
     return None
 
 
 def _store_cover(url: str, content: bytes, headers) -> str:
     """Persist a downloaded cover + its change signal, return the local path."""
     import hashlib
-    import time
 
     index = _load_cover_index()
     old = (index.get(url) or {}).get("path")
@@ -1169,6 +1197,8 @@ def _cleanup_images():
             os.remove(p)
         except OSError:
             pass
+    if _img_cache and _cover_index:
+        _save_cover_index()  # with the day each cover was last seen
     _img_cache.clear()
 
 
@@ -1208,9 +1238,6 @@ def clear_graphics() -> bool:
     return False
 
 
-_text_cache = {}
-
-
 
 def get_download_path(url: str):
     """The local path of `url`'s already-downloaded image, or None. Pure cache
@@ -1248,6 +1275,57 @@ def _image_aspect(path: str):
     box's left edge (the "image shifted left instead of centred" report) and a
     tall one could even overflow the rows.
     """
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    key = (path, stat.st_mtime_ns, stat.st_size)
+    if key not in _aspects:
+        if len(_aspects) > 400:
+            _aspects.clear()
+        _aspects[key] = _read_size(path) or _identify(path)
+    return _aspects[key]
+
+
+_aspects = {}
+
+
+def _read_size(path: str):
+    """Size written at the start of a JPEG or PNG file. Starting ImageMagick
+    for it, at each paint, took longer than the paint."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+            if head[:8] == b"\x89PNG\r\n\x1a\n":
+                size = (int.from_bytes(head[16:20], "big"),
+                        int.from_bytes(head[20:24], "big"))
+                return size if min(size) > 0 else None
+            if head[:2] != b"\xff\xd8":
+                return None
+            f.seek(2)
+            for _ in range(200):
+                mark = f.read(2)
+                while len(mark) == 2 and mark == b"\xff\xff":
+                    mark = b"\xff" + f.read(1)
+                if len(mark) < 2 or mark[0] != 0xFF:
+                    return None
+                length = int.from_bytes(f.read(2), "big")
+                if (0xC0 <= mark[1] <= 0xCF
+                        and mark[1] not in (0xC4, 0xC8, 0xCC)):
+                    body = f.read(5)
+                    size = (int.from_bytes(body[3:5], "big"),
+                            int.from_bytes(body[1:3], "big"))
+                    return size if min(size) > 0 else None
+                if length < 2:
+                    return None
+                f.seek(length - 2, 1)
+    except OSError:
+        pass
+    return None
+
+
+def _identify(path: str):
+    """The same for the other formats."""
     for tool in ("magick", "identify"):
         exe = shutil.which(tool)
         if not exe:
@@ -1469,8 +1547,17 @@ def sixel_bytes(url: str, cols: int, rows: int):
 
 
 def warm_sixel(url: str, cols: int, rows: int) -> bool:
-    """Render a poster's sixel in the background so its paint is instant."""
-    return sixel_bytes(url, cols, rows) is not None
+    """Render a poster's sixel in the background so its paint is instant.
+
+    ``cols``/``rows`` are CELLS, like the paint that follows. They used to be
+    taken for pixels: a tiny picture nobody asked for was made each time, and
+    the real one was still encoded when the cursor arrived.
+    """
+    path = get_download_path(url)
+    if not path:
+        return False
+    px_w, px_h, _cols, _rows = poster_pixels(path, cols, rows)
+    return sixel_bytes(url, px_w, px_h) is not None
 
 
 def render_url(url: str, width: int = None, height: int = None) -> bool:
@@ -1482,7 +1569,8 @@ def render_url(url: str, width: int = None, height: int = None) -> bool:
     proto = detect_image_protocol()
     if proto == "none" or not url:
         return False
-    path = get_download_path(url) or prefetch(url)
+    # The page waits here: one try, the pictures of the lists get three.
+    path = get_download_path(url) or _download(url, attempts=1)
     if not path:
         return False
     if width is None or height is None:

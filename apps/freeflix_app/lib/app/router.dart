@@ -104,6 +104,11 @@ final appRouter = GoRouter(
                   seriesTitle: query['series']!,
                   seasonTitle: query['season'] ?? '',
                   episodeTitle: query['episode'] ?? '',
+                  seriesUrl: query['seriesUrl'] ?? '',
+                  seasonUrl: query['seasonUrl'] ?? '',
+                  episodeUrl: query['episodeUrl'] ?? '',
+                  image: query['image'] ?? '',
+                  language: query['language'] ?? '',
                 ),
         );
       },

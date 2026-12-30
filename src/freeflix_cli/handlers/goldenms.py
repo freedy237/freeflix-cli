@@ -15,8 +15,8 @@ from ..cli_utils import (
     pause,
     spinner,
 )
-from ..player_manager import next_episode_asked, play_video, prepare_playback
-from .playback import analyze_stream_choices, hide_dead_streams
+from ..player_manager import play_video, prepare_playback
+from .playback import analyze_stream_choices, go_to_next, hide_dead_streams
 from ..tracker import tracker
 from ..languages import get_language_label
 from ..scraping import player as player_scraper
@@ -393,10 +393,12 @@ def _flow_goldenms_stream(
     user_lang = tracker.get_anime_language() or tracker.get_language() or "en"
     lang_name = get_language_label(user_lang)
 
-    want_subs = select_from_list(
-        [t("Yes"), t("No")], f"{t('Search subtitles in')} {lang_name} ?",
-        clear_on_back=False, inline=True,
-    )
+    want_subs = 1  # default: No
+    if tracker.get_subtitle_search():
+        want_subs = select_from_list(
+            [t("Yes"), t("No")], f"{t('Search subtitles in')} {lang_name} ?",
+            clear_on_back=False, inline=True,
+        )
     if want_subs == 0:
         current_imdb_id = imdb_id
         if not current_imdb_id:
@@ -523,13 +525,8 @@ def _flow_goldenms_stream(
         print_success(t("Local progress saved."))
 
         if not is_movie:
-            if next_episode_asked() or (
-                select_from_list(
-                    [t("Yes"), t("No")],
-                    f"{t('Play Next Episode')} ({t('Episode')} {episode + 1}) ?",
-                    clear_on_back=False, inline=True,
-                )
-                == 0
+            if go_to_next(
+                f"{t('Play Next Episode')} ({t('Episode')} {episode + 1}) ?"
             ):
                 _flow_goldenms_stream(
                     title=title,

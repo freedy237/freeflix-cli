@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,15 +18,19 @@ import '../../core/memory.dart';
 import '../../core/next_ahead.dart';
 import '../../core/next_season.dart';
 import '../../core/i18n.dart';
-import '../../core/download_names.dart';
 import '../../core/local_episodes.dart';
 import '../../core/error_text.dart';
+import '../../core/facts.dart' show subtitleLanguage;
+import '../../core/folders.dart' show picturesFolder;
 import '../../core/picture_in_picture.dart';
 import '../../core/broadcasters.dart';
 import '../../core/playback_session.dart';
 import '../../core/poster_provider.dart';
 import '../../core/screen_controls.dart';
 import '../../design/tokens.dart';
+import '../../design/touches.dart';
+import '../../design/poster.dart';
+import '../../core/clock.dart';
 import '../../core/test_session.dart';
 import '../../src/rust/api/elsewhere.dart';
 import '../../src/rust/api/skip.dart';
@@ -167,6 +172,19 @@ class _PlayerPageState extends State<PlayerPage>
   late String _localSource = widget.localSource;
   late String _file = widget.url;
   List<DownloadJob> _files = const [];
+
+  /// After the last downloaded episode, the next ones are played online.
+  bool _leftFile = false;
+
+  /// What is being watched, online or from the disk.
+  PlaybackMetadata get _about => _local ?? _metadata;
+  String get _aboutSource => _local == null ? _source : _localSource;
+
+  /// It has a place in the history: a file only when its page is known.
+  bool get _tracked =>
+      _about.resumable &&
+      !_isLive &&
+      (_local == null || (_about.seriesUrl.isNotEmpty && _isFile));
   String? _error;
   String? _status;
   Map<String, String> _headers = const {};
@@ -186,6 +204,7 @@ class _PlayerPageState extends State<PlayerPage>
   String _subtitleLanguage = '';
 
   /// Seconds before the next episode starts by itself.
+  static const _countdownFrom = 8;
   int? _nextCountdown;
   StreamSubscription<Duration>? _segmentSub;
 
@@ -417,7 +436,8 @@ class _PlayerPageState extends State<PlayerPage>
     await _prepareNextEpisode();
     if (!mounted || _cast == null) return;
     // The next episode goes to the same television, see [_afterStart].
-    if (!_isLive && await _playNext()) return;
+    final goOn = !_isLive && prefs.autoNext && !_sleepAtEnd;
+    if (goOn && await _playNext()) return;
     await _stopCast(resume: false);
   }
 
@@ -503,7 +523,7 @@ class _PlayerPageState extends State<PlayerPage>
             playing: playing,
             title: trName(_displayTitle),
             subtitle: _isLive || series == _displayTitle ? '' : series,
-            image: _metadata.image,
+            image: about.image,
             duration: _isLive ? Duration.zero : _length,
             next: _hasNextEpisode,
             previous: _hasPreviousEpisode,
@@ -519,7 +539,7 @@ class _PlayerPageState extends State<PlayerPage>
         playing: playing,
         elsewhere: _cast != null,
         title: _displayTitle,
-        subtitle: _isLive ? '' : trName(_metadata.seriesTitle),
+        subtitle: _isLive ? '' : trName(_about.seriesTitle),
         position: _place,
         duration: _isLive ? Duration.zero : _length,
         next: _hasNextEpisode,
@@ -809,14 +829,13 @@ class _PlayerPageState extends State<PlayerPage>
   /// Called once per episode (on completion or when leaving after playback),
   /// never from the periodic progress timer.
   Future<void> _recordWatchOnce() async {
-    if (_watchRecorded || !_metadata.resumable) return;
-    if (_isLive) return;
+    if (_watchRecorded || !_tracked) return;
     _watchRecorded = true;
     try {
       await recordWatch(
-        provider: _source,
-        seriesTitle: _metadata.seriesTitle,
-        genres: _metadata.genres,
+        provider: _aboutSource,
+        seriesTitle: _about.seriesTitle,
+        genres: _about.genres,
       ).timeout(const Duration(seconds: 5));
     } catch (_) {
       // Statistics must never interrupt playback.
@@ -1580,7 +1599,7 @@ class _PlayerPageState extends State<PlayerPage>
     }
     try {
       final resume = await episodeResume(
-        provider: _source,
+        provider: _aboutSource,
         seriesTitle: metadata.seriesTitle,
         seasonTitle: metadata.seasonTitle,
         episodeTitle: metadata.episodeTitle,
@@ -1626,7 +1645,7 @@ class _PlayerPageState extends State<PlayerPage>
     double? positionOverride,
     double? durationOverride,
   }) async {
-    if (!_metadata.resumable || _isLive || _savingProgress) return;
+    if (!_tracked || _savingProgress) return;
     // While a stream is opening, the player still reports the previous episode
     // or zero: saving it would destroy the real resume point.
     if (positionOverride == null &&
@@ -1642,7 +1661,8 @@ class _PlayerPageState extends State<PlayerPage>
           positionOverride ?? _place.inMilliseconds / 1000.0;
       final durationSeconds =
           durationOverride ?? _length.inMilliseconds / 1000.0;
-      final place = (_metadata.episodeUrl, positionSeconds.round());
+      final about = _about;
+      final place = (_playingEpisode, positionSeconds.round());
       if (place == _savedPlace) return;
       if (durationSeconds > 0) {
         _knownDuration = Duration(
@@ -1651,14 +1671,14 @@ class _PlayerPageState extends State<PlayerPage>
       }
       await savePlayback(
         state: PlaybackProgress(
-          provider: _source,
-          seriesTitle: _metadata.seriesTitle,
-          seasonTitle: _metadata.seasonTitle,
-          episodeTitle: _metadata.episodeTitle,
-          seriesUrl: _metadata.seriesUrl,
-          seasonUrl: _metadata.seasonUrl,
-          episodeUrl: _metadata.episodeUrl,
-          image: _metadata.image,
+          provider: _aboutSource,
+          seriesTitle: about.seriesTitle,
+          seasonTitle: about.seasonTitle,
+          episodeTitle: about.episodeTitle,
+          seriesUrl: about.seriesUrl,
+          seasonUrl: about.seasonUrl,
+          episodeUrl: about.episodeUrl,
+          image: about.image,
           position: positionSeconds,
           duration: durationSeconds,
         ),
@@ -1697,6 +1717,18 @@ class _PlayerPageState extends State<PlayerPage>
     }
   }
 
+  /// The same place as online; a file watched before its page was known has
+  /// one of its own.
+  Future<Duration?> _fileStart() async {
+    if (_tracked) {
+      final resume = await _loadResume(_about);
+      if (resume != null) {
+        return Duration(milliseconds: ((resume.position - 5) * 1000).round());
+      }
+    }
+    return LocalPositions.of(_file);
+  }
+
   Future<void> _openDirect() async {
     final token = ++_token;
     setState(() {
@@ -1711,7 +1743,8 @@ class _PlayerPageState extends State<PlayerPage>
       await _applyDecryptionKey('');
       if (_isFile) await _repairFile();
       if (!mounted || token != _token) return;
-      final start = _isFile ? LocalPositions.of(_file) : null;
+      final start = _isFile ? await _fileStart() : null;
+      if (!mounted || token != _token) return;
       await _player
           .open(
             Media(
@@ -2225,12 +2258,65 @@ class _PlayerPageState extends State<PlayerPage>
 
   Future<void> _loadSubtitle(SubtitleOption subtitle) =>
       _player.setSubtitleTrack(
-        SubtitleTrack.uri(
-          subtitle.url,
-          title: subtitle.label,
-          language: subtitle.language,
-        ),
+        subtitle.url.startsWith(_inside)
+            ? SubtitleTrack(
+                subtitle.url.substring(_inside.length),
+                subtitle.label,
+                subtitle.language,
+              )
+            : SubtitleTrack.uri(
+                subtitle.url,
+                title: subtitle.label,
+                language: subtitle.language,
+              ),
       );
+
+  /// Before the number of a subtitle that the video itself contains.
+  static const _inside = 'inside:';
+
+  /// The subtitles of the video itself, which need no connection.
+  Future<List<SubtitleOption>> _ownSubtitles() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return const [];
+    final found = <SubtitleOption>[];
+    try {
+      final count = int.parse(await platform.getProperty('track-list/count'));
+      for (var at = 0; at < count; at++) {
+        Future<String> read(String name) async {
+          try {
+            return await platform.getProperty('track-list/$at/$name');
+          } catch (_) {
+            return '';
+          }
+        }
+
+        if (await read('type') != 'sub' || await read('external') == 'yes') {
+          continue;
+        }
+        final id = await read('id');
+        final title = await read('title');
+        final language = subtitleLanguage(await read('lang'));
+        final name = language.isEmpty
+            ? title.isEmpty
+                  ? tr('Piste {0}', [id])
+                  : title
+            : language;
+        found.add(
+          SubtitleOption(
+            source: title.isEmpty || title == name
+                ? tr('Dans la vidéo')
+                : '${tr('Dans la vidéo')} · $title',
+            language: name,
+            label: title.isEmpty ? name : title,
+            url: '$_inside$id',
+          ),
+        );
+      }
+    } catch (_) {
+      // Those of the sites remain.
+    }
+    return found;
+  }
 
   /// Source and series being watched, also for a downloaded file.
   (String, String) get _series => _local == null
@@ -2297,6 +2383,9 @@ class _PlayerPageState extends State<PlayerPage>
       _sleep = Timer(Duration(minutes: minutes!), () {
         _sleepAt = null;
         unawaited(_player.pause());
+        // The television is what is being watched.
+        unawaited(_cast?.screen.pause().catchError((Object _) {}));
+        _stopCountdown();
         _refresh();
       });
     }
@@ -2332,11 +2421,14 @@ class _PlayerPageState extends State<PlayerPage>
         : _subtitleLanguage;
     if (wanted.isEmpty || _selectedSubtitle != null) return;
     final token = _token;
+    // "fre" on a site, "French" on another.
+    final spoken = subtitleLanguage(wanted);
+    bool fits(SubtitleOption option) =>
+        subtitleLanguage(option.language) == spoken;
     try {
-      final options = await _searchSubtitles();
-      final match = options
-          .where((option) => option.language == wanted)
-          .firstOrNull;
+      final match =
+          (await _ownSubtitles()).where(fits).firstOrNull ??
+          (await _searchSubtitles()).where(fits).firstOrNull;
       if (match == null || !mounted || token != _token) return;
       await _loadSubtitle(match);
       if (mounted && token == _token) {
@@ -2347,22 +2439,30 @@ class _PlayerPageState extends State<PlayerPage>
     }
   }
 
-  bool get _isFile => widget.sessionId.isEmpty && !_file.startsWith('http');
+  bool get _isFile =>
+      widget.sessionId.isEmpty && !_leftFile && !_file.startsWith('http');
 
   Future<List<SubtitleOption>> _searchSubtitles() async {
     final beside = _isFile
         ? localSubtitles(path: _file)
         : const <SubtitleOption>[];
+    final here = [...await _ownSubtitles(), ...beside];
     final about = _local ?? _metadata;
     // Those of the disk do not need the connection.
-    if (beside.isNotEmpty || about.seriesTitle.isEmpty) return beside;
-    return findSubtitles(
-      seriesTitle: about.seriesTitle,
-      seasonTitle: about.seasonTitle,
-      episodeTitle: about.episodeTitle,
-      isMovie: _local == null && _isMovieMetadata,
-      language: contentLanguage.value,
-    ).timeout(const Duration(seconds: 45));
+    if (beside.isNotEmpty || about.seriesTitle.isEmpty) return here;
+    try {
+      final found = await findSubtitles(
+        seriesTitle: about.seriesTitle,
+        seasonTitle: about.seasonTitle,
+        episodeTitle: about.episodeTitle,
+        isMovie: _isMovieMetadata,
+        language: contentLanguage.value,
+      ).timeout(const Duration(seconds: 45));
+      return [...here, ...found];
+    } catch (_) {
+      if (here.isEmpty) rethrow;
+      return here;
+    }
   }
 
   final _guard = QualityGuard();
@@ -2424,16 +2524,20 @@ class _PlayerPageState extends State<PlayerPage>
       DesktopMedia.moved(position);
       _told = null;
     }
-    // Known a moment after the start, and for an episode found later.
-    final about = (
-      _player.state.duration,
-      _hasNextEpisode,
-      _hasPreviousEpisode,
-      _displayTitle,
-    );
-    if (position.inSeconds != _seen.inSeconds && about != _told) {
-      _told = about;
-      _tellSystem();
+    // Once a second: this is called for every picture, and looks through the
+    // whole season.
+    if (position.inSeconds != _seen.inSeconds) {
+      // Known a moment after the start, and for an episode found later.
+      final about = (
+        _player.state.duration,
+        _hasNextEpisode,
+        _hasPreviousEpisode,
+        _displayTitle,
+      );
+      if (about != _told) {
+        _told = about;
+        _tellSystem();
+      }
     }
     _seen = position;
   }
@@ -2618,7 +2722,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (!mounted || !_hasNextEpisode || _nextCountdown != null) return;
     if (!prefs.autoNext || _sleepAtEnd) return;
     if (!_player.state.completed || _cutShort) return;
-    setState(() => _nextCountdown = 8);
+    setState(() => _nextCountdown = _countdownFrom);
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       final left = (_nextCountdown ?? 1) - 1;
       if (!mounted) return timer.cancel();
@@ -2693,7 +2797,7 @@ class _PlayerPageState extends State<PlayerPage>
     }
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_saveLocalPosition());
-    if (_metadata.resumable) {
+    if (_tracked) {
       unawaited(_saveProgress());
       if (!_watchRecorded &&
           !_trying &&
@@ -2719,7 +2823,7 @@ class _PlayerPageState extends State<PlayerPage>
     _advanceTimer?.cancel();
     _progressTimer?.cancel();
     try {
-      if (_metadata.resumable) {
+      if (_tracked) {
         await _saveProgress().timeout(const Duration(seconds: 2));
         if (_player.state.position > const Duration(seconds: 10)) {
           await _recordWatchOnce().timeout(const Duration(seconds: 1));
@@ -2796,7 +2900,10 @@ class _PlayerPageState extends State<PlayerPage>
   Future<void> _openFile(String path) async {
     final job = _files.where((job) => job.path == path).firstOrNull;
     if (job == null || path == _file) return;
-    if (_hasPlayed) unawaited(_player.pause());
+    if (_hasPlayed) {
+      unawaited(_player.pause());
+      if (_place > const Duration(seconds: 10)) unawaited(_recordWatchOnce());
+    }
     await _saveLocalPosition();
     if (!mounted) return;
     _castHolds = false;
@@ -2804,7 +2911,8 @@ class _PlayerPageState extends State<PlayerPage>
       _stopCountdown();
       _file = _masterUrl = _currentUrl = path;
       _local = localMetadata(job);
-      _localSource = sourceOf(job.source, job.image);
+      _localSource = localSource(job);
+      _watchRecorded = false;
       _title = job.title;
       _nextEpisode = null;
       _selectedSubtitle = null;
@@ -2818,6 +2926,11 @@ class _PlayerPageState extends State<PlayerPage>
 
   Future<void> _saveLocalPosition() async {
     if (!_isFile || _trying || !_hasPlayed) return;
+    if (_tracked) {
+      await _saveProgress();
+      await LocalPositions.forget(_file);
+      return;
+    }
     final (position, duration) = (_place, _length);
     final place = (_file, position.inSeconds);
     if (place == _savedPlace) return;
@@ -2908,7 +3021,8 @@ class _PlayerPageState extends State<PlayerPage>
       await _loadFiles();
       final entries = _playlistEntries();
       final index = _currentEntry(entries);
-      if (!mounted || index < 0 || index + 1 >= entries.length) return;
+      if (!mounted || index < 0) return;
+      if (index + 1 >= entries.length) return await _findNextOnline();
       final next = entries[index + 1];
       setState(
         () => _nextEpisode = NextEpisode(
@@ -2972,40 +3086,74 @@ class _PlayerPageState extends State<PlayerPage>
     }
   }
 
+  /// The next one is not on the disk: its page is known, so it can be played
+  /// online. Never by itself on a connection that is counted.
+  Future<void> _findNextOnline() async {
+    if (_nextEpisode != null || !_tracked || _isMovieMetadata || savingData) {
+      return;
+    }
+    final about = _about;
+    final current = _playingEpisode;
+    _nextFailed = false;
+    try {
+      final next = await nextEpisode(
+        source: _aboutSource,
+        seriesTitle: about.seriesTitle,
+        seasonTitle: about.seasonTitle,
+        sourceSeasonUrl: about.seasonUrl,
+        episodeTitle: about.episodeTitle,
+        seriesUrl: about.seriesUrl,
+        episodeUrl: about.episodeUrl,
+        image: about.image,
+        language: about.language,
+      ).timeout(const Duration(seconds: 45));
+      if (!mounted || current != _playingEpisode) return;
+      if (next == null) return await _findNextSeason();
+      if (next.players.isNotEmpty) setState(() => _nextEpisode = next);
+    } catch (_) {
+      if (current == _playingEpisode) _nextFailed = true;
+    }
+  }
+
   /// Season of [_nextEpisode] when it is not this one.
   PlaybackMetadata? _nextSeason;
 
   /// The last episode of a season leads to the first of the next one.
   Future<void> _findNextSeason() async {
-    final current = _metadata.episodeUrl;
-    if (_metadata.seriesUrl.isEmpty) return;
+    final current = _playingEpisode;
+    final about = _about;
+    final source = _aboutSource;
+    final language = _local == null
+        ? _players.firstOrNull?.language ?? ''
+        : about.language;
+    if (about.seriesUrl.isEmpty) return;
     final page = await openMedia(
-      source: _source,
-      url: _metadata.seriesUrl,
+      source: source,
+      url: about.seriesUrl,
     ).timeout(const Duration(seconds: 45));
     final season = seasonAfter(
       page.seasons,
-      _metadata.seasonTitle,
-      _metadata.seasonUrl,
+      about.seasonTitle,
+      about.seasonUrl,
     );
     if (season == null || !mounted) return;
     final group = await versionOf(
-      _source,
-      _metadata.seriesTitle,
+      source,
+      about.seriesTitle,
       season,
-      _players.firstOrNull?.language ?? '',
+      language,
     ).timeout(const Duration(seconds: 45));
     final first = group?.episodes.firstOrNull;
     if (group == null || first == null || !mounted) return;
     final players = first.players.isNotEmpty
         ? first.players
         : await episodePlayers(
-            source: _source,
+            source: source,
             url: first.url,
           ).timeout(const Duration(seconds: 45));
-    if (!mounted || players.isEmpty || current != _metadata.episodeUrl) return;
+    if (!mounted || players.isEmpty || current != _playingEpisode) return;
     setState(() {
-      _nextSeason = _metadata.copyWith(
+      _nextSeason = about.copyWith(
         seasonTitle: season.title,
         seasonUrl: season.url,
         playlist: [
@@ -3032,11 +3180,15 @@ class _PlayerPageState extends State<PlayerPage>
     final next = _nextEpisode;
     // To the end of this one, and no further.
     if (next == null || next.players.isEmpty || _sleepAtEnd) return;
-    final metadata = _nextSeason ?? _metadata;
+    final metadata = _nextSeason ?? _about;
     await _nextAhead.follow(
-      source: _source,
+      source: _aboutSource,
       episode: next.episodeUrl,
-      players: PlayerMemory.sort(_source, _metadata.seriesTitle, next.players),
+      players: PlayerMemory.sort(
+        _aboutSource,
+        metadata.seriesTitle,
+        next.players,
+      ),
       heightOf: (player) =>
           _preferredHeight == 0 ? _startHeight(player.name) : _preferredHeight,
       startOf: () async {
@@ -3076,11 +3228,14 @@ class _PlayerPageState extends State<PlayerPage>
   Future<void> _playNextEpisode() async {
     final next = _nextEpisode;
     if (next == null) return;
-    if (_local != null) return _openFile(next.episodeUrl);
+    // Those of the disk need no player.
+    if (_local != null && next.players.isEmpty) {
+      return _openFile(next.episodeUrl);
+    }
     await _startEpisode(
       next.episodeTitle,
       next.players,
-      (_nextSeason ?? _metadata).copyWith(
+      (_nextSeason ?? _about).copyWith(
         episodeTitle: next.episodeTitle,
         episodeUrl: next.episodeUrl,
       ),
@@ -3125,12 +3280,21 @@ class _PlayerPageState extends State<PlayerPage>
     _resumeAfter = false;
     _lost = 0;
     if (_hasPlayed) {
+      // Left during the credits, it was watched all the same.
+      if (_place > const Duration(seconds: 10)) unawaited(_recordWatchOnce());
       unawaited(_player.pause());
       await _saveProgress();
       if (!mounted) return;
     }
     _castHolds = false;
     setState(() {
+      if (_local != null) {
+        _source = _localSource;
+        _local = null;
+        _files = const [];
+        _file = '';
+        _leftFile = true;
+      }
       _trying = false;
       // The one that is ready goes first, else the one being watched.
       _players = _nextAhead.sort(
@@ -3224,6 +3388,8 @@ class _PlayerPageState extends State<PlayerPage>
     }
     var players = entry.players;
     if (players.isEmpty) {
+      // Nothing is saved any more once another episode is being opened.
+      unawaited(_saveProgress());
       if (_hasPlayed && _player.state.playing) {
         _resumeAfter = true;
         unawaited(_player.pause());
@@ -3463,11 +3629,8 @@ class _PlayerPageState extends State<PlayerPage>
     if (Platform.isAndroid || Platform.isIOS) {
       base = Directory.systemTemp;
     } else {
-      final home =
-          Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
-      if (home != null && home.isNotEmpty) {
-        base = Directory('$home${Platform.pathSeparator}Pictures');
-      }
+      final pictures = await picturesFolder();
+      if (pictures != null) base = Directory(pictures);
     }
     base ??= Directory.systemTemp;
     final directory = Directory(
@@ -3496,7 +3659,7 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   bool get _isMovieMetadata {
-    final season = _metadata.seasonTitle.toLowerCase();
+    final season = _about.seasonTitle.toLowerCase();
     return season == 'movie' || season == 'film';
   }
 
@@ -3517,7 +3680,7 @@ class _PlayerPageState extends State<PlayerPage>
       }
       await showModalBottomSheet<void>(
         context: sheetHost,
-        backgroundColor: AppColors.surface,
+        backgroundColor: Look.surface,
         isScrollControlled: true,
         builder: (sheetContext) {
           return SafeArea(
@@ -3532,10 +3695,7 @@ class _PlayerPageState extends State<PlayerPage>
                     padding: const EdgeInsets.fromLTRB(20, 18, 12, 8),
                     child: Row(
                       children: [
-                        const Icon(
-                          Icons.subtitles_rounded,
-                          color: AppColors.accent,
-                        ),
+                        Icon(Icons.subtitles_rounded, color: Look.accent),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
@@ -3567,13 +3727,19 @@ class _PlayerPageState extends State<PlayerPage>
                       itemCount: options.length,
                       itemBuilder: (context, index) {
                         final option = options[index];
+                        final chosen = option == _selectedSubtitle;
                         return ListTile(
+                          selected: chosen,
                           leading: Icon(
-                            option.url.toLowerCase().contains('.srt')
+                            chosen
+                                ? Icons.check_circle_rounded
+                                : option.url.startsWith(_inside)
+                                ? Icons.movie_outlined
+                                : option.url.toLowerCase().contains('.srt')
                                 ? Icons.description_outlined
                                 : Icons.subtitles_outlined,
                           ),
-                          title: Text(option.language),
+                          title: Text(subtitleLanguage(option.language)),
                           subtitle: Text(option.source),
                           onTap: () {
                             Navigator.pop(sheetContext);
@@ -3663,21 +3829,7 @@ class _PlayerPageState extends State<PlayerPage>
                 fit: BoxFit.contain,
                 pauseUponEnteringBackgroundMode: false,
                 subtitleViewConfiguration: SubtitleViewConfiguration(
-                  style: TextStyle(
-                    height: 1.35,
-                    fontSize: 32 * prefs.subtitleScale,
-                    color: prefs.subtitleColor == 1
-                        ? const Color(0xFFFFE45C)
-                        : Colors.white,
-                    backgroundColor: prefs.subtitleBackground
-                        ? const Color(0xB3000000)
-                        : null,
-                    fontWeight: FontWeight.w600,
-                    shadows: const [
-                      Shadow(blurRadius: 6),
-                      Shadow(blurRadius: 2, offset: Offset(0, 1)),
-                    ],
-                  ),
+                  style: _subtitleStyle(32),
                 ),
                 controls: (state) => _PlayerOverlay(
                   playerPage: this,
@@ -3714,8 +3866,24 @@ class _PlayerPageState extends State<PlayerPage>
 
   Widget _buildNonVideoContent() {
     final textTheme = Theme.of(context).textTheme;
+    final image = _about.image;
     return Stack(
       children: [
+        if (_trying && image.isNotEmpty)
+          Positioned.fill(
+            child: ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Image(
+                // Blurred anyway: a few pixels are enough.
+                image: ResizeImage(PosterProvider(image), width: 48),
+                fit: BoxFit.cover,
+                opacity: const AlwaysStoppedAnimation(0.38),
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+                errorBuilder: (context, error, stackTrace) => const SizedBox(),
+              ),
+            ),
+          ),
         Center(
           child: _trying
               ? Column(
@@ -3724,7 +3892,7 @@ class _PlayerPageState extends State<PlayerPage>
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 32),
                       child: Text(
-                        _displayTitle,
+                        trName(_displayTitle),
                         textAlign: TextAlign.center,
                         style: textTheme.titleLarge,
                       ),
@@ -3753,7 +3921,6 @@ class _PlayerPageState extends State<PlayerPage>
                         tr('Lecture impossible'),
                         style: textTheme.titleLarge,
                       ),
-                      const SizedBox(height: 8),
                       const SizedBox(height: 8),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 640),
@@ -3826,6 +3993,18 @@ class _PlayerPageState extends State<PlayerPage>
 /// Modern mpv-like overlay : title bar, buffered seek bar and a bottom row
 /// with playlist, audio, quality, volume, ±10 s, cache, screenshot, mini
 /// player, subtitles and fullscreen.
+TextStyle _subtitleStyle(double size) => TextStyle(
+  height: 1.35,
+  fontSize: size * prefs.subtitleScale,
+  color: prefs.subtitleColor == 1 ? const Color(0xFFFFE45C) : Colors.white,
+  backgroundColor: prefs.subtitleBackground ? const Color(0xB3000000) : null,
+  fontWeight: FontWeight.w600,
+  shadows: const [
+    Shadow(blurRadius: 6),
+    Shadow(blurRadius: 2, offset: Offset(0, 1)),
+  ],
+);
+
 /// Size and timing of the subtitles, for a file that is early or late.
 class _SubtitleTuning extends StatefulWidget {
   const _SubtitleTuning({required this.page});
@@ -3861,6 +4040,27 @@ class _SubtitleTuningState extends State<_SubtitleTuning> {
       padding: const EdgeInsets.fromLTRB(20, 0, 12, 6),
       child: Column(
         children: [
+          // On a bright and a dark half, like a real picture.
+          Container(
+            height: 84,
+            width: double.infinity,
+            alignment: Alignment.center,
+            margin: const EdgeInsets.only(right: 8, bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            clipBehavior: Clip.hardEdge,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF26323F), Color(0xFF8FA3B4)],
+              ),
+            ),
+            child: Text(
+              tr('Voilà tes sous-titres.'),
+              maxLines: 1,
+              softWrap: false,
+              style: _subtitleStyle(19),
+            ),
+          ),
           _row(tr('Taille'), '${(prefs.subtitleScale * 100).round()} %', (
             step,
           ) async {
@@ -3957,6 +4157,13 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   Timer? _volumeTimer;
   Timer? _seekTimer;
   Duration? _pendingSeek;
+  bool _overBar = false;
+
+  /// Where the mouse is over the bar, from its left edge; null elsewhere.
+  final ValueNotifier<double?> _aim = ValueNotifier(null);
+
+  /// Episodes of the panel, by their title.
+  Map<String, ResumeInfo> _seen = const {};
 
   Player get _player => widget.playerPage._player;
   bool get _isLive => widget.playerPage._isLive;
@@ -4030,7 +4237,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     ]);
     if (widget.playerPage._supportsMiniWindow) {
       HardwareKeyboard.instance.addHandler(_handleKeyEvent);
-    } else {
+    } else if (!isTv) {
       unawaited(_introduceGestures());
     }
     _scheduleHide();
@@ -4055,6 +4262,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     _durationNotifier.dispose();
     _bufferNotifier.dispose();
     _dragPositionNotifier.dispose();
+    _aim.dispose();
     if (widget.playerPage._supportsMiniWindow) {
       HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     }
@@ -4109,6 +4317,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   /// Left third: 10 s back. Right third: 10 s forward. Middle: pause.
   void _onTouchDoubleTap(TapDownDetails details, double width) {
     final x = details.localPosition.dx;
+    unawaited(HapticFeedback.lightImpact());
     if (_isLive) {
       unawaited(_player.playOrPause());
     } else if (x < width / 3) {
@@ -4215,8 +4424,12 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     final target = _dragPositionNotifier.value;
     final seeking = _drag == _Drag.seek && target != null;
     _drag = null;
-    if (!seeking) return;
-    _pendingSeek = target;
+    if (seeking) _seekTo(target);
+  }
+
+  /// The bar stays on [target] until the video is there.
+  void _seekTo(Duration target) {
+    _dragPositionNotifier.value = _pendingSeek = target;
     _seekTimer?.cancel();
     unawaited(
       _player.seek(target).whenComplete(() {
@@ -4315,6 +4528,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   }
 
   void _togglePlay() {
+    // The buttons in the middle of a phone already say it.
+    if (!(_onPhone && _visible)) {
+      _showFlash(_Flash(_FlashKind.play, _playing ? 0 : 1));
+    }
     unawaited(_player.playOrPause());
   }
 
@@ -4559,6 +4776,11 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         unawaited(_showPlaylist());
         return true;
       default:
+        if (event.character == '?') {
+          _bump();
+          unawaited(_showKeyboardShortcuts());
+          return true;
+        }
         return false;
     }
   }
@@ -4587,7 +4809,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   Future<void> _showPlaylist() async {
     final page = widget.playerPage;
     if (!page._isSeries) return;
-    final loading = page._loadPlaylist();
+    final loading = page._loadPlaylist().then((_) => _readSeen());
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -4604,7 +4826,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       pageBuilder: (panelContext, _, _) => Align(
         alignment: Alignment.centerRight,
         child: Material(
-          color: AppColors.surface,
+          color: Look.surface,
           child: SizedBox(
             width: math.min(MediaQuery.sizeOf(panelContext).width * 0.86, 400),
             height: double.infinity,
@@ -4622,6 +4844,24 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         ),
       ),
     );
+  }
+
+  Future<void> _readSeen() async {
+    final page = widget.playerPage;
+    // The files of the device follow each other over several seasons.
+    if (!mounted || page._local != null) return;
+    final about = page._metadata;
+    final titles = [for (final entry in page._playlistEntries()) entry.title];
+    try {
+      final points = await seasonProgress(
+        seriesTitle: about.seriesTitle,
+        seasonTitle: about.seasonTitle,
+        episodeTitles: titles,
+      ).timeout(const Duration(seconds: 3));
+      _seen = Map.fromIterables(titles, points);
+    } catch (_) {
+      _seen = const {};
+    }
   }
 
   Widget _buildEpisodePanel(BuildContext panelContext, bool loading) {
@@ -4663,6 +4903,8 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         if (loading) const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: ListView.builder(
+            // The season often arrives after the panel: placed again then.
+            key: ValueKey(loading),
             controller: ScrollController(
               initialScrollOffset: math.max(0, current - 1) * rowHeight,
             ),
@@ -4671,19 +4913,32 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             itemBuilder: (context, index) {
               final entry = entries[index];
               final playing = index == current;
+              final point = page._local == null ? _seen[entry.title] : null;
+              final watched = !playing && (point?.watched ?? false);
+              final left = point == null || watched || point.position <= 0
+                  ? 0
+                  : ((point.duration - point.position) / 60).round();
               final note = playing
                   ? tr('En cours de lecture')
                   : index == current + 1 && current >= 0
                   ? tr('Épisode suivant')
+                  : left > 0
+                  ? tr('Reste {0} min', [left])
                   : null;
               return ListTile(
                 selected: playing,
-                selectedTileColor: AppColors.accent.withValues(alpha: 0.12),
+                selectedTileColor: Look.accent.withValues(alpha: 0.12),
                 leading: Icon(
                   playing
                       ? Icons.graphic_eq_rounded
+                      : watched
+                      ? Icons.check_circle_rounded
                       : Icons.play_circle_outline_rounded,
-                  color: playing ? AppColors.accent : AppColors.muted,
+                  color: playing
+                      ? Look.accent
+                      : watched
+                      ? AppColors.success
+                      : AppColors.muted,
                 ),
                 title: Text(
                   trName(entry.title),
@@ -4691,7 +4946,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontWeight: playing ? FontWeight.w700 : FontWeight.w500,
-                    color: AppColors.text,
+                    color: watched ? AppColors.muted : AppColors.text,
                   ),
                 ),
                 subtitle: note == null
@@ -4699,7 +4954,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     : Text(
                         note,
                         style: TextStyle(
-                          color: playing ? AppColors.accent : AppColors.muted,
+                          color: playing ? Look.accent : AppColors.muted,
                           fontSize: 11,
                         ),
                       ),
@@ -4722,7 +4977,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     final selected = _track.audio;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       showDragHandle: true,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -4742,9 +4997,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                   padding: const EdgeInsets.fromLTRB(22, 4, 18, 8),
                   child: Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.graphic_eq_rounded,
-                        color: AppColors.accent,
+                        color: Look.accent,
                         size: 24,
                       ),
                       const SizedBox(width: 10),
@@ -4780,7 +5035,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                             current
                                 ? Icons.check_circle_rounded
                                 : Icons.audiotrack_rounded,
-                            color: current ? AppColors.accent : AppColors.muted,
+                            color: current ? Look.accent : AppColors.muted,
                           ),
                           title: Text(
                             _audioTrackLabel(track),
@@ -4888,7 +5143,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       showDragHandle: true,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -4916,7 +5171,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.hd_rounded, color: AppColors.accent),
+                      Icon(Icons.hd_rounded, color: Look.accent),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -4963,7 +5218,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                             ? Icons.check_circle_rounded
                             : Icons.auto_awesome_rounded,
                         color: page._preferredHeight == 0
-                            ? AppColors.accent
+                            ? Look.accent
                             : AppColors.muted,
                       ),
                       title: Text(tr('Automatique')),
@@ -5018,7 +5273,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       contentPadding: EdgeInsets.zero,
       leading: Icon(
         chosen ? Icons.check_circle_rounded : Icons.hd_outlined,
-        color: chosen ? AppColors.accent : AppColors.muted,
+        color: chosen ? Look.accent : AppColors.muted,
       ),
       title: Text(
         height > 0 ? '${height}p' : tr('Qualité connue au lancement'),
@@ -5041,7 +5296,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     return PopupMenuButton<double>(
       tooltip: tr('Vitesse de lecture'),
       initialValue: rate,
-      color: AppColors.surfaceAlt,
+      color: Look.surfaceAlt,
       onOpened: () => _hideTimer?.cancel(),
       onCanceled: _scheduleHide,
       onSelected: (value) {
@@ -5061,8 +5316,8 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             ? const Icon(Icons.speed_rounded, color: Colors.white, size: 22)
             : Text(
                 '$rate×',
-                style: const TextStyle(
-                  color: AppColors.accent,
+                style: TextStyle(
+                  color: Look.accent,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -5081,15 +5336,17 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       tr('Échap'): tr('Quitter le plein écran ou la miniature'),
       'I': tr('Passer l’intro ou le générique'),
       'N': tr('Épisode suivant'),
+      'B': tr('Épisode précédent'),
       'S': tr('Capture d’écran'),
       'C': tr('Sous-titres'),
       'A': tr('Piste audio'),
       'Q': tr('Qualité vidéo'),
       'P': tr('Liste de lecture'),
+      '?': tr('Cette liste'),
     };
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       showDragHandle: true,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -5110,9 +5367,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                   padding: const EdgeInsets.fromLTRB(22, 4, 18, 8),
                   child: Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.keyboard_rounded,
-                        color: AppColors.accent,
+                        color: Look.accent,
                         size: 24,
                       ),
                       const SizedBox(width: 10),
@@ -5200,12 +5457,12 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(
+          SizedBox(
             width: 16,
             height: 16,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: AppColors.accent,
+              color: Look.accent,
             ),
           ),
           if (status != null && status.isNotEmpty) const SizedBox(width: 10),
@@ -5271,6 +5528,88 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     );
   }
 
+  void _switchTime() {
+    _bump();
+    unawaited(
+      prefs.set('play.left', !prefs.showLeft, quietly: true).then((_) {
+        if (mounted) setState(() {});
+      }),
+    );
+  }
+
+  /// The margins that the bar keeps for its handle.
+  static const _barEdge = 14.0;
+
+  /// [bar] with the time under the mouse, and the name of the part it is in.
+  Widget _withAim(Duration duration, Widget bar) {
+    if (duration <= Duration.zero || _onPhone) return bar;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            bar,
+            ValueListenableBuilder(
+              valueListenable: _aim,
+              builder: (context, aim, _) {
+                if (aim == null || width <= _barEdge * 2) {
+                  return const SizedBox.shrink();
+                }
+                final at =
+                    duration *
+                    ((aim - _barEdge) / (width - _barEdge * 2)).clamp(0.0, 1.0);
+                final seconds = at.inMilliseconds / 1000;
+                final part = widget.playerPage._parts.segments
+                    .where((one) => seconds >= one.start && seconds < one.end)
+                    .firstOrNull;
+                return Positioned(
+                  // Its middle stays under the mouse, inside of the bar.
+                  left: aim.clamp(44.0, math.max(44.0, width - 44)) - 80,
+                  width: 160,
+                  bottom: 29,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.86),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: Text(
+                          [
+                            if (part != null)
+                              switch (part.kind) {
+                                'intro' => tr('Intro'),
+                                'recap' => tr('Résumé'),
+                                _ => tr('Générique'),
+                              },
+                            _formatDuration(at),
+                          ].join(' · '),
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildSeekBarContent(
     Duration position,
     Duration duration,
@@ -5289,6 +5628,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       fontWeight: FontWeight.w600,
       color: Colors.white70,
     );
+    final left = duration - position;
     return Row(
       children: [
         SizedBox(
@@ -5296,51 +5636,109 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
           child: Text(_formatDuration(position), style: timeStyle),
         ),
         Expanded(
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-              activeTrackColor: AppColors.accent,
-              inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
-              secondaryActiveTrackColor: Colors.white.withValues(alpha: 0.42),
-              thumbColor: AppColors.accent,
-              overlayColor: AppColors.accent.withValues(alpha: 0.18),
-            ),
-            child: Slider(
-              value: value,
-              secondaryTrackValue: secondary,
-              min: 0,
-              max: 1,
-              onChanged: enabled
-                  ? (next) {
-                      _hideTimer?.cancel();
-                      _dragPositionNotifier.value = Duration(
-                        milliseconds: (next * totalMs).round(),
-                      );
-                    }
-                  : null,
-              onChangeEnd: enabled
-                  ? (next) {
-                      final target = Duration(
-                        milliseconds: (next * totalMs).round(),
-                      );
-                      _dragPositionNotifier.value = null;
-                      unawaited(_player.seek(target));
-                      _scheduleHide();
-                    }
-                  : null,
+          child: MouseRegion(
+            onEnter: (_) => setState(() => _overBar = true),
+            onHover: (event) => _aim.value = event.localPosition.dx,
+            onExit: (_) {
+              _aim.value = null;
+              setState(() => _overBar = false);
+            },
+            child: _withAim(
+              enabled ? duration : Duration.zero,
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: _overBar || _dragPositionNotifier.value != null
+                      ? 6
+                      : 3,
+                  trackShape: _PartsTrack([
+                    if (enabled)
+                      for (final part in widget.playerPage._parts.segments)
+                        (
+                          (part.start * 1000 / totalMs).clamp(0.0, 1.0),
+                          (part.end * 1000 / totalMs).clamp(0.0, 1.0),
+                        ),
+                  ]),
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 6,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 14,
+                  ),
+                  activeTrackColor: Look.accent,
+                  inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+                  secondaryActiveTrackColor: Colors.white.withValues(
+                    alpha: 0.42,
+                  ),
+                  thumbColor: Look.accent,
+                  overlayColor: Look.accent.withValues(alpha: 0.18),
+                ),
+                child: Slider(
+                  value: value,
+                  secondaryTrackValue: secondary,
+                  min: 0,
+                  max: 1,
+                  onChanged: enabled
+                      ? (next) {
+                          _hideTimer?.cancel();
+                          _dragPositionNotifier.value = Duration(
+                            milliseconds: (next * totalMs).round(),
+                          );
+                        }
+                      : null,
+                  onChangeEnd: enabled
+                      ? (next) {
+                          _seekTo(
+                            Duration(milliseconds: (next * totalMs).round()),
+                          );
+                          _scheduleHide();
+                        }
+                      : null,
+                ),
+              ),
             ),
           ),
         ),
-        SizedBox(
-          width: 52,
-          child: Text(
-            _formatDuration(duration),
-            textAlign: TextAlign.right,
-            style: timeStyle,
+        // The whole length, or what is left of it: one click for the other.
+        Tooltip(
+          message: enabled ? tr('Durée ou temps restant') : '',
+          waitDuration: const Duration(milliseconds: 700),
+          child: MouseRegion(
+            cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: enabled ? _switchTime : null,
+              child: Container(
+                width: 62,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  enabled && prefs.showLeft
+                      ? '−${_formatDuration(left.isNegative ? Duration.zero : left)}'
+                      : _formatDuration(duration),
+                  textAlign: TextAlign.right,
+                  style: timeStyle,
+                ),
+              ),
+            ),
           ),
         ),
+        if (enabled &&
+            duration > const Duration(minutes: 1) &&
+            !widget.mini &&
+            MediaQuery.sizeOf(context).width >= 640) ...[
+          const SizedBox(width: 14),
+          // Its place stays: the bar must not grow under the mouse.
+          Visibility.maintain(
+            visible: left > const Duration(minutes: 1),
+            child: Text(
+              endLabel(
+                DateTime.now(),
+                // Faster than usual, it ends earlier.
+                left * (1 / _player.state.rate.clamp(0.25, 4)),
+              ),
+              style: timeStyle,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -5373,7 +5771,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.hd_rounded, size: 20, color: AppColors.accent),
+              Icon(Icons.hd_rounded, size: 20, color: Look.accent),
               const SizedBox(width: 8),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -5456,19 +5854,19 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_buffering)
-                const SizedBox(
+                SizedBox(
                   width: 15,
                   height: 15,
                   child: CircularProgressIndicator(
                     strokeWidth: 1.8,
-                    color: AppColors.accent,
+                    color: Look.accent,
                   ),
                 )
               else
-                const Icon(
+                Icon(
                   Icons.cloud_download_rounded,
                   size: 18,
-                  color: AppColors.accent,
+                  color: Look.accent,
                 ),
               const SizedBox(width: 6),
               Text(
@@ -5548,11 +5946,23 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     final countdown = page._nextCountdown;
     // Before the end, the button of the credits offers it.
     if (countdown == null) return const SizedBox.shrink();
+    final image = (page._nextSeason ?? page._about).image;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
+          if (image.isNotEmpty) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 48,
+                height: 72,
+                child: PosterImage(image: image, decodeWidth: 144),
+              ),
+            ),
+            const SizedBox(width: 10),
+          ],
           TextButton(
             onPressed: page._cancelCountdown,
             child: Text(tr('Annuler')),
@@ -5568,7 +5978,33 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
               ),
             ),
             onPressed: () => unawaited(page._playNext()),
-            icon: const Icon(Icons.skip_next_rounded, size: 20),
+            // A ring that empties until it starts.
+            icon: SizedBox.square(
+              dimension: 24,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned.fill(
+                    child: TweenAnimationBuilder(
+                      tween: Tween<double>(
+                        begin: 1,
+                        end: (countdown - 1) / _PlayerPageState._countdownFrom,
+                      ),
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(seconds: 1),
+                      builder: (context, value, _) => CircularProgressIndicator(
+                        value: value,
+                        strokeWidth: 2.4,
+                        color: Colors.black,
+                        backgroundColor: Colors.black12,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.skip_next_rounded, size: 16),
+                ],
+              ),
+            ),
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 300),
               child: Text(
@@ -5622,7 +6058,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
               onPressed: _togglePlay,
               style:
                   IconButton.styleFrom(
-                    backgroundColor: AppColors.accent,
+                    backgroundColor: Look.accent,
                     foregroundColor: Colors.black,
                     shape: const CircleBorder(),
                   ).copyWith(
@@ -5659,12 +6095,19 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     );
   }
 
+  /// "24 min", empty without a timer.
+  String get _sleepLeft {
+    final left = widget.playerPage._sleepAt?.difference(DateTime.now());
+    if (left == null || left.isNegative) return '';
+    return tr('{0} min', [left.inMinutes + 1]);
+  }
+
   Future<void> _showSleepTimer() async {
     final page = widget.playerPage;
     final left = page._sleepAt?.difference(DateTime.now()).inMinutes;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
         child: SingleChildScrollView(
@@ -5837,6 +6280,21 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
         active: page._sleeping,
         onPressed: () => unawaited(_showSleepTimer()),
       ),
+      if (page._sleepAt != null)
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Ticking(
+            builder: (context) => Text(
+              _sleepLeft,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Look.accent,
+              ),
+            ),
+          ),
+        ),
       if (!isTv)
         _PlayerIconButton(
           icon: Icons.cast_rounded,
@@ -5969,7 +6427,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     _hideTimer?.cancel();
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.surface,
+      backgroundColor: Look.surface,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) {
@@ -6031,7 +6489,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     ),
                   line(
                     Icons.bedtime_outlined,
-                    tr('Minuterie de sommeil'),
+                    [
+                      tr('Minuterie de sommeil'),
+                      _sleepLeft,
+                    ].where((part) => part.isNotEmpty).join(' · '),
                     () => unawaited(_showSleepTimer()),
                   ),
                   line(
@@ -6073,8 +6534,9 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
       (_track.subtitle.id != 'no' && _track.subtitle.id != 'auto');
 
   Widget _buildControlsRow(double width) {
-    final compact = width < 980;
-    final showVolumeSlider = width >= 1180;
+    // Below, the buttons of the right side do not fit beside the others.
+    final compact = width < 1200;
+    final showVolumeSlider = width >= 1340;
     final left = _buildLeftUtilities();
     final right = _buildRightUtilities(showVolumeSlider);
     if (_inHand) return _buildHandRow(width);
@@ -6134,17 +6596,18 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   Widget _buildTopBar() {
     final page = widget.playerPage;
     final metadata = page._metadata;
-    final sameTitle =
-        metadata.seriesTitle.isEmpty ||
-        metadata.seriesTitle == page._displayTitle;
-    final heading = sameTitle ? page._displayTitle : metadata.seriesTitle;
+    final shown = trName(page._displayTitle);
+    final series = trName(metadata.seriesTitle);
+    final season = trName(metadata.seasonTitle);
+    final sameTitle = series.isEmpty || series == shown;
+    final heading = sameTitle ? shown : series;
     final subtitleParts = <String>[
-      if (!sameTitle) page._displayTitle,
-      if (metadata.seasonTitle.isNotEmpty &&
-          metadata.seasonTitle != heading &&
-          metadata.seasonTitle != 'Movie' &&
-          metadata.seasonTitle != 'Film')
-        metadata.seasonTitle,
+      if (!sameTitle) shown,
+      if (season.isNotEmpty &&
+          season != heading &&
+          season != 'Movie' &&
+          season != 'Film')
+        season,
       if (page._source.isNotEmpty) page._source,
     ];
     return Positioned(
@@ -6202,6 +6665,15 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                     ],
                   ),
                 ),
+                // The clock of the system is hidden.
+                if (_isFullscreen || _onPhone) ...[
+                  const SizedBox(width: 10),
+                  EndClock(
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(color: Colors.white),
+                  ),
+                  const SizedBox(width: 10),
+                ],
                 if (page._supportsMiniWindow)
                   _PlayerIconButton(
                     icon: Icons.keyboard_rounded,
@@ -6384,7 +6856,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                 if (widget.playerPage._supportsMiniWindow)
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => unawaited(_player.playOrPause()),
+                    onTap: _togglePlay,
                     onDoubleTap: () => unawaited(_toggleFullscreen()),
                     child: const SizedBox.expand(),
                   )
@@ -6417,25 +6889,27 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                   ),
                 if (widget.playerPage._trying)
                   Center(child: _buildLoadingBadge()),
-                if (_visible &&
-                    _onPhone &&
-                    !_locked &&
-                    !widget.playerPage._trying)
-                  // The buttons leave their place to the time aimed at.
-                  ValueListenableBuilder<Duration?>(
-                    valueListenable: _dragPositionNotifier,
-                    builder: (context, target, child) => Visibility(
-                      visible: target == null || _drag != _Drag.seek,
-                      child: child!,
+                if (_onPhone)
+                  _Fading(
+                    visible: _visible && !_locked && !widget.playerPage._trying,
+                    // The buttons leave their place to the time aimed at.
+                    builder: () => ValueListenableBuilder<Duration?>(
+                      valueListenable: _dragPositionNotifier,
+                      builder: (context, target, child) => Visibility(
+                        visible: target == null || _drag != _Drag.seek,
+                        child: child!,
+                      ),
+                      child: _buildCenterTransport(),
                     ),
-                    child: _buildCenterTransport(),
                   ),
-                if (_locked)
-                  _buildLock()
-                else ...[
-                  if (_visible) ...[_buildTopBar(), _buildBottomBar()],
-                  _buildSkipButton(),
-                ],
+                _Fading(
+                  visible: _visible && !_locked,
+                  builder: () => Stack(
+                    fit: StackFit.expand,
+                    children: [_buildTopBar(), _buildBottomBar()],
+                  ),
+                ),
+                if (_locked) _buildLock() else _buildSkipButton(),
                 if (_notice != null)
                   Positioned(
                     left: 16,
@@ -6460,10 +6934,10 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.info_outline_rounded,
                                 size: 16,
-                                color: AppColors.accent,
+                                color: Look.accent,
                               ),
                               const SizedBox(width: 8),
                               Flexible(
@@ -6525,7 +6999,90 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
   }
 }
 
-enum _FlashKind { seek, volume, brightness, scrub, speed }
+/// Comes and goes softly. Once gone, nothing of it is left to draw.
+class _Fading extends StatelessWidget {
+  const _Fading({required this.visible, required this.builder});
+
+  final bool visible;
+  final Widget Function() builder;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    // On a television the focus leaves with the buttons, at once.
+    duration: isTv || MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 170),
+    layoutBuilder: (current, previous) => Stack(
+      fit: StackFit.expand,
+      children: [
+        // On its way out, it no longer answers.
+        for (final child in previous) IgnorePointer(child: child),
+        ?current,
+      ],
+    ),
+    child: visible ? builder() : const SizedBox.shrink(),
+  );
+}
+
+/// The bar with the intro, the summary and the credits in another colour.
+class _PartsTrack extends RoundedRectSliderTrackShape {
+  const _PartsTrack(this.parts);
+
+  /// From 0 to 1 of the video.
+  final List<(double, double)> parts;
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+    double additionalActiveTrackHeight = 2,
+  }) {
+    super.paint(
+      context,
+      offset,
+      parentBox: parentBox,
+      sliderTheme: sliderTheme,
+      enableAnimation: enableAnimation,
+      textDirection: textDirection,
+      thumbCenter: thumbCenter,
+      secondaryOffset: secondaryOffset,
+      isDiscrete: isDiscrete,
+      isEnabled: isEnabled,
+      additionalActiveTrackHeight: additionalActiveTrackHeight,
+    );
+    final bar = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    final paint = Paint()..color = AppColors.brandCyan;
+    for (final (from, to) in parts) {
+      if (to <= from) continue;
+      context.canvas.drawRRect(
+        RRect.fromLTRBR(
+          bar.left + bar.width * from,
+          bar.top,
+          bar.left + bar.width * to,
+          bar.bottom,
+          Radius.circular(bar.height / 2),
+        ),
+        paint,
+      );
+    }
+  }
+}
+
+enum _FlashKind { seek, volume, brightness, scrub, speed, play }
 
 /// What the finger is changing. `waiting`: the current level is being read.
 enum _Drag { waiting, seek, brightness, volume }
@@ -6535,7 +7092,7 @@ class _Flash {
 
   final _FlashKind kind;
 
-  /// Signed seconds, percentage, or speed.
+  /// Signed seconds, percentage, or speed; 1 when it plays, 0 when it stops.
   final int value;
 
   /// Time reached by a sideways drag.
@@ -6558,6 +7115,39 @@ class _FlashIndicator extends StatelessWidget {
       fontWeight: FontWeight.w700,
       color: Colors.white,
     );
+    if (flash.kind == _FlashKind.play) {
+      final side = compact ? 54.0 : 88.0;
+      return Center(
+        child: TweenAnimationBuilder(
+          key: ValueKey(value),
+          tween: Tween(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 520),
+          curve: Curves.easeOut,
+          builder: (context, step, child) => Opacity(
+            opacity: 1 - step * 0.9,
+            child: Transform.scale(
+              scale: MediaQuery.disableAnimationsOf(context)
+                  ? 1
+                  : 0.8 + step * 0.35,
+              child: child,
+            ),
+          ),
+          child: Container(
+            width: side,
+            height: side,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.6),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              value == 1 ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              color: Colors.white,
+              size: side * 0.56,
+            ),
+          ),
+        ),
+      );
+    }
     if (flash.kind == _FlashKind.scrub || flash.kind == _FlashKind.speed) {
       final scrub = flash.kind == _FlashKind.scrub;
       return Align(
@@ -6575,7 +7165,7 @@ class _FlashIndicator extends StatelessWidget {
                 value < 0
                     ? Icons.fast_rewind_rounded
                     : Icons.fast_forward_rounded,
-                color: AppColors.accent,
+                color: Look.accent,
                 size: 22,
               ),
               const SizedBox(width: 10),
@@ -6626,7 +7216,7 @@ class _FlashIndicator extends StatelessWidget {
                           .clamp(0.0, 1.0),
                   minHeight: 4,
                   borderRadius: BorderRadius.circular(2),
-                  color: AppColors.accent,
+                  color: Look.accent,
                   backgroundColor: Colors.white24,
                 ),
               ),
@@ -6686,7 +7276,7 @@ class _PlayerIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = active ? AppColors.accent : Colors.white;
+    final foreground = active ? Look.accent : Colors.white;
     return IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
@@ -6706,7 +7296,7 @@ class _PlayerIconButton extends StatelessWidget {
                   states.contains(WidgetState.pressed)) {
                 return Colors.white.withValues(alpha: 0.16);
               }
-              if (active) return AppColors.accent.withValues(alpha: 0.18);
+              if (active) return Look.accent.withValues(alpha: 0.18);
               return Colors.transparent;
             }),
           ),
@@ -6736,7 +7326,7 @@ class _PlayPauseButton extends StatelessWidget {
         size: compact ? 26 : 34,
       ),
       style: IconButton.styleFrom(
-        backgroundColor: AppColors.accent,
+        backgroundColor: Look.accent,
         foregroundColor: Colors.black,
         minimumSize: Size(dimension, dimension),
         padding: EdgeInsets.zero,

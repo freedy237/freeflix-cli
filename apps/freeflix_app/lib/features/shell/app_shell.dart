@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/device.dart';
+import '../../core/downloads_awake.dart';
 import '../../core/i18n.dart';
 import '../../core/releases.dart';
 import '../../core/updates.dart';
@@ -9,6 +11,7 @@ import '../../design/brand_mark.dart';
 import '../../design/focus_ring.dart';
 import '../../design/tokens.dart';
 import '../../design/update_card.dart';
+import '../search/search_page.dart' show searchAsked;
 
 class _Destination {
   const _Destination(this.label, this.icon, {this.top = false});
@@ -31,10 +34,70 @@ const _destinations = [
   _Destination('Réglages', Icons.tune_rounded, top: true),
 ];
 
-class AppShell extends StatelessWidget {
+class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.shell});
 
   final StatefulNavigationShell shell;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  StatefulNavigationShell get shell => widget.shell;
+
+  static bool get _keyboard => !isPhone && !isTv;
+
+  /// The digits by their place: on a French keyboard they need Shift.
+  static final _digits = [
+    PhysicalKeyboardKey.digit1,
+    PhysicalKeyboardKey.digit2,
+    PhysicalKeyboardKey.digit3,
+    PhysicalKeyboardKey.digit4,
+    PhysicalKeyboardKey.digit5,
+    PhysicalKeyboardKey.digit6,
+    PhysicalKeyboardKey.digit7,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    if (_keyboard) HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  /// Ctrl+K or "/" to type a title, Ctrl and a digit for a place of the menu.
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent || !mounted) return false;
+    // A film or a window is over the menu.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isMetaPressed) {
+      if (keys.isAltPressed) return false;
+      if (event.logicalKey == LogicalKeyboardKey.keyK) return _search();
+      final place = _digits.indexOf(event.physicalKey);
+      if (place < 0 || place >= _destinations.length) return false;
+      if (place != shell.currentIndex) _open(place);
+      return true;
+    }
+    if (event.character != '/') return false;
+    final typing =
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<EditableText>() !=
+        null;
+    return !typing && _search();
+  }
+
+  bool _search() {
+    if (shell.currentIndex != 1) shell.goBranch(1);
+    searchAsked.value++;
+    return true;
+  }
 
   /// Back to a page as it was left; its own entry goes to its beginning.
   void _open(int index) =>
@@ -180,6 +243,9 @@ class _DesktopShellState extends State<_DesktopShell> {
                       if (index == _destinations.length - 1) const Spacer(),
                       _MenuItem(
                         destination: destination,
+                        shortcut: _AppShellState._keyboard
+                            ? 'Ctrl+${index + 1}'
+                            : '',
                         focusNode: _places[index],
                         selected: index == widget.selectedIndex,
                         onTap: () => widget.onSelected(index),
@@ -209,7 +275,8 @@ class _DesktopShellState extends State<_DesktopShell> {
   }
 }
 
-/// The icon of the list carries the number of new releases.
+/// The icon of the list carries the number of new releases, that of the
+/// downloads those on their way.
 class _MenuIcon extends StatelessWidget {
   const _MenuIcon(this.icon, {this.size, this.color});
 
@@ -225,6 +292,18 @@ class _MenuIcon extends StatelessWidget {
         valueListenable: newVersion,
         builder: (context, update, _) =>
             Badge(isLabelVisible: update != null, child: child),
+      );
+    }
+    if (icon == Icons.download_rounded) {
+      return ValueListenableBuilder(
+        valueListenable: activeDownloads,
+        builder: (context, count, _) => Badge.count(
+          count: count,
+          isLabelVisible: count > 0,
+          backgroundColor: Look.accent,
+          textColor: AppColors.bg,
+          child: child,
+        ),
       );
     }
     if (icon != Icons.bookmark_rounded) return child;
@@ -247,8 +326,11 @@ class _MenuItem extends StatelessWidget {
     required this.selected,
     required this.onTap,
     required this.focusNode,
+    required this.shortcut,
   });
 
+  /// The keys that lead there, empty without a keyboard.
+  final String shortcut;
   final FocusNode focusNode;
 
   final _Destination destination;
@@ -256,7 +338,16 @@ class _MenuItem extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) => shortcut.isEmpty
+      ? _build(context)
+      : Tooltip(
+          message: shortcut,
+          waitDuration: const Duration(milliseconds: 700),
+          excludeFromSemantics: true,
+          child: _build(context),
+        );
+
+  Widget _build(BuildContext context) => Semantics(
     button: true,
     selected: selected,
     child: InkWell(
@@ -270,24 +361,45 @@ class _MenuItem extends StatelessWidget {
       child: SizedBox(
         width: 100,
         height: 62,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        child: Stack(
+          alignment: Alignment.center,
           children: [
-            _MenuIcon(
-              destination.icon,
-              size: 24,
-              color: selected ? AppColors.accent : AppColors.muted,
-            ),
-            const SizedBox(height: 5),
-            Text(
-              tr(destination.label),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? AppColors.text : AppColors.muted,
+            // It grows beside the place that is open.
+            Positioned(
+              left: 0,
+              child: AnimatedContainer(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: 3,
+                height: selected ? 30 : 0,
+                decoration: BoxDecoration(
+                  color: Look.accent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
+            ),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _MenuIcon(
+                  destination.icon,
+                  size: 24,
+                  color: selected ? Look.accent : AppColors.muted,
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  tr(destination.label),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? AppColors.text : AppColors.muted,
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -348,8 +460,8 @@ class _MobileShellState extends State<_MobileShell> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: clear
-                    ? const [AppColors.bg, Color(0x000B0B0F)]
-                    : const [AppColors.bg, Color(0xF20B0B0F)],
+                    ? [Look.bg, Look.bg.withValues(alpha: 0)]
+                    : [Look.bg, Look.bg.withValues(alpha: 0.95)],
               ),
             ),
             child: const SizedBox.expand(),
@@ -362,7 +474,7 @@ class _MobileShellState extends State<_MobileShell> {
                 tooltip: tr(destination.label),
                 isSelected: index == selectedIndex,
                 color: index == selectedIndex
-                    ? AppColors.accent
+                    ? Look.accent
                     : clear
                     ? AppColors.text
                     : AppColors.muted,
@@ -401,7 +513,7 @@ class _MobileShellState extends State<_MobileShell> {
           child: NavigationBar(
             animationDuration: const Duration(milliseconds: 150),
             height: 62,
-            backgroundColor: const Color(0xF0101016),
+            backgroundColor: Look.surface.withValues(alpha: 0.94),
             elevation: 0,
             selectedIndex: above ? 0 : below.indexOf(selectedIndex),
             indicatorColor: above ? Colors.transparent : null,

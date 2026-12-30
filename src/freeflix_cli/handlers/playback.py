@@ -4,6 +4,7 @@ import time
 from types import SimpleNamespace
 
 from ..cli_utils import (
+    confirm_or_timeout,
     console,
     select_from_list,
     print_info,
@@ -14,6 +15,7 @@ from ..cli_utils import (
 )
 from ..player_manager import (
     download_needs_relay,
+    last_playback_finished_naturally,
     next_episode_asked,
     prepare_playback,
     stream_was_dead,
@@ -98,7 +100,6 @@ def _search_subtitle(series_title, season_title, episode_title):
     Cinemeta, searches the subtitle extractor, lets the user pick.
     Returns a subtitle URL or None.
     """
-    import re as _re
     import urllib.parse as _up
     from curl_cffi import requests as _rq
     from ..scraping.subtitles import subtitle_extractor
@@ -110,17 +111,24 @@ def _search_subtitle(series_title, season_title, episode_title):
     ) != 0:
         return None
 
+    from ..skip import (
+        _plain, episode_number, season_number, without_season,
+    )
+
+    # "From - Saison 1" is listed as "From".
+    wanted = without_season(series_title)
+    film = (season_title or "").strip().lower() in ("movie", "film")
     imdb_id, is_movie = None, False
     try:
-        for typ in ("series", "movie"):
+        for typ in ("movie", "series") if film else ("series", "movie"):
             u = (f"https://v3-cinemeta.strem.io/catalog/{typ}/top/"
-                 f"search={_up.quote(series_title)}.json")
+                 f"search={_up.quote(wanted)}.json")
             metas = _rq.get(u, timeout=6, impersonate="chrome").json().get("metas", [])
-            for m in metas:
-                if m.get("imdb_id"):
-                    imdb_id, is_movie = m["imdb_id"], (typ == "movie")
-                    break
-            if imdb_id:
+            metas = [m for m in metas if m.get("imdb_id")]
+            # The very title first: the site also gives those that look like it.
+            metas.sort(key=lambda m: _plain(m.get("name") or "") != _plain(wanted))
+            if metas:
+                imdb_id, is_movie = metas[0]["imdb_id"], (typ == "movie")
                 break
     except Exception:
         imdb_id = None
@@ -131,12 +139,10 @@ def _search_subtitle(series_title, season_title, episode_title):
 
     season = episode = None
     if not is_movie:
-        # Dernier nombre du titre d'épisode (pas le premier : "Top 10 Ep 5"
-        # → 5, pas 10), idem saison.
-        m = _re.findall(r"(\d+)", episode_title or "")
-        episode = int(m[-1]) if m else 1
-        m2 = _re.findall(r"(\d+)", season_title or "")
-        season = int(m2[-1]) if m2 else 1
+        # "Top 10 Ep 5" is the 5th, and so is "Episode 5 - Les 3 frères".
+        episode = episode_number(episode_title or "") or 1
+        season = (season_number(season_title or "")
+                  or season_number(series_title or "") or 1)
 
     try:
         with spinner(t("Searching for subtitles…")):
@@ -165,6 +171,11 @@ def _search_subtitle(series_title, season_title, episode_title):
     return None
 
 
+def _plays(info) -> bool:
+    """The analysis saw a real video."""
+    return bool((info or {}).get("ok")) and not is_likely_ad_placeholder(info)
+
+
 def quality_suffix(label: str, info: dict = None) -> str:
     """Suffix for a menu row when the probe found real resolution/bitrate.
 
@@ -179,6 +190,32 @@ def quality_suffix(label: str, info: dict = None) -> str:
     return f"  —  {label}"
 
 
+# A slow host keeps everybody waiting only while nothing plays yet.
+ENOUGH = 25.0
+
+
+def _as_found(futures, budget: float, good, enough: float = ENOUGH):
+    """The futures in the order they finish, for *budget* seconds at most.
+
+    Once one of them is *good*, the others have *enough* seconds in all: the
+    viewer has something to choose, and a host that hangs must not hold the
+    menu for the whole budget.
+    """
+    from concurrent.futures import FIRST_COMPLETED, wait
+
+    start, left, found = time.monotonic(), set(futures), False
+    while left:
+        limit = min(budget, enough) if found else budget
+        remaining = limit - (time.monotonic() - start)
+        if remaining <= 0:
+            return
+        done, left = wait(left, timeout=remaining, return_when=FIRST_COMPLETED)
+        for future in done:
+            if not found and future.exception() is None:
+                found = bool(good(future.result()))
+            yield future
+
+
 def analyze_stream_choices(streams, budget: int = 55, timeout: int = 30) -> dict:
     """Probe every stream dict's URL in parallel and return ``{url: label}``.
 
@@ -191,9 +228,7 @@ def analyze_stream_choices(streams, budget: int = 55, timeout: int = 30) -> dict
     """
     if not streams:
         return {}
-    from concurrent.futures import (
-        ThreadPoolExecutor, as_completed, TimeoutError as _FTimeout,
-    )
+    from concurrent.futures import ThreadPoolExecutor
 
     ex = ThreadPoolExecutor(max_workers=min(16, max(1, len(streams))))
     futs = {
@@ -207,15 +242,12 @@ def analyze_stream_choices(streams, budget: int = 55, timeout: int = 30) -> dict
         return {}
     out = {}
     with spinner(t("Analyzing streams (resolutions, bitrate)…")):
-        try:
-            for fut in as_completed(futs, timeout=budget):
-                url = futs[fut]
-                try:
-                    out[url] = format_quality_label(fut.result())
-                except Exception:
-                    out[url] = "✗"
-        except _FTimeout:
-            pass
+        for fut in _as_found(futs, budget, _plays):
+            url = futs[fut]
+            try:
+                out[url] = format_quality_label(fut.result())
+            except Exception:
+                out[url] = "✗"
     ex.shutdown(wait=False)
     return out
 
@@ -321,6 +353,9 @@ def go_to_next(question: str) -> bool:
     """Go on with the next episode: asked in the player, or asked here."""
     if next_episode_asked():
         return True
+    if last_playback_finished_naturally():
+        # Watched to the end: it goes on by itself, as in the application.
+        return confirm_or_timeout(question, seconds=6, default=True)
     return select_from_list(
         [t("Yes"), t("No")], question, clear_on_back=False, inline=True,
     ) == 0
@@ -361,6 +396,7 @@ def play_episode_flow(
         print_warning(t("No players found for this episode."))
         return False
 
+    player.learn_hosts(p.url for p in episode.players)
     supported_players = _dedup_players(
         [p for p in episode.players
          if player.is_supported(p.url)
@@ -401,11 +437,7 @@ def play_episode_flow(
     quality_map = {}
     quality_info = {}
     if tracker.get_analyze_players():
-        from concurrent.futures import (
-            ThreadPoolExecutor,
-            as_completed,
-            TimeoutError as _FTimeout,
-        )
+        from concurrent.futures import ThreadPoolExecutor
 
         # Hard TOTAL budget : a single slow/hanging host (some embeds take
         # 25 s+) must not stall the whole menu forever. The budget is now
@@ -421,17 +453,14 @@ def play_episode_flow(
             for p in supported_players
         }
         with spinner(t("Analyzing players (resolutions, bitrate)…")):
-            try:
-                for fut in as_completed(futs, timeout=ANALYSIS_BUDGET):
-                    p = futs[fut]
-                    try:
-                        info = fut.result()
-                        quality_info[p.url] = info
-                        quality_map[p.url] = format_quality_label(info)
-                    except Exception:
-                        quality_map[p.url] = "✗"
-            except _FTimeout:
-                pass  # budget hit — remaining players show no quality tag
+            for fut in _as_found(futs, ANALYSIS_BUDGET, _plays):
+                p = futs[fut]
+                try:
+                    info = fut.result()
+                    quality_info[p.url] = info
+                    quality_map[p.url] = format_quality_label(info)
+                except Exception:
+                    quality_map[p.url] = "✗"
         ex.shutdown(wait=False)
 
         # Drop players the analysis proved dead (unresolved) or fake (a 30 s
@@ -444,8 +473,7 @@ def play_episode_flow(
             verified = [
                 p for p in supported_players
                 # Still silent after the whole budget: as good as dead.
-                if (quality_info.get(p.url) or {}).get("ok")
-                and not is_likely_ad_placeholder(quality_info[p.url])
+                if _plays(quality_info.get(p.url))
             ]
             if verified:
                 supported_players = verified
@@ -668,6 +696,11 @@ def _player_host(p) -> str:
     return host.split(".")[-2] if "." in host else host
 
 
+#: Quality picked for the batch about to start. The one of the settings used to
+#: be overwritten, and every later download kept it.
+_BATCH_QUALITY: list = []
+
+
 def _pick_player_for_batch(
     episodes: list,
     headers: dict,
@@ -696,9 +729,7 @@ def _pick_player_for_batch(
             return None
 
     # ── Analyse every supported player's qualities (always) ──────
-    from concurrent.futures import (
-        ThreadPoolExecutor, as_completed, TimeoutError as _FTimeout,
-    )
+    from concurrent.futures import ThreadPoolExecutor
     ANALYSIS_BUDGET = 60  # resolve + throttled ffprobe (sendvid ≈ 15-25 s) + margin
     infos: dict[str, dict] = {}
     ex = ThreadPoolExecutor(max_workers=min(16, max(1, len(supported))))
@@ -707,15 +738,12 @@ def _pick_player_for_batch(
         for p in supported
     }
     with spinner(t("Analyzing available qualities…")):
-        try:
-            for fut in as_completed(futs, timeout=ANALYSIS_BUDGET):
-                p = futs[fut]
-                try:
-                    infos[p.url] = fut.result()
-                except Exception:
-                    infos[p.url] = None
-        except _FTimeout:
-            pass
+        for fut in _as_found(futs, ANALYSIS_BUDGET, _plays):
+            p = futs[fut]
+            try:
+                infos[p.url] = fut.result()
+            except Exception:
+                infos[p.url] = None
     ex.shutdown(wait=False)
 
     # Aggregate distinct RESOLUTIONS across all players (the user picks a
@@ -753,7 +781,7 @@ def _pick_player_for_batch(
 
     # Single resolution → nothing to choose, download straight away.
     if len(heights) == 1:
-        tracker.set_download_quality(str(heights[0]))
+        _BATCH_QUALITY[:] = [heights[0]]
         return by_height[heights[0]]["player"]
 
     opts = []
@@ -770,7 +798,7 @@ def _pick_player_for_batch(
         return None
 
     h = heights[idx]
-    tracker.set_download_quality(str(h))   # download loop applies bv*[height<=N]
+    _BATCH_QUALITY[:] = [h]   # download loop applies bv*[height<=N]
     return by_height[h]["player"]
 
 
@@ -973,6 +1001,7 @@ def download_episodes_batch(
     """
     if headers is None:
         headers = {}
+    quality = _BATCH_QUALITY.pop() if _BATCH_QUALITY else None
 
     from ..progress import BatchView
     from rich.live import Live as _Live
@@ -1033,6 +1062,7 @@ def download_episodes_batch(
     # Read by _download_stream: keeps the TOTAL fragment count sane when N
     # episodes run at once (N × 8 connections is what made the CDN reset).
     batch.parallel = workers
+    batch.quality = quality
 
     tick = 0
     stalled = False
@@ -1064,7 +1094,7 @@ def download_episodes_batch(
 
         with _EscCancel() as esc, _Live(
             _batch_frame(batch.render(0, series_title)),
-            refresh_per_second=8, screen=True,
+            auto_refresh=False, screen=True,
         ) as live:
             while not batch.finished:
                 if esc.poll():
@@ -1078,7 +1108,9 @@ def download_episodes_batch(
                     batch.cancel()
                     break
                 tick += 1
-                live.update(_batch_frame(batch.render(tick, series_title)))
+                if tick % 3 == 1:
+                    live.update(_batch_frame(batch.render(tick, series_title)),
+                                refresh=True)
                 time.sleep(0.08)
 
         aborted = batch.is_cancelled()

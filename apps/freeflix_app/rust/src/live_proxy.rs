@@ -214,26 +214,13 @@ fn register(
     key
 }
 
-/// How many live pieces are kept in a media playlist. YacineTV still lists
-/// old pieces at the front of its lists; they have already disappeared from
-/// the edge and answer 502/404, while mpv tries to start on them. Serving only
-/// the fresh tail avoids handing the player dead pieces at all.
-const LIVE_TAIL: usize = 3;
-
-fn trim_live_tail(body: &str) -> String {
-    if body.contains("#EXT-X-STREAM-INF") || body.contains("#EXT-X-ENDLIST") {
-        return body.to_string();
-    }
+/// Header tags and one block of tags + segment address per live piece.
+fn media_parts(body: &str) -> Option<(Vec<&str>, Vec<Vec<&str>>)> {
     let lines: Vec<&str> = body.lines().collect();
-    let Some(first_segment) = lines
-        .iter()
-        .position(|line| {
-            let trimmed = line.trim();
-            !trimmed.is_empty() && !trimmed.starts_with('#')
-        })
-    else {
-        return body.to_string();
-    };
+    let first_segment = lines.iter().position(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    })?;
     let header_end = lines
         .iter()
         .position(|line| line.trim_start().starts_with("#EXTINF"))
@@ -250,26 +237,28 @@ fn trim_live_tail(body: &str) -> String {
             blocks.push(std::mem::take(&mut current));
         }
     }
-    if blocks.len() <= LIVE_TAIL {
-        return body.to_string();
-    }
-    let drop = blocks.len() - LIVE_TAIL;
+    Some((lines[..header_end].to_vec(), blocks))
+}
+
+fn drop_leading_blocks(
+    body: &str,
+    header: &[&str],
+    blocks: &[Vec<&str>],
+    drop: usize,
+) -> String {
     let mut out = String::with_capacity(body.len());
-    for line in &lines[..header_end] {
+    for line in header {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
             if let Ok(sequence) = rest.trim().parse::<u64>() {
                 out.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{}\n", sequence + drop as u64));
-            } else {
-                out.push_str(line);
-                out.push('\n');
+                continue;
             }
-        } else {
-            out.push_str(line);
-            out.push('\n');
         }
+        out.push_str(line);
+        out.push('\n');
     }
-    for block in blocks.into_iter().skip(drop) {
+    for block in blocks.iter().skip(drop) {
         for line in block {
             out.push_str(line);
             out.push('\n');
@@ -278,9 +267,69 @@ fn trim_live_tail(body: &str) -> String {
     out
 }
 
+/// Whether the live edge still serves this piece. A slow or unreachable link
+/// keeps its piece: only a clear refusal (404/5xx) removes an old entry.
+async fn segment_alive(
+    http: &WreqHttpClient,
+    url: &str,
+    headers: &[(String, String)],
+) -> bool {
+    let mut pairs = header_pairs(headers);
+    pairs.push(("Range", "bytes=0-1"));
+    match tokio::time::timeout(Duration::from_secs(4), http.open(url, &pairs)).await {
+        Ok(Ok(response)) => matches!(response.status, 200 | 206),
+        _ => true,
+    }
+}
+
+/// YacineTV still lists expired pieces at the front of its media playlists:
+/// they answer 404/502 while the player tries to start on them. Remove only
+/// the leading pieces the edge clearly refuses; healthy lists stay whole (a
+/// live buffer three pieces long makes some phone players restart in a loop).
+async fn prune_live_prefix(
+    http: &WreqHttpClient,
+    headers: &[(String, String)],
+    body: &str,
+    base: &str,
+) -> String {
+    if body.contains("#EXT-X-STREAM-INF") || body.contains("#EXT-X-ENDLIST") {
+        return body.to_string();
+    }
+    let Some((header, blocks)) = media_parts(body) else {
+        return body.to_string();
+    };
+    // A full live window (ten pieces on FreeFlix) already gives players room
+    // to start near the edge; touch it only when the list is short enough for
+    // old leading pieces to become the starting point.
+    if !(2..=5).contains(&blocks.len()) {
+        return body.to_string();
+    }
+    let Ok(base_url) = url::Url::parse(base) else {
+        return body.to_string();
+    };
+    let mut drop = 0;
+    while drop + 1 < blocks.len() {
+        let Some(url) = blocks[drop]
+            .iter()
+            .rev()
+            .map(|line| line.trim())
+            .find(|line| !line.is_empty() && !line.starts_with('#'))
+            .and_then(|line| base_url.join(line).ok())
+        else {
+            break;
+        };
+        if segment_alive(http, url.as_str(), headers).await {
+            break;
+        }
+        drop += 1;
+    }
+    if drop == 0 {
+        return body.to_string();
+    }
+    drop_leading_blocks(body, &header, &blocks, drop)
+}
+
 fn rewrite_playlist(session: &Session, base: &str, body: &str) -> Result<String> {
-    let cleaned = trim_live_tail(body);
-    let body = cleaned.as_str();
     let base_url = url::Url::parse(base)?;
     let master = body.contains("#EXT-X-STREAM-INF");
     let fragmented = body.contains("#EXT-X-MAP");
@@ -523,26 +572,17 @@ async fn open_segment(
     } else {
         item.parent.as_str()
     };
-    let mut candidates = fresh_segments(http, session, parent).await;
+    let candidates = fresh_segments(http, session, parent).await;
     let same = candidates
-        .iter()
-        .position(|url| *url != item.url && piece_name(url) == piece_name(&item.url));
-    if let Some(index) = same {
-        let url = candidates.remove(index);
+        .into_iter()
+        .find(|url| *url != item.url && piece_name(url) == piece_name(&item.url));
+    if let Some(url) = same {
         if let Some(response) = open_piece(http, session, &url, None).await {
             return Ok(response);
         }
     }
-    // The requested piece may have fallen off the live edge: give the
-    // player a fresh tail piece instead of a permanent 502, so the picture
-    // starts at the live edge and the next playlist is current again.
-    for url in candidates.iter().rev().take(LIVE_TAIL) {
-        if url != &item.url {
-            if let Some(response) = open_piece(http, session, url, None).await {
-                return Ok(response);
-            }
-        }
-    }
+    // Another piece must never be served under this name: that would replay
+    // a different moment over and over on a lagging phone player.
     bail!("upstream segment unavailable")
 }
 
@@ -642,12 +682,14 @@ fn answer(mut stream: TcpStream) {
             }
             let fetched = freeflix_http::block_on_io(async {
                 let http = WreqHttpClient::new()?;
-                fetch_playlist(&http, &item.url, &session.headers).await
+                let (body, base) = fetch_playlist(&http, &item.url, &session.headers).await?;
+                let body = prune_live_prefix(&http, &session.headers, &body, &base).await;
+                rewrite_playlist(&session, &base, &body)
             });
             let dead = matches!(&fetched, Ok(Err(error)) if is_refusal(error));
             session.refused.store(dead, Ordering::Relaxed);
             let fetched = match fetched {
-                Ok(Ok((body, base))) => rewrite_playlist(&session, &base, &body),
+                Ok(Ok(body)) => Ok(body),
                 Ok(Err(error)) => Err(error),
                 Err(error) => Err(anyhow!(error)),
             };
@@ -985,25 +1027,69 @@ mod tests {
         assert!(!refused("https://elsewhere/live.m3u8"));
     }
 
-    #[test]
-    fn live_lists_keep_only_the_fresh_tail() {
+    #[tokio::test]
+    async fn dead_leading_pieces_are_removed_and_healthy_lists_stay_whole() {
         let list = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:3754\n\
                     #EXTINF:6,\n1.ts\n#EXTINF:6,\n2.ts\n#EXTINF:6,\n3.ts\n\
                     #EXTINF:6,\n4.ts\n#EXTINF:6,\n5.ts\n";
-        let trimmed = trim_live_tail(list);
-        assert!(trimmed.contains("#EXT-X-MEDIA-SEQUENCE:3756"), "{trimmed}");
-        let pieces: Vec<&str> = trimmed
+        let dead = site(|path| match path {
+            "/1.ts" | "/2.ts" => None,
+            _ => Some("x".into()),
+        });
+        let http = WreqHttpClient::new().unwrap();
+        let pruned = prune_live_prefix(&http, &[], list, &format!("{dead}/live.m3u8")).await;
+        assert!(pruned.contains("#EXT-X-MEDIA-SEQUENCE:3756"), "{pruned}");
+        let pieces: Vec<&str> = pruned
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .collect();
         assert_eq!(pieces, vec!["3.ts", "4.ts", "5.ts"]);
+
+        let healthy = site(|_| Some("x".into()));
+        let kept = prune_live_prefix(&http, &[], list, &format!("{healthy}/live.m3u8")).await;
+        assert_eq!(kept, list);
         let complete = format!("{list}#EXT-X-ENDLIST\n");
-        assert_eq!(trim_live_tail(&complete), complete);
+        let vod = prune_live_prefix(&http, &[], &complete, &format!("{dead}/live.m3u8")).await;
+        assert_eq!(vod, complete);
+
+        // A full ten-piece live window is never shortened, even if its old
+        // first pieces no longer answer: phone players need that buffer.
+        let full = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10\n".to_string()
+            + &(1..=10)
+                .map(|number| format!("#EXTINF:6,\n{number}.ts\n"))
+                .collect::<String>();
+        assert_eq!(
+            prune_live_prefix(&http, &[], &full, &format!("{dead}/live.m3u8")).await,
+            full
+        );
+
+        let server = site(|path| match path {
+            "/live.m3u8" => Some(
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:3754\n\
+                 #EXTINF:6,\n1.ts\n#EXTINF:6,\n2.ts\n#EXTINF:6,\n3.ts\n\
+                 #EXTINF:6,\n4.ts\n#EXTINF:6,\n5.ts\n"
+                    .into(),
+            ),
+            "/1.ts" | "/2.ts" => None,
+            _ => Some("x".into()),
+        });
+        let local = publish(&format!("{server}/live.m3u8"), &[]).unwrap();
+        let (head, body) = local_get(&local);
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains("#EXT-X-MEDIA-SEQUENCE:3756"), "{body}");
+        let pieces: Vec<&str> = body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        assert_eq!(pieces.len(), 3);
+        assert!(pieces.iter().all(|piece| piece.ends_with(".ts")));
     }
 
     #[test]
-    fn a_missing_piece_falls_back_to_the_live_edge() {
+    fn a_missing_piece_is_never_replaced_by_another() {
         let site = site(|path| match path {
             "/live.m3u8" => Some("#EXTM3U\n#EXTINF:6,\n1.ts?t=new\n#EXTINF:6,\n9.ts?t=new\n".into()),
             "/1.ts?t=new" => Some("one".into()),
@@ -1019,11 +1105,9 @@ mod tests {
             let key = register(&mut found.state.lock().unwrap(), url, Kind::Segment, &parent, false);
             local_get(&local.replace("index.m3u8", &key))
         };
-        // Signed again: the same piece. Gone: a fresh live piece starts the picture.
+        // Signed again: the same piece. Gone: nothing else in its place.
         assert_eq!(ask("1.ts?t=old").1, b"one");
-        let (head, body) = ask("5.ts?t=old");
-        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-        assert_eq!(body, b"nine");
+        assert!(ask("5.ts?t=old").0.starts_with("HTTP/1.1 502"));
     }
 
     #[test]

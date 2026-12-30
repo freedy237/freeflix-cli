@@ -68,7 +68,7 @@ class _WelcomePageState extends State<WelcomePage> {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     return Material(
-      color: AppColors.bg,
+      color: Look.bg,
       child: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -201,11 +201,11 @@ class _Choice extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: selected ? AppColors.surfaceAlt : AppColors.surface,
+        color: selected ? Look.surfaceAlt : Look.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
-            color: selected ? AppColors.accent : AppColors.borderSoft,
+            color: selected ? Look.accent : AppColors.borderSoft,
             width: selected ? 1.6 : 1,
           ),
         ),
@@ -235,7 +235,7 @@ class _Choice extends StatelessWidget {
                 ),
                 Icon(
                   selected ? Icons.check_circle_rounded : Icons.circle_outlined,
-                  color: selected ? AppColors.accent : AppColors.border,
+                  color: selected ? Look.accent : AppColors.border,
                 ),
               ],
             ),
