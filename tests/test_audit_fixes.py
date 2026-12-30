@@ -161,6 +161,50 @@ def test_two_threads_can_store_the_same_page(monkeypatch, tmp_path):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+def test_a_page_that_cannot_be_replaced_leaves_nothing_behind(monkeypatch, tmp_path):
+    from freeflix_cli import httpcache
+
+    monkeypatch.setattr(httpcache, "_DIR", tmp_path)
+    httpcache.store("https://x.test", "old")
+
+    # As Windows does while the page is being read.
+    def refused(src, dst):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(httpcache.os, "replace", refused)
+    httpcache.store("https://x.test", "new")
+    monkeypatch.undo()
+    monkeypatch.setattr(httpcache, "_DIR", tmp_path)
+    assert httpcache.get("https://x.test") == "old"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_the_annotations_are_read_by_the_oldest_python():
+    """`float | None` stops Python 3.9 when the module is loaded."""
+    import ast
+    from pathlib import Path
+
+    import freeflix_cli
+
+    def joined(node):
+        return any(isinstance(one, ast.BinOp) and isinstance(one.op, ast.BitOr)
+                   for one in ast.walk(node)) if node is not None else False
+
+    wrong = []
+    for path in Path(freeflix_cli.__file__).parent.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(isinstance(one, ast.ImportFrom) and one.module == "__future__"
+               for one in tree.body):
+            continue
+        for one in ast.walk(tree):
+            if isinstance(one, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                every = one.args.posonlyargs + one.args.args + one.args.kwonlyargs
+                notes = [one.returns, *(arg.annotation for arg in every)]
+                if any(joined(note) for note in notes):
+                    wrong.append(f"{path.name}:{one.lineno}")
+    assert wrong == []
+
+
 def test_the_quality_of_a_batch_is_not_kept_in_the_settings(monkeypatch):
     from types import SimpleNamespace
 

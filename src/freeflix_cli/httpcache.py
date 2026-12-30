@@ -26,6 +26,7 @@ from platformdirs import user_cache_dir
 
 _DIR = Path(user_cache_dir("freeflix-cli", "PaulExplorer")) / "http"
 DEFAULT_TTL = 3600  # 1 hour
+_WRITING = threading.Lock()
 
 
 class CachedResponse:
@@ -64,16 +65,22 @@ def get(url: str, ttl: int = DEFAULT_TTL) -> str | None:
 
 def store(url: str, text: str) -> None:
     """Persist *text* as the cached body for *url* (atomic, best-effort)."""
+    p = _path(url)
+    # A name of its own: two threads may store the same page at once.
+    tmp = p.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
     try:
         _DIR.mkdir(parents=True, exist_ok=True)
-        p = _path(url)
-        # A name of its own: two threads may store the same page at once.
-        tmp = p.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"url": url, "ts": time.time(), "text": text}, f, ensure_ascii=False)
-        os.replace(tmp, p)
+        # Windows refuses to replace a file that another thread is replacing.
+        with _WRITING:
+            os.replace(tmp, p)
     except OSError:
-        pass
+        # Refused all the same (the page is being read): nothing stays behind.
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def clear() -> int:

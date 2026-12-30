@@ -7,6 +7,8 @@ downloads it via aria2c (BitTorrent) or downloads it *while watching*
 ~/Downloads/FreeFlix/Torrents/ (scanned by the Local Downloads browser).
 """
 
+from __future__ import annotations  # "float | None" on Python 3.9
+
 import os
 import re
 import shutil
