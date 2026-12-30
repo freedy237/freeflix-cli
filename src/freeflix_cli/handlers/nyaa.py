@@ -159,7 +159,9 @@ def _new_video_files(since: float):
                 continue
             full = os.path.join(root, n)
             try:
-                if os.path.getmtime(full) < since:
+                # Some filesystems round mtime down to a whole second: a
+                # video created just after t0 may look up to one second old.
+                if os.path.getmtime(full) + 1.0 < since:
                     continue
                 found.append((os.path.getsize(full), full))
             except OSError:

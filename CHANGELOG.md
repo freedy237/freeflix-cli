@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.1 — publication 3.5 rétablie
+
+### FreeFlix CLI
+
+- **Torrents** : la détection d’un fichier vidéo juste créé tient compte des horodatages arrondis à la seconde par certains systèmes de fichiers ; le test de lecture pendant téléchargement ne dépend plus de cette granularité.
+
 ## 3.5.0 — interface FreeFlix 3.5 et directs mobiles fiables
 
 ### FreeFlix CLI App

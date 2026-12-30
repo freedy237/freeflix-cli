@@ -10,7 +10,7 @@ tagged commit passes the suite, the lint, and `pyproject.version == tag`.
    Windows and Linux packages):
 
 ```bash
-python3 scripts/release_version.py bump 3.5.0   # or: bump patch
+python3 scripts/release_version.py bump 3.5.1   # or: bump patch
 python3 scripts/release_version.py check
 ```
 
@@ -39,14 +39,14 @@ freeflix --doctor
 The application and the terminal version share one number and one tag:
 
 ```bash
-git tag -a app-v3.5.0 -m "FreeFlix 3.5.0"
-git push origin main app-v3.5.0
+git tag -a app-v3.5.1 -m "FreeFlix 3.5.1"
+git push origin main app-v3.5.1
 ```
 
 - `release.yml` tests, checks that both versions match the tag, then publishes
   the terminal version to PyPI (OIDC, no token).
 - `app-installers.yml` builds the application for every system and attaches the
-  files to the release `app-v3.5.0`; those for ARM computers go to `arm-v3.5.0`.
+  files to the release `app-v3.5.1`; those for ARM computers go to `arm-v3.5.1`.
 
 The prefix `app-v` stays: the applications already installed look for it.
 The terminal version is installed with a command only: no package is built.
