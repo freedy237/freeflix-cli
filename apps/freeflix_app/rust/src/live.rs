@@ -459,6 +459,64 @@ pub(crate) fn yacine_channel_id(raw: &str) -> Option<&str> {
     })
 }
 
+/// Official MyCRTV live channels use fresh signed links from their API.
+pub(crate) fn crtv_channel_id(raw: &str) -> Option<&str> {
+    raw.strip_prefix("crtv://channel/").filter(|id| {
+        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+fn parse_crtv_channel_stream(value: &Value) -> Option<String> {
+    for key in ["direct_url", "web_url", "android_url"] {
+        if let Some(url) = value.get(key).and_then(Value::as_str) {
+            let url = url.trim();
+            if url.starts_with("http://") || url.starts_with("https://") {
+                return Some(url.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub(crate) async fn crtv_channel_stream(
+    http: &Arc<dyn HttpClient>,
+    channel_id: &str,
+) -> Result<(String, Vec<(String, String)>)> {
+    if crtv_channel_id(&format!("crtv://channel/{channel_id}")).is_none() {
+        bail!("identifiant CRTV invalide");
+    }
+    let url = format!("https://tveapi.acan.group/myapiv2/directplayback/{channel_id}/json");
+    let answer = tokio::time::timeout(
+        Duration::from_secs(8),
+        http.get_with_headers(
+            &url,
+            &[
+                (
+                    "User-Agent",
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+                ),
+                ("Accept", "application/json"),
+            ],
+        ),
+    )
+    .await
+    .map_err(|_| anyhow!("CRTV officiel: délai dépassé"))?
+    .map_err(|error| anyhow!("CRTV officiel: {error}"))?;
+    if answer.status != 200 {
+        bail!("CRTV officiel: HTTP {}", answer.status);
+    }
+    let root: Value = serde_json::from_str(&answer.body)
+        .map_err(|error| anyhow!("CRTV officiel: réponse invalide ({error})"))?;
+    let stream_url = parse_crtv_channel_stream(&root)
+        .ok_or_else(|| anyhow!("CRTV officiel: aucun flux dans la réponse"))?;
+    let headers = vec![(
+        "User-Agent".to_string(),
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+            .to_string(),
+    )];
+    Ok((stream_url, headers))
+}
+
 fn put_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
     if name.is_empty() || value.is_empty() || name.contains(['\r', '\n', ':']) || value.contains(['\r', '\n']) {
         return;
@@ -1723,6 +1781,22 @@ mod tests {
         assert_eq!(yacine_channel_id("yacine://channel/8580808011866035670"), Some("8580808011866035670"));
         assert_eq!(yacine_channel_id("yacine://channel/abc"), None);
         assert_eq!(yacine_channel_id("https://example.test/live.m3u8"), None);
+    }
+
+    #[test]
+    fn crtv_markers_and_official_responses_are_parsed() {
+        assert_eq!(crtv_channel_id("crtv://channel/50004"), Some("50004"));
+        assert_eq!(crtv_channel_id("crtv://channel/abc"), None);
+        assert_eq!(crtv_channel_id("https://example.test/live.m3u8"), None);
+        let response = serde_json::json!({
+            "direct_url": "https://edge.example/crtv/index.m3u8?signature=abc",
+            "web_url": "https://edge.example/crtv/index.m3u8?signature=abc"
+        });
+        assert_eq!(
+            parse_crtv_channel_stream(&response).as_deref(),
+            Some("https://edge.example/crtv/index.m3u8?signature=abc")
+        );
+        assert!(parse_crtv_channel_stream(&serde_json::json!({"direct_url": ""})).is_none());
     }
 
     #[test]

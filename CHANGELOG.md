@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.5.3 — chaînes camerounaises dans FreeFlix Live
+
+### FreeFlix CLI App
+
+- **Cameroun** : la playlist PremiumTV Cameroun est fusionnée au catalogue Live TV en plus d’iptv-org, avec cache local en cas de coupure réseau, pour rafraîchir les flux de CRTV, Balafon TV, CAM 10 TV, For You TV, Dream Channel, PLEX TV et Play TV.
+- **CRTV officiel** : CRTV, CRTV News et CRTV Sports and Entertainment reçoivent leur source officielle MyCRTV avec lien signé renouvelé à la demande, en complément des anciennes sources.
+- **Qualités et secours** : les flux camerounais sont testés comme les autres chaînes ; seules les qualités qui répondent réellement sont proposées.
+
 ## 3.5.2 — lecture TV Android plus fluide
 
 ### FreeFlix CLI App

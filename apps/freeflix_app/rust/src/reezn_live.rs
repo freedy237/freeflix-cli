@@ -564,6 +564,21 @@ async fn fetch_catalogue() -> Result<LiveTvCatalogue> {
                 if let Some(playlist) = playlist {
                     crate::iptv_org::merge_into(&mut catalogue, &playlist);
                 }
+                let cameroon = match crate::iptv_org::fetch_cameroon(&http).await {
+                    Ok(body) => {
+                        if let Err(error) = crate::iptv_org::write_cameroon_cache(&body) {
+                            log::warn!("cache Cameroun non enregistré: {error}");
+                        }
+                        Some(body)
+                    }
+                    Err(error) => {
+                        log::warn!("playlist Cameroun indisponible, cache conservé: {error:#}");
+                        crate::iptv_org::read_cameroon_cache()
+                    }
+                };
+                if let Some(playlist) = cameroon {
+                    crate::iptv_org::merge_into(&mut catalogue, &playlist);
+                }
                 sanitize_catalogue(&mut catalogue);
                 crate::iptv_org::refresh_taxonomy(&mut catalogue);
                 if let Err(error) = write_cache(&catalogue) {
@@ -606,6 +621,9 @@ fn read_cache() -> Result<Arc<LiveTvCatalogue>> {
     let mut catalogue: LiveTvCatalogue =
         serde_json::from_slice(&bytes).context("cache Live TV illisible")?;
     if let Some(playlist) = crate::iptv_org::read_cache() {
+        crate::iptv_org::merge_into(&mut catalogue, &playlist);
+    }
+    if let Some(playlist) = crate::iptv_org::read_cameroon_cache() {
         crate::iptv_org::merge_into(&mut catalogue, &playlist);
     }
     sanitize_catalogue(&mut catalogue);
@@ -1465,6 +1483,15 @@ pub(crate) async fn resolve_stream(
     raw_url: &str,
     base_headers: &[(String, String)],
 ) -> Result<ResolvedStream> {
+    if let Some(channel_id) = crate::live::crtv_channel_id(raw_url) {
+        let (url, extra_headers) = crate::live::crtv_channel_stream(http, channel_id).await?;
+        let headers = merge_headers(base_headers, &extra_headers);
+        return Ok(ResolvedStream {
+            url,
+            headers,
+            dash: false,
+        });
+    }
     if let Some(channel_id) = crate::live::yacine_channel_id(raw_url) {
         let stream = crate::live::yacine_channel_stream(http, channel_id).await?;
         if !crate::live::yacine_stream_has_video(http, &stream).await {
@@ -1740,6 +1767,39 @@ fn with_yacine_source(
     sources
 }
 
+fn crtv_official_channel_id(channel: &LiveTvChannel) -> Option<&'static str> {
+    let raw = if !channel.iptv_org_id.trim().is_empty() {
+        channel.iptv_org_id.as_str()
+    } else {
+        channel.id.as_str()
+    };
+    let base = raw
+        .split('@')
+        .next()
+        .unwrap_or(raw)
+        .trim()
+        .to_ascii_lowercase();
+    let base = base.strip_prefix("iptv:").unwrap_or(&base);
+    match base {
+        "crtv.cm" => Some("50004"),
+        "crtvnews.cm" => Some("50005"),
+        "crtvsportsandentertainment.cm" => Some("50006"),
+        _ => None,
+    }
+}
+
+fn crtv_marker_source(channel_id: &str) -> LiveTvSource {
+    LiveTvSource {
+        label: "CRTV Officiel".to_string(),
+        url: format!("crtv://channel/{channel_id}"),
+        ua: String::new(),
+        referer: String::new(),
+        cookies: String::new(),
+        clear_key_id: String::new(),
+        clear_key_val: String::new(),
+    }
+}
+
 async fn runtime_sources(http: &Arc<dyn HttpClient>, channel: &LiveTvChannel) -> Vec<LiveTvSource> {
     if is_qatar_bein_channel(channel) {
         if channel
@@ -1766,7 +1826,17 @@ async fn runtime_sources(http: &Arc<dyn HttpClient>, channel: &LiveTvChannel) ->
             _ => return channel.sources.clone(),
         }
     }
-    channel.sources.clone()
+    let mut sources = channel.sources.clone();
+    if let Some(id) = crtv_official_channel_id(channel) {
+        let marker = crtv_marker_source(id);
+        if !sources
+            .iter()
+            .any(|source| source.url.trim() == marker.url.trim())
+        {
+            sources.push(marker);
+        }
+    }
+    sources
 }
 
 type Probed = (LiveTvSource, Vec<u32>, String);
@@ -1933,6 +2003,46 @@ mod tests {
         assert!(is_qatar_bein_channel(&channel("beIN ENGLISH 1", "beIN ENGLISH 1", "qa")));
         assert!(!is_qatar_bein_channel(&channel("fr", "beIN Sports MAX 4 France", "fr")));
         assert!(!is_qatar_bein_channel(&channel("other", "France 24", "qa")));
+    }
+
+    #[test]
+    fn crtv_channels_get_the_official_source() {
+        let channel = |id: &str, iptv_org_id: &str| LiveTvChannel {
+            id: id.into(),
+            name: id.into(),
+            category: String::new(),
+            logo: String::new(),
+            origin: "cm".into(),
+            network: String::new(),
+            network_logo: String::new(),
+            ua: String::new(),
+            referer: String::new(),
+            epg_id: String::new(),
+            iptv_org_id: iptv_org_id.into(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+            is_radio: false,
+            sources: Vec::new(),
+        };
+        assert_eq!(
+            crtv_official_channel_id(&channel("iptv:crtv.cm", "crtv.cm@SD")),
+            Some("50004")
+        );
+        assert_eq!(
+            crtv_official_channel_id(&channel("iptv:crtvnews.cm", "")),
+            Some("50005")
+        );
+        assert_eq!(
+            crtv_official_channel_id(&channel(
+                "iptv:crtvsportsandentertainment.cm",
+                "crtvsportsandentertainment.cm"
+            )),
+            Some("50006")
+        );
+        assert_eq!(crtv_official_channel_id(&channel("other", "other.cm")), None);
+        let marker = crtv_marker_source("50004");
+        assert_eq!(marker.url, "crtv://channel/50004");
+        assert_eq!(marker.label, "CRTV Officiel");
     }
 
     #[tokio::test]

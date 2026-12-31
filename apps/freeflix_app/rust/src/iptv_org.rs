@@ -20,39 +20,51 @@ use crate::api::live_tv::{LiveTvCatalogue, LiveTvChannel, LiveTvSource};
 use crate::reezn_live::{tag_attribute, unsupported_drm_url};
 
 const PLAYLIST_URL: &str = "https://iptv-org.github.io/iptv/index.m3u";
+const CAMEROON_URL: &str =
+    "https://raw.githubusercontent.com/cgyegcvcecvoc/PremiumTV/main/playlists/countries/Cameroon.m3u";
 const CACHE_FILE: &str = "live_tv_iptv_org.m3u";
+const CAMEROON_CACHE_FILE: &str = "live_tv_cameroon.m3u";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const CHANNEL_PREFIX: &str = "iptv:";
 
-/// Download the current iptv-org index playlist.
-pub(crate) async fn fetch(http: &Arc<dyn HttpClient>) -> Result<String> {
+async fn fetch_playlist(http: &Arc<dyn HttpClient>, url: &str, name: &str) -> Result<String> {
     let response = tokio::time::timeout(
         FETCH_TIMEOUT,
         http.get_with_headers(
-            PLAYLIST_URL,
+            url,
             &[("Accept", "application/x-mpegURL,text/plain,*/*")],
         ),
     )
     .await
-    .map_err(|_| anyhow!("iptv-org: délai dépassé"))?
-    .map_err(|error| anyhow!("iptv-org: {error}"))?;
+    .map_err(|_| anyhow!("{name}: délai dépassé"))?
+    .map_err(|error| anyhow!("{name}: {error}"))?;
     if response.status != 200 {
-        bail!("iptv-org: HTTP {}", response.status);
+        bail!("{name}: HTTP {}", response.status);
     }
     if !response.body.contains("#EXTM3U") || !response.body.contains("#EXTINF") {
-        bail!("iptv-org: playlist invalide");
+        bail!("{name}: playlist invalide");
     }
     Ok(response.body)
 }
 
-fn cache_path() -> Option<PathBuf> {
-    let directory = crate::api::state::state_dir().ok()?;
-    Some(directory.join(CACHE_FILE))
+/// Download the current iptv-org index playlist.
+pub(crate) async fn fetch(http: &Arc<dyn HttpClient>) -> Result<String> {
+    fetch_playlist(http, PLAYLIST_URL, "iptv-org").await
 }
 
-/// Keep the raw playlist so the next launch works without the network.
-pub(crate) fn write_cache(body: &str) -> Result<()> {
-    let Some(path) = cache_path() else {
+/// Download the maintained Cameroon playlist, which refreshes the streams of
+/// local channels (CRTV, Balafon, CAM 10, PLEX, Play…) that iptv-org misses.
+pub(crate) async fn fetch_cameroon(http: &Arc<dyn HttpClient>) -> Result<String> {
+    fetch_playlist(http, CAMEROON_URL, "PremiumTV Cameroun").await
+}
+
+fn cache_path(file: &str) -> Option<PathBuf> {
+    let directory = crate::api::state::state_dir().ok()?;
+    Some(directory.join(file))
+}
+
+fn write_playlist_cache(file: &str, body: &str) -> Result<()> {
+    let Some(path) = cache_path(file) else {
         return Ok(());
     };
     if let Some(parent) = path.parent() {
@@ -64,10 +76,27 @@ pub(crate) fn write_cache(body: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read_cache() -> Option<String> {
-    let path = cache_path()?;
+fn read_playlist_cache(file: &str) -> Option<String> {
+    let path = cache_path(file)?;
     let body = fs::read_to_string(&path).ok()?;
     (body.contains("#EXTM3U") && body.contains("#EXTINF")).then_some(body)
+}
+
+/// Keep the raw playlist so the next launch works without the network.
+pub(crate) fn write_cache(body: &str) -> Result<()> {
+    write_playlist_cache(CACHE_FILE, body)
+}
+
+pub(crate) fn read_cache() -> Option<String> {
+    read_playlist_cache(CACHE_FILE)
+}
+
+pub(crate) fn write_cameroon_cache(body: &str) -> Result<()> {
+    write_playlist_cache(CAMEROON_CACHE_FILE, body)
+}
+
+pub(crate) fn read_cameroon_cache() -> Option<String> {
+    read_playlist_cache(CAMEROON_CACHE_FILE)
 }
 
 fn tag_value<'a>(tag: &'a str, names: &[&str]) -> Option<&'a str> {
@@ -1682,6 +1711,50 @@ mod tests {
         assert!(unsupported_drm_url("https://fastlyrwb-live.cdn.intigral-ott.net/bpk-tv/DCF/wv-pr/manifest.mpd"));
         assert!(unsupported_drm_url("https://cdn.example/live/cbcs/manifest.mpd"));
         assert!(unsupported_drm_url("https://cdn.example/live/manifest.mpd?enc=cbcs"));
+    }
+
+    #[test]
+    fn cameroon_playlist_refreshes_known_channels_and_adds_new_ones() {
+        let mut catalogue = empty_catalogue();
+        catalogue.channels.push(channel(
+            "iptv:crtvsportsandentertainment.cm",
+            "CRTV Sports and Entertainment SD",
+            "cm",
+            "crtvsportsandentertainment.cm@SD",
+            &["https://old.example/crtv.m3u8"],
+        ));
+        let playlist = concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-id=\"CRTVSportsandEntertainment.cm@SD\" group-title=\"Sports\",CRTV Sports and Entertainment SD\n",
+            "#EXTVLCOPT:http-referrer=https://crtv.cm/live/crtv-sport\n",
+            "https://new.example/crtv.m3u8\n",
+            "#EXTINF:-1 tvg-id=\"NewCamTV.cm@SD\" group-title=\"News\",New Cam TV\n",
+            "https://new.example/newcam.m3u8\n",
+        );
+        merge_into(&mut catalogue, playlist);
+        let crtv = catalogue
+            .channels
+            .iter()
+            .find(|channel| channel.id == "iptv:crtvsportsandentertainment.cm")
+            .unwrap();
+        assert_eq!(crtv.sources.len(), 2);
+        let added = crtv
+            .sources
+            .iter()
+            .find(|source| source.url == "https://new.example/crtv.m3u8")
+            .unwrap();
+        assert_eq!(added.referer, "https://crtv.cm/live/crtv-sport");
+        let new_channel = catalogue
+            .channels
+            .iter()
+            .find(|channel| channel.id == "iptv:newcamtv.cm")
+            .expect("new Cameroon channel");
+        assert_eq!(new_channel.origin, "cm");
+        let count = catalogue.channels.len();
+        let sources = catalogue.channels.iter().map(|c| c.sources.len()).sum::<usize>();
+        merge_into(&mut catalogue, playlist);
+        assert_eq!(catalogue.channels.len(), count);
+        assert_eq!(catalogue.channels.iter().map(|c| c.sources.len()).sum::<usize>(), sources);
     }
 
     #[tokio::test]
