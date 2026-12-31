@@ -9,15 +9,19 @@ import android.Manifest
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
@@ -26,6 +30,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -40,6 +45,25 @@ class MainActivity : FlutterActivity() {
     private var network: ConnectivityManager.NetworkCallback? = null
     private var pages: MethodChannel? = null
     private var page = ""
+    private var tvVideo: TvVideo? = null
+
+    /** Boxes and sticks do not all name themselves in the same way. */
+    private fun television(): Boolean {
+        val modes = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        return modes?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Seen through the interface until the first page is drawn.
+        if (television()) window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+    }
+
+    /** On a television the video is under the interface, see [TvVideo]. */
+    override fun getTransparencyMode(): TransparencyMode =
+        if (television()) TransparencyMode.transparent else super.getTransparencyMode()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -82,11 +106,12 @@ class MainActivity : FlutterActivity() {
                         Reminders.plan(this, call.arguments as String)
                         result.success(null)
                     }
-                    "tv" -> result.success(
-                        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
-                    )
+                    "tv" -> result.success(television())
                     "matchScreen" -> {
-                        matchScreen((call.arguments as Number).toFloat())
+                        matchScreen(
+                            call.argument<Double>("rate")?.toFloat() ?: 0f,
+                            call.argument<Boolean>("exact") == true,
+                        )
                         result.success(null)
                     }
                     "screenRate" -> result.success(shownOn()?.refreshRate?.toDouble())
@@ -110,6 +135,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        if (television()) {
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VIDEO_CHANNEL).apply {
+                val video = TvVideo(this@MainActivity, this)
+                setMethodCallHandler(video::answer)
+                tvVideo = video
+            }
+        }
         page = askedPage(intent)
         pages = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PAGE_CHANNEL).apply {
             setMethodCallHandler { call, result ->
@@ -176,9 +208,11 @@ class MainActivity : FlutterActivity() {
      * A video of 25 pictures a second on a screen that shows 60 holds some of
      * them longer than others, and seems to stumble. At 50, each one stays as
      * long as the next. Only a whole number of times, twice at least: the
-     * buttons drawn over the video follow the same rhythm. 0 goes back.
+     * buttons drawn over the video follow the same rhythm. With [exact], once is
+     * enough when the screen has nothing better: many only have 24 for a film.
+     * 0 goes back.
      */
-    private fun matchScreen(rate: Float) {
+    private fun matchScreen(rate: Float, exact: Boolean) {
         val screen = shownOn() ?: return
         val now = screen.mode
         if (rate < 10f) {
@@ -191,10 +225,13 @@ class MainActivity : FlutterActivity() {
             return shown >= 47f && times >= 1 && Math.abs(shown / times - rate) < rate * 0.002f
         }
         if (fits(now.refreshRate)) return
-        val best = screen.supportedModes
+        val modes = screen.supportedModes
             .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
-            .filter { fits(it.refreshRate) }
-            .minByOrNull { it.refreshRate } ?: return
+        val best = modes.filter { fits(it.refreshRate) }.minByOrNull { it.refreshRate }
+            ?: modes.filter { exact && Math.abs(it.refreshRate - rate) < rate * 0.002f }
+                .minByOrNull { Math.abs(it.refreshRate - rate) }
+            ?: return
+        if (best.modeId == now.modeId) return
         if (usualMode == 0) usualMode = now.modeId
         prefer(best.modeId)
     }
@@ -461,6 +498,8 @@ class MainActivity : FlutterActivity() {
         toggleReceiver = null
         playback?.close()
         playback = null
+        tvVideo?.close()
+        tvVideo = null
         holdNetwork(false)
         network?.let {
             (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
@@ -577,6 +616,7 @@ class MainActivity : FlutterActivity() {
         const val NETWORK_CHANNEL = "app.freeflix/network"
         const val PAGE_CHANNEL = "app.freeflix/pages"
         const val PIP_CHANNEL = "app.freeflix/picture_in_picture"
+        const val VIDEO_CHANNEL = "app.freeflix/tv_video"
         const val TOGGLE = "app.freeflix.TOGGLE_PLAYBACK"
         const val STORAGE_REQUEST = 41
     }

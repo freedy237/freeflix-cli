@@ -140,6 +140,8 @@ const english = <String, String>{
       'The video stopped arriving. Check your connection, then try again.',
   'Connexion trop lente : passage en {0}p.':
       'Slow connection: switching to {0}p.',
+  'Vidéo trop lourde pour cette télé : passage en {0}p.':
+      'Video too heavy for this television: switching to {0}p.',
   'En direct, on ne peut ni avancer ni reculer.':
       'A live stream cannot be moved forward or back.',
   'Aucun épisode précédent.': 'No previous episode.',
@@ -1004,6 +1006,7 @@ const english = <String, String>{
   '{0} images perdues': '{0} pictures lost',
   'décodage par la puce ({0})': 'decoded by the chip ({0})',
   'décodage par le processeur': 'decoded by the processor',
+  'image directe à l’écran': 'picture straight to the screen',
   'Vider le cache': 'Clear the cache',
   'Vidéos': 'Videos',
   'Vérification impossible': 'Could not check',

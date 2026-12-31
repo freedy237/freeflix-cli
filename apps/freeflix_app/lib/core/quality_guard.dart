@@ -38,3 +38,43 @@ class QualityGuard {
     return true;
   }
 }
+
+/// Tells when a device cannot follow a video: pictures are thrown away again
+/// and again, though they all arrived.
+class PictureGuard {
+  static const _share = 0.08;
+
+  /// Beyond this, there is nothing to wait for.
+  static const _hopeless = 0.4;
+
+  /// The first calls after an opening or a jump, where it is normal.
+  static const _easy = 3;
+
+  int? _lost;
+  int _bad = 0;
+  int _calls = 0;
+
+  void reset() {
+    _lost = null;
+    _bad = 0;
+    _calls = 0;
+  }
+
+  /// [lost] pictures since the opening, [shown] expected since the last call;
+  /// true when two calls in a row were bad, or one very bad.
+  bool late(int lost, double shown) {
+    final before = _lost;
+    _lost = lost;
+    // Opened again: the count starts over.
+    if (before == null || lost < before || shown <= 0) return false;
+    if (_calls++ < _easy) return false;
+    final share = (lost - before) / shown;
+    if (share < _share) {
+      _bad = 0;
+      return false;
+    }
+    if (++_bad < 2 && share < _hopeless) return false;
+    _bad = 0;
+    return true;
+  }
+}

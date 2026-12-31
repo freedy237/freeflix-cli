@@ -50,6 +50,7 @@ import '../../core/start_quality.dart';
 import '../../core/segments.dart';
 import '../../core/series_memory.dart';
 import '../../core/stream_errors.dart';
+import '../../core/tv_video.dart';
 import '../../src/rust/api/downloads.dart';
 import '../../src/rust/api/anilist_sync.dart';
 import '../../src/rust/api/media.dart';
@@ -150,7 +151,9 @@ class _ResolvedPlayer {
 class _PlayerPageState extends State<PlayerPage>
     with WindowListener, WidgetsBindingObserver {
   late final Player _player;
-  late final VideoController _controller;
+  /// Null while a television shows the video by its own way, see [_tv].
+  VideoController? _controller;
+  TvVideo? _tv;
   StreamSubscription<String>? _errorSub;
   StreamSubscription<bool>? _completedSub;
   Timer? _advanceTimer;
@@ -588,10 +591,23 @@ class _PlayerPageState extends State<PlayerPage>
     ensurePlayer();
     watching.value = true;
     _player = Player(
-      configuration: const PlayerConfiguration(bufferSize: 64 * 1024 * 1024),
+      configuration: const PlayerConfiguration(
+        bufferSize: 64 * 1024 * 1024,
+        logLevel: _traceEnabled ? MPVLogLevel.v : MPVLogLevel.error,
+      ),
     );
-    _controller = VideoController(_player);
-    _cacheReady = _configureCache();
+    if (isTv && Platform.isAndroid) {
+      final tv = _tv = TvVideo(
+        _player,
+        isLive: () => _isLive,
+        onReopened: () => unawaited(_chooseAgain()),
+        trace: _trace,
+      );
+      _cacheReady = _configureCache().then((_) => _openTv(tv));
+    } else {
+      _controller = VideoController(_player);
+      _cacheReady = _configureCache();
+    }
     if (Platform.isAndroid) _followPictureInPicture();
     onSystemCommand = _obeySystem;
     _playingSub = _player.stream.playing.listen(_onPlaying);
@@ -637,6 +653,15 @@ class _PlayerPageState extends State<PlayerPage>
       unawaited(_loadFiles());
       _openDirect();
     }
+  }
+
+  /// The usual way when this television has no surface to give.
+  Future<void> _openTv(TvVideo tv) async {
+    if (await tv.open() || !mounted) return;
+    setState(() {
+      _tv = null;
+      _controller = VideoController(_player);
+    });
   }
 
   /// Mirror the CLI's mpv cache tuning : a long read-ahead kept on disk so a
@@ -2330,6 +2355,23 @@ class _PlayerPageState extends State<PlayerPage>
       unawaited(SeriesMemory.set(_series.$1, _series.$2, name, value));
 
   /// Sound chosen for the series, and the same loudness when wanted.
+  /// The television opened the video again in another way, see [TvVideo].
+  Future<void> _chooseAgain() async {
+    final token = _token;
+    try {
+      await _player.stream.tracks
+          .firstWhere((tracks) => tracks.audio.any((it) => it.language != null))
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      // Nothing to choose from.
+    }
+    // Those of a video that starts are chosen once it plays.
+    if (!mounted || token != _token || _trying || _switching) return;
+    final subtitle = _selectedSubtitle;
+    if (subtitle != null) await _loadSubtitle(subtitle);
+    await _restoreSound();
+  }
+
   Future<void> _restoreSound() async {
     await _evenVolume();
     final wanted = _remembered('audio');
@@ -2475,7 +2517,9 @@ class _PlayerPageState extends State<PlayerPage>
     if (platform is! NativePlayer) return;
     try {
       final rate = double.tryParse(await platform.getProperty('container-fps'));
-      if (mounted && rate != null) await matchScreen(rate);
+      if (mounted && rate != null) {
+        await matchScreen(rate, exact: _tv != null);
+      }
     } catch (_) {
       // The usual rhythm then.
     }
@@ -2509,6 +2553,7 @@ class _PlayerPageState extends State<PlayerPage>
       hardware
           ? tr('décodage par la puce ({0})', [decoder])
           : tr('décodage par le processeur'),
+      if (_tv?.direct ?? false) tr('image directe à l’écran'),
       if (await screenRate() case final rate?) '${rate.toStringAsFixed(1)} Hz',
     ].join(' · ');
   }
@@ -2561,7 +2606,7 @@ class _PlayerPageState extends State<PlayerPage>
   bool _keepQuality = false;
 
   /// The picture of a match keeps stopping: the next quality below.
-  Future<void> _lowerLive() async {
+  Future<void> _lowerLive({bool heavy = false}) async {
     final height = _choice?.height ?? 0;
     if (height == 0) return;
     await _exploreOthers();
@@ -2572,7 +2617,13 @@ class _PlayerPageState extends State<PlayerPage>
     ]..sort((a, b) => b.height.compareTo(a.height));
     if (lower.isEmpty) return;
     _message(
-      tr('Connexion trop lente : passage en {0}p.', [lower.first.height]),
+      heavy
+          ? tr('Vidéo trop lourde pour cette télé : passage en {0}p.', [
+              lower.first.height,
+            ])
+          : tr('Connexion trop lente : passage en {0}p.', [
+              lower.first.height,
+            ]),
     );
     await _selectChoice(lower.first, automatic: true);
   }
@@ -2614,6 +2665,7 @@ class _PlayerPageState extends State<PlayerPage>
     final still = !_player.state.playing && buffer == _countedBuffer;
     _countedBuffer = buffer;
     if (still) return;
+    if (isTv) unawaited(_watchPicture());
     final ahead = _player.state.buffer - _player.state.position;
     if (_player.state.playing &&
         !_switching &&
@@ -2627,6 +2679,56 @@ class _PlayerPageState extends State<PlayerPage>
       DataUsage.addVideo((speed ?? 0) * _usageStep.inSeconds);
     } catch (_) {
       // Only an indication.
+    }
+  }
+
+  final _pictures = PictureGuard();
+  DateTime? _pictured;
+
+  /// A television that cannot follow gets a lighter video, instead of one that
+  /// stumbles until the end.
+  Future<void> _watchPicture() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    final now = DateTime.now();
+    final since = _pictured;
+    _pictured = now;
+    if (!_player.state.playing ||
+        _player.state.buffering ||
+        _trying ||
+        _switching ||
+        !_hasPlayed) {
+      return _pictures.reset();
+    }
+    try {
+      await _tv?.check();
+      // After a jump or an opening, a few late pictures are normal.
+      if (since == null || now.isBefore(_settled)) return _pictures.reset();
+      final counts = [
+        for (final name in ['frame-drop-count', 'decoder-frame-drop-count'])
+          int.tryParse(await platform.getProperty(name)) ?? 0,
+      ];
+      final rate = double.tryParse(await platform.getProperty('container-fps'));
+      final seconds = now.difference(since).inMilliseconds / 1000;
+      final shown = (rate ?? 25).clamp(10, 60) * _player.state.rate * seconds;
+      if (!_pictures.late(counts[0] + counts[1], shown)) return;
+      _trace('late pictures ${counts.join('+')}');
+      // The processor decodes: first let it skip the finishing touches.
+      const finish = 'vd-lavc-skiploopfilter';
+      final decoder = await platform.getProperty('hwdec-current');
+      if (!decoder.startsWith('mediacodec') &&
+          await platform.getProperty(finish) != 'all') {
+        await platform.setProperty(finish, 'all');
+        await platform.setProperty('framedrop', 'decoder+vo');
+        return;
+      }
+      if (_isLive) {
+        if (!_keepQuality && !_recovering) unawaited(_lowerLive(heavy: true));
+      } else {
+        unawaited(_adapt(lower: true));
+      }
+    } catch (_) {
+      // Only a help.
     }
   }
 
@@ -2807,7 +2909,11 @@ class _PlayerPageState extends State<PlayerPage>
     }
     _completedSub?.cancel();
     _errorSub?.cancel();
-    if (!_playerReleased) _player.dispose();
+    if (!_playerReleased) {
+      // The surface goes last: mpv may still be writing on it.
+      final tv = _tv;
+      unawaited(_player.dispose().whenComplete(() => tv?.close()));
+    }
     _qualities.dispose();
     _exploring.dispose();
     super.dispose();
@@ -3802,8 +3908,13 @@ class _PlayerPageState extends State<PlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
+    final tv = _tv;
+    final waiting = _error != null || (_trying && !_hasPlayed);
+    final page = Scaffold(
+      // On a television the video is under the interface.
+      backgroundColor: tv != null && !waiting
+          ? Colors.transparent
+          : Colors.black,
       body: _castName != null && _error == null
           ? CastRemote(
               session: _cast,
@@ -3821,11 +3932,19 @@ class _PlayerPageState extends State<PlayerPage>
                   ? () => unawaited(_playPrevious())
                   : null,
             )
-          : _error != null || (_trying && !_hasPlayed)
+          : waiting
           ? _buildNonVideo()
+          : tv != null
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                _TvSubtitles(player: _player),
+                _PlayerOverlay(playerPage: this, videoState: null, mini: false),
+              ],
+            )
           : SizedBox.expand(
               child: Video(
-                controller: _controller,
+                controller: _controller!,
                 fit: BoxFit.contain,
                 pauseUponEnteringBackgroundMode: false,
                 subtitleViewConfiguration: SubtitleViewConfiguration(
@@ -3838,6 +3957,15 @@ class _PlayerPageState extends State<PlayerPage>
                 ),
               ),
             ),
+    );
+    // Opened alone, the video has nothing under it: going back would close the
+    // application while mpv still talks to it.
+    return PopScope(
+      canPop: context.canPop(),
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _back();
+      },
+      child: page,
     );
   }
 
@@ -4005,6 +4133,36 @@ TextStyle _subtitleStyle(double size) => TextStyle(
   ],
 );
 
+/// Subtitles over a video that is not drawn by Flutter, as in [Video].
+class _TvSubtitles extends StatelessWidget {
+  const _TvSubtitles({required this.player});
+
+  final Player player;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<String>>(
+    stream: player.stream.subtitle,
+    initialData: player.state.subtitle,
+    builder: (context, lines) {
+      final size = MediaQuery.sizeOf(context);
+      final share = (size.width * size.height / (1920 * 1080)).clamp(0.0, 1.0);
+      return Container(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        alignment: Alignment.bottomCenter,
+        child: Text(
+          [
+            for (final line in lines.data ?? const <String>[])
+              if (line.trim().isNotEmpty) line.trim(),
+          ].join('\n'),
+          style: _subtitleStyle(32),
+          textAlign: TextAlign.center,
+          textScaler: TextScaler.linear(math.sqrt(share)),
+        ),
+      );
+    },
+  );
+}
+
 /// Size and timing of the subtitles, for a file that is early or late.
 class _SubtitleTuning extends StatefulWidget {
   const _SubtitleTuning({required this.page});
@@ -4123,7 +4281,8 @@ class _PlayerOverlay extends StatefulWidget {
   });
 
   final _PlayerPageState playerPage;
-  final VideoState videoState;
+  /// Null on a television, always full screen.
+  final VideoState? videoState;
   final bool mini;
 
   @override
@@ -4574,7 +4733,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
 
   bool get _isFullscreen => widget.playerPage._supportsMiniWindow
       ? widget.playerPage._fullscreen
-      : widget.videoState.isFullscreen();
+      : widget.videoState?.isFullscreen() ?? false;
 
   Future<void> _handleBack() async {
     if (_isFullscreen) {
@@ -4588,7 +4747,7 @@ class _PlayerOverlayState extends State<_PlayerOverlay> {
     if (widget.playerPage._supportsMiniWindow) {
       await widget.playerPage._toggleFullscreen();
     } else {
-      await widget.videoState.toggleFullscreen();
+      await widget.videoState?.toggleFullscreen();
     }
     if (mounted) setState(() {});
   }

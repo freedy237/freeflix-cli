@@ -20,9 +20,10 @@ Future<void> readDevice() async {
 
 const _channel = MethodChannel('app.freeflix/platform');
 
-/// How mpv draws on a television, whose graphics chip is a small one. The
-/// picture goes to a surface of its own size: finer ways to resize it cost a
-/// lot and change nothing to it.
+/// How mpv draws on a television when the video chip does not do it by itself,
+/// see TvVideo. The graphics chip is a small one, and the picture goes to a
+/// surface of its own size: finer ways to resize it cost a lot and change
+/// nothing to it.
 const tvPicture = {
   'scale': 'bilinear',
   'dscale': 'bilinear',
@@ -40,10 +41,14 @@ const tvPicture = {
 };
 
 /// Choose the rhythm of the television for a video of [rate] pictures a second,
-/// or go back to the usual one with 0.
-Future<void> matchScreen(double rate) async {
+/// or go back to the usual one with 0. With [exact], a film may get a screen of
+/// 24 pictures a second: the buttons are then a little less smooth.
+Future<void> matchScreen(double rate, {bool exact = false}) async {
   try {
-    await _channel.invokeMethod<void>('matchScreen', rate);
+    await _channel.invokeMethod<void>('matchScreen', {
+      'rate': rate,
+      'exact': exact,
+    });
   } catch (_) {
     // The video plays at the usual rhythm.
   }

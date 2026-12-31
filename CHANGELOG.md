@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.5.2 — lecture TV Android plus fluide
+
+### FreeFlix CLI App
+
+- **Android TV** : la vidéo dispose de sa propre surface et le chip vidéo l’envoie directement à l’écran ; moins d’images perdues et une lecture plus fluide sur les téléviseurs.
+- **Fréquence d’écran** : le téléviseur peut passer sur la fréquence exacte du film (24 i/s) avec retour automatique à la normale.
+- **Robustesse** : si la sortie vidéo refuse le format ou si les images arrivent trop en retard, le lecteur bascule sur un autre rendu ou relance la lecture, en restaurant la piste audio et les sous-titres choisis.
+
+### FreeFlix CLI
+
+- **Démarrage** : le terminal s’ouvre correctement sur Python 3.9.
+- **Cache Windows** : les fichiers temporaires du cache ne restent plus derrière eux.
+
 ## 3.5.1 — publication 3.5 rétablie
 
 ### FreeFlix CLI
