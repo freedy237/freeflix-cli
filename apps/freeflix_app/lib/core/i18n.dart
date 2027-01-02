@@ -171,12 +171,16 @@ const english = <String, String>{
       'Connection lost. Try again: the download goes on where it stopped.',
   'FreeFlix se ferme, puis se rouvre tout seul.':
       'FreeFlix closes, then opens again by itself.',
+  'FreeFlix se ferme pour se mettre à jour. Rouvre-le ensuite depuis l’accueil de la télé.':
+      'FreeFlix closes to update itself. Then open it again from the home screen of the television.',
   'FreeFlix se ferme pour se mettre à jour. Une notification permet de le rouvrir.':
       'FreeFlix closes to update itself. A notification opens it again.',
   'Installer et redémarrer': 'Install and restart',
   'Installation en cours…': 'Installing…',
   'La mise à jour est prête. Installe-la quand tu veux.':
       'The update is ready. Install it whenever you like.',
+  'Dans les paramètres de la télé, cherche « Sources inconnues » (Applications, puis Sécurité et restrictions) et active FreeFlix CLI App. Reviens ensuite ici et appuie encore sur le bouton.':
+      'In the settings of the television, look for "Unknown sources" (Apps, then Security and restrictions) and turn on FreeFlix CLI App. Then come back here and press the button again.',
   'Autorise FreeFlix CLI App à installer des applications, puis reviens ici : la suite se fait toute seule.': 'Allow FreeFlix CLI App to install applications, then come back here: the rest happens by itself.',
   'La source met trop de temps à répondre. Réessaie dans un instant.':
       'The source is taking too long to answer. Try again in a moment.',
@@ -659,8 +663,19 @@ const english = <String, String>{
   '{0} ne répond pas : retour à la qualité précédente.':
       '{0} does not answer: back to the previous quality.',
   'Changement…': 'Switching…',
-  'La meilleure qualité du lecteur en cours':
-      'Best quality of the current player',
+  'S’adapte à ta connexion, sans coupure':
+      'Follows your connection, without a cut',
+  'Connexion perdue. La vidéo reprendra toute seule.':
+      'Connection lost. The video will go on by itself.',
+  'Reconnexion… La vidéo reprendra toute seule.':
+      'Reconnecting… The video will resume by itself.',
+  'Connexion lente · {0} Mb/s': 'Slow connection · {0} Mb/s',
+  'Connexion meilleure : retour en {0}p.':
+      'Better connection: back to {0}p.',
+  'Ta connexion ne suit pas en {0}p. Choisis « Automatique » dans les qualités.':
+      'Your connection cannot keep up in {0}p. Choose “Automatic” in the qualities.',
+  'Pas de connexion. La vidéo repartira toute seule dès qu’elle revient.':
+      'No connection. The video will start by itself as soon as it is back.',
   'Active « Image dans l’image » pour FreeFlix CLI App dans les réglages du téléphone.': 'Turn on “Picture-in-picture” for FreeFlix CLI App in the phone settings.',
   'Glisse à gauche : luminosité. À droite : volume. De côté : avancer.':
       'Slide on the left: brightness. On the right: volume. Sideways: seek.',
@@ -769,6 +784,7 @@ const english = <String, String>{
   'Voir': 'View',
   'Recherche d’un lecteur…': 'Looking for a player…',
   'Recommandé : {0}': 'Recommended: {0}',
+  'Autre source : {0}': 'Other source: {0}',
   'Connexion et téléchargements': 'Connection and downloads',
   'Économiser les données': 'Save data',
   'Lecture en 480p au départ, et peu de vidéo chargée d’avance.':
@@ -1007,6 +1023,7 @@ const english = <String, String>{
   'décodage par la puce ({0})': 'decoded by the chip ({0})',
   'décodage par le processeur': 'decoded by the processor',
   'image directe à l’écran': 'picture straight to the screen',
+  'son {0}, écart {1} ms': 'sound {0}, gap {1} ms',
   'Vider le cache': 'Clear the cache',
   'Vidéos': 'Videos',
   'Vérification impossible': 'Could not check',
@@ -1132,4 +1149,5 @@ const english = <String, String>{
   'Résumé': 'Recap',
   'Générique': 'Credits',
   'Cette liste': 'This list',
+  '{0} à {1}': '{0} to {1}',
 };

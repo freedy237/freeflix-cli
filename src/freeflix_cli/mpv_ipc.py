@@ -256,7 +256,12 @@ class PlaybackMonitor:
     def finished_naturally(self) -> bool:
         """True if mpv reached end-of-file (as opposed to the user quitting)."""
         if self.end_reason == "eof":
-            return True
+            # A lost connection also ends the file, far from its end. The
+            # position is at most one round old.
+            if self.last_pos is None or not self.last_dur:
+                return True
+            left = self.last_dur - self.last_pos
+            return left <= 60 + self.poll or self.last_pos / self.last_dur >= 0.90
         # Fallback : some builds don't emit end-file ; treat "watched to ~the
         # end" as finished so auto-next still works.
         if (self.last_pos is not None and self.last_dur and self.last_dur > 0

@@ -139,6 +139,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   void dispose() {
     _lookAheadTimer?.cancel();
     _downloadTimer?.cancel();
+    _matchTimer?.cancel();
     _downloads.dispose();
     _episodeSearch.dispose();
     _mainFocus.dispose();
@@ -150,6 +151,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   HistoryEntry? _lastWatched;
   Map<String, ResumeInfo> _progress = const {};
   late MatchDetails _match;
+  Timer? _matchTimer;
+  bool _matchRefreshing = false;
 
   @override
   void initState() {
@@ -157,6 +160,27 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     _match = widget.match;
     if (widget.kind == 'live' && _match.isEmpty) {
       unawaited(_findMatchDetails());
+    }
+    if (widget.kind == 'live') {
+      // A match on air moves: its score is looked at again while it is shown.
+      _matchTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+        if (!_match.hasTeams) return;
+        final now = DateTime.now();
+        if (_match.isOver(now)) {
+          // The match is over: the score leaves the page.
+          _matchTimer?.cancel();
+          _matchTimer = null;
+          setState(() {});
+          return;
+        }
+        if (_match.isUpcoming(now)) {
+          // The kick-off turns it into a live match to follow.
+          setState(() {});
+          return;
+        }
+        unawaited(_refreshMatchDetails());
+      });
     }
     if (widget.kind != 'live') _followDownloads();
     _load();
@@ -388,40 +412,15 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
   /// Opened from the home rail, where a live card only carries one logo:
   /// look the event up in the schedule so its detail page gets both teams.
   Future<void> _findMatchDetails() async {
-    Future<MatchDetails?> lookup(bool cached) async {
-      final matches = await sportMatches(cached: cached)
-          .timeout(Duration(seconds: cached ? 3 : 10));
-      final wanted = _url.split(',').where((part) => part.isNotEmpty).toSet();
-      SportMatch? found;
-      for (final match in matches) {
-        final ids = match.url.split(',').where((part) => part.isNotEmpty);
-        if (match.url == _url || ids.any(wanted.contains)) {
-          found = match;
-          break;
-        }
-      }
-      if (found == null) return null;
-      return MatchDetails(
-        homeTeam: found.home,
-        awayTeam: found.away,
-        homeLogo: found.homeLogo,
-        awayLogo: found.awayLogo,
-        championship: found.championship,
-        channels: found.channels.join(' · '),
-        start: found.start,
-        end: found.end,
-      );
-    }
-
     MatchDetails? found;
     try {
-      found = await lookup(true);
+      found = await _lookupMatch(true);
     } catch (_) {
       // The network can still answer.
     }
     if (found == null) {
       try {
-        found = await lookup(false);
+        found = await _lookupMatch(false);
       } catch (_) {
         return;
       }
@@ -429,6 +428,49 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     final match = found;
     if (!mounted || match == null || !_match.isEmpty) return;
     setState(() => _match = match);
+  }
+
+  /// The match of the schedule that this page shows, found by its address.
+  Future<MatchDetails?> _lookupMatch(bool cached) async {
+    final matches = await sportMatches(cached: cached)
+        .timeout(Duration(seconds: cached ? 3 : 10));
+    final wanted = _url.split(',').where((part) => part.isNotEmpty).toSet();
+    SportMatch? found;
+    for (final match in matches) {
+      final ids = match.url.split(',').where((part) => part.isNotEmpty);
+      if (match.url == _url || ids.any(wanted.contains)) {
+        found = match;
+        break;
+      }
+    }
+    if (found == null) return null;
+    return MatchDetails(
+      homeTeam: found.home,
+      awayTeam: found.away,
+      homeLogo: found.homeLogo,
+      awayLogo: found.awayLogo,
+      championship: found.championship,
+      channels: found.channels.join(' · '),
+      start: found.start,
+      end: found.end,
+      homeScore: found.homeScore,
+      awayScore: found.awayScore,
+    );
+  }
+
+  /// The score of the match on air is given again as the page stays open.
+  Future<void> _refreshMatchDetails() async {
+    if (_matchRefreshing) return;
+    _matchRefreshing = true;
+    try {
+      final found = await _lookupMatch(false);
+      if (!mounted || found == null) return;
+      setState(() => _match = found);
+    } catch (_) {
+      // The last score stays on screen.
+    } finally {
+      _matchRefreshing = false;
+    }
   }
 
   static bool _isEmpty(MediaDetail detail) =>
@@ -1403,6 +1445,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       source,
       first,
       chosen == 0 ? StartQuality.of(source, first.name, 1080) : chosen,
+      rate: chosen == 0 ? StartQuality.rate() : 0,
       // As the player does: a few seconds before, to find the thread again.
       start: place > 30 ? place - 5 : 0,
     ).ignore();
@@ -2304,6 +2347,62 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
       _snack(tr('Aucun flux disponible pour cette chaîne.'));
       return;
     }
+    // A channel served by both beIN MENA and YacineTV shows one group per
+    // source: the first one is the recommended source, put forward by Rust.
+    final groups = <String, List<int>>{};
+    for (final index in places) {
+      groups
+          .putIfAbsent(sourceOfPlayer(players[index].name), () => [])
+          .add(index);
+    }
+    final hasSource = groups.keys.any((source) => source.isNotEmpty);
+    final recommended = groups.keys.firstWhere(
+      (source) => source.isNotEmpty,
+      orElse: () => '',
+    );
+    List<Widget> qualityTiles(BuildContext sheetContext) {
+      final tiles = <Widget>[];
+      for (final entry in groups.entries) {
+        final source = entry.key;
+        final indices = entry.value;
+        if (hasSource && source.isNotEmpty) {
+          tiles.add(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: Text(
+                source == recommended
+                    ? tr('Recommandé : {0}', [source])
+                    : tr('Autre source : {0}', [source]),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: source == recommended
+                      ? Look.accent
+                      : AppColors.muted,
+                ),
+              ),
+            ),
+          );
+        }
+        for (final index in indices) {
+          tiles.add(
+            ListTile(
+              autofocus: index == places.first,
+              leading: const Icon(Icons.play_arrow_rounded),
+              title: Text(
+                hasSource
+                    ? qualityOfPlayer(players[index].name)
+                    : players[index].name,
+              ),
+              subtitle: Text(
+                aboutQuality(heightInName(players[index].name)),
+              ),
+              onTap: () => Navigator.pop(sheetContext, index),
+            ),
+          );
+        }
+      }
+      return tiles;
+    }
+
     final chosen = await showModalBottomSheet<int>(
       context: context,
       backgroundColor: Look.surface,
@@ -2322,16 +2421,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
-              for (final index in places)
-                ListTile(
-                  autofocus: index == places.first,
-                  leading: const Icon(Icons.play_arrow_rounded),
-                  title: Text(players[index].name),
-                  subtitle: Text(
-                    aboutQuality(heightInName(players[index].name)),
-                  ),
-                  onTap: () => Navigator.pop(sheetContext, index),
-                ),
+              ...qualityTiles(sheetContext),
             ],
           ),
         ),
@@ -2372,6 +2462,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
           end: _match.end,
           source: _source,
           url: _url,
+          homeScore: _match.homeScore,
+          awayScore: _match.awayScore,
         ),
       ),
       now: DateTime.now(),

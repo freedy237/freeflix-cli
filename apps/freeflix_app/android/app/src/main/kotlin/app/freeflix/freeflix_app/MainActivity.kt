@@ -1,10 +1,5 @@
 package app.freeflix.freeflix_app
 
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.Uri
-import android.net.wifi.WifiManager
 import android.Manifest
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -20,11 +15,17 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.util.Rational
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -46,6 +47,7 @@ class MainActivity : FlutterActivity() {
     private var pages: MethodChannel? = null
     private var page = ""
     private var tvVideo: TvVideo? = null
+    private var allowanceAsked = false
 
     /** Boxes and sticks do not all name themselves in the same way. */
     private fun television(): Boolean {
@@ -524,37 +526,59 @@ class MainActivity : FlutterActivity() {
         packageManager.canRequestPackageInstalls()
 
     private fun install(update: File): Boolean {
-        if (!mayInstall()) {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:$packageName"),
-                ),
-            )
+        // Without any page to allow it, the installer of Android asks by itself.
+        // Asked once: a second press goes on, whatever that page could do.
+        if (!mayInstall() && !allowanceAsked && askToInstall()) {
+            allowanceAsked = true
             return false
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        // Some televisions have no installer to open: the other way remains.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || !openInstaller(update)) {
             Updates.install(applicationContext, update) { runOnUiThread { openInstaller(update) } }
-        } else {
-            openInstaller(update)
         }
         return true
     }
 
+    /**
+     * The page where the viewer allows it. Many televisions do not have the one
+     * of a single application, and some have none but their first page.
+     */
+    private fun askToInstall(): Boolean {
+        val pages = mutableListOf(Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val sources = Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
+            pages.add(0, Intent(sources, Uri.parse("package:$packageName")))
+            pages.add(1, Intent(sources))
+        }
+        return pages.any(::opens)
+    }
+
+    private fun opens(page: Intent): Boolean = try {
+        startActivity(page)
+        true
+    } catch (error: RuntimeException) {
+        // Not there, or kept for the system.
+        Log.w("FreeFlix", "No page for " + page.action, error)
+        false
+    }
+
     /** The screens of Android, which end with a button that opens the new one. */
-    private fun openInstaller(update: File) {
+    private fun openInstaller(update: File): Boolean {
         val address = FileProvider.getUriForFile(this, "$packageName.files", update)
-        startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(address, "application/vnd.android.package-archive")
-                .addFlags(
-                    // In a window of its own: Android closes this application to
-                    // replace it, and would close the installer with it.
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TASK,
-                ),
-        )
+        @Suppress("DEPRECATION")
+        return listOf(Intent.ACTION_VIEW, Intent.ACTION_INSTALL_PACKAGE).any { action ->
+            opens(
+                Intent(action)
+                    .setDataAndType(address, "application/vnd.android.package-archive")
+                    .addFlags(
+                        // In a window of its own: Android closes this application to
+                        // replace it, and would close the installer with it.
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                    ),
+            )
+        }
     }
 
     /** Memory of the phone in bytes, halved when Android calls it short of it. */

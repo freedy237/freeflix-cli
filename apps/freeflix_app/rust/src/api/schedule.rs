@@ -58,6 +58,9 @@ pub struct SportMatch {
     /// Address for the detail page: the match id for FreeFlix Sports, every
     /// broadcast event id for Live TV.
     pub url: String,
+    /// Score of a match on air, -1 when it is not on air or not known yet.
+    pub home_score: i32,
+    pub away_score: i32,
 }
 
 /// `cached`: what was last seen, without any network access.
@@ -96,13 +99,17 @@ pub async fn sport_matches(cached: bool) -> Result<Vec<SportMatch>> {
         }
         guide_matches()
     });
-    with_guide(others, guide)
+    let mut matches = with_guide(others, guide)?;
+    crate::sport_scores::apply(&mut matches, cached).await;
+    Ok(matches)
 }
 
 /// For the home page, which does not wait long.
 pub(crate) async fn known_matches() -> Result<Vec<SportMatch>> {
     let (others, ()) = futures::join!(announced(false), refresh_guide(5));
-    with_guide(others, guide_matches())
+    let mut matches = with_guide(others, guide_matches())?;
+    crate::sport_scores::apply(&mut matches, false).await;
+    Ok(matches)
 }
 
 fn with_guide(others: Result<Vec<SportMatch>>, guide: Vec<SportMatch>) -> Result<Vec<SportMatch>> {
@@ -165,6 +172,8 @@ fn guide_matches() -> Vec<SportMatch> {
             start: one.start,
             end: one.end,
             source: GUIDE_SOURCE.to_string(),
+            home_score: -1,
+            away_score: -1,
         })
         .collect()
 }
@@ -356,6 +365,8 @@ async fn freeflix_sport_matches(
                 end: entry.start + crate::reezn_sports::MATCH_DURATION,
                 source: "FreeFlix Sports".to_string(),
                 url: entry.id,
+                home_score: -1,
+                away_score: -1,
             })
         })
         .collect();
@@ -433,6 +444,8 @@ fn merge_broadcasts(mut events: Vec<LiveEvent>) -> Vec<SportMatch> {
                 end: event.end,
                 source: "Live TV".to_string(),
                 url: event.id,
+                home_score: -1,
+                away_score: -1,
             });
             continue;
         };
@@ -572,6 +585,8 @@ mod tests {
             end: start + 7_200,
             source: source.into(),
             url: home.into(),
+            home_score: -1,
+            away_score: -1,
         };
         let guide = || vec![one(GUIDE_SOURCE, "Crystal Palace", "Arsenal", "Canal+ Foot", 1_000)];
         let others = vec![

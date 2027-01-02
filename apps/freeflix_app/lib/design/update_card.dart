@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/anilist_link.dart' show openInBrowser;
 import '../core/demo.dart';
+import '../core/device.dart';
 import '../core/i18n.dart';
 import '../core/updates.dart';
 import '../src/rust/api/remote.dart';
@@ -152,11 +153,13 @@ class HomeUpdate extends StatelessWidget {
         child: UpdateActions(
           update: update,
           more: [
-            TextButton(
-              style: _small,
-              onPressed: () => unawaited(openInBrowser(update.page)),
-              child: Text(tr('Voir les nouveautés')),
-            ),
+            // A television seldom has a browser.
+            if (!isTv)
+              TextButton(
+                style: _small,
+                onPressed: () => unawaited(openInBrowser(update.page)),
+                child: Text(tr('Voir les nouveautés')),
+              ),
             if (const {
               UpdatePhase.idle,
               UpdatePhase.warned,
@@ -179,11 +182,13 @@ class HomeUpdate extends StatelessWidget {
       child: Wrap(
         spacing: 10,
         children: [
-          TextButton(
-            style: _small,
-            onPressed: () => unawaited(openInBrowser('$_news$appVersionLabel')),
-            child: Text(tr('Voir les nouveautés')),
-          ),
+          if (!isTv)
+            TextButton(
+              style: _small,
+              onPressed: () =>
+                  unawaited(openInBrowser('$_news$appVersionLabel')),
+              child: Text(tr('Voir les nouveautés')),
+            ),
           TextButton(
             style: _small,
             onPressed: () => justUpdated.value = false,

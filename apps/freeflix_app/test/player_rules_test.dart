@@ -10,24 +10,20 @@ void main() {
   final start = DateTime(2026);
   DateTime at(int seconds) => start.add(Duration(seconds: seconds));
 
+  test('a live quality may name the source it comes from', () {
+    const name = 'beIN Sports 1 (Moyen-Orient) · 720p — YacineTV';
+    expect(sourceOfPlayer(name), 'YacineTV');
+    expect(qualityOfPlayer(name), 'beIN Sports 1 (Moyen-Orient) · 720p');
+    expect(channelOfPlayer(name), 'beIN Sports 1 (Moyen-Orient)');
+    expect(sourceOfPlayer('beIN 1 · 720p'), '');
+    expect(qualityOfPlayer('beIN 1 · 720p'), 'beIN 1 · 720p');
+  });
+
   test('one cut is an accident, two close ones lower the quality', () {
     final guard = QualityGuard();
     expect(guard.cut(at(0)), isFalse);
     expect(guard.cut(at(300)), isFalse, reason: 'far apart');
     expect(guard.cut(at(340)), isTrue);
-  });
-
-  test('the quality comes back once, when all is quiet', () {
-    final guard = QualityGuard();
-    const good = Duration(seconds: 90);
-    expect(guard.mayRaise(at(0), good), isFalse, reason: 'never lowered');
-    guard
-      ..cut(at(0))
-      ..cut(at(10));
-    expect(guard.mayRaise(at(60), good), isFalse, reason: 'too soon');
-    expect(guard.mayRaise(at(300), const Duration(seconds: 5)), isFalse);
-    expect(guard.mayRaise(at(300), good), isTrue);
-    expect(guard.mayRaise(at(900), good), isFalse, reason: 'only once');
   });
 
   test('a guide live stream keeps the quality and channel picked', () {

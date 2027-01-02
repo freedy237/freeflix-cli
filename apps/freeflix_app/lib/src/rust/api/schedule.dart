@@ -105,6 +105,10 @@ class SportMatch {
   /// broadcast event id for Live TV.
   final String url;
 
+  /// Score of a match on air, -1 when it is not on air or not known yet.
+  final int homeScore;
+  final int awayScore;
+
   const SportMatch({
     required this.home,
     required this.away,
@@ -116,6 +120,8 @@ class SportMatch {
     required this.end,
     required this.source,
     required this.url,
+    required this.homeScore,
+    required this.awayScore,
   });
 
   @override
@@ -129,7 +135,9 @@ class SportMatch {
       start.hashCode ^
       end.hashCode ^
       source.hashCode ^
-      url.hashCode;
+      url.hashCode ^
+      homeScore.hashCode ^
+      awayScore.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -145,5 +153,7 @@ class SportMatch {
           start == other.start &&
           end == other.end &&
           source == other.source &&
-          url == other.url;
+          url == other.url &&
+          homeScore == other.homeScore &&
+          awayScore == other.awayScore;
 }

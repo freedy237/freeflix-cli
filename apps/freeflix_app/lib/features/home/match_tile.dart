@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n.dart';
 import '../../core/schedule.dart';
+import '../../design/live_score.dart';
 import '../../design/team_badge.dart';
 import '../../design/tokens.dart';
 import '../../src/rust/api/schedule.dart';
@@ -19,6 +20,7 @@ class MatchTile extends StatelessWidget {
     final now = DateTime.now();
     final state = matchState(match, now);
     final live = state == MatchState.live;
+    final score = liveScore(match, now);
     final color = switch (state) {
       MatchState.live => AppColors.error,
       MatchState.upcoming => AppColors.warning,
@@ -66,11 +68,17 @@ class MatchTile extends StatelessWidget {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: live
-                        ? const Icon(
-                            Icons.play_circle_fill_rounded,
-                            size: 34,
-                            color: AppColors.accent,
-                          )
+                        ? (score == null
+                              ? const Icon(
+                                  Icons.play_circle_fill_rounded,
+                                  size: 34,
+                                  color: AppColors.accent,
+                                )
+                              : LiveScore(
+                                  home: score.$1,
+                                  away: score.$2,
+                                  size: 22,
+                                ))
                         : Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [

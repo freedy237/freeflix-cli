@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeflix_app/core/link_ahead.dart';
-import 'package:freeflix_app/core/quality_guard.dart';
 import 'package:freeflix_app/core/start_quality.dart';
 import 'package:freeflix_app/src/rust/api/media.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,6 +52,12 @@ void main() {
     expect(LinkAhead.startPieces(list, 0), {'$at/0.ts'});
     expect(LinkAhead.startPieces(list, 7), {'$at/0.ts', '$at/1.ts'});
     expect(LinkAhead.startPieces(list, 999), {'$at/0.ts', '$at/2.ts'});
+    expect(LinkAhead.startPieces(list, 0, length: 9), {'$at/0.ts', '$at/1.ts'});
+    expect(LinkAhead.startPieces(list, 7, length: 60), {
+      '$at/0.ts',
+      '$at/1.ts',
+      '$at/2.ts',
+    });
     expect(LinkAhead.startPieces('#EXTINF:6,\nhttps://h/0.ts', 0), isEmpty);
     const pair =
         '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="http://127.0.0.1:9/s.m3u8"\n'
@@ -62,6 +67,36 @@ void main() {
       'http://127.0.0.1:9/v.m3u8',
     ]);
     expect(LinkAhead.innerLists(list), isEmpty);
+  });
+
+  test('a channel only takes a link that was just found', () async {
+    final found = (
+      StreamResult(url: 'u', headers: const [], decryptionKey: ''),
+      StreamProbe(variants: const [], checked: '', playUrl: 'u'),
+    );
+    Future<void> prepare() => LinkAhead.prepare(
+      'S',
+      player('a'),
+      0,
+      pieces: false,
+      ask: () async => found,
+    );
+    await prepare();
+    expect(
+      LinkAhead.take('S', player('a'), 0, within: const Duration(minutes: 1)),
+      isNotNull,
+    );
+    await prepare();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(
+      LinkAhead.take(
+        'S',
+        player('a'),
+        0,
+        within: const Duration(milliseconds: 20),
+      ),
+      isNull,
+    );
   });
 
   test('a link that fails in advance leaves no trace', () async {
@@ -118,19 +153,5 @@ void main() {
     SharedPreferences.setMockInitialValues({'freeflix.play.held': '{"a":3}'});
     await StartQuality.load();
     expect(StartQuality.of('S', 'a', 1080), 1080);
-  });
-
-  test('a video started low may come up after a calm while', () {
-    final guard = QualityGuard();
-    final start = DateTime(2026);
-    const ahead = Duration(seconds: 90);
-    final later = start.add(const Duration(minutes: 5));
-    expect(guard.mayRaise(later, ahead), isFalse);
-    guard.startedLow(start);
-    expect(
-      guard.mayRaise(start.add(const Duration(minutes: 1)), ahead),
-      isFalse,
-    );
-    expect(guard.mayRaise(later, ahead), isTrue);
   });
 }

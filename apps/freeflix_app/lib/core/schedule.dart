@@ -9,6 +9,14 @@ MatchState matchState(SportMatch match, DateTime now) {
   return seconds < match.end ? MatchState.live : MatchState.ended;
 }
 
+/// The score of a match on air, or null: a match that is not live, or whose
+/// score is not known yet, shows no number.
+(int, int)? liveScore(SportMatch match, DateTime now) {
+  if (matchState(match, now) != MatchState.live) return null;
+  if (match.homeScore < 0 || match.awayScore < 0) return null;
+  return (match.homeScore, match.awayScore);
+}
+
 DateTime unixTime(int seconds) =>
     DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
 

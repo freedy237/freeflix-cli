@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
-import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
@@ -59,7 +58,6 @@ class Updates : BroadcastReceiver() {
 
         private fun mark(context: Context) = File(context.filesDir, "updating")
 
-        @RequiresApi(Build.VERSION_CODES.S)
         fun install(context: Context, file: File, otherwise: () -> Unit) {
             usual = otherwise
             thread {
@@ -73,9 +71,11 @@ class Updates : BroadcastReceiver() {
                     ).apply {
                         setAppPackageName(context.packageName)
                         setSize(file.length())
-                        setRequireUserAction(
-                            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
-                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            setRequireUserAction(
+                                PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
+                            )
+                        }
                     }
                     number = installer.createSession(order)
                     installer.openSession(number).use { session ->
@@ -90,7 +90,12 @@ class Updates : BroadcastReceiver() {
                                 number,
                                 Intent(context, Updates::class.java),
                                 // Android writes its answer in it.
-                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                                PendingIntent.FLAG_UPDATE_CURRENT or
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        PendingIntent.FLAG_MUTABLE
+                                    } else {
+                                        0
+                                    },
                             ).intentSender,
                         )
                     }

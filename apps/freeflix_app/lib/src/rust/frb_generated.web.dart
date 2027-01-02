@@ -335,6 +335,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  VideoTraffic dco_decode_video_traffic(dynamic raw);
+
+  @protected
   WatchStats dco_decode_watch_stats(dynamic raw);
 
   @protected
@@ -661,6 +664,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  VideoTraffic sse_decode_video_traffic(SseDeserializer deserializer);
 
   @protected
   WatchStats sse_decode_watch_stats(SseDeserializer deserializer);
@@ -1093,6 +1099,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_video_traffic(VideoTraffic self, SseSerializer serializer);
 
   @protected
   void sse_encode_watch_stats(WatchStats self, SseSerializer serializer);

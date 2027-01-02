@@ -4,6 +4,7 @@ import '../../core/i18n.dart';
 import '../../core/schedule.dart'
     show cameroonTime, dayLabel, hourLabel, matchTime, unixTime;
 import '../../design/ambient.dart';
+import '../../design/live_score.dart';
 import '../../design/team_badge.dart';
 import '../../design/tokens.dart';
 
@@ -20,6 +21,8 @@ class MatchDetails {
     this.channels = '',
     this.start = 0,
     this.end = 0,
+    this.homeScore = -1,
+    this.awayScore = -1,
   });
 
   factory MatchDetails.fromQuery(Map<String, String> query) => MatchDetails(
@@ -31,6 +34,8 @@ class MatchDetails {
     channels: query['channels'] ?? '',
     start: int.tryParse(query['start'] ?? '') ?? 0,
     end: int.tryParse(query['end'] ?? '') ?? 0,
+    homeScore: int.tryParse(query['homeScore'] ?? '') ?? -1,
+    awayScore: int.tryParse(query['awayScore'] ?? '') ?? -1,
   );
 
   final String homeTeam;
@@ -41,6 +46,8 @@ class MatchDetails {
   final String channels;
   final int start;
   final int end;
+  final int homeScore;
+  final int awayScore;
 
   bool get isEmpty =>
       homeTeam.isEmpty &&
@@ -61,6 +68,13 @@ class MatchDetails {
       awayTeam.isNotEmpty ||
       homeLogo.isNotEmpty ||
       awayLogo.isNotEmpty;
+
+  /// The score of a match on air, or null when it is not live or not known.
+  (int, int)? scoreAt(DateTime now) {
+    if (isUpcoming(now) || isOver(now)) return null;
+    if (homeScore < 0 || awayScore < 0) return null;
+    return (homeScore, awayScore);
+  }
 }
 
 /// Both teams face to face, the kick-off between them.
@@ -173,6 +187,7 @@ class _KickOff extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final now = DateTime.now();
     final (label, color) = _status(now);
+    final score = match.scoreAt(now);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -191,7 +206,23 @@ class _KickOff extends StatelessWidget {
             ),
           ),
         ),
-        if (match.start > 0) ...[
+        if (score != null) ...[
+          const SizedBox(height: 10),
+          LiveScore(
+            home: score.$1,
+            away: score.$2,
+            size: wide ? 48 : 32,
+          ),
+          if (match.start > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              dayLabel(matchTime(match.start), cameroonTime(now)),
+              style: textTheme.bodyMedium?.copyWith(
+                color: AppColors.text.withValues(alpha: 0.72),
+              ),
+            ),
+          ],
+        ] else if (match.start > 0) ...[
           const SizedBox(height: 10),
           Text(
             hourLabel(matchTime(match.start)),

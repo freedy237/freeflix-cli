@@ -9,6 +9,7 @@ import '../../core/bitrate.dart';
 import '../../core/channels.dart';
 import '../../core/error_text.dart';
 import '../../core/i18n.dart';
+import '../../core/link_ahead.dart';
 import '../../core/playback_session.dart';
 import '../../core/prefs.dart';
 import '../../core/shown.dart';
@@ -18,6 +19,7 @@ import '../../design/widgets.dart';
 import '../../src/rust/api/live_tv.dart';
 import '../../src/rust/api/media.dart';
 import '../../src/rust/api/state.dart';
+import '../schedule/schedule_page.dart' show warmMatches;
 import 'live_tabs.dart';
 
 const _favoritesKey = 'freeflix.live.favorites';
@@ -47,7 +49,14 @@ class LiveTvPage extends StatefulWidget {
   State<LiveTvPage> createState() => _LiveTvPageState();
 }
 
+/// The channels last seen: going from the matches to the channels and back
+/// must not read everything again.
+(DateTime, LiveTvCatalogue)? _lastSeen;
+
 class _LiveTvPageState extends State<LiveTvPage> with ShownAware {
+  /// The real service, not the one of a test.
+  bool get _real => identical(widget.load, liveTvCatalogue);
+
   final _search = TextEditingController();
   ChannelShelf? _shelf;
   List<LiveTvChannel> _all = const [];
@@ -115,7 +124,27 @@ class _LiveTvPageState extends State<LiveTvPage> with ShownAware {
   }
 
   Future<void> _start() async {
-    await _syncClearKey();
+    final seen = _real ? _lastSeen : null;
+    if (seen != null) {
+      _updated = seen.$1;
+      _apply(seen.$2.channels);
+    }
+    // All at once: none of them has to wait for the others.
+    await Future.wait([
+      _syncClearKey(),
+      _readChoices(),
+      if (seen == null) _readKept(),
+    ]);
+    final updated = _updated;
+    if (updated == null ||
+        DateTime.now().difference(updated) > const Duration(minutes: 30)) {
+      await _refresh();
+    }
+    // The other half of this section will open at once.
+    if (_real && mounted && !savingData) unawaited(warmMatches());
+  }
+
+  Future<void> _readChoices() async {
     try {
       final store = await SharedPreferences.getInstance();
       if (mounted) {
@@ -127,12 +156,15 @@ class _LiveTvPageState extends State<LiveTvPage> with ShownAware {
     } catch (_) {
       // Chosen again for this visit.
     }
+  }
+
+  Future<void> _readKept() async {
     try {
-      _apply((await widget.load(cached: true)).channels);
+      final kept = (await widget.load(cached: true)).channels;
+      if (_all.isEmpty) _apply(kept);
     } catch (_) {
       // First visit: the network will tell.
     }
-    await _refresh();
   }
 
   Future<void> _refresh() async {
@@ -142,6 +174,7 @@ class _LiveTvPageState extends State<LiveTvPage> with ShownAware {
       final fresh = await widget.load(cached: false);
       _error = null;
       _updated = DateTime.now();
+      if (_real) _lastSeen = (_updated!, fresh);
       _apply(fresh.channels);
     } catch (error) {
       _error = error;
@@ -638,6 +671,10 @@ class ChannelSheet extends StatefulWidget {
   State<ChannelSheet> createState() => _ChannelSheetState();
 }
 
+/// What the channels opened lately gave: coming back to one of them does not
+/// search again. Their links do not live long.
+final Map<String, (DateTime, List<PlayOption>)> _knownPlayers = {};
+
 class _ChannelSheetState extends State<ChannelSheet> {
   late bool _favorite = widget.favorite;
   List<PlayOption>? _players;
@@ -645,10 +682,35 @@ class _ChannelSheetState extends State<ChannelSheet> {
   @override
   void initState() {
     super.initState();
-    unawaited(_look());
+    final known = _knownPlayers[widget.channel.id];
+    if (identical(widget.open, openMedia) &&
+        known != null &&
+        DateTime.now().difference(known.$1) < const Duration(minutes: 3)) {
+      _players = known.$2;
+      _prepare();
+    } else {
+      unawaited(_look());
+    }
+  }
+
+  /// Look for the link of the one that « Regarder » opens while the viewer
+  /// reads: the picture then comes at once.
+  void _prepare() {
+    final players = _players;
+    if (players == null || players.isEmpty || savingData) return;
+    final best = players[_best(players)];
+    unawaited(
+      LinkAhead.prepare(
+        'FreeFlix Live',
+        best,
+        heightInName(best.name),
+        pieces: false,
+      ).then<void>((_) {}, onError: (_) {}),
+    );
   }
 
   Future<void> _look() async {
+    _knownPlayers.remove(widget.channel.id);
     setState(() => _players = null);
     List<PlayOption> players;
     try {
@@ -660,7 +722,12 @@ class _ChannelSheetState extends State<ChannelSheet> {
     } catch (_) {
       players = const [];
     }
-    if (mounted) setState(() => _players = players);
+    if (players.isNotEmpty) {
+      _knownPlayers[widget.channel.id] = (DateTime.now(), players);
+    }
+    if (!mounted) return;
+    setState(() => _players = players);
+    _prepare();
   }
 
   void _watch(int index) => Navigator.pop(

@@ -1481,6 +1481,18 @@ const LACONIC: &[&str] = &[
     "GoldenAnime",
 ];
 
+/// A live quality from a channel served by both the beIN MENA feeds and
+/// YacineTV keeps its source family after an em dash, e.g. "720p — YacineTV".
+/// The viewer sheet groups the qualities by that suffix and recommends the
+/// first group, which the Rust side already put forward.
+fn with_source_group(name: String, quality: &crate::reezn_live::Quality) -> String {
+    if quality.group.is_empty() {
+        name
+    } else {
+        format!("{name} — {}", quality.group)
+    }
+}
+
 pub(crate) async fn complete(page: &mut MediaDetail) -> Result<()> {
     if LACONIC.contains(&page.source.as_str()) {
         enrich_media_info(&client()?, &page.title, &page.kind, &mut page.info).await;
@@ -1590,11 +1602,15 @@ pub(crate) async fn open_page(source: String, url: String) -> Result<MediaDetail
                     continue;
                 }
                 // Best definition first among the equivalent streams of the
-                // selected channel.
+                // selected channel, the recommended source before the others.
                 entries.sort_by(|left, right| {
-                    height_of(&right.1.name).cmp(&height_of(&left.1.name))
+                    right
+                        .1
+                        .recommended
+                        .cmp(&left.1.recommended)
+                        .then_with(|| height_of(&right.1.name).cmp(&height_of(&left.1.name)))
                 });
-                let mut counts: HashMap<String, usize> = HashMap::new();
+                let mut counts: HashMap<(String, String), usize> = HashMap::new();
                 // A live provider can expose several qualities through the
                 // same stable source marker (YacineTV). Keep each quality,
                 // but still hide an exact duplicate of the same stream.
@@ -1606,10 +1622,16 @@ pub(crate) async fn open_page(source: String, url: String) -> Result<MediaDetail
                         .next()
                         .unwrap_or(&quality.name)
                         .to_string();
-                    if !seen_urls.insert((quality.source.url.clone(), base.clone())) {
+                    if !seen_urls.insert((
+                        quality.source.url.clone(),
+                        quality.group.clone(),
+                        base.clone(),
+                    )) {
                         continue;
                     }
-                    let count = counts.entry(base.clone()).or_insert(0);
+                    let count = counts
+                        .entry((quality.group.clone(), base.clone()))
+                        .or_insert(0);
                     *count += 1;
                     let name = if *count == 1 {
                         base
@@ -1617,7 +1639,7 @@ pub(crate) async fn open_page(source: String, url: String) -> Result<MediaDetail
                         format!("{base} ({count})")
                     };
                     players.push(PlayOption {
-                        name: format!("{} · {}", label, name),
+                        name: format!("{} · {}", label, with_source_group(name, &quality)),
                         headers: header_list(crate::reezn_live::source_headers(
                             &channel,
                             &quality.source,
@@ -1657,8 +1679,9 @@ pub(crate) async fn open_page(source: String, url: String) -> Result<MediaDetail
             let mut players = Vec::new();
             for (channel, qualities) in resolved {
                 for quality in qualities {
+                    let quality_name = with_source_group(quality.name.clone(), &quality);
                     players.push(PlayOption {
-                        name: format!("{} · {}", channel.name, quality.name),
+                        name: format!("{} · {}", channel.name, quality_name),
                         headers: header_list(crate::reezn_live::source_headers(
                             &channel,
                             &quality.source,
@@ -1689,16 +1712,19 @@ pub(crate) async fn open_page(source: String, url: String) -> Result<MediaDetail
             let players = crate::reezn_live::qualities(&http, &channel)
                 .await
                 .into_iter()
-                .map(|quality| PlayOption {
-                    headers: header_list(crate::reezn_live::source_headers(
-                        &channel,
-                        &quality.source,
-                    )),
-                    name: quality.name,
-                    url: quality.source.url,
-                    language: String::new(),
-                    slot_json: String::new(),
-                    decryption_key: quality.decryption_key,
+                .map(|quality| {
+                    let name = with_source_group(quality.name.clone(), &quality);
+                    PlayOption {
+                        headers: header_list(crate::reezn_live::source_headers(
+                            &channel,
+                            &quality.source,
+                        )),
+                        name,
+                        url: quality.source.url,
+                        language: String::new(),
+                        slot_json: String::new(),
+                        decryption_key: quality.decryption_key,
+                    }
                 })
                 .collect();
             Ok(MediaDetail {
@@ -3240,19 +3266,93 @@ pub fn live_link_refused(address: String) -> bool {
     crate::live_proxy::refused(&address)
 }
 
+/// What the connection gives to the videos.
+pub struct VideoTraffic {
+    /// Received since the application started.
+    pub bytes: u64,
+    /// Time during which something was asked, in milliseconds.
+    pub busy_ms: u64,
+    /// Bits per second of the quality being read, 0 when it is not known.
+    pub rate: u64,
+    /// For how long the piece to be shown has not come, in milliseconds.
+    pub lost_ms: u64,
+    /// Bytes that the piece being waited for still misses.
+    pub left: u64,
+}
+
+/// `address`: what was given to the player.
+#[flutter_rust_bridge::frb(sync)]
+pub fn video_traffic(address: String) -> VideoTraffic {
+    let (bytes, busy) = crate::ahead::traffic();
+    let relay = playlist_server::relay_of(&address);
+    VideoTraffic {
+        bytes,
+        busy_ms: busy.as_millis() as u64,
+        rate: relay.as_ref().map_or(0, |relay| relay.rate()),
+        lost_ms: match &relay {
+            Some(relay) => relay.lost().as_millis() as u64,
+            None => playlist_server::whole_of(&address).map_or(0, |whole| whole.lost().as_millis() as u64),
+        },
+        left: relay.map_or(0, |relay| relay.left()),
+    }
+}
+
+/// Go on with another quality of the video given at `address`, without
+/// opening it again: from the next piece, or from the one shown at the second
+/// `at` when it is not negative (infinite: from the one the player waits for,
+/// however little of it came). Gives the time where the new quality begins,
+/// -1 when no other quality can follow in this video, -3 when this one cannot,
+/// -2 when it did not answer.
+pub async fn switch_quality(address: String, quality_url: String, at: f64) -> f64 {
+    let Some(relay) = playlist_server::relay_of(&address) else {
+        // The same file behind a new link.
+        let Some(whole) = playlist_server::whole_of(&address) else { return -1.0 };
+        let renewed = tokio::task::spawn_blocking(move || {
+            freeflix_http::block_on_io(async move { whole.renew(&quality_url).await })
+        });
+        return if matches!(renewed.await, Ok(Ok(true))) { 0.0 } else { -1.0 };
+    };
+    tokio::task::spawn_blocking(move || {
+        freeflix_http::block_on_io(async move {
+            relay.switch(&quality_url, (at >= 0.0).then_some(at)).await
+        })
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .map_or(-2.0, |found| match found {
+        Ok(start) => start,
+        Err(crate::ahead::Refusal::Never) => -1.0,
+        Err(crate::ahead::Refusal::Unfit) => -3.0,
+        Err(crate::ahead::Refusal::NotNow) => -2.0,
+    })
+}
+
+/// The player was just told to read again from another place: free it from the
+/// piece that it is waiting for.
+#[flutter_rust_bridge::frb(sync)]
+pub fn release_piece(address: String) {
+    if let Some(relay) = playlist_server::relay_of(&address) {
+        relay.release();
+    }
+}
+
 /// Check that a stream delivers video, down to its first piece. mpv takes up
 /// to half a minute to find out that a link is dead, one player at a time;
 /// this runs on several players at once. `max_height` is the quality that
-/// will be opened (0 for the best), unless `quality_url` names one.
+/// will be opened (0 for the best), or a lower one when the connection cannot
+/// hold more than `max_rate` bits per second (0 when nobody knows), unless
+/// `quality_url` names one.
 pub async fn probe_stream(
     url: String,
     headers: Vec<Header>,
     max_height: u32,
+    max_rate: u64,
     quality_url: String,
 ) -> Result<StreamProbe> {
     tokio::task::spawn_blocking(move || {
         freeflix_http::block_on_io(async {
-            tokio::time::timeout(PROBE_TIMEOUT, probe_stream_inner(&url, &headers, max_height, &quality_url))
+            tokio::time::timeout(PROBE_TIMEOUT, probe_stream_inner(&url, &headers, max_height, max_rate, &quality_url))
                 .await
                 .map_err(|_| anyhow!("La source met trop de temps à répondre."))?
         })
@@ -3265,6 +3365,7 @@ pub(crate) async fn probe_stream_inner(
     url: &str,
     headers: &[Header],
     max_height: u32,
+    max_rate: u64,
     quality_url: &str,
 ) -> Result<StreamProbe> {
     let http = WreqHttpClient::new().map_err(|error| anyhow!("{error}"))?;
@@ -3277,20 +3378,27 @@ pub(crate) async fn probe_stream_inner(
         && !lower.contains("/master.txt")
         && !(is_page(&lower) && is_playlist(&http, url, &pairs).await)
     {
+        let mut play_url = url.to_string();
         if lower.split('?').next().is_some_and(|path| path.ends_with(".mpd")) {
             // A DASH list is a text, like the error pages refused below.
             let list = http.get_with_headers(url, &pairs).await?;
             if list.status != 200 || !list.body.contains("<MPD") {
                 bail!("http status {}", list.status);
             }
-        } else if first_piece(&http, url, &pairs).await? {
-            bail!("Le flux ne démarre pas.");
+        } else {
+            let (hidden, whole) = beginning(&http, url, &pairs).await?;
+            if hidden {
+                bail!("Le flux ne démarre pas.");
+            }
+            if let Some((size, kind)) = whole {
+                let headers: Vec<(String, String)> =
+                    headers.iter().map(|header| (header.name.clone(), header.value.clone())).collect();
+                if let Some(address) = playlist_server::publish_whole(url, &headers, size, &kind) {
+                    play_url = address;
+                }
+            }
         }
-        return Ok(StreamProbe {
-            variants: Vec::new(),
-            checked: String::new(),
-            play_url: url.to_string(),
-        });
+        return Ok(StreamProbe { variants: Vec::new(), checked: String::new(), play_url });
     }
     let master = playlist(&http, url, &pairs).await?;
     let variants = parse_hls_variants(url, &master)?;
@@ -3299,9 +3407,12 @@ pub(crate) async fn probe_stream_inner(
         .find(|variant| !quality_url.is_empty() && variant.url == quality_url)
         .or_else(|| {
             variants.iter().find(|variant| {
-                max_height == 0 || nominal_height(variant.width, variant.height) <= max_height
+                (max_height == 0 || nominal_height(variant.width, variant.height) <= max_height)
+                    && (max_rate == 0 || variant.bandwidth <= max_rate)
             })
         })
+        // Some lists end with the sound alone.
+        .or(variants.iter().rev().find(|variant| variant.height > 0))
         .or(variants.last());
     let (address, body) = match chosen {
         Some(variant) => (
@@ -3358,7 +3469,7 @@ pub(crate) async fn probe_stream_inner(
     })
 }
 
-async fn playlist(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<String> {
+pub(crate) async fn playlist(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<String> {
     let response = http.get_with_headers(url, pairs).await?;
     if response.status != 200 || !response.body.trim_start().starts_with("#EXTM3U") {
         bail!("http status {}", response.status);
@@ -3389,18 +3500,31 @@ async fn is_playlist(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -
 }
 
 async fn first_piece(http: &WreqHttpClient, url: &str, pairs: &[(&str, &str)]) -> Result<bool> {
+    Ok(beginning(http, url, pairs).await?.0)
+}
+
+/// Whether it hides behind a picture, then its size and its kind.
+async fn beginning(
+    http: &WreqHttpClient,
+    url: &str,
+    pairs: &[(&str, &str)],
+) -> Result<(bool, Option<(u64, String)>)> {
     let mut response = http.open(url, pairs).await?;
     if !matches!(response.status, 200 | 206) {
         bail!("http status {}", response.status);
     }
+    let whole = response
+        .length
+        .filter(|_| response.status == 200)
+        .map(|size| (size, response.content_type.clone()));
     let mut start = Vec::new();
     while let Some(piece) = response.chunk().await? {
         start.extend_from_slice(&piece);
         if !disguise::is_disguised(&start) {
-            return Ok(false);
+            return Ok((false, whole));
         }
         if disguise::video_start(&start).is_some() {
-            return Ok(true);
+            return Ok((true, None));
         }
         if start.len() > disguise::SEARCHED {
             break;
@@ -3549,7 +3673,7 @@ mod tests {
             .iter()
             .map(|(name, value)| Header { name: name.clone(), value: value.clone() })
             .collect();
-        let probe = probe_stream_inner(&player.url, &headers, 1080, "").await.expect("probe");
+        let probe = probe_stream_inner(&player.url, &headers, 1080, 0, "").await.expect("probe");
         assert!(!probe.variants.is_empty());
         for variant in &probe.variants {
             println!("VIX {} sound {}", variant.label, variant.audio_url);
@@ -3596,7 +3720,7 @@ mod tests {
                 let (host, result) = match link {
                     Ok(Ok(stream)) => {
                         let host: String = stream.url.chars().take(60).collect();
-                        let probe = probe_stream(stream.url, stream.headers, 0, String::new()).await;
+                        let probe = probe_stream(stream.url, stream.headers, 0, 0, String::new()).await;
                         let text = match probe {
                             Ok(probe) => format!(
                                 "OK {:?}",
@@ -4000,7 +4124,7 @@ mod other_tests {
                             Ok(Err(error)) => format!("RESOLVE {error}"),
                             Ok(Ok(stream)) => {
                                 let headers = stream.headers.clone();
-                                match probe_stream(stream.url.clone(), stream.headers, 360, String::new()).await {
+                                match probe_stream(stream.url.clone(), stream.headers, 360, 0, String::new()).await {
                                     Ok(probe) => format!("OK {} qualities, {}", probe.variants.len(), picture(&probe.play_url, &headers).await),
                                     Err(error) => format!("STREAM {error} <- {}", stream.url.chars().take(130).collect::<String>()),
                                 }
@@ -4981,7 +5105,7 @@ mod home_audit {
         let host = url::Url::parse(&player.url).ok().and_then(|u| u.host_str().map(str::to_string));
         let attempt = async {
             let stream = resolve_play(source.into(), player).await?;
-            probe_stream(stream.url, stream.headers, 0, String::new()).await
+            probe_stream(stream.url, stream.headers, 0, 0, String::new()).await
         };
         match tokio::time::timeout(Duration::from_secs(25), attempt).await {
             Ok(Ok(_)) => Ok(()),
@@ -5073,7 +5197,7 @@ mod home_audit {
             let outcome = match stream {
                 Err(_) => "RESOLVE slow".to_string(),
                 Ok(Err(error)) => format!("RESOLVE {error}"),
-                Ok(Ok(stream)) => match probe_stream(stream.url.clone(), stream.headers, 0, String::new()).await {
+                Ok(Ok(stream)) => match probe_stream(stream.url.clone(), stream.headers, 0, 0, String::new()).await {
                     Ok(probe) => format!("OK {:?}", probe.variants.iter().map(|v| v.height).collect::<Vec<_>>()),
                     Err(error) => format!("STREAM {error} <- {}", stream.url),
                 },

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeflix_app/app/theme.dart';
 import 'package:freeflix_app/core/broadcasters.dart';
+import 'package:freeflix_app/design/live_score.dart';
 import 'package:freeflix_app/design/team_badge.dart';
 import 'package:freeflix_app/features/detail/match_header.dart';
 import 'package:freeflix_app/features/detail/media_detail_page.dart';
@@ -27,6 +28,8 @@ SportMatch _match(
   List<String> on, {
   String? url,
   String championship = 'Botola Pro',
+  int homeScore = -1,
+  int awayScore = -1,
 }) => SportMatch(
   home: home,
   away: away,
@@ -38,6 +41,8 @@ SportMatch _match(
   end: _at(minutes + 120),
   source: 'FreeFlix Sports',
   url: url ?? home,
+  homeScore: homeScore,
+  awayScore: awayScore,
 );
 
 class _Engine extends FakeEngine {
@@ -46,8 +51,22 @@ class _Engine extends FakeEngine {
     final name = '${invocation.memberName}';
     if (name.contains('ScheduleSportMatches"')) {
       return Future.value([
-        _match('Raja Club Athletic', 'Wydad Casablanca', -40, ['Arryadia']),
-        _match('Paris', 'Lens', 180, ['beIN 1', 'Canal+']),
+        _match(
+          'Raja Club Athletic',
+          'Wydad Casablanca',
+          -40,
+          ['Arryadia'],
+          homeScore: 2,
+          awayScore: 1,
+        ),
+        _match(
+          'Paris',
+          'Lens',
+          180,
+          ['beIN 1', 'Canal+'],
+          homeScore: 5,
+          awayScore: 4,
+        ),
         _match('Lyon', 'Nice', 200, [], championship: 'Ligue 1'),
         _match('Tours', 'Paris Basketball', 300, [
           'beIN Sports 1 (France)',
@@ -182,6 +201,10 @@ void main() {
       await show(tester, 'matches', const SchedulePage(matches: true));
       expect(find.text('Arryadia'), findsOneWidget);
       expect(find.text('beIN 1 · Canal+'), findsOneWidget);
+      // Only the match on air shows a score.
+      expect(find.byType(LiveScore), findsOneWidget);
+      final score = tester.widget<LiveScore>(find.byType(LiveScore));
+      expect((score.home, score.away), (2, 1));
       // Nothing to be told about a match that is on.
       expect(find.byIcon(Icons.notification_add_outlined), findsWidgets);
       await leave(tester);

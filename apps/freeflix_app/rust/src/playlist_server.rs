@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::ahead::{Ahead, Served};
+use crate::level::Level;
 
 const KEPT: usize = 48;
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -32,7 +33,7 @@ pub(crate) fn publish(address: &str, body: &str, headers: &[(String, String)]) -
     let simple = !body.contains("#EXT-X-BYTERANGE")
         && pieces.clone().count() > 2
         && pieces.clone().all(|piece| piece.starts_with("http"));
-    match simple.then(|| through_here(&full, headers, false)).flatten() {
+    match simple.then(|| through_here(address, &full, headers, false)).flatten() {
         Some(relayed) => store(relayed),
         None => store(full),
     }
@@ -48,35 +49,40 @@ pub(crate) fn publish_undisguised(
     if !body.contains("#EXT-X-ENDLIST") {
         return None;
     }
-    store(through_here(&with_full_addresses(address, body)?, headers, true)?)
+    store(through_here(address, &with_full_addresses(address, body)?, headers, true)?)
 }
 
 /// The playlist with every piece asked to this computer.
-fn through_here(full: &str, headers: &[(String, String)], hidden: bool) -> Option<String> {
+fn through_here(address: &str, full: &str, headers: &[(String, String)], hidden: bool) -> Option<String> {
     let port = port()?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed).to_string();
     // ffmpeg refuses pieces whose name does not match their content.
     let ending = if full.contains("#EXT-X-MAP") { "mp4" } else { "ts" };
-    let mut pieces = Vec::new();
+    let level = Level::read(address, full, hidden);
+    let mut count = 0;
     let mut relayed = String::with_capacity(full.len());
     for line in full.lines() {
         if line.starts_with("#EXT-X-KEY:") {
+            if level.opened_here() {
+                continue;
+            }
             relayed.push_str(&key_through_here(line, headers, port));
         } else if line.starts_with('#') {
             relayed.push_str(line);
         } else {
             relayed.push_str(&format!(
-                "http://127.0.0.1:{port}/piece/{id}/{}.{ending}",
-                pieces.len()
+                "http://127.0.0.1:{port}/piece/{id}/{count}.{ending}"
             ));
-            pieces.push(line.to_string());
+            count += 1;
         }
         relayed.push('\n');
     }
     let mut all = RELAYS.lock().ok()?;
-    all.push_back((id, Ahead::new(pieces, headers.to_vec(), hidden)));
+    all.push_back((id, Ahead::new(level, headers.to_vec(), hidden)));
     while all.len() > KEPT {
-        all.pop_front();
+        // Never the one being watched: a season being downloaded asks for many.
+        let idle = all.iter().position(|(_, ahead)| Arc::strong_count(ahead) == 1).unwrap_or(0);
+        all.remove(idle);
     }
     Some(relayed)
 }
@@ -146,28 +152,25 @@ fn give_key(stream: &mut TcpStream, id: &str) {
 }
 
 fn fetch_key(key: &Key) -> Option<Vec<u8>> {
-    let http = freeflix_http::WreqHttpClient::new().ok()?;
-    let pairs: Vec<(&str, &str)> = key
-        .headers
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let bytes = freeflix_http::block_on_io(async {
-        tokio::time::timeout(Duration::from_secs(8), async {
-            let answer = http.open(&key.url, &pairs).await.ok()?;
-            if answer.status != 200 {
-                return None;
-            }
-            answer.bytes().await.ok()
-        })
-        .await
-        .ok()
-        .flatten()
-    })
-    .ok()
-    .flatten()?;
+    let asked = freeflix_http::block_on_io(ask_key(&key.url, &key.headers)).ok()?;
+    asked.ok().map(|key| key.to_vec())
+}
+
+/// The key, or the status of the refusal: 0 when nobody answers.
+pub(crate) async fn ask_key(url: &str, headers: &[(String, String)]) -> Result<[u8; 16], u16> {
+    let http = freeflix_http::WreqHttpClient::new().map_err(|_| 0u16)?;
+    let pairs: Vec<(&str, &str)> =
+        headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let asked = tokio::time::timeout(Duration::from_secs(8), async {
+        let answer = http.open(url, &pairs).await.map_err(|_| 0u16)?;
+        if answer.status != 200 {
+            return Err(answer.status.max(400));
+        }
+        answer.bytes().await.map_err(|_| 0)
+    });
+    let bytes = asked.await.unwrap_or(Err(0))?;
     // Never the page of an error.
-    (bytes.len() == 16).then_some(bytes)
+    bytes.try_into().map_err(|_| 415)
 }
 
 static RELAYS: Mutex<VecDeque<(String, Arc<Ahead>)>> = Mutex::new(VecDeque::new());
@@ -197,6 +200,25 @@ fn relay(stream: &mut TcpStream, path: &str, from: u64) {
     };
 }
 
+/// What feeds the playlist given at `address`, when its pieces come through
+/// here. For a picture with its sound apart: the picture.
+pub(crate) fn relay_of(address: &str) -> Option<Arc<Ahead>> {
+    let mut address = address.to_string();
+    for _ in 0..2 {
+        let path = address.strip_prefix(&format!("http://127.0.0.1:{}", port()?))?.to_string();
+        if let Some(piece) = path.strip_prefix("/piece/") {
+            let id = piece.split('/').next()?;
+            return RELAYS.lock().ok()?.iter().find(|(known, _)| known == id).map(|(_, ahead)| ahead.clone());
+        }
+        let all = PLAYLISTS.lock().ok()?;
+        let (_, body) = all.iter().find(|(known, _)| *known == path)?;
+        address = body.lines().find(|line| !line.is_empty() && !line.starts_with('#'))?.to_string();
+    }
+    let path = address.split_once("/piece/")?.1;
+    let id = path.split('/').next()?;
+    RELAYS.lock().ok()?.iter().find(|(known, _)| known == id).map(|(_, ahead)| ahead.clone())
+}
+
 const NOT_FOUND: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 /// One playlist made of a picture and its separate sound.
@@ -219,7 +241,7 @@ fn store(body: String) -> Option<String> {
     Some(format!("http://127.0.0.1:{port}{path}"))
 }
 
-fn with_full_addresses(address: &str, body: &str) -> Option<String> {
+pub(crate) fn with_full_addresses(address: &str, body: &str) -> Option<String> {
     let base = url::Url::parse(address).ok()?;
     let mut full = String::with_capacity(body.len() * 2);
     for line in body.lines().map(str::trim) {
@@ -242,6 +264,76 @@ fn with_full_addresses(address: &str, body: &str) -> Option<String> {
     Some(full)
 }
 
+pub(crate) fn next_id() -> u64 {
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Address of this path for mpv.
+pub(crate) fn here(path: &str) -> Option<String> {
+    Some(format!("http://127.0.0.1:{}{path}", port()?))
+}
+
+/// The film behind this address, when it is made of one file.
+pub(crate) fn whole_of(address: &str) -> Option<Arc<crate::whole::Whole>> {
+    crate::whole::find(address.strip_prefix(&here("")?)?)
+}
+
+/// What was only checked, and will not be watched: it must not take the place
+/// of a film on pause.
+pub(crate) fn forget(address: &str) {
+    if let Some(whole) = whole_of(address) {
+        crate::whole::forget(&whole);
+        return;
+    }
+    let Some(path) = here("").and_then(|here| address.strip_prefix(&here)) .map(str::to_string) else { return };
+    let body = PLAYLISTS.lock().ok().and_then(|mut all| {
+        let index = all.iter().position(|(known, _)| *known == path)?;
+        all.remove(index).map(|(_, body)| body)
+    });
+    for line in body.unwrap_or_default().lines() {
+        // Picture and sound are two other lists.
+        let line = line.split_once("URI=\"").and_then(|(_, rest)| rest.split_once('"')).map_or(line, |(uri, _)| uri);
+        if let Some((_, piece)) = line.split_once("/piece/").filter(|_| line.starts_with("http://127.0.0.1:")) {
+            let id = piece.split('/').next().unwrap_or_default();
+            if let Ok(mut all) = RELAYS.lock() {
+                all.retain(|(known, _)| known != id);
+            }
+            return;
+        }
+        if line.starts_with("http://127.0.0.1:") {
+            forget(line);
+        }
+    }
+}
+
+/// A film made of one file, through here.
+pub(crate) fn publish_whole(url: &str, headers: &[(String, String)], size: u64, kind: &str) -> Option<String> {
+    here(&format!("/file/{}/film.mp4", crate::whole::publish(url, headers, size, kind)?))
+}
+
+/// `?early=START,SHARE,MOST`: the first two between 0 and 1, then bytes.
+fn give_whole(stream: &mut TcpStream, path: &str, from: Option<u64>) {
+    let Some(whole) = crate::whole::find(path) else {
+        let _ = stream.write_all(NOT_FOUND);
+        return;
+    };
+    if let Some((_, early)) = path.split_once("?early=") {
+        let mut asked = early.split(',').map(|part| part.parse::<f64>().unwrap_or(0.0));
+        let mut next = || asked.next().unwrap_or(0.0);
+        let done = whole.load(next(), next(), next() as u64);
+        let status = if done { "200 OK" } else { "503 X" };
+        let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+    if !whole.serve(stream, from.unwrap_or(0), from.is_some()) {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            whole.address()
+        );
+    }
+}
+
 fn port() -> Option<u16> {
     static PORT: OnceLock<Option<u16>> = OnceLock::new();
     *PORT.get_or_init(|| {
@@ -262,17 +354,22 @@ fn answer(mut stream: TcpStream) {
     let mut lines = BufReader::new(copy).lines().map_while(Result::ok);
     let request = lines.next().unwrap_or_default();
     // Read the headers to the end: closing earlier would reset the connection.
-    let mut from = 0;
+    let mut range_from = None;
     for line in lines {
         if line.is_empty() {
             break;
         }
         let range = line.to_ascii_lowercase();
         if let Some(range) = range.strip_prefix("range:").and_then(|range| range.trim().strip_prefix("bytes=")) {
-            from = range.split('-').next().and_then(|start| start.parse().ok()).unwrap_or(0);
+            range_from = range.split('-').next().and_then(|start| start.parse().ok());
         }
     }
+    let from = range_from.unwrap_or(0);
     let path = request.split_whitespace().nth(1).unwrap_or_default();
+    if path.starts_with("/file/") {
+        give_whole(&mut stream, path, range_from);
+        return;
+    }
     if let Some(piece) = path.strip_prefix("/piece/") {
         relay(&mut stream, piece, from);
         return;
@@ -286,6 +383,9 @@ fn answer(mut stream: TcpStream) {
             .find(|(known, _)| known == path)
             .map(|(_, body)| body.clone())
     });
+    if let Some(ahead) = body.as_ref().and(port()).and_then(|port| relay_of(&format!("http://127.0.0.1:{port}{path}"))) {
+        ahead.opened();
+    }
     let (status, body) = match body {
         Some(body) => ("200 OK", body),
         None => ("404 Not Found", String::new()),
@@ -335,7 +435,9 @@ mod tests {
             String::from_utf8_lossy(&request[..read]).to_lowercase()
         });
         let headers = [("Referer".to_string(), "https://o.example/".to_string())];
-        let list = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.key?t=1\",IV=0x1\n#EXTINF:4,\n1.ts\n\
+        // In fragments: those are left closed.
+        let list = "#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n\
+            #EXT-X-KEY:METHOD=AES-128,URI=\"k.key?t=1\",IV=0x1\n#EXTINF:4,\n1.ts\n\
             #EXT-X-KEY:METHOD=AES-128,URI=\"k.key?t=1\",IV=0x2\n#EXTINF:4,\n2.ts\n#EXTINF:4,\n3.ts\n#EXT-X-ENDLIST\n";
         let get = |url: &str| {
             let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
@@ -348,6 +450,7 @@ mod tests {
         let published = String::from_utf8(get(&publish(&address, list, &headers).unwrap())).unwrap();
         let keys: Vec<&str> = published
             .lines()
+            .filter(|line| line.contains("-KEY:"))
             .filter_map(|line| line.split_once("URI=\"")?.1.split_once('"').map(|(url, _)| url))
             .collect();
         assert_eq!(keys.len(), 2);

@@ -11,6 +11,7 @@ import '../../core/i18n.dart';
 import '../../core/prefs.dart';
 import '../../core/ratings.dart';
 import '../../core/releases.dart';
+import '../../core/schedule.dart';
 import '../../core/shelf.dart';
 import '../../core/shown.dart';
 import '../../core/watching.dart';
@@ -97,6 +98,7 @@ class _HomePageState extends State<HomePage> with ShownAware {
   Map<String, SportMatch> _matchDetails = const {};
   bool _loadingMatchDetails = false;
   DateTime? _matchesAsked;
+  DateTime? _scoresAsked;
   List<anilist.AniListContinueEntry> _anilistContinue = const [];
   List<anilist.AniListMediaItem> _anilistTrending = const [];
   bool _loading = true;
@@ -118,6 +120,34 @@ class _HomePageState extends State<HomePage> with ShownAware {
         state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     if (!shown || hidden || watching.value) return;
     if (DateTime.now().difference(_asked) > _lifetime) unawaited(_load());
+    unawaited(_refreshLiveScores());
+  }
+
+  /// A match on air changes its score without the rails changing: ask again
+  /// while one is on screen.
+  Future<void> _refreshLiveScores() async {
+    final now = DateTime.now();
+    final live = _matchDetails.values.any(
+      (match) => matchState(match, now) == MatchState.live,
+    );
+    if (!live || _loadingMatchDetails) return;
+    final asked = _scoresAsked;
+    if (asked != null && now.difference(asked) < const Duration(seconds: 25)) {
+      return;
+    }
+    _scoresAsked = now;
+    _loadingMatchDetails = true;
+    try {
+      _keepMatches(
+        await sportMatches(
+          cached: false,
+        ).timeout(const Duration(seconds: 14)),
+      );
+    } catch (_) {
+      // The score already shown stays until the next look.
+    } finally {
+      _loadingMatchDetails = false;
+    }
   }
 
   /// Asked less often on a connection that is counted.
@@ -759,6 +789,8 @@ void _openDetail(
           'channels': match.channels.join(' · '),
           'start': '${match.start}',
           'end': '${match.end}',
+          'homeScore': '${match.homeScore}',
+          'awayScore': '${match.awayScore}',
         },
         if (autoplay) 'autoplay': '1',
       },

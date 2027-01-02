@@ -1,21 +1,23 @@
-/// Decides when an automatic quality must go down because the video keeps
-/// stopping, and when it may come back up.
+/// Decides when the quality of a live stream must go down because it keeps
+/// stopping, and when it may come back up. For films, see [Pilot].
 class QualityGuard {
   static const _window = Duration(seconds: 100);
-  static const _calm = Duration(minutes: 4);
+  static const _calm = Duration(minutes: 3);
+
+  /// Each rise opens the stream again: after these, it is left where it is.
+  static const _mostRises = 3;
 
   final List<DateTime> _cuts = [];
   DateTime? _lowered;
-  bool _raised = false;
+  DateTime? _raisedAt;
+  int _rises = 0;
+  int _mistakes = 0;
 
   void reset() {
     _cuts.clear();
-    _lowered = null;
-    _raised = false;
+    _lowered = _raisedAt = null;
+    _rises = _mistakes = 0;
   }
-
-  /// Started below the usual quality: it may come up like after a cut.
-  void startedLow(DateTime now) => _lowered ??= now;
 
   /// The video ran dry; true when it is time to go down.
   bool cut(DateTime now) {
@@ -23,18 +25,33 @@ class QualityGuard {
       ..removeWhere((at) => now.difference(at) > _window)
       ..add(now);
     if (_cuts.length < 2) return false;
-    _cuts.clear();
-    _lowered = now;
+    lowered(now);
     return true;
   }
 
-  /// Whether the better quality deserves another try: once, after a quiet
-  /// while with a good advance. More would only bring the cuts back.
-  bool mayRaise(DateTime now, Duration ahead) {
+  /// The quality goes down, whoever decided it.
+  void lowered(DateTime now) {
+    _cuts.clear();
+    final raised = _raisedAt;
+    if (raised != null && now.difference(raised) < _calm) _mistakes++;
+    _raisedAt = null;
+    _lowered = now;
+  }
+
+  /// The times it stopped lately.
+  int recent(DateTime now) =>
+      _cuts.where((at) => now.difference(at) <= _window).length;
+
+  /// Whether the better quality deserves another try: after a quiet while,
+  /// twice as long after each mistake. [enough]: the connection seems able to
+  /// carry it.
+  bool mayRaise(DateTime now, {required bool enough}) {
     final lowered = _lowered;
-    if (lowered == null || _raised || _cuts.isNotEmpty) return false;
-    if (now.difference(lowered) < _calm || ahead.inSeconds < 60) return false;
-    _raised = true;
+    if (lowered == null || !enough || _rises >= _mostRises) return false;
+    if (recent(now) > 0) return false;
+    if (now.difference(lowered) < _calm * (1 << _mistakes)) return false;
+    _rises++;
+    _raisedAt = _lowered = now;
     return true;
   }
 }

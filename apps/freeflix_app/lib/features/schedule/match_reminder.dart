@@ -30,6 +30,8 @@ String matchPage(SportMatch match) => Uri(
     'channels': match.channels.join(' · '),
     'start': '${match.start}',
     'end': '${match.end}',
+    'homeScore': '${match.homeScore}',
+    'awayScore': '${match.awayScore}',
   },
 ).toString();
 

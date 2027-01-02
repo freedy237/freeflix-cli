@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import '../src/rust/api/media.dart';
 import 'live_players.dart';
@@ -27,12 +28,14 @@ class LinkAhead {
 
   static bool _fresh(DateTime at) => DateTime.now().difference(at) < _lifetime;
 
-  /// Ask for the link and check that it plays.
+  /// Ask for the link and check that it plays. [rate]: what the connection can
+  /// carry, when the quality is ours to choose.
   static Future<FoundLink> find(
     String source,
     PlayOption option,
-    int height,
-  ) async {
+    int height, {
+    int rate = 0,
+  }) async {
     final stream = await resolvePlay(
       source: source,
       option: option,
@@ -41,6 +44,7 @@ class LinkAhead {
       url: stream.url,
       headers: stream.headers,
       maxHeight: height,
+      maxRate: BigInt.from(rate),
       qualityUrl: '',
     ).timeout(const Duration(seconds: 16));
     return (stream, probe);
@@ -78,37 +82,106 @@ class LinkAhead {
     PlayOption option,
     int height, {
     double start = 0,
+    int rate = 0,
     bool pieces = true,
     Future<FoundLink> Function()? ask,
   }) => _keep(_links, _key(source, option, height), () async {
-    final found = await (ask ?? () => find(source, option, height))();
+    final found =
+        await (ask ?? () => find(source, option, height, rate: rate))();
     if (pieces) unawaited(loadStart(found, start));
     return found;
   });
 
-  /// Have the first piece of the video wait on this computer, and the one
-  /// where the viewer stopped. The engine keeps them for mpv.
-  static Future<void> loadStart(FoundLink found, double start) async {
+  /// Have the beginning of the video wait on this computer, or the place where
+  /// the viewer stopped. The engine keeps it for mpv.
+  ///
+  /// [length]: seconds wanted from there, a single piece when it is zero.
+  /// [total]: length of the video, or of one like it. [most]: bytes that the
+  /// memory can spare. [go]: asked before each piece, null to stop there and
+  /// false to wait a little. True once everything is there.
+  static Future<bool> loadStart(
+    FoundLink found,
+    double start, {
+    double length = 0,
+    double total = 0,
+    int most = 64 << 20,
+    bool? Function()? go,
+  }) async {
     final playUrl = found.$2.playUrl;
     // Another address has nobody to keep the pieces.
-    if (!playUrl.startsWith('http://127.0.0.1:')) return;
+    if (!playUrl.startsWith('http://127.0.0.1:')) return false;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
-    Future<HttpClientResponse> get(String url) async =>
-        (await client.getUrl(Uri.parse(url))).close();
+    Future<HttpClientResponse> get(String url) async {
+      final request = await client.getUrl(Uri.parse(url));
+      // Sent elsewhere, it would be loaded for nothing.
+      request.followRedirects = false;
+      return request.close();
+    }
+
     Future<String> read(String url) async => utf8.decodeStream(await get(url));
-    Future<void> load(String list) async {
-      for (final piece in startPieces(await read(list), start)) {
-        await (await get('$piece?early')).drain<void>();
+    Future<bool> mayGo() async {
+      while (true) {
+        final now = go == null ? true : go();
+        if (now == null) return false;
+        if (now) return true;
+        await Future<void>.delayed(const Duration(seconds: 1));
       }
     }
 
+    var bytes = 0;
+    Future<bool> load(String list) async {
+      final pieces = startPieces(await read(list), start, length: length);
+      if (pieces.isEmpty) return false;
+      final left = pieces.toList();
+      var fine = true;
+      Future<void> one() async {
+        while (fine && left.isNotEmpty && bytes < most) {
+          final piece = left.removeAt(0);
+          if (!await mayGo()) {
+            fine = false;
+            return;
+          }
+          final answer = await get('$piece?early');
+          fine = fine && answer.statusCode == HttpStatus.ok;
+          await answer
+              .listen((part) => bytes += part.length)
+              .asFuture<void>()
+              .timeout(const Duration(seconds: 90));
+        }
+      }
+
+      // The first picture alone, then two at a time.
+      final others = left.sublist(1);
+      left.length = 1;
+      await one();
+      left.addAll(others);
+      await Future.wait([one(), one()]);
+      return fine;
+    }
+
     try {
+      if (Uri.parse(playUrl).path.startsWith('/file/')) {
+        // One file: a share of it. Its first bytes come first.
+        if (!await mayGo()) return false;
+        final whole = total > 0 ? total : 2400.0;
+        final share = length <= 0 ? 0.0 : math.min(0.5, length / whole);
+        final from = start <= 0 ? 0.0 : math.min(0.98, start / whole);
+        final answer = await get(
+          '$playUrl?early=${from.toStringAsFixed(5)},'
+          '${share.toStringAsFixed(5)},$most',
+        ).timeout(const Duration(minutes: 4));
+        await answer.drain<void>();
+        return answer.statusCode == HttpStatus.ok;
+      }
       final body = await read(playUrl).timeout(const Duration(seconds: 5));
       final lists = innerLists(body);
-      await (lists.isEmpty ? load(playUrl) : Future.wait(lists.map(load)))
-          .timeout(const Duration(seconds: 40));
+      final done = await Future.wait(
+        (lists.isEmpty ? [playUrl] : lists).map(load),
+      );
+      return done.every((fine) => fine);
     } catch (_) {
       // The player loads them itself.
+      return false;
     } finally {
       client.close(force: true);
     }
@@ -123,29 +196,45 @@ class LinkAhead {
             .map((match) => match[0]!)
             .toList();
 
-  /// Addresses of the pieces needed to show the video at [start].
-  static Set<String> startPieces(String list, double start) {
-    var (time, length) = (0.0, 0.0);
-    String? first, wanted;
+  /// Addresses of the pieces needed to show the video at [start], and for
+  /// [length] seconds.
+  static Set<String> startPieces(
+    String list,
+    double start, {
+    double length = 0,
+  }) {
+    var (time, piece) = (0.0, 0.0);
+    String? first, last;
+    final wanted = <String>{};
     for (final line in list.split('\n').map((line) => line.trim())) {
       if (line.startsWith('#EXTINF:')) {
-        length = double.tryParse(line.substring(8).split(',').first) ?? 0;
+        piece = double.tryParse(line.substring(8).split(',').first) ?? 0;
       } else if (line.isNotEmpty && !line.startsWith('#')) {
         // Only those that come through the engine.
         if (!line.contains('/piece/')) return const {};
         first ??= line;
-        wanted = line;
-        time += length;
-        if (time > start) break;
+        last = line;
+        time += piece;
+        if (time <= start) continue;
+        wanted.add(line);
+        if (time >= start + length) break;
       }
     }
-    return {?first, ?wanted};
+    return {?first, ...wanted, if (wanted.isEmpty) ?last};
   }
 
   /// The link on its way or found, given once: a second try needs a new one.
-  static Future<FoundLink>? take(String source, PlayOption option, int height) {
+  /// [within]: how old it may be at most, when it does not live long.
+  static Future<FoundLink>? take(
+    String source,
+    PlayOption option,
+    int height, {
+    Duration within = _lifetime,
+  }) {
     final known = _links.remove(_key(source, option, height));
-    return known != null && _fresh(known.$1) ? known.$2 : null;
+    return known != null && DateTime.now().difference(known.$1) < within
+        ? known.$2
+        : null;
   }
 
   /// What [option] gives, without taking the link away from the player: the

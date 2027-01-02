@@ -1645,6 +1645,11 @@ pub(crate) struct Quality {
     pub source: LiveTvSource,
     /// Verified ClearKey for a CENC DASH stream, empty for clear/HLS streams.
     pub decryption_key: String,
+    /// Source family when a channel is served by both the beIN MENA feeds and
+    /// YacineTV: "YacineTV" or "beIN MENA". Empty for single-source channels.
+    pub group: String,
+    /// True for the qualities of the source recommended to the viewer.
+    pub recommended: bool,
 }
 
 const ANALYSIS: Duration = Duration::from_secs(16);
@@ -1755,6 +1760,7 @@ fn yacine_marker_source(channel_id: &str) -> LiveTvSource {
     }
 }
 
+#[cfg(test)]
 fn with_yacine_source(
     mut sources: Vec<LiveTvSource>,
     marker: Option<LiveTvSource>,
@@ -1800,32 +1806,7 @@ fn crtv_marker_source(channel_id: &str) -> LiveTvSource {
     }
 }
 
-async fn runtime_sources(http: &Arc<dyn HttpClient>, channel: &LiveTvChannel) -> Vec<LiveTvSource> {
-    if is_qatar_bein_channel(channel) {
-        if channel
-            .sources
-            .iter()
-            .any(|source| crate::live::yacine_channel_id(&source.url).is_some())
-        {
-            return channel
-                .sources
-                .iter()
-                .filter(|source| crate::live::yacine_channel_id(&source.url).is_some())
-                .cloned()
-                .collect();
-        }
-        match tokio::time::timeout(
-            Duration::from_secs(6),
-            crate::live::yacine_bein_channel_id(http, &channel.name),
-        )
-        .await
-        {
-            // The verified YacineTV stream is the reference; its old Reezn
-            // links are only asked when this one does not answer.
-            Ok(Some(id)) => return vec![yacine_marker_source(&id)],
-            _ => return channel.sources.clone(),
-        }
-    }
+fn runtime_sources(channel: &LiveTvChannel) -> Vec<LiveTvSource> {
     let mut sources = channel.sources.clone();
     if let Some(id) = crtv_official_channel_id(channel) {
         let marker = crtv_marker_source(id);
@@ -1837,6 +1818,85 @@ async fn runtime_sources(http: &Arc<dyn HttpClient>, channel: &LiveTvChannel) ->
         }
     }
     sources
+}
+
+const YACINE_GROUP: &str = "YacineTV";
+const MENA_GROUP: &str = "beIN MENA";
+
+fn yacine_sources_of(channel: &LiveTvChannel) -> Vec<LiveTvSource> {
+    channel
+        .sources
+        .iter()
+        .filter(|source| crate::live::yacine_channel_id(&source.url).is_some())
+        .cloned()
+        .collect()
+}
+
+fn mena_sources_of(channel: &LiveTvChannel) -> Vec<LiveTvSource> {
+    channel
+        .sources
+        .iter()
+        .filter(|source| crate::live::yacine_channel_id(&source.url).is_none())
+        .cloned()
+        .collect()
+}
+
+fn labeled(mut qualities: Vec<Quality>, group: &str, recommended: bool) -> Vec<Quality> {
+    for quality in &mut qualities {
+        quality.group = group.to_string();
+        quality.recommended = recommended;
+    }
+    qualities
+}
+
+/// Both sources of a beIN Qatar channel. The legacy MENA feeds are the
+/// reference when they answer and their qualities come first; YacineTV
+/// follows. When the MENA feeds do not answer, YacineTV is put forward and
+/// marked as the recommended source.
+fn combine_bein_sources(
+    yacine: Vec<(LiveTvSource, Vec<u32>, String)>,
+    mena: Vec<(LiveTvSource, Vec<u32>, String)>,
+) -> Vec<Quality> {
+    let mut qualities = Vec::new();
+    if !mena.is_empty() {
+        qualities.extend(labeled(named(mena), MENA_GROUP, true));
+        qualities.extend(labeled(named(yacine), YACINE_GROUP, false));
+    } else if !yacine.is_empty() {
+        qualities.extend(labeled(named(yacine), YACINE_GROUP, true));
+    }
+    qualities
+}
+
+async fn qatar_bein_qualities(
+    http: &Arc<dyn HttpClient>,
+    channel: &LiveTvChannel,
+) -> Vec<Quality> {
+    let mut yacine = yacine_sources_of(channel);
+    let mena = mena_sources_of(channel);
+    if yacine.is_empty() {
+        if let Ok(Some(id)) = tokio::time::timeout(
+            Duration::from_secs(6),
+            crate::live::yacine_bein_channel_id(http, &channel.name),
+        )
+        .await
+        {
+            yacine.push(yacine_marker_source(&id));
+        }
+    }
+    if yacine.is_empty() {
+        let (found, fallback) = probe_sources(http, channel, mena).await;
+        let qualities = if found.is_empty() {
+            named(fallback)
+        } else {
+            named(found)
+        };
+        return labeled(qualities, MENA_GROUP, true);
+    }
+    let (yacine_probe, mena_probe) = futures::join!(
+        probe_sources(http, channel, yacine),
+        probe_sources(http, channel, mena),
+    );
+    combine_bein_sources(yacine_probe.0, mena_probe.0)
 }
 
 type Probed = (LiveTvSource, Vec<u32>, String);
@@ -1887,29 +1947,26 @@ pub(crate) async fn qualities(
             return found.clone();
         }
     }
-    let primary = runtime_sources(http, channel).await;
-    let had_yacine = primary
-        .iter()
-        .any(|source| crate::live::yacine_channel_id(&source.url).is_some());
-    let (found, fallback) = probe_sources(http, channel, primary).await;
-    if !found.is_empty() {
-        let result = named(found);
+    let result = if is_qatar_bein_channel(channel) {
+        qatar_bein_qualities(http, channel).await
+    } else {
+        let (found, fallback) =
+            probe_sources(http, channel, runtime_sources(channel)).await;
+        if found.is_empty() {
+            named(fallback)
+        } else {
+            named(found)
+        }
+    };
+    if !result.is_empty() {
         if let Ok(mut known) = known.lock() {
-            known.insert(channel.id.clone(), (std::time::Instant::now(), result.clone()));
+            known.insert(
+                channel.id.clone(),
+                (std::time::Instant::now(), result.clone()),
+            );
         }
-        return result;
     }
-    // YacineTV is the verified reference. When its stream is unavailable, the
-    // existing sources are probed so only the ones that answer are shown.
-    if had_yacine {
-        let legacy = channel.sources.clone();
-        if !legacy.is_empty() {
-            let (found_legacy, _) = probe_sources(http, channel, legacy).await;
-            return named(found_legacy);
-        }
-        return Vec::new();
-    }
-    named(fallback)
+    result
 }
 
 fn named(found: Vec<(LiveTvSource, Vec<u32>, String)>) -> Vec<Quality> {
@@ -1944,6 +2001,8 @@ fn named(found: Vec<(LiveTvSource, Vec<u32>, String)>) -> Vec<Quality> {
                 name,
                 source,
                 decryption_key,
+                group: String::new(),
+                recommended: false,
             }
         })
         .collect()
@@ -2372,6 +2431,150 @@ mod tests {
                 ("Direct", "Server B"),
             ]
         );
+    }
+
+    #[test]
+    fn bein_qatar_lists_both_sources_with_the_working_one_recommended() {
+        let source = |label: &str, url: &str| LiveTvSource {
+            label: label.into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let yacine = || {
+            vec![(
+                source("YacineTV", "yacine://channel/1"),
+                vec![720, 360],
+                String::new(),
+            )]
+        };
+        let mena = || {
+            vec![
+                (
+                    source("FreeFlix FHD", "https://a.test/hd"),
+                    vec![1080],
+                    String::new(),
+                ),
+                (
+                    source("FreeFlix SD", "https://a.test/sd"),
+                    vec![480],
+                    String::new(),
+                ),
+            ]
+        };
+        let both = combine_bein_sources(yacine(), mena());
+        let labels: Vec<_> = both
+            .iter()
+            .map(|one| {
+                (
+                    one.name.as_str(),
+                    one.source.label.as_str(),
+                    one.group.as_str(),
+                    one.recommended,
+                )
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("1080p", "FreeFlix FHD", "beIN MENA", true),
+                ("480p", "FreeFlix SD", "beIN MENA", true),
+                ("720p", "YacineTV", "YacineTV", false),
+                ("360p", "YacineTV", "YacineTV", false),
+            ]
+        );
+        // The MENA feeds did not answer: YacineTV becomes recommended.
+        let yacine_only = combine_bein_sources(yacine(), Vec::new());
+        let labels: Vec<_> = yacine_only
+            .iter()
+            .map(|one| (one.name.as_str(), one.group.as_str(), one.recommended))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("720p", "YacineTV", true),
+                ("360p", "YacineTV", true),
+            ]
+        );
+        // YacineTV did not answer: the MENA feed stays recommended.
+        let mena_only = combine_bein_sources(Vec::new(), mena());
+        let labels: Vec<_> = mena_only
+            .iter()
+            .map(|one| (one.name.as_str(), one.group.as_str(), one.recommended))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("1080p", "beIN MENA", true),
+                ("480p", "beIN MENA", true),
+            ]
+        );
+        // The same picture from both sources is kept once per source.
+        let same = combine_bein_sources(
+            vec![(
+                source("YacineTV", "yacine://channel/1"),
+                vec![720],
+                String::new(),
+            )],
+            vec![(
+                source("FreeFlix HD", "https://a.test/hd"),
+                vec![720],
+                String::new(),
+            )],
+        );
+        let labels: Vec<_> = same
+            .iter()
+            .map(|one| (one.name.as_str(), one.group.as_str(), one.recommended))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("720p", "beIN MENA", true),
+                ("720p", "YacineTV", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn bein_qatar_sources_are_split_between_yacine_and_mena() {
+        let source = |label: &str, url: &str| LiveTvSource {
+            label: label.into(),
+            url: url.into(),
+            ua: String::new(),
+            referer: String::new(),
+            cookies: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+        };
+        let channel = LiveTvChannel {
+            id: "bein.sports.1".into(),
+            name: "beIN SPORTS 1".into(),
+            category: String::new(),
+            logo: String::new(),
+            origin: "qa".into(),
+            network: String::new(),
+            network_logo: String::new(),
+            ua: String::new(),
+            referer: String::new(),
+            epg_id: String::new(),
+            iptv_org_id: String::new(),
+            clear_key_id: String::new(),
+            clear_key_val: String::new(),
+            is_radio: false,
+            sources: vec![
+                source("FreeFlix FHD", "https://a.test/hd"),
+                source("YacineTV", "yacine://channel/12"),
+            ],
+        };
+        let yacine = yacine_sources_of(&channel);
+        let mena = mena_sources_of(&channel);
+        assert_eq!(yacine.len(), 1);
+        assert_eq!(mena.len(), 1);
+        assert_eq!(yacine[0].label, "YacineTV");
+        assert_eq!(mena[0].label, "FreeFlix FHD");
     }
 
     #[test]

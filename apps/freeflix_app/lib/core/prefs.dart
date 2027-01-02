@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../src/rust/api/downloads.dart';
 import '../src/rust/api/sidecar.dart';
+import 'give_way.dart';
 import 'i18n.dart';
 import 'network.dart';
 
@@ -28,6 +31,10 @@ class Prefs extends ChangeNotifier {
 
   /// Same loudness from one episode to the next.
   bool get evenVolume => _bool('play.even');
+
+  /// This device cannot change the size of a picture on the way: each quality
+  /// is opened as a new video.
+  bool get opensAgain => _bool('play.again');
 
   /// The next episode starts by itself.
   bool get autoNext => _store?.getBool(_key('play.next')) ?? true;
@@ -149,7 +156,11 @@ bool applyDownloadChoices() {
     );
     return setDownloadOptions(
       parallel: prefs.parallel,
-      kilobytesPerSecond: prefs.speedLimit,
+      kilobytesPerSecond: !videoNeedsLine.value
+          ? prefs.speedLimit
+          : prefs.speedLimit == 0
+          ? givenWay
+          : math.min(prefs.speedLimit, givenWay),
       held: prefs.wifiOnly && meteredNetwork.value,
       folder: prefs.folder,
     );

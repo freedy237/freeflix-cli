@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+import 'device.dart';
+
 /// Anime-Sama lists pictures of 440 x 248, lying down: upright on a card, only
 /// 165 x 248 of them are left, stretched and blurred. The one they were made
 /// from is next to them, under the same name. Null when there is none.
@@ -32,7 +34,9 @@ class PosterProvider extends ImageProvider<PosterProvider> {
   /// Folder of everything the app keeps only to be faster.
   static String get cacheRoot => _directory.parent.path;
   static const _maxAge = Duration(days: 21);
-  static const _maxBytes = 250 << 20;
+
+  /// A television often has only a few gigabytes for everything.
+  static int get _maxBytes => (isTv ? 50 : 250) << 20;
 
   /// A host that accepts the connection and then says nothing.
   static const _patience = Duration(seconds: 12);

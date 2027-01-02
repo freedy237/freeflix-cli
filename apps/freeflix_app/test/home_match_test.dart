@@ -20,6 +20,8 @@ SportMatch _match(String home, String away, int minutes, String sport) {
     end: start + 7200,
     source: 'Programme TV',
     url: 'guide:$sport:20261225:x',
+    homeScore: -1,
+    awayScore: -1,
   );
 }
 

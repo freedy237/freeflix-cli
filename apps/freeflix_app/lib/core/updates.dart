@@ -124,17 +124,26 @@ Future<void> runUpdate(AppUpdate update) async {
           // the new version.
           Platform.isAndroid &&
                   (await _channel.invokeMethod<bool>('updatesItself') ?? false)
-              ? tr(
-                  'FreeFlix se ferme pour se mettre à jour. Une notification permet de le rouvrir.',
-                )
+              ? isTv
+                    ? tr(
+                        'FreeFlix se ferme pour se mettre à jour. Rouvre-le ensuite depuis l’accueil de la télé.',
+                      )
+                    : tr(
+                        'FreeFlix se ferme pour se mettre à jour. Une notification permet de le rouvrir.',
+                      )
               : tr('Suis l’installateur pour terminer.'),
         );
       case UpdateStep.permission:
         _now(
           UpdatePhase.permission,
-          tr(
-            'Autorise FreeFlix CLI App à installer des applications, puis reviens ici : la suite se fait toute seule.',
-          ),
+          // The page that opened may only be the first one of the settings.
+          isTv
+              ? tr(
+                  'Dans les paramètres de la télé, cherche « Sources inconnues » (Applications, puis Sécurité et restrictions) et active FreeFlix CLI App. Reviens ensuite ici et appuie encore sur le bouton.',
+                )
+              : tr(
+                  'Autorise FreeFlix CLI App à installer des applications, puis reviens ici : la suite se fait toute seule.',
+                ),
         );
       case UpdateStep.replace:
         _now(

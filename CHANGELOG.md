@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.6.0 — scores en direct et lecture sans coupure
+
+### FreeFlix CLI App
+
+- **Scores en direct** : dans Sport, sur la carte d’accueil et sur la page d’un match, les matchs en cours affichent leur score. ESPN fournit le football, la NBA, la NFL, la NHL et le sport universitaire ; YSScores prend le relais pour les championnats qu’il ne couvre pas. Seuls les matchs en direct montrent un score, mis à jour toutes les 30 secondes.
+- **beIN Qatar** : les qualités de beIN MENA et de YacineTV sont regroupées sous « Recommandé » et « Autre source ». beIN MENA est recommandée dès qu’elle répond ; YacineTV prend sa place si elle ne répond pas.
+- **Qualité adaptative** : les films et les séries suivent le débit réel de la connexion sans couper la lecture. La vitesse mesurée est retenue pour choisir la qualité de départ, et les chaînes en direct gardent un garde-fou plus prudent.
+- **Lecture plus solide** : les morceaux suivants sont téléchargés à l’avance sur plusieurs connexions, le début du film et de l’épisode suivant est préparé, les liens expirés sont remplacés en cours de lecture et la position du spectateur est conservée après une coupure.
+- **Connexion perdue** : la vidéo attend le retour du réseau et reprend seule au bon endroit, sans sauter de passage. Les téléchargements laissent la priorité à la vidéo en cours.
+- **Téléchargements** : reprise plus fiable sur mauvais réseau, HLS segment par segment, fichiers en plusieurs morceaux, déchiffrement intégré et liens renouvelés automatiquement, y compris sans yt-dlp sur Android.
+- **Android TV** : la mise à jour depuis l’application est adaptée aux téléviseurs sans navigateur (mise à jour automatique, accès aux « sources inconnues », installateur de secours, notification pour rouvrir l’application) ; le son est réglé pour garder l’image et le son synchronisés.
+- **Chaînes et sport** : le catalogue des chaînes reste en mémoire pendant la session et les matchs se préchargent quand on bascule entre Sport et Chaînes.
+- **Divers** : cache vidéo nettoyé au démarrage sur mobile, détection de la connexion pour attendre qu’elle revienne, et nouveaux textes traduits.
+
+### FreeFlix CLI
+
+- **Reprise** : une coupure de connexion n’est plus prise pour la fin du film ; le terminal ne passe plus à l’épisode suivant quand la lecture s’arrête avant la fin.
+
 ## 3.5.3 — chaînes camerounaises dans FreeFlix Live
 
 ### FreeFlix CLI App

@@ -227,7 +227,7 @@ pub(crate) fn same_team(one: &str, other: &str) -> bool {
 }
 
 /// One name is inside the other: "Minnesota" and "Minnesota Timberwolves".
-fn same_name(one: &str, other: &str) -> bool {
+pub(crate) fn same_name(one: &str, other: &str) -> bool {
     let set = |name: &str| -> HashSet<String> {
         plain_title(name).split_whitespace().map(str::to_string).collect()
     };

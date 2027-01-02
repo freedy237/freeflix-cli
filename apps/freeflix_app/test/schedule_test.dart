@@ -15,6 +15,8 @@ SportMatch _match(String home, DateTime start, DateTime end) => SportMatch(
   end: end.millisecondsSinceEpoch ~/ 1000,
   source: 'FreeFlix Sports',
   url: home,
+  homeScore: -1,
+  awayScore: -1,
 );
 
 AnimeRelease _release(String title, String date, int time) => AnimeRelease(
@@ -157,6 +159,8 @@ void main() {
       end: start + 7200,
       source: '',
       url: url,
+      homeScore: -1,
+      awayScore: -1,
     );
     final groups = groupBySport([
       match('guide:nfl:20261226:a', 'NFL', 99000),

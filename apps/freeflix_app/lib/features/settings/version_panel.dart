@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/anilist_link.dart' show openInBrowser;
 import '../../core/demo.dart';
+import '../../core/device.dart';
 import '../../core/error_text.dart';
 import '../../core/i18n.dart';
 import '../../core/updates.dart';
@@ -70,10 +71,11 @@ class _VersionPanelState extends State<VersionPanel> {
           UpdateActions(
             update: update,
             more: [
-              OutlinedButton(
-                onPressed: () => openInBrowser(update.page),
-                child: Text(tr('Voir les nouveautés')),
-              ),
+              if (!isTv)
+                OutlinedButton(
+                  onPressed: () => openInBrowser(update.page),
+                  child: Text(tr('Voir les nouveautés')),
+                ),
               _reportButton(),
             ],
           )

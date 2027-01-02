@@ -6,9 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/freeflix_app.dart';
+import 'core/cache.dart';
 import 'core/anilist_link.dart';
 import 'core/device.dart';
 import 'core/downloads_awake.dart';
+import 'core/give_way.dart';
 import 'core/i18n.dart';
 import 'core/network.dart';
 import 'core/open_page.dart';
@@ -50,6 +52,7 @@ Future<void> main() async {
   prefs.addListener(applyDownloadChoices);
   interfaceLanguage.addListener(applyDownloadChoices);
   meteredNetwork.addListener(applyDownloadChoices);
+  videoNeedsLine.addListener(applyDownloadChoices);
   unawaited(watchNetwork());
   keepAwakeForDownloads();
   tellFinishedDownloads();
@@ -79,6 +82,8 @@ Future<void> main() async {
   unawaited(reminders.load());
   unawaited(followNotifications());
   unawaited(PosterProvider.prune());
+  // The system may have closed the application in the middle of a film.
+  if (isPhone) unawaited(forgetVideo());
   // After the first page: opening the app comes first.
   Timer(const Duration(seconds: 4), () {
     unawaited(watchUpdates());

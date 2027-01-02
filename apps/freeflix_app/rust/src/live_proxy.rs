@@ -1159,7 +1159,7 @@ mod tests {
         eprintln!("stream={} url={}", stream.name, stream.url);
         let local = publish(&stream.url, &stream.headers).expect("publish");
         eprintln!("local={local}");
-        let probe = crate::api::media::probe_stream_inner(&local, &[], 1080, "")
+        let probe = crate::api::media::probe_stream_inner(&local, &[], 1080, 0, "")
             .await
             .expect("probe local proxy");
         eprintln!(
@@ -1219,7 +1219,7 @@ mod tests {
         let upstream = Upstream::start(3);
         let referer = "http://yacinneeee.live\u{2060}\u{200d}\u{2060}\u{3164}\u{200c}\u{2060}\u{200d}\u{2060}";
         let local = publish(&upstream.url, &[("Referer".to_string(), referer.to_string())]).unwrap();
-        let probe = crate::api::media::probe_stream_inner(&local, &[], 1080, "")
+        let probe = crate::api::media::probe_stream_inner(&local, &[], 1080, 0, "")
             .await
             .expect("probe through local proxy");
         assert_eq!(probe.variants.len(), 1);

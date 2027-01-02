@@ -40,6 +40,17 @@ const tvPicture = {
   'audio-buffer': '0.4',
 };
 
+/// How mpv gives its sound to a television. The usual way asks once how late
+/// the speakers are, before the first sound, and keeps that answer; after a cut
+/// it may even leave a piece of sound waiting without counting it. This one
+/// measures it all along, so the picture follows. The usual way stays behind it.
+const tvSound = {
+  'ao': 'audiotrack,opensles',
+  // The same two channels as before: several televisions are late, or silent,
+  // with more of them.
+  'audio-channels': 'stereo',
+};
+
 /// Choose the rhythm of the television for a video of [rate] pictures a second,
 /// or go back to the usual one with 0. With [exact], a film may get a screen of
 /// 24 pictures a second: the buttons are then a little less smooth.

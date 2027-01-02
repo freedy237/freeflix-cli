@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `anilist_url`, `anime_origin`, `base_url`, `cached_page`, `cinemeta_info`, `client`, `complete`, `core_headers`, `decode_base64_url`, `encode_url_field`, `english_versions`, `enrich_media_info`, `episode_players_inner`, `episode_title`, `episode_url`, `fill_info`, `find_bare_episode`, `find_ep_marker`, `find_marked_number`, `find_sxxexx`, `first_piece`, `follow_anime_move`, `french_season`, `goldenms_episode_url`, `goldenms_media_url`, `goldenms_season_url`, `goldenms_seasons`, `grouped_cinemeta_videos`, `guess_show`, `header_list`, `hianime_season`, `hls_audio_groups`, `home_cache_path`, `home_catalogue`, `home_from_json`, `home_part_inner`, `home_source`, `home_to_json`, `in_version_first`, `infer_player_language`, `is_anime_origin`, `is_bad_title_word`, `is_movie`, `is_page`, `is_playlist`, `is_word_byte`, `keep_season`, `last_number`, `leading_episode_number`, `legacy_goldenms_ids`, `manga_season`, `media_card`, `media_info`, `new_anime_origin`, `next_episode_inner`, `nominal_height`, `normalize_language`, `nyaa_url`, `open_media_inner`, `open_page`, `open_season_inner`, `opened_pages`, `opened_seasons`, `papy_cinemeta`, `papy_seasons`, `papystreaming_url`, `parse_goldenms_url`, `parse_hls_variants`, `parse_nyaa_url`, `parse_papystreaming_url`, `parse_yts_url`, `play_option_with_language`, `play_option`, `playlist`, `probe_stream_inner`, `remove_delimited`, `remove_title_word`, `remove_title_words`, `resolve_play_inner`, `resume_episode_inner`, `resume_goldenms_legacy`, `season_of_page`, `season_url`, `split_version`, `store_home_feed`, `store_page`, `yts_url`
+// These functions are ignored because they are not marked as `pub`: `anilist_url`, `anime_origin`, `base_url`, `beginning`, `cached_page`, `cinemeta_info`, `client`, `complete`, `core_headers`, `decode_base64_url`, `encode_url_field`, `english_versions`, `enrich_media_info`, `episode_players_inner`, `episode_title`, `episode_url`, `fill_info`, `find_bare_episode`, `find_ep_marker`, `find_marked_number`, `find_sxxexx`, `first_piece`, `follow_anime_move`, `french_season`, `goldenms_episode_url`, `goldenms_media_url`, `goldenms_season_url`, `goldenms_seasons`, `grouped_cinemeta_videos`, `guess_show`, `header_list`, `hianime_season`, `hls_audio_groups`, `home_cache_path`, `home_catalogue`, `home_from_json`, `home_part_inner`, `home_source`, `home_to_json`, `in_version_first`, `infer_player_language`, `is_anime_origin`, `is_bad_title_word`, `is_movie`, `is_page`, `is_playlist`, `is_word_byte`, `keep_season`, `last_number`, `leading_episode_number`, `legacy_goldenms_ids`, `manga_season`, `media_card`, `media_info`, `new_anime_origin`, `next_episode_inner`, `nominal_height`, `normalize_language`, `nyaa_url`, `open_page`, `open_season_inner`, `opened_pages`, `opened_seasons`, `papy_cinemeta`, `papy_seasons`, `parse_goldenms_url`, `parse_hls_variants`, `parse_nyaa_url`, `parse_papystreaming_url`, `parse_yts_url`, `play_option_with_language`, `play_option`, `playlist`, `probe_stream_inner`, `remove_delimited`, `remove_title_word`, `remove_title_words`, `resolve_play_inner`, `resume_episode_inner`, `resume_goldenms_legacy`, `season_of_page`, `season_url`, `split_version`, `store_home_feed`, `store_page`, `with_source_group`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `GoldenMsUrl`, `NyaaUrl`, `PapyUrl`, `YtsUrl`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -127,19 +127,48 @@ Future<List<StreamVariant>> streamVariants({
 bool liveLinkRefused({required String address}) =>
     RustLib.instance.api.crateApiMediaLiveLinkRefused(address: address);
 
+/// `address`: what was given to the player.
+VideoTraffic videoTraffic({required String address}) =>
+    RustLib.instance.api.crateApiMediaVideoTraffic(address: address);
+
+/// Go on with another quality of the video given at `address`, without
+/// opening it again: from the next piece, or from the one shown at the second
+/// `at` when it is not negative (infinite: from the one the player waits for,
+/// however little of it came). Gives the time where the new quality begins,
+/// -1 when no other quality can follow in this video, -3 when this one cannot,
+/// -2 when it did not answer.
+Future<double> switchQuality({
+  required String address,
+  required String qualityUrl,
+  required double at,
+}) => RustLib.instance.api.crateApiMediaSwitchQuality(
+  address: address,
+  qualityUrl: qualityUrl,
+  at: at,
+);
+
+/// The player was just told to read again from another place: free it from the
+/// piece that it is waiting for.
+void releasePiece({required String address}) =>
+    RustLib.instance.api.crateApiMediaReleasePiece(address: address);
+
 /// Check that a stream delivers video, down to its first piece. mpv takes up
 /// to half a minute to find out that a link is dead, one player at a time;
 /// this runs on several players at once. `max_height` is the quality that
-/// will be opened (0 for the best), unless `quality_url` names one.
+/// will be opened (0 for the best), or a lower one when the connection cannot
+/// hold more than `max_rate` bits per second (0 when nobody knows), unless
+/// `quality_url` names one.
 Future<StreamProbe> probeStream({
   required String url,
   required List<Header> headers,
   required int maxHeight,
+  required BigInt maxRate,
   required String qualityUrl,
 }) => RustLib.instance.api.crateApiMediaProbeStream(
   url: url,
   headers: headers,
   maxHeight: maxHeight,
+  maxRate: maxRate,
   qualityUrl: qualityUrl,
 );
 
@@ -648,4 +677,49 @@ class StreamVariant {
           bandwidth == other.bandwidth &&
           url == other.url &&
           audioUrl == other.audioUrl;
+}
+
+/// What the connection gives to the videos.
+class VideoTraffic {
+  /// Received since the application started.
+  final BigInt bytes;
+
+  /// Time during which something was asked, in milliseconds.
+  final BigInt busyMs;
+
+  /// Bits per second of the quality being read, 0 when it is not known.
+  final BigInt rate;
+
+  /// For how long the piece to be shown has not come, in milliseconds.
+  final BigInt lostMs;
+
+  /// Bytes that the piece being waited for still misses.
+  final BigInt left;
+
+  const VideoTraffic({
+    required this.bytes,
+    required this.busyMs,
+    required this.rate,
+    required this.lostMs,
+    required this.left,
+  });
+
+  @override
+  int get hashCode =>
+      bytes.hashCode ^
+      busyMs.hashCode ^
+      rate.hashCode ^
+      lostMs.hashCode ^
+      left.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VideoTraffic &&
+          runtimeType == other.runtimeType &&
+          bytes == other.bytes &&
+          busyMs == other.busyMs &&
+          rate == other.rate &&
+          lostMs == other.lostMs &&
+          left == other.left;
 }

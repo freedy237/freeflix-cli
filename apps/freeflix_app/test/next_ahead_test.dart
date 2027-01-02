@@ -42,13 +42,13 @@ void main() {
     });
 
     test('the end is near', () {
-      expect(at(1200, 1400), (look: true, ready: false));
-      expect(at(1320, 1400), (look: true, ready: true));
+      expect(at(1195, 1400), (look: true, ready: false));
+      expect(at(1210, 1400), (look: true, ready: true));
     });
 
     test('the credits come first: that is when viewers move on', () {
       expect(at(1000, 1400, _outro(1200, 1395)), (look: true, ready: false));
-      expect(at(1150, 1400, _outro(1200, 1395)), (look: true, ready: true));
+      expect(at(1030, 1400, _outro(1200, 1395)), (look: true, ready: true));
     });
 
     test('credits before a last scene, or in the first half, do not count', () {
@@ -64,6 +64,9 @@ void main() {
     late NextAhead ahead;
     var height = 1080;
     var room = true;
+    var works = true;
+    bool? Function()? going;
+    double? wanted;
     final time = DateTime(2026);
     final players = [_player('a'), _player('b'), _player('c'), _player('d')];
 
@@ -82,7 +85,7 @@ void main() {
       loaded = [];
       answers = {};
       height = 1080;
-      room = true;
+      room = works = true;
       ahead = NextAhead(
         patience: const Duration(milliseconds: 20),
         find: (player, height) {
@@ -90,7 +93,11 @@ void main() {
           return answers[player.name]?.call() ??
               Future.value(_link(player.name));
         },
-        load: (found, start) async => loaded.add((found.$1.url, start)),
+        load: (found, start, {length = 0, total = 0, most = 0, go}) async {
+          loaded.add((found.$1.url, start));
+          (going, wanted) = (go, length);
+          return works;
+        },
       );
     });
 
@@ -113,6 +120,7 @@ void main() {
     });
 
     test('a dead player gives way, and goes last', () async {
+      works = false;
       answers['a'] = () => Future.error('404');
       await follow();
       expect(asked, ['a1080', 'b1080']);
@@ -161,7 +169,42 @@ void main() {
       expect(asked, hasLength(1));
     });
 
+    test('more than a minute of it, as long as there is room', () async {
+      await follow();
+      expect(wanted, greaterThanOrEqualTo(60));
+      expect(going!(), isTrue);
+      room = false;
+      expect(going!(), isFalse);
+      await follow(episode: 'e3');
+      // The loading of the other episode stops for good.
+      expect(going!(), isNull);
+    });
+
+    test('a beginning cut short is taken up again, not for ever', () async {
+      works = false;
+      for (var turn = 0; turn < 9; turn++) {
+        await follow();
+      }
+      expect(loaded, hasLength(4));
+      expect(asked, hasLength(1));
+    });
+
+    test('its beginning is kept with the link, for its player only', () async {
+      await follow();
+      final later = time.add(const Duration(minutes: 10));
+      await follow(now: later);
+      expect(asked, hasLength(1));
+      FoundLink? take(int player, int height) =>
+          ahead.take('S', 'e2', players[player], height, now: later);
+      expect(take(1, 0), isNull);
+      expect(take(0, 480), isNull);
+      expect(take(0, 0)!.$1.url, 'a');
+      // Given once: after a failure, a new link is needed.
+      expect(take(0, 0), isNull);
+    });
+
     test('an old link or another quality is asked again', () async {
+      works = false;
       await follow();
       final later = time.add(const Duration(seconds: 210));
       expect(ahead.linkOf('S', 'e2', now: later), isNull);

@@ -11,6 +11,20 @@ String channelOfPlayer(String name) {
   return cut > 0 ? name.substring(0, cut) : name;
 }
 
+/// The source a live quality comes from when a channel has two of them,
+/// written after an em dash: "beIN Sports 1 · 720p — YacineTV" gives
+/// "YacineTV". Empty when the channel has a single source.
+String sourceOfPlayer(String name) {
+  final cut = name.lastIndexOf(' — ');
+  return cut > 0 ? name.substring(cut + 3) : '';
+}
+
+/// The same player name without its source suffix.
+String qualityOfPlayer(String name) {
+  final cut = name.lastIndexOf(' — ');
+  return cut > 0 ? name.substring(0, cut) : name;
+}
+
 /// One episode of the season playlist carried from the detail page to the
 /// player. [players] may be empty for sources that resolve them lazily.
 class PlaylistEntry {

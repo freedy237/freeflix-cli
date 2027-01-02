@@ -189,3 +189,13 @@ def test_windows_pipe_reader_honours_timeout(monkeypatch):
     started = time.time()
     assert client._read_some() == b""
     assert time.time() - started < 1.0
+
+
+def test_a_lost_connection_is_not_the_end():
+    mon = mpv_ipc.PlaybackMonitor("nowhere")
+    mon.end_reason, mon.last_pos, mon.last_dur = "eof", 900.0, 2600.0
+    assert mon.finished_naturally() is False
+    mon.last_pos = 2560.0
+    assert mon.finished_naturally() is True
+    mon.last_pos = mon.last_dur = None
+    assert mon.finished_naturally() is True

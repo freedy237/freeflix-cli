@@ -13,6 +13,7 @@ import '../../core/reminders.dart';
 import '../../core/schedule.dart';
 import '../../design/rail.dart';
 import '../../design/team_badge.dart';
+import '../../design/live_score.dart';
 import '../../design/tokens.dart';
 import '../../src/rust/api/media.dart';
 import '../../design/widgets.dart';
@@ -22,17 +23,28 @@ import 'match_reminder.dart';
 
 /// One list of the page: shown at once from the disk, then refreshed.
 class _Feed<T> {
-  _Feed(this.load, this.lifetime, {this.keepFor, this.unfinished});
+  _Feed(
+    this.load,
+    this.lifetime, {
+    this.keepFor,
+    this.unfinished,
+    this.ongoing,
+  });
 
   /// Whether the list is still being completed: it is asked again soon.
   final bool Function(List<T> items)? unfinished;
+
+  /// Whether something in the list moves by itself, such as a match on air:
+  /// it is then asked again as long as it moves.
+  final bool Function(List<T> items)? ongoing;
   int _soon = 0;
 
   final Future<List<T>> Function(bool cached) load;
   final Duration lifetime;
 
   /// How long a list outlives a service that stopped answering, null for ever.
-  /// With a limit, the list of a previous session is not shown either.
+  /// With a limit, the list of a previous session is only shown until the
+  /// service answers.
   final Duration? keepFor;
 
   List<T> items = const [];
@@ -40,16 +52,21 @@ class _Feed<T> {
   bool loading = false;
   DateTime? updated;
 
-  bool get stale =>
-      updated == null ||
-      DateTime.now().difference(updated!) >
-          (_soon > 0 ? const Duration(seconds: 15) : lifetime);
+  bool get stale {
+    final last = updated;
+    if (last == null) return true;
+    // A match that has just started needs its score, even if the list was
+    // quiet a moment before.
+    final moving = (ongoing?.call(items) ?? false) || _soon > 0;
+    return DateTime.now().difference(last) >
+        (moving ? const Duration(seconds: 15) : lifetime);
+  }
 
   Future<void> refresh(void Function() changed, {bool force = false}) async {
     if (loading || (!force && !stale)) return;
     loading = true;
     changed();
-    if (items.isEmpty && keepFor == null) {
+    if (items.isEmpty && (keepFor == null || updated == null)) {
       try {
         items = await load(true);
         changed();
@@ -62,8 +79,18 @@ class _Feed<T> {
       updated = DateTime.now();
       // A few times only: some crests exist nowhere.
       final more = unfinished?.call(items) ?? false;
-      _soon = !more ? 0 : (_soon == 0 ? 8 : _soon - 1);
-      if (_soon == 1) _soon = 0;
+      final moving = ongoing?.call(items) ?? false;
+      if (moving) {
+        _soon = 8;
+      } else if (!more) {
+        _soon = 0;
+      } else if (_soon == 0) {
+        _soon = 8;
+      } else if (_soon > 1) {
+        _soon -= 1;
+      } else {
+        _soon = 0;
+      }
       error = null;
     } catch (failure) {
       error = failure;
@@ -90,7 +117,16 @@ final _animes = _Feed<AnimeRelease>(
   const Duration(minutes: 10),
 );
 final _matches = _Feed<SportMatch>(
-  (cached) => sportMatches(cached: cached),
+  (cached) async {
+    final found = await sportMatches(cached: cached);
+    if (!cached) return found;
+    // From the last visit: what is over by now says nothing.
+    final now = DateTime.now();
+    return [
+      for (final match in found)
+        if (matchState(match, now) != MatchState.ended) match,
+    ];
+  },
   const Duration(minutes: 2),
   // The service takes matches back: an old list would announce ghosts.
   keepFor: const Duration(minutes: 30),
@@ -101,7 +137,14 @@ final _matches = _Feed<SportMatch>(
         match.homeLogo.isEmpty &&
         sportOf(match) == 'Football',
   ),
+  // A score moves during the ninety minutes: the list follows it.
+  ongoing: (matches) => matches.any(
+    (match) => matchState(match, DateTime.now()) == MatchState.live,
+  ),
 );
+
+/// Have the matches ready before their page opens.
+Future<void> warmMatches() => _matches.refresh(() {});
 
 class SchedulePage extends StatefulWidget {
   const SchedulePage({super.key, this.matches = false});
@@ -755,6 +798,7 @@ class _MatchCard extends StatelessWidget {
     final live = state == MatchState.live;
     final start = matchTime(match.start);
     final now = DateTime.now();
+    final score = liveScore(match, now);
     final channels = match.channels.join(' · ');
     final reminder = matchReminder(
       home: match.home,
@@ -799,11 +843,24 @@ class _MatchCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: live
-                        ? const Icon(
-                            Icons.play_circle_fill_rounded,
-                            size: 40,
-                            color: AppColors.accent,
-                          )
+                        ? (score == null
+                              ? const Icon(
+                                  Icons.play_circle_fill_rounded,
+                                  size: 40,
+                                  color: AppColors.accent,
+                                )
+                              : SizedBox(
+                                  width: 96,
+                                  height: 40,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: LiveScore(
+                                      home: score.$1,
+                                      away: score.$2,
+                                      size: 28,
+                                    ),
+                                  ),
+                                ))
                         : Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [

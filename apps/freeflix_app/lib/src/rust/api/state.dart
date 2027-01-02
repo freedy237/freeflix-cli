@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `absolute_url`, `active_clear_key`, `backup_folder`, `clean_episode_title`, `clean_season_title`, `current_address`, `dotenv_clear_key`, `load_progress`, `mark`, `number`, `origin`, `progress_lock`, `progress_path`, `relative_url`, `resolve_state_dir`, `resume_key`, `save_progress`, `shared_lock`, `state_dir`, `watched_set`
+// These functions are ignored because they are not marked as `pub`: `absolute_url`, `active_clear_key`, `after`, `backup_folder`, `clean_episode_title`, `clean_season_title`, `current_address`, `dotenv_clear_key`, `load_progress`, `mark`, `number`, `origin`, `progress_lock`, `progress_path`, `relative_url`, `resolve_state_dir`, `resume_key`, `save_progress`, `shared_lock`, `state_dir`, `watched_set`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ProgressLock`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
